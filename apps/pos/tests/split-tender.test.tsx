@@ -332,9 +332,13 @@ test.each([
   ]);
 }, 20_000);
 
-// ADR-094 B-2b: the library pane draws the part-payment hint; the app's "Less than planned" hint has no pane
-// equivalent and is gone from the split path (parity list H1).
-test('with no plan an entry below the balance is still a part payment', async () => {
+test.each([
+  { scenario: 'a 2-way split below the planned share moves the rest to the next payment', ways: 2, entry: 100, hint: 'Less than planned · $2.00 moves to the next payment' },
+  { scenario: 'a 3-way split below the planned share names payments 2 and 3', ways: 3, entry: 100, hint: 'Less than planned · $1.00 moves to payments 2 and 3' },
+  { scenario: 'a 4-way split below the planned share counts the next 3 payments', ways: 4, entry: 100, hint: 'Less than planned · $0.50 moves to the next 3 payments' },
+  { scenario: 'a split entry at exactly the planned share has no hint', ways: 2, entry: 300, hint: '' },
+  { scenario: 'with no plan an entry below the balance is still a part payment', ways: 0, entry: 100, hint: 'Part payment · $5.00 left after this' },
+])('$scenario', async ({ ways, entry, hint }) => {
   const fakeTransport = { send: vi.fn<CommandTransport<OrderCreateEnvelope>['send']>() };
   render(
     <SessionProvider>
@@ -352,9 +356,16 @@ test('with no plan an entry below the balance is still a part payment', async ()
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('tender-keypad');
+  if (ways > 0) {
+    fireEvent.click(screen.getByTestId('tender-split-chip'));
+    fireEvent.click(screen.getByTestId(`tender-split-even-${ways}`));
+    expect(screen.getByTestId('tender-plan').textContent).toBe(`1 of ${ways}`);
+  }
   fireEvent.click(screen.getByTestId('tender-keypad-key-clear'));
-  for (const digit of '100') fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
-  expect(screen.getByTestId('tender-entry-hint').textContent).toBe('Part payment · $5.00 left after this');
+  for (const digit of String(entry)) fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
+  if (ways > 0 && hint) expect(screen.getByTestId('tender-plan-hint').textContent).toBe(hint);
+  else expect(screen.queryByTestId('tender-plan-hint')).toBeNull();
+  if (ways === 0) expect(screen.getByTestId('tender-entry-hint').textContent).toBe(hint);
   expect(fakeTransport.send).not.toHaveBeenCalled();
 }, 20_000);
 

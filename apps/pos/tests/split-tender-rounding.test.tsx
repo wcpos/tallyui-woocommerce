@@ -316,16 +316,17 @@ test('R15/R16: onTaken before its leg renders completes once on that render, and
   }
 });
 
-test('P11: Change split clears the plan, and the split chip reopens the ways', async () => {
+test('P11: Change split clears the plan and reopens the ways in one press', async () => {
   await start({ priceMinor: 600, voiding: () => true });
   fireEvent.click(screen.getByTestId('tender-split-chip'));
   fireEvent.click(screen.getByTestId('tender-split-even-2'));
   expect(screen.getByTestId('tender-plan').textContent).toBe('1 of 2');
   fireEvent.click(screen.getByTestId('tender-plan-change'));
   expect(screen.queryByTestId('tender-plan')).toBeNull();
-  expect(screen.queryByTestId('tender-split-even-3')).toBeNull();
-  fireEvent.click(screen.getByTestId('tender-split-chip'));
   expect(screen.getByTestId('tender-split-even-3')).not.toBeNull();
+  expect(screen.queryByTestId('tender-plan-strip')).toBeNull();
+  fireEvent.click(screen.getByTestId('tender-split-even-3'));
+  expect(screen.getByTestId('tender-plan').textContent).toBe('1 of 3');
 });
 
 test('P12: nothing in the kept split pieces is pressable while the offline question is open', async () => {

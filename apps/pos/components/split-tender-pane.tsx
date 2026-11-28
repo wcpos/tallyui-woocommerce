@@ -159,6 +159,14 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
     const active = document.activeElement;
     if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
   }, [tender]);
+  const reopen = useRef(false);
+  // The pane's resync on state.plan closes Split, so reopen it after that effect.
+  useEffect(() => {
+    if (reopen.current && state.plan === null) {
+      reopen.current = false;
+      dispatch({ type: 'open-split' });
+    }
+  });
   if (!tender) return null;
   // WCPOS v2: tender-pane.tsx:363-374.
   const keys: ViewProps & { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void } = {
@@ -178,6 +186,14 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
     .map(leg => ({ title: titleOf(leg), minor: leg.amountMinor }));
   const plan = activePlan(state.plan, since.length, balance);
   const planned = plan ? planLegs(plan, since, balance) : null;
+  // WCPOS v2: tender-pane.tsx:285-334. The library pane has no "less than planned" hint, so the app keeps it (B-2b H1).
+  let hint = '';
+  if (planned && percent === null && state.entryMinor > 0 && state.entryMinor < planned.thisPaymentMinor) {
+    const short = `Less than planned · ${fmt(planned.thisPaymentMinor - state.entryMinor)} moves to`;
+    const toCome = planned.legs.filter(leg => leg.state === 'todo').length;
+    hint = toCome === 2 ? `${short} payments ${planned.label.n + 1} and ${planned.label.n + 2}`
+      : toCome > 2 ? `${short} the next ${toCome} payments` : `${short} the next payment`;
+  }
   const taken = captured.map(leg => ({ title: titleOf(leg), minor: leg.amountMinor }));
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
@@ -191,7 +207,11 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
         <Text testID="tender-percent-hint" className="w-full text-center text-sm text-muted-foreground">{`${percent} % of ${fmt(balance)} · type another share`}</Text>
       </>}
       {planned && <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}
-        onChange={() => send({ type: 'clear-plan', balanceMinor: balance })} />}
+        onChange={() => {
+          reopen.current = true;
+          send({ type: 'clear-plan', balanceMinor: balance });
+        }} />}
+      {hint ? <Text testID="tender-plan-hint" className="w-full text-center text-sm text-muted-foreground">{hint}</Text> : null}
     </View>}
     {/* WCPOS v2: tender-pane.tsx:587-591, core.json pos_checkout.store_not_answering. */}
     {slow ? <Text testID="checkout-save-slow" className="text-center text-sm text-warning-text">The store isn't answering. Keep waiting.</Text> : null}
