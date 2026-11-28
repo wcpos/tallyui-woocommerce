@@ -9,7 +9,7 @@ import { buildReceiptDataFromPosOrder, cashVoidRefusal, catalogueEntries, TaxPro
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
-import { boundWriteOff, SplitTenderPane, TAKE_CONFIRM_TIMEOUT_MS, useAutoComplete } from '../components/split-tender-pane';
+import { boundWriteOff, SplitTenderPane, TAKE_CONFIRM_TIMEOUT_MS, useAutoComplete, useVoidsInMotion } from '../components/split-tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
@@ -399,3 +399,40 @@ test('R18: the shipped column (TILL_CASH_ROUNDING false) takes cash on 10.03 unr
   expect(envelope.payload.cashRoundings).toBeUndefined();
   expect(roundingFees(wooPayload(envelope))).toEqual([]);
 }, 20_000);
+
+test('R16: the real void counter is true while removeLeg or confirmCancel runs, and false once it settles or throws', async () => {
+  let resolveRemove!: () => void;
+  let rejectCancel!: (error: Error) => void;
+  const fake = {
+    cancelling: false, voidError: undefined, requestCancel: vi.fn(), keepPayments: vi.fn(),
+    removeLeg: vi.fn(() => new Promise<void>(resolve => { resolveRemove = resolve; })),
+    confirmCancel: vi.fn(() => new Promise<void>((_, reject) => { rejectCancel = reject; })),
+  } as ReturnType<typeof useTenderCancel>;
+  const { result } = renderHook(() => useVoidsInMotion(fake));
+  expect(result.current.voiding()).toBe(false);
+  void result.current.removeLeg('p-1');
+  expect(result.current.voiding()).toBe(true);
+  resolveRemove();
+  await act(async () => {});
+  expect(result.current.voiding()).toBe(false);
+  const cancelling = result.current.confirmCancel();
+  expect(result.current.voiding()).toBe(true);
+  rejectCancel(new Error('cancel failed'));
+  await cancelling.catch(() => {});
+  expect(result.current.voiding()).toBe(false);
+  expect(fake.removeLeg).toHaveBeenCalledWith('p-1');
+});
+
+test("R16: a save that starts between onTaken and the leg's render does not complete the sale", () => {
+  const before = (complete: () => Promise<void>) => ({ saving: false, complete, order: { id: 'o-1', balanceDueMinor: 0, payments: [] } }) as unknown as ReturnType<typeof useSale>;
+  const after = (sale: ReturnType<typeof useSale>) => ({ ...sale, order: { ...sale.order, payments: [{ id: 'p-1' }] } }) as ReturnType<typeof useSale>;
+  const complete = vi.fn(async () => {});
+  const initial = before(complete);
+  const { result, rerender } = renderHook(({ sale }) => useAutoComplete(sale, () => false), { initialProps: { sale: initial } });
+  act(() => { result.current('p-1'); });
+  expect(complete).not.toHaveBeenCalled();
+  const paid = { ...after(initial), saving: true };
+  rerender({ sale: paid });
+  rerender({ sale: { ...paid } });
+  expect(complete).not.toHaveBeenCalled();
+});
