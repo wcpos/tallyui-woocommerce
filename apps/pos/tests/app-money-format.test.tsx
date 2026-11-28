@@ -89,10 +89,10 @@ test('(e) the product tile and the tender pane read the store format', async () 
   expect(text('tile-price-80')).toBe('3,00 $');
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-keypad');
+  await screen.findByTestId('tender-keypad');
   expect(text('checkout-ledger-balance')).toBe('3,00 $');
   expect(text('checkout-ledger-totals')).toBe('Total3,00 $Paid0,00 $Remaining3,00 $');
-  expect(text('checkout-commit')).toMatch(/^Take 3,00 \$ in Cash/);
+  expect(text('tender-take')).toMatch(/^Take 3,00 \$ in Cash/);
   expect(send).not.toHaveBeenCalled();
 }, 20_000);
 

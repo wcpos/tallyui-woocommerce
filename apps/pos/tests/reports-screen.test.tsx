@@ -510,8 +510,8 @@ test('a split tender counts once per method', async () => {
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
-  takeLeg(400, 'pos_card');
+  await takeLeg(200);
+  await takeLeg(400, 'pos_card');
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
   await screen.findByText(EMPTY_CART_TEXT);
@@ -1071,8 +1071,8 @@ test('the Payments tile opens a table of methods', async () => {
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
-  takeLeg(400, 'pos_card');
+  await takeLeg(200);
+  await takeLeg(400, 'pos_card');
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
   await screen.findByText(EMPTY_CART_TEXT);
@@ -1497,8 +1497,8 @@ test('Print report prints the open table: title, scope, every row and the total'
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
-  takeLeg(400, 'pos_card');
+  await takeLeg(200);
+  await takeLeg(400, 'pos_card');
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
   await screen.findByText(EMPTY_CART_TEXT);

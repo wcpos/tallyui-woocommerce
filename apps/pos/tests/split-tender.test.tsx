@@ -73,8 +73,9 @@ test.each([
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('tender-keypad');
   expect(within(screen.getByTestId('pos-cart-panel')).getByTestId('checkout-ledger-pane')).not.toBeNull();
-  if (leg) takeLeg(100);
+  if (leg) await takeLeg(100);
   expect(screen.getByTestId('checkout-ledger-remaining').textContent).toBe(before);
   const recordedLegs = within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/)
     .map(row => ({ id: row.getAttribute('data-testid'), text: row.textContent }));
@@ -131,11 +132,11 @@ test('cash quick amounts start at the remaining balance after a payment leg', as
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
+  await screen.findByTestId('tender-keypad');
+  await takeLeg(200);
   expect(screen.getByTestId('checkout-ledger-remaining').textContent).toBe('$4.00');
-  expect(screen.getByTestId('checkout-quick-4').textContent).toBe('$4.00');
-  expect(screen.getAllByTestId(/^checkout-quick-\d/).map(chip => chip.textContent)).toEqual(['$4.00', '$5.00', '$10.00', '$50.00']);
-  expect(screen.getByTestId('checkout-quick-exact').textContent).toBe('Exact $4.00');
+  expect(screen.getByTestId('tender-quick-exact').textContent).toBe('Exact $4.00');
+  expect(screen.getAllByTestId(/^tender-quick-\d/).map(chip => chip.textContent)).toEqual(['$5.00', '$10.00', '$50.00']);
 }, 20_000);
 
 test.each([true, false, undefined])('uses the advertised tender UI with multiplePayments=%s', async multiplePayments => {
@@ -160,10 +161,11 @@ test.each([true, false, undefined])('uses the advertised tender UI with multiple
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   if (multiplePayments === true) {
+    await screen.findByTestId('tender-keypad');
     expect(screen.getByTestId('checkout-ledger')).not.toBeNull();
-    takeLeg(200);
+    await takeLeg(200);
     expect(screen.getByTestId('checkout-ledger-remaining').textContent).toBe('$4.00');
-    takeLeg(400, 'pos_card');
+    await takeLeg(400, 'pos_card');
   } else {
     expect(screen.getByTestId('checkout-keypad')).not.toBeNull();
     expect(within(screen.getByTestId('pos-products-panel')).queryByTestId('checkout-ledger')).toBeNull();
@@ -211,8 +213,9 @@ test('the existing outbox transport sees a catalogue capability that arrives lat
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
-  takeLeg(400, 'pos_card');
+  await screen.findByTestId('tender-keypad');
+  await takeLeg(200);
+  await takeLeg(400, 'pos_card');
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
   expect(posts()).toHaveLength(1);
@@ -224,7 +227,7 @@ test('the existing outbox transport sees a catalogue capability that arrives lat
 test.each([
   { scenario: 'Split 3 ways prefills each share', kind: 'three' },
   { scenario: 'the plan starts after a leg already taken', kind: 'prior' },
-  { scenario: 'Change split and Split off restore the balance', kind: 'change' },
+  { scenario: 'Split off clears the plan and restores the balance', kind: 'change' },
   { scenario: 'the one-payment pane has no Split chip', kind: 'single' },
   { scenario: 'a voided leg is not counted by a split started after it', kind: 'voided' },
 ])('$scenario', async ({ kind }) => {
@@ -250,77 +253,73 @@ test.each([
   fireEvent.click(screen.getByTestId('cart-checkout'));
   if (kind === 'single') {
     expect(screen.getByTestId('checkout-entry').textContent).toBe('$6.00');
-    expect(screen.queryByTestId('checkout-split-chip')).toBeNull();
+    expect(screen.queryByTestId('tender-split-chip')).toBeNull();
     return;
   }
-  if (kind === 'prior') takeLeg(100);
+  await screen.findByTestId('tender-keypad');
+  const amount = () => screen.getByTestId('tender-entry-amount').textContent;
+  const plan = () => screen.queryByTestId('tender-plan')?.textContent ?? null;
+  const take = async () => { fireEvent.click(screen.getByTestId('tender-take')); await act(async () => {}); };
+  if (kind === 'prior') await takeLeg(100);
   if (kind === 'voided') {
-    takeLeg(100);
+    await takeLeg(100);
     fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
     await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
   }
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  expect(screen.getByText('Split the rest')).not.toBeNull();
-  expect(screen.getByTestId('checkout-split-chip').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  expect(screen.getByTestId('tender-split-heading').textContent).toBe('Split the rest');
+  expect(screen.getByTestId('tender-split-chip').getAttribute('aria-pressed')).toBe('true');
   if (kind === 'prior') {
-    expect(within(screen.getByTestId('checkout-even-2')).getByText('$2.50 each')).not.toBeNull();
-    fireEvent.click(screen.getByTestId('checkout-even-2'));
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.50');
-    expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 1 of 2 · $5.00 left');
-    expect(screen.getByTestId('checkout-plan-done').textContent).toBe('Cash $1.00');
+    expect(within(screen.getByTestId('tender-split-even-2')).getByText('$2.50 each')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('tender-split-even-2'));
+    expect(amount()).toBe('$2.50');
+    expect(plan()).toBe('1 of 2');
+    expect(screen.getByTestId('tender-plan-done').textContent).toBe('Cash $1.00');
     return;
   }
   if (kind === 'voided') {
-    expect(within(screen.getByTestId('checkout-even-2')).getByText('$3.00 each')).not.toBeNull();
-    fireEvent.click(screen.getByTestId('checkout-even-2'));
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$3.00');
-    expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 1 of 2 · $6.00 left');
-    fireEvent.click(screen.getByTestId('checkout-commit'));
-    expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 2 of 2 · $3.00 left');
+    expect(within(screen.getByTestId('tender-split-even-2')).getByText('$3.00 each')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('tender-split-even-2'));
+    expect(amount()).toBe('$3.00');
+    expect(plan()).toBe('1 of 2');
+    await take();
+    expect(plan()).toBe('2 of 2');
     return;
   }
   if (kind === 'change') {
-    fireEvent.click(screen.getByTestId('checkout-even-2'));
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$3.00');
-    fireEvent.click(screen.getByTestId('checkout-plan-change'));
-    expect(screen.getByText('Split the rest')).not.toBeNull();
-    expect(screen.getByTestId('checkout-even-3')).not.toBeNull();
-    expect(screen.queryByTestId('checkout-plan')).toBeNull();
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$6.00');
-    fireEvent.click(screen.getByTestId('checkout-even-3'));
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.00');
-    fireEvent.click(screen.getByTestId('checkout-split-chip'));
-    expect(screen.queryByText('Split the rest')).toBeNull();
-    expect(screen.queryAllByTestId(/^checkout-even-/)).toHaveLength(0);
-    expect(screen.queryByTestId('checkout-plan')).toBeNull();
-    expect(screen.getByTestId('checkout-entry').textContent).toBe('$6.00');
-    expect(screen.getByTestId('checkout-label').textContent).toBe('To pay');
-    expect(screen.getByTestId('checkout-split-chip').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('tender-split-even-2'));
+    expect(amount()).toBe('$3.00');
+    fireEvent.click(screen.getByTestId('tender-split-chip'));
+    expect(screen.queryByTestId('tender-split-heading')).toBeNull();
+    expect(screen.queryAllByTestId(/^tender-split-even-/)).toHaveLength(0);
+    expect(plan()).toBeNull();
+    expect(amount()).toBe('$6.00');
+    expect(screen.getByTestId('tender-split-chip').getAttribute('aria-pressed')).toBe('false');
     return;
   }
-  const tile = within(screen.getByTestId('checkout-even-3'));
-  expect(within(screen.getByTestId('checkout-split-ways')).getByTestId('checkout-even-6')).not.toBeNull();
+  const tile = within(screen.getByTestId('tender-split-even-3'));
+  expect(within(screen.getByTestId('tender-split-ways')).getByTestId('tender-split-even-6')).not.toBeNull();
   expect(tile.getByText('3 ways')).not.toBeNull();
   expect(tile.getByText('$2.00 each')).not.toBeNull();
-  fireEvent.click(screen.getByTestId('checkout-even-3'));
-  expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.00');
-  expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 1 of 3 · $6.00 left');
-  expect(screen.getByTestId('checkout-commit').textContent).toBe('Take $2.00 in Cash · 1 of 3');
-  expect(screen.getByTestId('checkout-plan-leg-0').textContent).toBe('$2.00');
-  expect(screen.getByTestId('checkout-plan-leg-1').textContent).toBe('Then 2 × $2.00');
-  expect(screen.queryByTestId('checkout-plan-leg-2')).toBeNull();
-  fireEvent.click(screen.getByTestId('checkout-commit'));
-  expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 2 of 3 · $4.00 left');
-  expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.00');
-  expect(screen.getByTestId('checkout-plan-done').textContent).toBe('Cash $2.00');
-  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
-  expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.00');
-  expect(screen.getByTestId('checkout-commit').textContent).toBe('Take $2.00 in Card · 2 of 3');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
-  expect(screen.getByTestId('checkout-label').textContent).toBe('Payment 3 of 3 · $2.00 left');
-  expect(screen.getByTestId('checkout-entry').textContent).toBe('$2.00');
-  expect(screen.getByTestId('checkout-plan-done').textContent).toBe('2 paid · $4.00');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-split-even-3'));
+  expect(amount()).toBe('$2.00');
+  expect(plan()).toBe('1 of 3');
+  expect(screen.getByTestId('tender-take').textContent).toBe('Take $2.00 in Cash');
+  expect(screen.getByTestId('tender-plan-leg-0').textContent).toBe('$2.00');
+  expect(screen.getByTestId('tender-plan-leg-1').textContent).toBe('Then 2 × $2.00');
+  expect(screen.queryByTestId('tender-plan-leg-2')).toBeNull();
+  await take();
+  expect(plan()).toBe('2 of 3');
+  expect(amount()).toBe('$2.00');
+  expect(screen.getByTestId('tender-plan-done').textContent).toBe('Cash $2.00');
+  fireEvent.click(screen.getByTestId('tender-method-pos_card'));
+  expect(amount()).toBe('$2.00');
+  expect(screen.getByTestId('tender-take').textContent).toBe('Take $2.00 in Card');
+  await take();
+  expect(plan()).toBe('3 of 3');
+  expect(amount()).toBe('$2.00');
+  expect(screen.getByTestId('tender-plan-done').textContent).toBe('2 paid · $4.00');
+  await take();
   const receipt = within((await screen.findByTestId('receipt-order')).parentElement!);
   expect(receipt.getByLabelText('Total: $6.00')).not.toBeNull();
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -333,7 +332,6 @@ test.each([
   ]);
 }, 20_000);
 
-// WCPOS v2: tender-figures.ts:134,147, tender-pane.tsx:285-334, core.json pos_checkout.less_than_planned(_n, _next_n).
 test.each([
   { scenario: 'a 2-way split below the planned share moves the rest to the next payment', ways: 2, entry: 100, hint: 'Less than planned · $2.00 moves to the next payment' },
   { scenario: 'a 3-way split below the planned share names payments 2 and 3', ways: 3, entry: 100, hint: 'Less than planned · $1.00 moves to payments 2 and 3' },
@@ -357,14 +355,17 @@ test.each([
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('tender-keypad');
   if (ways > 0) {
-    fireEvent.click(screen.getByTestId('checkout-split-chip'));
-    fireEvent.click(screen.getByTestId(`checkout-even-${ways}`));
-    expect(screen.getByTestId('checkout-label').textContent).toBe(`Payment 1 of ${ways} · $6.00 left`);
+    fireEvent.click(screen.getByTestId('tender-split-chip'));
+    fireEvent.click(screen.getByTestId(`tender-split-even-${ways}`));
+    expect(screen.getByTestId('tender-plan').textContent).toBe(`1 of ${ways}`);
   }
-  fireEvent.click(screen.getByTestId('checkout-keypad-key-clear'));
-  for (const digit of String(entry)) fireEvent.click(screen.getByTestId(`checkout-keypad-key-${digit}`));
-  expect(screen.getByTestId('checkout-entry-hint').textContent).toBe(hint);
+  fireEvent.click(screen.getByTestId('tender-keypad-key-clear'));
+  for (const digit of String(entry)) fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
+  if (ways > 0 && hint) expect(screen.getByTestId('tender-plan-hint').textContent).toBe(hint);
+  else expect(screen.queryByTestId('tender-plan-hint')).toBeNull();
+  if (ways === 0) expect(screen.getByTestId('tender-entry-hint').textContent).toBe(hint);
   expect(fakeTransport.send).not.toHaveBeenCalled();
 }, 20_000);
 
@@ -394,7 +395,8 @@ test.each([
     return;
   }
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  if (multiplePayments) await screen.findByTestId('tender-keypad');
   const scroll = within(screen.getByTestId('checkout-scroll'));
-  expect(scroll.getByTestId('checkout-tender')).not.toBeNull();
+  expect(scroll.getByTestId(multiplePayments ? 'tender-pane' : 'checkout-tender')).not.toBeNull();
   if (multiplePayments) expect(scroll.getByTestId('checkout-ledger-pane')).not.toBeNull();
 }, 20_000);

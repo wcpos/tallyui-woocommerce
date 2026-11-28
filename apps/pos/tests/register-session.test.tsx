@@ -139,8 +139,8 @@ test("the open session's expected cash counts a cash leg taken in the live sale"
   await waitFor(() => expect(app.register.expected.cash).toBe(10000));
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-keypad');
-  takeLeg(200);
+  await screen.findByTestId('tender-keypad');
+  await takeLeg(200);
   await waitFor(() => expect(app.register.expected.cash).toBe(10200));
   expect(screen.queryByTestId('receipt-order')).toBeNull();
   expect(app.send).not.toHaveBeenCalled();

@@ -222,8 +222,8 @@ test('the sale receipt stage shows its print area inside the zoom preview', asyn
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
-  takeLeg(400, 'pos_card');
+  await takeLeg(200);
+  await takeLeg(400, 'pos_card');
   await vi.waitFor(() => expect(screen.getByTestId('receipt-order')).not.toBeNull());
   const area = screen.getByTestId('receipt-print-area');
   expect(screen.getByTestId('receipt-preview-canvas').contains(area)).toBe(true);

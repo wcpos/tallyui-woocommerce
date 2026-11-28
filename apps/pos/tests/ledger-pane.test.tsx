@@ -111,13 +111,15 @@ async function renderSale(button: 'Cash' | 'Card terminal' = 'Cash', width = 900
   setLineQuantity('Espresso', 2);
   // v2's foot: Checkout opens the tender on Cash; Card is picked on the tender pane's tiles.
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  if (button === 'Card terminal') fireEvent.click(await screen.findByTestId('checkout-method-pos_card'));
+  await screen.findByTestId('tender-keypad');
+  if (button === 'Card terminal') fireEvent.click(await screen.findByTestId('tender-method-pos_card'));
   return send;
 }
 
-const press = (...keys: string[]) => { for (const key of keys) fireEvent.click(screen.getByTestId(`checkout-keypad-key-${key}`)); };
+const press = (...keys: string[]) => { for (const key of keys) fireEvent.click(screen.getByTestId(`tender-keypad-key-${key}`)); };
 const text = (testId: string) => screen.getByTestId(testId).textContent;
-const disabled = () => screen.getByTestId('checkout-commit').getAttribute('aria-disabled');
+// The split path is the library TenderPane (ADR-094 B-2b): Take records a leg, Complete sale finishes.
+const disabled = () => screen.getByTestId('tender-take').getAttribute('aria-disabled');
 const legs = () => screen.queryAllByTestId(/^checkout-leg-/);
 
 test('the ledger beside the tender shows the total and no payments yet', async () => {
@@ -127,13 +129,12 @@ test('the ledger beside the tender shows the total and no payments yet', async (
   expect(text('checkout-ledger-balance')).toBe('$6.00');
   expect(text('checkout-ledger-empty')).toBe('No payments yet');
   expect(text('checkout-ledger-totals')).toBe('Total$6.00Paid$0.00Remaining$6.00');
-  expect(text('checkout-label')).toBe('To pay');
-  expect(text('checkout-commit')).toBe('Take $6.00 in Cash');
+  expect(text('tender-take')).toBe('Take $6.00 in Cash');
 }, 20_000);
 
 test('a part payment adds a leg and moves the ledger and the tender to the remaining balance', async () => {
   const send = await renderSale();
-  takeLeg(200);
+  await takeLeg(200);
   expect(legs()).toHaveLength(1);
   expect(legs()[0].textContent).toContain('Cash');
   expect(legs()[0].textContent).toContain('$2.00');
@@ -141,11 +142,11 @@ test('a part payment adds a leg and moves the ledger and the tender to the remai
   expect(text('checkout-ledger-balance')).toBe('$4.00');
   expect(text('checkout-ledger-paid-of')).toBe('$2.00 of $6.00 paid');
   expect(text('checkout-ledger-totals')).toBe('Total$6.00Paid$2.00Remaining$4.00');
-  expect(text('checkout-label')).toBe('Payment 2 · $4.00 left');
-  expect(text('checkout-entry')).toBe('$4.00');
-  expect(text('checkout-commit')).toBe('Take $4.00 in Cash · pays it off');
+  expect(text('tender-entry-amount')).toBe('$4.00');
+  expect(text('tender-take')).toBe('Take $4.00 in Cash');
   press('clear', '1', '0', '0');
-  expect(text('checkout-commit')).toBe('Take $1.00 in Cash · $3.00 left');
+  expect(text('tender-take')).toBe('Take $1.00 in Cash');
+  expect(text('tender-entry-hint')).toBe('Part payment · $3.00 left after this');
   expect(disabled()).not.toBe('true');
   expect(screen.queryByTestId('receipt-order')).toBeNull();
   expect(send).not.toHaveBeenCalled();
@@ -153,21 +154,22 @@ test('a part payment adds a leg and moves the ledger and the tender to the remai
 
 test('a card leg is capped at the balance and refuses an over-tender', async () => {
   await renderSale();
-  takeLeg(200);
-  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  await takeLeg(200);
+  fireEvent.click(screen.getByTestId('tender-method-pos_card'));
   press('clear', '5', '0', '0');
-  expect(text('checkout-entry-hint')).toBe("Only $4.00 is due — Card can't give change");
+  expect(text('tender-entry-hint')).toBe("Only $4.00 is due — Card can't give change");
   expect(disabled()).toBe('true');
   expect(legs()).toHaveLength(1);
 }, 20_000);
 
 test('the leg that covers the balance completes the sale with every leg and the change on the last', async () => {
   const send = await renderSale();
-  takeLeg(200);
+  await takeLeg(200);
   press('clear', '5', '0', '0');
-  expect(text('checkout-entry-hint')).toBe('Change $1.00');
-  expect(text('checkout-commit')).toBe('Take $4.00 in Cash · pays it off');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(text('tender-entry-hint')).toBe('Change $1.00');
+  expect(text('tender-take')).toBe('Take $4.00 in Cash');
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   const envelopes = send.mock.calls.flatMap(([batch]) => batch);
@@ -180,46 +182,44 @@ test('the leg that covers the balance completes the sale with every leg and the 
 
 test('Remove takes the leg off the ledger and the untouched entry follows the balance back', async () => {
   await renderSale();
-  takeLeg(200);
+  await takeLeg(200);
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
   expect(screen.queryByTestId(/^checkout-remove-leg-/)).toBeNull();
   expect(text('checkout-ledger-balance')).toBe('$6.00');
   expect(text('checkout-ledger-eyebrow')).toBe('Total');
   // The entry follows the balance in an effect, which can land after the leg leaves.
-  await waitFor(() => expect(text('checkout-entry')).toBe('$6.00'));
-  expect(text('checkout-label')).toBe('To pay');
+  await waitFor(() => expect(text('tender-entry-amount')).toBe('$6.00'));
 }, 20_000);
 
 test('Card terminal from the cart starts with nothing paid and the card tile chosen', async () => {
   await renderSale('Card terminal');
-  expect(screen.getByTestId('checkout-method-pos_card').getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByTestId('tender-method-pos_card').getAttribute('aria-selected')).toBe('true');
   expect(text('checkout-ledger-empty')).toBe('No payments yet');
   expect(text('checkout-ledger-totals')).toBe('Total$6.00Paid$0.00Remaining$6.00');
-  expect(text('checkout-entry')).toBe('$6.00');
-  expect(text('checkout-commit')).toBe('Take $6.00 in Card');
+  expect(text('tender-entry-amount')).toBe('$6.00');
+  expect(text('tender-take')).toBe('Take $6.00 in Card');
 }, 20_000);
 
 test('on a narrow screen the legs sit under the tender in one column without the totals', async () => {
   await renderSale('Cash', 600);
   expect(screen.queryByTestId('pos-products-panel')).toBeNull();
-  expect(screen.getByTestId('checkout-tender')).not.toBeNull();
+  expect(screen.getByTestId('tender-pane')).not.toBeNull();
   expect(screen.getByTestId('checkout-ledger')).not.toBeNull();
   expect(screen.queryByTestId('checkout-ledger-totals')).toBeNull();
-  takeLeg(200);
+  await takeLeg(200);
   expect(legs()).toHaveLength(1);
   expect(screen.getByTestId(/^checkout-remove-leg-/)).not.toBeNull();
 }, 20_000);
 
-test('a failed save offers Retry, and Retry finishes the sale', async () => {
+test('a failed save keeps Complete sale, and Complete sale finishes the sale', async () => {
   const send = await renderSale();
   const insert = vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
-  takeLeg(600);
-  await screen.findByText('The sale could not be saved: disk full');
-  expect(text('checkout-commit')).toBe('Retry');
-  expect(disabled()).not.toBe('true');
+  await takeLeg(600);
+  await waitFor(() => expect(within(screen.getByTestId('tender-pane')).getByRole('alert').textContent).toContain('disk full'));
+  expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).not.toBe('true');
   expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-complete'));
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   // One order, one idempotency key: the Retry re-sends the rejected insert's order, not a second one.
   await waitFor(() => expect(send).toHaveBeenCalled());
@@ -230,25 +230,24 @@ test('a failed save offers Retry, and Retry finishes the sale', async () => {
 
 test('paid in full with nothing saving offers Complete sale', async () => {
   await renderSale();
-  takeLeg(200);
+  await takeLeg(200);
   stub.skipComplete = true;
-  takeLeg(400);
+  await takeLeg(400);
   expect(legs()).toHaveLength(2);
-  expect(text('checkout-commit')).toBe('Complete sale');
-  expect(disabled()).not.toBe('true');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(text('tender-complete')).toBe('Complete sale');
+  expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(screen.getByTestId('tender-complete'));
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }, 20_000);
 
-test("a refusal at completion shows the store's reason with Retry and leaves the payments", async () => {
+test("a refusal at completion shows the store's reason with Complete sale and leaves the payments", async () => {
   stub.cashierRef = '2\0';
   await renderSale();
-  takeLeg(200);
-  takeLeg(400);
-  expect(within(screen.getByTestId('checkout-tender')).getByRole('alert').textContent).toBe('cashierRef contains a NUL character');
-  expect(text('checkout-commit')).toBe('Retry');
-  expect(disabled()).not.toBe('true');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  await takeLeg(200);
+  await takeLeg(400);
+  await waitFor(() => expect(within(screen.getByTestId('tender-pane')).getByRole('alert').textContent).toContain('cashierRef contains a NUL character'));
+  expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(screen.getByTestId('tender-complete'));
   expect(legs().map(leg => leg.textContent)).toEqual([expect.stringContaining('$2.00'), expect.stringContaining('$4.00')]);
   expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full');
   expect(screen.queryByTestId('receipt-order')).toBeNull();
@@ -257,8 +256,9 @@ test("a refusal at completion shows the store's reason with Retry and leaves the
 test('two taps in one task take one payment', async () => {
   await renderSale();
   press('clear', '2', '0', '0');
-  const button = screen.getByTestId('checkout-commit');
+  const button = screen.getByTestId('tender-take');
   act(() => { button.click(); button.click(); });
+  await act(async () => {});
   expect(legs()).toHaveLength(1);
   expect(text('checkout-ledger-balance')).toBe('$4.00');
   expect(text('checkout-ledger-totals')).toBe('Total$6.00Paid$2.00Remaining$4.00');
@@ -270,11 +270,11 @@ async function noRemoveWhileSaving(width: number) {
   const gate = new Promise<void>(resolve => { release = resolve; });
   const insert = orders!.insert.bind(orders!);
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
-  takeLeg(200);
+  await takeLeg(200);
   expect(screen.queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(1);
-  takeLeg(400);
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(screen.queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0);
+  await takeLeg(400);
+  await waitFor(() => expect(screen.queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0));
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
   release();
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }
@@ -285,28 +285,25 @@ test('a refused payment leaves the next tap free', async () => {
   await renderSale();
   press('clear', '2', '0', '0');
   stub.refuseTender = true;
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   expect(legs()).toHaveLength(0);
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   expect(legs()).toHaveLength(1);
   expect(text('checkout-ledger-balance')).toBe('$4.00');
 }, 20_000);
 
+// The library pane records a take inside a try and reads a throw as a refusal (components dist, TenderPane).
 test('a payment that throws leaves the next tap free', async () => {
   await renderSale();
   press('clear', '2', '0', '0');
   stub.throwTender = true;
-  const seen: unknown[] = [];
-  const onError = (event: ErrorEvent) => { seen.push(event.error); event.preventDefault(); };
-  window.addEventListener('error', onError);
-  try {
-    fireEvent.click(screen.getByTestId('checkout-commit'));
-  } finally {
-    window.removeEventListener('error', onError);
-  }
-  expect(seen.map(e => (e as Error).message)).toEqual(['tender store failed']);
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   expect(legs()).toHaveLength(0);
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   expect(legs()).toHaveLength(1);
 }, 20_000);
 

@@ -75,17 +75,20 @@ async function checkout({ multi = true, width = 1024, position = 'left', offline
   setLineQuantity('Espresso', 2);
   if (width >= 900) expect(within(screen.getByTestId('pos-cart-panel')).queryAllByTestId('quantity-popover-trigger')).toHaveLength(2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId(multi ? 'tender-keypad' : 'checkout-keypad');
 }
 
 const cart = () => within(screen.getByTestId('pos-cart-panel'));
+// The split path's tender is the library TenderPane (ADR-094 B-2b); the single path keeps the app's.
+const tenderId = (multi = true) => multi ? 'tender-pane' : 'checkout-tender';
 const follows = (first: HTMLElement, second: HTMLElement) => !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 test.each([true, false])('1. the tender takes the products column and the catalogue goes (multi %s)', async multi => {
   await checkout({ multi });
   const products = within(screen.getByTestId('pos-products-panel'));
   expect(products.getByTestId('checkout-title-bar')).not.toBeNull();
-  expect(products.getByTestId('checkout-tender')).not.toBeNull();
-  expect(cart().queryByTestId('checkout-tender')).toBeNull();
+  expect(products.getByTestId(tenderId(multi))).not.toBeNull();
+  expect(cart().queryByTestId(tenderId(multi))).toBeNull();
   expect(screen.queryByTestId('pos-products-column')).toBeNull();
   expect(screen.queryByTestId('catalogue-search')).toBeNull();
 }, 20_000);
@@ -113,7 +116,7 @@ test.each([true, false])('3. the cart column shows No payments yet and the Total
 
 test('3. after one leg the cart column shows the leg, then Total, Paid and Remaining', async () => {
   await checkout();
-  takeLeg(200);
+  await takeLeg(200);
   const leg = await cart().findByTestId(/^checkout-leg-/);
   const [total, paid, remaining] = ['checkout-order-total', 'checkout-ledger-paid', 'checkout-ledger-remaining'].map(id => cart().getByTestId(id));
   expect([total, paid, remaining].map(el => el.textContent)).toEqual(['$10.00', '$2.00', '$8.00']);
@@ -122,13 +125,13 @@ test('3. after one leg the cart column shows the leg, then Total, Paid and Remai
 
 test('4. a card leg reads Card in the cart column ledger', async () => {
   await checkout();
-  takeLeg(300, 'pos_card');
+  await takeLeg(300, 'pos_card');
   expect((await cart().findByTestId(/^checkout-leg-/)).textContent).toContain('Card');
 }, 20_000);
 
 test('5. Remove in the cart column journals one void before the leg leaves the sale', async () => {
   await checkout();
-  takeLeg(200);
+  await takeLeg(200);
   const legStillShown: boolean[] = [];
   const insert = voids.bulkInsert.bind(voids);
   vi.spyOn(voids, 'bulkInsert').mockImplementation(async rows => {
@@ -147,19 +150,19 @@ test('6. no Remove while the sale saves', async () => {
   const gate = new Promise<void>(resolve => { release = resolve; });
   const insert = orders!.insert.bind(orders!);
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
-  takeLeg(200);
+  await takeLeg(200);
   expect(await cart().findByTestId(/^checkout-remove-leg-/)).not.toBeNull();
-  takeLeg(800);
-  await waitFor(() => expect(screen.getByTestId('checkout-commit').textContent).toBe('Saving order…'));
+  await takeLeg(800);
+  await waitFor(() => expect(cart().queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0));
   expect(cart().queryAllByTestId(/^checkout-leg-/)).toHaveLength(2);
-  expect(cart().queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0);
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
   release();
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }, 20_000);
 
 test('6. no Remove while the cancel question is open', async () => {
   await checkout();
-  takeLeg(200);
+  await takeLeg(200);
   expect(await cart().findByTestId(/^checkout-remove-leg-/)).not.toBeNull();
   fireEvent.click(screen.getByTestId('checkout-close'));
   expect(within(screen.getByTestId('pos-products-panel')).getByTestId('cancel-payment')).not.toBeNull();
@@ -170,29 +173,29 @@ test('6. no Remove while the cancel question is open', async () => {
 test.each([true, false])('7. with Products on the right the tender is on the right (multi %s)', async multi => {
   await checkout({ multi, position: 'right' });
   expect(follows(screen.getByTestId('pos-cart-panel'), screen.getByTestId('pos-products-panel'))).toBe(true);
-  expect(within(screen.getByTestId('pos-products-panel')).getByTestId('checkout-tender')).not.toBeNull();
+  expect(within(screen.getByTestId('pos-products-panel')).getByTestId(tenderId(multi))).not.toBeNull();
 }, 20_000);
 
 test('8. there is no checkout-ledger-column', async () => {
   await checkout();
-  takeLeg(200);
+  await takeLeg(200);
   await cart().findByTestId(/^checkout-leg-/);
   expect(screen.queryByTestId('checkout-ledger-column')).toBeNull();
 }, 20_000);
 
 test('9. a leg taken offline shows the offline line under the tender', async () => {
   await checkout({ offline: true });
-  takeLeg(200);
+  await takeLeg(200);
   fireEvent.click(await screen.findByTestId('checkout-offline-confirm'));
   const line = await within(screen.getByTestId('pos-products-panel')).findByTestId('checkout-offline-legs');
   expect(line.textContent).toBe('1 payment recorded offline');
-  expect(follows(screen.getByTestId('checkout-tender'), line)).toBe(true);
+  expect(follows(screen.getByTestId('tender-pane'), line)).toBe(true);
 }, 20_000);
 
 test('10. at 390 the tender has the app ledger under it, as before', async () => {
   await checkout({ width: 390 });
   const scroll = within(screen.getByTestId('checkout-scroll'));
-  expect(follows(scroll.getByTestId('checkout-tender'), scroll.getByTestId('checkout-ledger-pane'))).toBe(true);
+  expect(follows(scroll.getByTestId('tender-pane'), scroll.getByTestId('checkout-ledger-pane'))).toBe(true);
   expect(screen.queryByTestId('checkout-order-lines')).toBeNull();
   expect(screen.queryByTestId('checkout-offline-legs')).toBeNull();
 }, 20_000);

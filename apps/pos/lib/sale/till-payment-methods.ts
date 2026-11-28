@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { defaultPaymentMethods, paymentMethodOf, type PaymentMethodDescriptor, type SyncContext, type TallyConnector } from '@tallyui/core';
 import { deepEqual } from 'rxdb/plugins/utils';
 
+// Off until the single-tender path rounds too (desk ruling of 28 Nov, (e)): one path rounding alone is never shipped.
+export const TILL_CASH_ROUNDING = false;
+
 // The desk ruling of 22 Nov: on a 404 the till offers its own pos_cash/pos_card, never the library's cash/external (P4).
 export const APP_PAYMENT_METHODS: readonly PaymentMethodDescriptor[] = [
   { ...paymentMethodOf('cash'), id: 'pos_cash', title: 'Cash' },

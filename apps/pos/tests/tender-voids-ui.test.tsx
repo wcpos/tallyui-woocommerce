@@ -74,15 +74,16 @@ async function renderSale(multiplePayments?: boolean) {
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  if (multiplePayments) await screen.findByTestId('tender-keypad');
 }
 
-function addCash() {
-  takeLeg(200);
+async function addCash() {
+  await takeLeg(200);
 }
 
 test('Remove journals the cash leg before it leaves the sale', async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
   const rows = await collection.find().exec();
@@ -95,10 +96,10 @@ test('Remove journals the cash leg before it leaves the sale', async () => {
 
 test("a void carries the register id of the sale's order row", async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
-  takeLeg(600);
+  await takeLeg(600);
   await waitFor(async () => expect(await orders!.find().exec()).toHaveLength(1));
   const [order] = await orders!.find().exec();
   const rows = await collection.find().exec();
@@ -110,9 +111,9 @@ test("a void carries the register id of the sale's order row", async () => {
 
 test('Cancel payments journals every leg with the same sale id', async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   // A card leg short of the balance: covering it would complete the sale before Back.
-  takeLeg(100, 'pos_card');
+  await takeLeg(100, 'pos_card');
   fireEvent.click(screen.getByTestId('checkout-close'));
   fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
   expect(await screen.findByTestId('cart-checkout')).not.toBeNull();
@@ -125,7 +126,7 @@ test('Cancel payments journals every leg with the same sale id', async () => {
 test('a failed Remove keeps the leg and shows the write error', async () => {
   await renderSale(true);
   vi.spyOn(collection, 'bulkInsert').mockRejectedValueOnce(new Error('disk full'));
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   expect((await screen.findByTestId('tender-void-error')).textContent).toContain('disk full');
   expect(screen.getByTestId(/^checkout-leg-/)).not.toBeNull();
@@ -137,7 +138,7 @@ test('a failed Remove keeps the leg and shows the write error', async () => {
 test('a failed Cancel payments keeps the cancel view and can be retried', async () => {
   await renderSale(true);
   vi.spyOn(collection, 'bulkInsert').mockRejectedValueOnce(new Error('disk full'));
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId('checkout-close'));
   fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
   expect((await screen.findByTestId('tender-void-error')).textContent).toContain('disk full');
@@ -171,7 +172,7 @@ test('single tender Back returns to the cart without a void', async () => {
 
 test('double tapping Remove records exactly one void', async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   const remove = screen.getByTestId(/^checkout-remove-leg-/);
   fireEvent.click(remove);
   fireEvent.click(remove);
@@ -182,7 +183,7 @@ test('double tapping Remove records exactly one void', async () => {
 test('a failed save hides Remove and records no void', async () => {
   await renderSale(true);
   vi.spyOn(orders!, 'insert').mockRejectedValue(new Error('disk full'));
-  takeLeg(600);
+  await takeLeg(600);
   await screen.findByText('The sale could not be saved: disk full');
   expect(screen.queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0);
   expect(screen.getByTestId(/^checkout-leg-/)).not.toBeNull();
@@ -191,7 +192,7 @@ test('a failed save hides Remove and records no void', async () => {
 
 test('Keep taking payment closes the cancel view and keeps the leg', async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId('checkout-close'));
   expect(screen.getByTestId('cancel-payment')).not.toBeNull();
   fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
@@ -203,14 +204,14 @@ test('Keep taking payment closes the cancel view and keeps the leg', async () =>
 test('a void error from one sale is gone on the next sale tender', async () => {
   await renderSale(true);
   vi.spyOn(collection, 'bulkInsert').mockRejectedValueOnce(new Error('disk full'));
-  addCash();
+  await addCash();
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   expect((await screen.findByTestId('tender-void-error')).textContent).toContain('disk full');
-  takeLeg(400);
+  await takeLeg(400);
   fireEvent.click(await screen.findByRole('button', { name: 'New sale' }));
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
+  expect(await screen.findByTestId('tender-keypad')).not.toBeNull();
   expect(screen.queryByTestId('tender-void-error')).toBeNull();
 }, 20_000);
 
@@ -223,7 +224,7 @@ test('Escape in the multi-payment tender with no payment returns to the cart wit
 
 test('Escape after a payment opens the cancel view and voids nothing', async () => {
   await renderSale(true);
-  addCash();
+  await addCash();
   await screen.findByTestId(/^checkout-leg-/);
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(await screen.findByTestId('checkout-cancel-confirm')).not.toBeNull();

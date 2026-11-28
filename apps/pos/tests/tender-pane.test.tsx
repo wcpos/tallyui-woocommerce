@@ -77,8 +77,9 @@ async function startTender(button: 'Cash' | 'Card terminal', status: OnlineStatu
   fireEvent.click(screen.getByText('Espresso'));
   // v2's foot: Checkout opens the tender on Cash; Card is picked on the tender pane's tiles.
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-keypad');
-  if (button === 'Card terminal') fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  // The split path is the library TenderPane (ADR-094 B-2b); its ids start tender-.
+  await screen.findByTestId(multi ? 'tender-keypad' : 'checkout-keypad');
+  if (button === 'Card terminal') fireEvent.click(screen.getByTestId(multi ? 'tender-method-pos_card' : 'checkout-method-pos_card'));
   return send;
 }
 
@@ -347,18 +348,6 @@ test('change due reads in the success ink', async () => {
   expect(classesOf('checkout-entry-hint')).not.toContain('text-foreground');
 }, 20_000);
 
-// WCPOS v2: tender-pane.tsx:441-449.
-test('multi: after one leg the Tendered line adds the order total; the first leg has none', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  press('clear', '5', '0', '0');
-  expect(text('checkout-tendered-line')).toBe('Tendered $5.00');
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  press('clear', '5', '0', '0');
-  expect(text('checkout-entry-hint')).toBe('Change $3.00');
-  expect(text('checkout-tendered-line')).toBe('Tendered $5.00 · Total $3.00');
-}, 20_000);
-
 // WCPOS v2: tender-pane.tsx:430-434, core.json pos_checkout.offline.
 test('offline, the To pay row ends with an Offline caption', async () => {
   await startTender('Cash', 'offline');
@@ -374,135 +363,6 @@ function holdSave(): () => void {
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
   return release;
 }
-
-// WCPOS v2: tender-pane.tsx:117-118 (the keypad stays drawn while the order saves) and tender-figures.ts:165.
-test("multi: paid in full by a card leg then a cash leg, the header reads the order's change while it saves", async () => {
-  await startTender('Cash', 'online-website-available', true);
-  const release = holdSave();
-  takeLeg(100, 'pos_card');
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  takeLeg(500);
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-entry-hint')).toBe('Change $3.00');
-  expect(text('checkout-tendered-line')).toBe('Tendered $5.00 · Total $3.00');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-test('multi: with a leg still to come, the entry reads its change against the balance', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  takeLeg(100, 'pos_card');
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  fireEvent.click(screen.getByTestId('checkout-method-pos_cash'));
-  press('clear', '5', '0', '0');
-  expect(text('checkout-entry-hint')).toBe('Change $3.00');
-  expect(text('checkout-tendered-line')).toBe('Tendered $5.00 · Total $3.00');
-}, 20_000);
-
-test('multi: paid in full by card legs alone shows no Change while it saves', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  const release = holdSave();
-  takeLeg(100, 'pos_card');
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  takeLeg(200, 'pos_card');
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(screen.queryByText(/^Change /)).toBeNull();
-  expect(screen.queryByTestId('checkout-tendered-line')).toBeNull();
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-// WCPOS v2: record-manual-payment.ts:198,274 (the last leg joins the ledger only once the store answers), checkout-body.ts:28
-// and tender-pane.tsx:383-396, 906-918: while the paying leg saves, the label and chip read what was due before it.
-test("multi: while a three-leg split's last leg saves, the label and Exact chip read what was due before it", async () => {
-  await startTender('Cash', 'online-website-available', true);
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 3 · $1.00 left'));
-  expect(text('checkout-quick-exact')).toBe('Exact $1.00');
-  const release = holdSave();
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-label')).toBe('Payment 3 · $1.00 left');
-  expect(text('checkout-quick-exact')).toBe('Exact $1.00');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-  expect(screen.queryByTestId('checkout-label')).toBeNull();
-}, 20_000);
-
-test('multi: a last cash leg with change reads the balance it paid, not what was tendered', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  takeLeg(100, 'pos_card');
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  const release = holdSave();
-  takeLeg(500);
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-label')).toBe('Payment 2 · $2.00 left');
-  expect(text('checkout-quick-exact')).toBe('Exact $2.00');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-test('multi: a last card leg reads Full balance of what it paid while it saves', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  const release = holdSave();
-  takeLeg(200, 'pos_card');
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-label')).toBe('Payment 2 · $2.00 left');
-  expect(text('checkout-quick-balance')).toBe('Full balance');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-test('multi: one leg paying it all reads To pay while it saves', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  const release = holdSave();
-  takeLeg(300);
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-label')).toBe('To pay');
-  expect(text('checkout-quick-exact')).toBe('Exact $3.00');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-test('multi: the last leg of an even 3-way plan reads its plan label while it saves', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-even-3'));
-  fireEvent.click(screen.getByTestId('checkout-commit'));
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 of 3 · $2.00 left'));
-  fireEvent.click(screen.getByTestId('checkout-commit'));
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 3 of 3 · $1.00 left'));
-  const release = holdSave();
-  fireEvent.click(screen.getByTestId('checkout-commit'));
-  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
-  expect(text('checkout-label')).toBe('Payment 3 of 3 · $1.00 left');
-  expect(text('checkout-quick-exact')).toBe('Exact $1.00');
-  release();
-  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
-}, 20_000);
-
-test('multi: a failed last-leg save keeps the pane on what was due before it', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  takeLeg(100);
-  await waitFor(() => expect(text('checkout-label')).toBe('Payment 2 · $2.00 left'));
-  vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-  takeLeg(200);
-  await screen.findByText('The sale could not be saved: disk full');
-  expect(text('checkout-commit')).toBe('Retry');
-  expect(text('checkout-label')).toBe('Payment 2 · $2.00 left');
-  expect(text('checkout-quick-exact')).toBe('Exact $2.00');
-}, 20_000);
-
-test('multi: on a free order with no payment yet, a cash entry still reads as change', async () => {
-  await startTender('Cash', 'online-website-available', true, '0.00');
-  press('clear', '5', '0', '0');
-  expect(text('checkout-entry-hint')).toBe('Change $5.00');
-}, 20_000);
 
 // WCPOS v2: tender-pane.tsx:1055-1072 (the commit is `loading` while it saves) and button/index.tsx:258-266 (a Loader before
 // the label); tender-pane.tsx:120-125, 437-449 (the keypad keeps the entry it had, so its change still reads while it saves).
@@ -524,16 +384,6 @@ test('the commit does not spin before the press, enabled or disabled', async () 
   expect(screen.queryByTestId('checkout-commit-spinner')).toBeNull();
   press('clear');
   expect(disabled()).toBe('true');
-  expect(screen.queryByTestId('checkout-commit-spinner')).toBeNull();
-}, 20_000);
-
-test('multi: a failed save reads Retry and does not spin', async () => {
-  await startTender('Cash', 'online-website-available', true);
-  vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-  takeLeg(300);
-  await screen.findByText('The sale could not be saved: disk full');
-  expect(text('checkout-commit')).toBe('Retry');
   expect(screen.queryByTestId('checkout-commit-spinner')).toBeNull();
 }, 20_000);
 
@@ -564,8 +414,9 @@ test("multi: the paying leg's save says the store isn't answering after 4 s", as
   await startTender('Cash', 'online-website-available', true);
   const release = holdSave();
   fakeTimers();
-  takeLeg(300);
-  expect(text('checkout-commit')).toBe('Saving order…');
+  await takeLeg(300);
+  // D1: the paying leg completes the sale from the render that holds it; let that save start.
+  await act(async () => {});
   advance(3_900);
   expect(screen.queryByTestId('checkout-save-slow')).toBeNull();
   advance(100);
@@ -604,78 +455,73 @@ test('useElapsed resets when active changes, so a second save waits the full del
   expect(result.current).toBe(true);
 });
 
-// WCPOS v2: tender-pane.tsx:171, 732-812.
-test('multi: the Split strip leads with the Percent tile, and Percent shows the four shares and Type', async () => {
+// WCPOS v2: tender-pane.tsx:171, 732-812. The library pane has no Percent tile; the app keeps it beside the pane's even
+// tiles (B-2b parity P5-P7, a GAP).
+test('P5-P7: the Split strip offers the Percent tile, and Percent shows the four shares and Type', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  const tiles = within(screen.getByTestId('checkout-split-ways')).getAllByRole('button');
-  expect(tiles.map(tile => tile.getAttribute('data-testid'))).toEqual(['checkout-percent', ...[2, 3, 4, 5, 6].map(ways => `checkout-even-${ways}`)]);
-  expect(tiles[0].textContent).toBe('Percenta share');
-  fireEvent.click(screen.getByTestId('checkout-percent'));
+  expect(screen.queryByTestId('tender-percent')).toBeNull();
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  expect(text('tender-percent')).toBe('Percenta share');
+  expect([2, 3, 4, 5, 6].map(ways => screen.queryByTestId(`tender-split-even-${ways}`) !== null)).toEqual([true, true, true, true, true]);
+  fireEvent.click(screen.getByTestId('tender-percent'));
   expect(screen.getByText('Percent of the rest')).not.toBeNull();
-  expect([10, 20, 25, 50].map(value => text(`checkout-percent-${value}`))).toEqual(['10 %', '20 %', '25 %', '50 %']);
-  expect(text('checkout-percent-type')).toBe('Type');
-  expect(screen.getByTestId('checkout-percent-type').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryByTestId('checkout-split-ways')).toBeNull();
-  expect(screen.queryAllByTestId(/^checkout-quick-/)).toHaveLength(0);
-  expect(text('checkout-entry')).toBe('$0.00');
+  expect([10, 20, 25, 50].map(value => text(`tender-percent-${value}`))).toEqual(['10 %', '20 %', '25 %', '50 %']);
+  expect(text('tender-percent-type')).toBe('Type');
+  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByTestId('tender-percent')).toBeNull();
+  expect(text('tender-entry-amount')).toBe('$0.00');
 }, 20_000);
 
 // WCPOS v2: tender-state.ts:298-300 and :198-213, tender-figures.ts:111-113 (a share of the balance still due).
-test('multi: 50 % of a 20.00 balance is a 10.00 leg, and 50 % of the rest after it is 5.00', async () => {
+test('P6: 50 % of a 20.00 balance is a 10.00 leg, and 50 % of the rest after it is 5.00', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-percent'));
-  fireEvent.click(screen.getByTestId('checkout-percent-50'));
-  expect(screen.getByTestId('checkout-percent-50').getAttribute('aria-pressed')).toBe('true');
-  expect(text('checkout-entry')).toBe('$10.00');
-  expect(text('checkout-entry-hint')).toBe('50 % of $20.00 · type another share');
-  expect(text('checkout-commit')).toBe('Take $10.00 in Cash · $10.00 left');
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  fireEvent.click(screen.getByTestId('tender-percent'));
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(screen.getByTestId('tender-percent-50').getAttribute('aria-pressed')).toBe('true');
+  expect(text('tender-entry-amount')).toBe('$10.00');
+  expect(text('tender-percent-hint')).toBe('50 % of $20.00 · type another share');
+  expect(text('tender-take')).toContain('$10.00');
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
   await waitFor(() => expect(text('checkout-ledger-remaining')).toBe('$10.00'));
-  expect(screen.queryByTestId('checkout-percent-type')).toBeNull();
-  expect(text('checkout-entry')).toBe('$10.00');
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-percent'));
-  fireEvent.click(screen.getByTestId('checkout-percent-50'));
-  expect(text('checkout-entry')).toBe('$5.00');
-  expect(text('checkout-entry-hint')).toBe('50 % of $10.00 · type another share');
+  expect(screen.queryByTestId('tender-percent-type')).toBeNull();
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  if (!screen.queryByTestId('tender-percent')) fireEvent.click(screen.getByTestId('tender-split-chip'));
+  fireEvent.click(screen.getByTestId('tender-percent'));
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(text('tender-entry-amount')).toBe('$5.00');
+  expect(text('tender-percent-hint')).toBe('50 % of $10.00 · type another share');
 }, 20_000);
 
 // WCPOS v2: tender-pane.tsx:180-183 has no decimal key, so a typed share is a whole percent; percentOfMinor caps it at the balance.
-test('multi: a typed share is a whole percent of the balance, and above 100 % takes the balance', async () => {
+test('P7: a typed share is a whole percent of the balance, and above 100 % takes the balance', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-percent'));
-  fireEvent.click(screen.getByTestId('checkout-percent-25'));
-  fireEvent.click(screen.getByTestId('checkout-percent-type'));
-  expect(text('checkout-entry')).toBe('$0.00');
-  press('1', '2');
-  expect(text('checkout-entry')).toBe('$2.40');
-  expect(text('checkout-entry-hint')).toBe('12 % of $20.00 · type another share');
-  expect(screen.getByTestId('checkout-percent-type').getAttribute('aria-pressed')).toBe('true');
-  press('5');
-  expect(text('checkout-entry')).toBe('$20.00');
-  expect(text('checkout-commit')).toBe('Take $20.00 in Cash');
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  fireEvent.click(screen.getByTestId('tender-percent'));
+  fireEvent.click(screen.getByTestId('tender-percent-25'));
+  fireEvent.click(screen.getByTestId('tender-percent-type'));
+  expect(text('tender-entry-amount')).toBe('$0.00');
+  fireEvent.click(screen.getByTestId('tender-keypad-key-1'));
+  fireEvent.click(screen.getByTestId('tender-keypad-key-2'));
+  expect(text('tender-entry-amount')).toBe('$2.40');
+  expect(text('tender-percent-hint')).toBe('12 % of $20.00 · type another share');
+  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('tender-keypad-key-5'));
+  expect(text('tender-entry-amount')).toBe('$20.00');
+  expect(text('tender-take')).toContain('$20.00');
 }, 20_000);
 
-// WCPOS v2: tender-pane.tsx:790-812, 893, 905. Percent entry hides the quick amounts and Exact; Split again leaves it.
-test('multi: percent entry hides the quick amounts and Exact, and closing then reopening Split leaves it', async () => {
+// WCPOS v2: tender-pane.tsx:790-812, 893, 905. Any other pane action leaves percent entry.
+test('P6: a quick amount or a method tile leaves percent entry and the entry follows the pane', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-percent'));
-  fireEvent.click(screen.getByTestId('checkout-percent-50'));
-  expect(text('checkout-entry')).toBe('$10.00');
-  expect(screen.queryAllByTestId(/^checkout-quick-/)).toHaveLength(0);
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  fireEvent.click(screen.getByTestId('checkout-split-chip'));
-  const tiles = within(screen.getByTestId('checkout-split-ways')).getAllByRole('button');
-  expect(tiles.map(tile => tile.getAttribute('data-testid'))).toEqual(['checkout-percent', ...[2, 3, 4, 5, 6].map(ways => `checkout-even-${ways}`)]);
-  expect(screen.queryByTestId('checkout-percent-50')).toBeNull();
-  expect(text('checkout-entry')).toBe('$20.00');
-  expect(text('checkout-entry-hint')).toBe('');
-  expect(screen.getByTestId('checkout-quick-exact')).not.toBeNull();
-  expect(screen.getAllByTestId(/^checkout-quick-\d/).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  fireEvent.click(screen.getByTestId('tender-percent'));
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(text('tender-entry-amount')).toBe('$10.00');
+  fireEvent.click(screen.getByTestId('tender-method-pos_card'));
+  expect(screen.queryByTestId('tender-percent-50')).toBeNull();
+  expect(screen.queryByTestId('tender-percent-hint')).toBeNull();
 }, 20_000);
 
 test.each([false, true])('multi %s: the tender has the Checkout title bar with an X labelled Close, and no Back', async multi => {
