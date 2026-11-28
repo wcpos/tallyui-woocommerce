@@ -83,13 +83,16 @@ async function startTender({ status, multi = false, card = false, hold }: { stat
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-keypad');
-  if (card) fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  // The split path is the library TenderPane (ADR-094 B-2b): its keypad and Take carry tender-* ids.
+  pane = multi ? 'tender' : 'checkout';
+  await screen.findByTestId(`${pane}-keypad`);
+  if (card) fireEvent.click(screen.getByTestId(`${pane}-method-pos_card`));
   return send;
 }
 
-const press = (...keys: string[]) => { for (const key of keys) fireEvent.click(screen.getByTestId(`checkout-keypad-key-${key}`)); };
-const commit = () => fireEvent.click(screen.getByTestId('checkout-commit'));
+let pane: 'tender' | 'checkout' = 'checkout';
+const press = (...keys: string[]) => { for (const key of keys) fireEvent.click(screen.getByTestId(`${pane}-keypad-key-${key}`)); };
+const commit = () => fireEvent.click(screen.getByTestId(pane === 'tender' ? 'tender-take' : 'checkout-commit'));
 const dialog = () => screen.getByTestId('checkout-offline-dialog');
 const legs = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/);
 const tick = () => new Promise(resolve => setTimeout(resolve, 50));
@@ -205,12 +208,12 @@ test('offline multi mode: a second Take while the confirmed leg is in flight rec
   // A second tap before the leg renders: the confirm and the press land in one batch, with the pre-confirm handlers.
   act(() => {
     screen.getByTestId('checkout-offline-confirm').click();
-    screen.getByTestId('checkout-commit').click();
+    screen.getByTestId('tender-take').click();
   });
+  await act(async () => {});
   expect(screen.queryAllByTestId('checkout-offline-dialog')).toHaveLength(0);
-  expect(legs()).toHaveLength(1);
-  // And again while the sale is saving.
-  commit();
+  // The leg paid the sale, so it completed itself (ADR-094 D1); the pane draws no Take at balance 0.
+  expect(screen.queryByTestId('tender-take')).toBeNull();
   expect(screen.queryAllByTestId('checkout-offline-dialog')).toHaveLength(0);
   store.release();
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);

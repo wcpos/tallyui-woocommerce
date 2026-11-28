@@ -83,7 +83,7 @@ async function startSplit({ status, width = 1280 }: { status: OnlineStatus; widt
 async function checkout() {
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-keypad');
+  await screen.findByTestId('tender-keypad');
 }
 
 const legs = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/);
@@ -93,9 +93,9 @@ const legId = (leg: HTMLElement) => leg.getAttribute('data-testid')!.replace('ch
 /** Takes one cash leg of `minor`; offline, it answers the offline question with Confirm. */
 async function takeLeg(minor: number, offline: boolean) {
   const before = legs().length;
-  fireEvent.click(screen.getByTestId('checkout-keypad-key-clear'));
-  for (const digit of String(minor)) fireEvent.click(screen.getByTestId(`checkout-keypad-key-${digit}`));
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-keypad-key-clear'));
+  for (const digit of String(minor)) fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
+  fireEvent.click(screen.getByTestId('tender-take'));
   if (offline) fireEvent.click(await screen.findByTestId('checkout-offline-confirm'));
   else expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
   await waitFor(() => expect(legs()).toHaveLength(before + 1));
@@ -132,9 +132,9 @@ test('a new sale starts with no leg marked, after the sale completes', async () 
   act(() => setStatus('online-website-available'));
   await takeLeg(100, false);
   // The paying leg completes the sale.
-  fireEvent.click(screen.getByTestId('checkout-keypad-key-clear'));
-  for (const digit of '100') fireEvent.click(screen.getByTestId(`checkout-keypad-key-${digit}`));
-  fireEvent.click(screen.getByTestId('checkout-commit'));
+  fireEvent.click(screen.getByTestId('tender-keypad-key-clear'));
+  for (const digit of '100') fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
+  fireEvent.click(screen.getByTestId('tender-take'));
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));

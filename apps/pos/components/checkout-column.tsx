@@ -1,23 +1,28 @@
 import type { JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Text } from '@tallyui/components';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
+import { TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
 import { LedgerPane } from './ledger-pane';
+import { SplitTenderPane } from './split-tender-pane';
 import { TenderPane } from './tender-pane';
 
 /**
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; below 900 it fills the cart pane with the app's ledger under the tender.
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, methods, methodsReady }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
-  cancel: ReturnType<typeof useTenderCancel>; offlineLegs: ReturnType<typeof useOfflineLegs>;
+  cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
+  /** The split path's descriptors, and whether a connector has answered for them (ADR-094 D5). */
+  methods: readonly PaymentMethodDescriptor[]; methodsReady: boolean;
 }): JSX.Element {
-  const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg } = cancel;
+  const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const voidLine = voidError ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{voidError}</Text> : null;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
@@ -38,7 +43,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs 
           {live.length > 0 ? <Button variant="outline" className="border-destructive bg-card" size={wide ? 'sm' : undefined} disabled={sale.saving} testID="checkout-cancel-payment" onPress={requestCancel}><Text>Cancel payment</Text></Button> : null}
         </CheckoutTitleBar>
         {voidLine}
-        <TenderPane multi sale={sale} onRecordedOffline={offlineLegs.mark} />
+        {methodsReady ? <SplitTenderPane sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+          : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
         {!wide ? <LedgerPane order={sale.order} recordedOffline={offlineLegs.ids} onRemove={sale.saving ? undefined : id => { void removeLeg(id); }} />
           : offline > 0 ? <Text testID="checkout-offline-legs" className="px-2 text-sm text-muted-foreground">{`${offline} ${offline === 1 ? 'payment' : 'payments'} recorded offline`}</Text> : null}

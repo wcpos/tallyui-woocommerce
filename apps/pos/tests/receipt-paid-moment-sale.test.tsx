@@ -77,9 +77,9 @@ async function paySplit(transport: { send: CommandTransport<OrderCreateEnvelope>
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  takeLeg(200);
+  await takeLeg(200);
   expect(screen.getByTestId('checkout-ledger-remaining').textContent).toBe('$4.00');
-  takeLeg(400, 'pos_card');
+  await takeLeg(400, 'pos_card');
   if (untilReceipt) await screen.findByTestId('receipt-order');
 }
 

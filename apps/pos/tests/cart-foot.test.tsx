@@ -180,11 +180,12 @@ test('(d) multi-payment: Checkout opens with nothing taken, then a Cash leg and 
   expect(await screen.findByTestId('checkout-ledger')).not.toBeNull();
   expect(text('checkout-ledger-empty')).toBe('No payments yet');
   expect(text('checkout-ledger-totals')).toBe('Total$6.00Paid$0.00Remaining$6.00');
-  expect(screen.getByTestId('checkout-method-pos_cash').getAttribute('aria-selected')).toBe('true');
-  expect(text('checkout-commit')).toBe('Take $6.00 in Cash');
-  takeLeg(200);
+  await screen.findByTestId('tender-keypad');
+  expect(screen.getByTestId('tender-method-pos_cash').getAttribute('aria-selected')).toBe('true');
+  expect(text('tender-take')).toBe('Take $6.00 in Cash');
+  await takeLeg(200);
   expect(text('checkout-ledger-remaining')).toBe('$4.00');
-  takeLeg(400, 'pos_card');
+  await takeLeg(400, 'pos_card');
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   expect(await sentPayments(send)).toEqual([
     expect.objectContaining({ method: 'cash', amountMinor: 200 }),

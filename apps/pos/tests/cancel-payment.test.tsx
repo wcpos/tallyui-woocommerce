@@ -55,6 +55,8 @@ beforeEach(async () => {
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
+  // The split path mounts the library TenderPane once the connector has answered for its methods (ADR-094 D5).
+  await screen.findByTestId('tender-keypad');
 });
 
 afterEach(() => {
@@ -70,24 +72,24 @@ function OrderStoreReady() {
   return <span>Order store ready</span>;
 }
 
-test('The X with a cash leg asks before cancelling, and Keep taking payment returns with the leg', () => {
-  takeLeg(200);
+test('The X with a cash leg asks before cancelling, and Keep taking payment returns with the leg', async () => {
+  await takeLeg(200);
   fireEvent.click(screen.getByTestId('checkout-close'));
   expect(screen.getByText('Cancel this payment?')).not.toBeNull();
   expect(screen.getByTestId('checkout-cancel-confirm').textContent).toBe('Cancel payments');
   expect(screen.getByText('Money already taken has to go back to the customer:')).not.toBeNull();
   expect(screen.queryAllByTestId(/^checkout-cancel-leg-/).map(element => element.textContent)).toEqual(['Return $2.00 cash to the customer']);
-  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(screen.queryByTestId('tender-pane')).toBeNull();
   fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
   expect(screen.getByTestId('checkout-ledger-totals').textContent).toContain('Paid$2.00');
   expect(screen.queryAllByTestId(/^checkout-leg-/)).toHaveLength(1);
 }, 20_000);
 
 test('Cancel payments lists cash and card legs, then returns to the cart with nothing paid', async () => {
-  takeLeg(200);
-  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  await takeLeg(200);
+  fireEvent.click(screen.getByTestId('tender-method-pos_card'));
   fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'T-1' } });
-  takeLeg(100, 'pos_card');
+  await takeLeg(100, 'pos_card');
   fireEvent.click(screen.getByTestId('checkout-close'));
   expect(screen.queryAllByTestId(/^checkout-cancel-leg-/).map(element => element.textContent)).toEqual([
     'Return $2.00 cash to the customer', 'Void $1.00 on Card',
@@ -101,16 +103,16 @@ test('Cancel payments lists cash and card legs, then returns to the cart with no
   expect(send).not.toHaveBeenCalled();
 }, 20_000);
 
-test('The X with no leg goes straight to the cart', () => {
+test('The X with no leg goes straight to the cart', async () => {
   fireEvent.click(screen.getByTestId('checkout-close'));
   expect(screen.queryByTestId('cancel-payment')).toBeNull();
   expect(screen.getByTestId('cart-checkout')).not.toBeNull();
   expect(screen.queryByText('Cancel this payment?')).toBeNull();
 }, 20_000);
 
-test('The Cancel payment button sits in the title bar, before the X, and opens the same view', () => {
+test('The Cancel payment button sits in the title bar, before the X, and opens the same view', async () => {
   expect(screen.queryByTestId('checkout-cancel-payment')).toBeNull();
-  takeLeg(200);
+  await takeLeg(200);
   const bar = screen.getByTestId('checkout-title-bar');
   const button = within(bar).getByTestId('checkout-cancel-payment');
   expect(button.compareDocumentPosition(within(bar).getByTestId('checkout-close')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -121,17 +123,17 @@ test('The Cancel payment button sits in the title bar, before the X, and opens t
 }, 20_000);
 
 test('A new tender after cancelling does not reopen the view', async () => {
-  takeLeg(200);
+  await takeLeg(200);
   fireEvent.click(screen.getByTestId('checkout-close'));
   fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
   fireEvent.click(await screen.findByTestId('cart-checkout'));
-  takeLeg(300);
+  await takeLeg(300);
   expect(screen.queryByTestId('cancel-payment')).toBeNull();
   expect(screen.getByTestId('checkout-ledger-totals').textContent).toContain('Paid$3.00');
 }, 20_000);
 
-test('Cancel payment is v2\'s outline-destructive, sm beside the title on a wide screen', () => {
-  takeLeg(200);
+test('Cancel payment is v2\'s outline-destructive, sm beside the title on a wide screen', async () => {
+  await takeLeg(200);
   const classes = classesOf('checkout-cancel-payment');
   expect(classes).toEqual(expect.arrayContaining(['border', 'border-destructive', 'bg-card', 'h-9']));
   expect(classes).not.toContain('h-10');
@@ -142,9 +144,9 @@ test('While the order saves, Cancel payment and the X are disabled and a press o
   const gate = new Promise<void>(resolve => { release = resolve; });
   const insert = orders!.insert.bind(orders!);
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
-  takeLeg(200);
-  takeLeg(400);
-  await waitFor(() => expect(screen.getByTestId('checkout-commit').textContent).toBe('Saving order…'));
+  await takeLeg(200);
+  await takeLeg(400);
+  await waitFor(() => expect(screen.getByTestId('checkout-cancel-payment').getAttribute('aria-disabled')).toBe('true'));
   expect(screen.getByTestId('checkout-cancel-payment').getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(screen.getByTestId('checkout-cancel-payment'));
   expect(screen.queryByTestId('cancel-payment')).toBeNull();
