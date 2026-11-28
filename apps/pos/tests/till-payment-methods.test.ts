@@ -56,3 +56,28 @@ test('a connector without paymentMethods is ready at once with the app descripto
   expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
   expect(context).not.toHaveBeenCalled();
 });
+
+test('a resolved fork list reaches the till with its cash rounding', async () => {
+  const [cash, card] = APP_PAYMENT_METHODS;
+  const methods: PaymentMethodDescriptor[] = [
+    { ...cash, defaults: { ...cash.defaults, rounding: { incrementMinor: 5, mode: 'nearest' } } }, card,
+  ];
+  const connector = { paymentMethods: vi.fn().mockResolvedValue(methods) };
+  const context = () => ({ connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} });
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  expect(result.current.ready).toBe(false);
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(result.current.methods).toBe(methods);
+  expect(result.current.methods[0].defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+});
+
+test('a resolved 404 (core defaults) settles ready with the app descriptors', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const connector = { paymentMethods: vi.fn().mockResolvedValue(defaultPaymentMethods()) };
+  const context = () => ({ connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} });
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+  expect(warn).not.toHaveBeenCalled();
+});
