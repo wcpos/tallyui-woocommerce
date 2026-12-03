@@ -67,7 +67,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     if (sale.saving) { sale.removeTender(id); return; }
     const payment = sale.order.payments.find(payment => payment.id === id);
     if (!payment || legStatus(payment) === 'voided' || removing.current.has(id)) return;
-    if (payment.takenAt !== undefined && cashVoidRefusal(sale.order, id)) { sale.voidTender(id); return; }
+    if (payment.takenAt !== undefined && cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
     const reason = legRefusal(sale, payment);
     if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
     removing.current.add(id);

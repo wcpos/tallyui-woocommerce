@@ -16,7 +16,7 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
     return true;
   });
   const removeTender = vi.fn(), cancelTender = vi.fn();
-  const sale = { saving: false, stage: { kind }, order, voidTender, removeTender, cancelTender } as unknown as ReturnType<typeof useSale>;
+  const sale = { saving: false, stage: { kind }, order, voidTender, removeTender, cancelTender, cashRoundingParts: () => [] } as unknown as ReturnType<typeof useSale>;
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };

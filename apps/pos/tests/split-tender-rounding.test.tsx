@@ -184,11 +184,12 @@ test('R8: a rounded cash leg with a later rounded cash leg is refused through re
   const [card, rounded] = legs();
   expect(entries()).toEqual([{ paymentId: rounded.id, minor: -2 }]);
   await act(async () => { await run.cancel.removeLeg(card.id); });
-  expect(run.sale.order.balanceDueMinor).toBe(501);
+  // Voiding the card re-runs the cash leg's rounding, whose -2 write-off depended on it (pos 0ec7a55, ADR-094 item 8).
+  expect(run.sale.order.balanceDueMinor).toBe(503);
   await pick('pos_cash');
   await take();
   expect(run.sale.order.balanceDueMinor).toBe(0);
-  expect(cashVoidRefusal(run.sale.order, rounded.id)).toBe('later_cash_rounding');
+  expect(cashVoidRefusal(run.sale.order, rounded.id, run.sale.cashRoundingParts())).toBe('later_cash_rounding');
   await act(async () => { await run.cancel.removeLeg(rounded.id); });
   expect(legs().map(leg => leg.id)).toContain(rounded.id);
   expect(run.sale.error).not.toBeNull();
