@@ -176,7 +176,7 @@ test('R8: voiding a rounded cash leg takes its entry with it; an earlier part pa
   expect(cashVoidRefusal(run.sale.order, first.id)).toBeUndefined();
 });
 
-test('R8: a rounded cash leg with a later rounded cash leg is refused through removeLeg (later_cash_rounding) and stays', async () => {
+test('R8: voiding the card re-runs the later cash leg\'s rounding; that cash leg then voids through removeLeg (ADR-094 item 8)', async () => {
   await start({ priceMinor: 1003, voiding: () => true });
   await takeLeg(501, 'pos_card');
   await pick('pos_cash');
@@ -184,14 +184,18 @@ test('R8: a rounded cash leg with a later rounded cash leg is refused through re
   const [card, rounded] = legs();
   expect(entries()).toEqual([{ paymentId: rounded.id, minor: -2 }]);
   await act(async () => { await run.cancel.removeLeg(card.id); });
-  expect(run.sale.order.balanceDueMinor).toBe(501);
+  // Voiding the card re-runs the cash leg's rounding, whose -2 write-off depended on it (pos 0ec7a55, ADR-094 item 8).
+  expect(run.sale.order.balanceDueMinor).toBe(503);
+  expect(entries()).toEqual([]);
   await pick('pos_cash');
   await take();
   expect(run.sale.order.balanceDueMinor).toBe(0);
-  expect(cashVoidRefusal(run.sale.order, rounded.id)).toBe('later_cash_rounding');
+  const [, last] = legs();
+  expect(entries()).toEqual([{ paymentId: last.id, minor: 2 }]);
+  expect(cashVoidRefusal(run.sale.order, rounded.id, run.sale.cashRoundingParts())).toBeUndefined();
   await act(async () => { await run.cancel.removeLeg(rounded.id); });
-  expect(legs().map(leg => leg.id)).toContain(rounded.id);
-  expect(run.sale.error).not.toBeNull();
+  expect(legs().map(leg => leg.id)).not.toContain(rounded.id);
+  expect(run.sale.error).toBeNull();
 });
 
 test('R9: a retried save sends one order with one Rounding fee, and a replayed order.create carries the same single fee', async () => {

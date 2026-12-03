@@ -336,26 +336,26 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }
 
   // v2 pos/hooks/stock-guard-hook.ts:139-165: guard raises with the edited line excluded.
-  function setQuantityChecked(lineId: string, quantity: number): void {
+  function setQuantityChecked(lineId: string, quantity: number): string | null {
     const line = sale.order.lineItems.find(item => item.id === lineId);
     // Reopened store lines are not re-guarded until the till carries `_reduced_stock`.
     if (props.storeSettings.preventOverselling !== true || !line || line.custom || line.storeLineId !== undefined || quantity <= line.quantity) {
-      sale.setQuantity(lineId, quantity);
-      return;
+      return sale.setQuantity(lineId, quantity);
     }
     const docs = lineStockDocs(props.products, connector.traits.product.getId, line);
     if (!docs) {
       toast({ title: stockNotLoadedToast(line.name), type: 'warning' });
-      return;
+      return stockNotLoadedToast(line.name);
     }
     const existing = existingCartQuantity(sale.order.lineItems.filter(item => item.id !== lineId), line.productId, line.variantId, docs);
     const result = evaluateStock(docs, existing, quantity);
     if (!result.allowed) {
       toast({ title: stockGuardToast(result, line.name)!, type: 'warning' });
-      return;
+      return stockGuardToast(result, line.name)!;
     }
-    sale.setQuantity(lineId, quantity);
-    if (result.warning === 'backorder') toast({ title: backorderToast(line.name), type: 'warning' });
+    const refused = sale.setQuantity(lineId, quantity);
+    if (refused === null && result.warning === 'backorder') toast({ title: backorderToast(line.name), type: 'warning' });
+    return refused;
   }
 
   function addEntry(entry: CatalogueEntry<any>): boolean {

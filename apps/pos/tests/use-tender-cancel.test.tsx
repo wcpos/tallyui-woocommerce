@@ -8,15 +8,15 @@ function takenCash(id: string, amountMinor: number): Payment {
   return { id, method: 'cash', amountMinor, status: 'captured', takenAt: '2026-11-28T10:00:00.000Z' };
 }
 
-function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'afterClose'> = {}, kind: 'receipt' | 'tender' = 'tender') {
+function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'afterClose'> = {}, kind: 'receipt' | 'tender' = 'tender', parts: ReturnType<ReturnType<typeof useSale>['cashRoundingParts']> = []) {
   const order = { id: 'sale-1', currency: 'USD', payments, ...fields };
   const voidTender = vi.fn((id: string) => {
-    if (cashVoidRefusal(order, id)) return false;
+    if (cashVoidRefusal(order, id, parts)) return false;
     order.payments = order.payments.map(leg => leg.id === id ? { ...leg, status: 'voided' } : leg);
     return true;
   });
   const removeTender = vi.fn(), cancelTender = vi.fn();
-  const sale = { saving: false, stage: { kind }, order, voidTender, removeTender, cancelTender } as unknown as ReturnType<typeof useSale>;
+  const sale = { saving: false, stage: { kind }, order, voidTender, removeTender, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
@@ -98,6 +98,24 @@ test('removeLeg journals and voids a leg nothing refuses', async () => {
   expect(bulkInsert.mock.calls[0][0]).toMatchObject([{ paymentId: 'a', reason: 'removed' }]);
   expect(voidTender.mock.calls).toEqual([['a']]);
   expect(result.current.voidError).toBeUndefined();
+});
+
+test('removeLeg sends an earlier rounded cash leg to the sale\'s refusal while a later cash leg carries an entry, without journalling', async () => {
+  const { result, voidTender, bulkInsert } = setup([takenCash('a', 1000), takenCash('b', 500)], {
+    cashRoundings: [{ paymentId: 'a', minor: 2 }, { paymentId: 'b', minor: -1 }],
+  });
+  await act(async () => { await result.current.removeLeg('a'); });
+  expect(voidTender.mock.calls).toEqual([['a']]);
+  expect(bulkInsert).not.toHaveBeenCalled();
+});
+
+test('removeLeg passes the sale\'s rounding parts, so a masked pick on a later cash leg refuses the earlier void without journalling', async () => {
+  const { result, voidTender, bulkInsert } = setup([takenCash('a', 1000), takenCash('b', 500)], {
+    cashRoundings: [{ paymentId: 'a', minor: -6 }],
+  }, 'tender', [{ paymentId: 'b', kind: 'pick', minor: 3 }]);
+  await act(async () => { await result.current.removeLeg('a'); });
+  expect(voidTender.mock.calls).toEqual([['a']]);
+  expect(bulkInsert).not.toHaveBeenCalled();
 });
 
 test('double tapping Cancel payments journals once and shows no error', async () => {

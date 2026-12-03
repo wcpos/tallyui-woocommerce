@@ -36,8 +36,9 @@ const lightNames = [...new Set([...names(variantBlock(tokensCss, 'light')), ...n
 test('every extra theme defines exactly the variables light defines, once each', () => {
   // 38 plus v2's --selected pair (apps/main/global.css l.400-401), TallyUI 3.20.0's --color-scrim, v2's chart c1-c5
   // and v2's --warning-text (l.112), plus v2's --ok-bg / --warning-bg (l.111, l.113), plus v2's --rail-accent (l.107),
-  // plus @tallyui/theme 4.0.0's sidebar trio, chart-1..5, ok, bad and bad-bg
-  expect(lightNames).toHaveLength(61);
+  // plus @tallyui/theme 4.0.0's sidebar trio, chart-1..5, ok, bad and bad-bg, plus @tallyui/theme 6.x's destructive-text
+  expect(lightNames).toHaveLength(62);
+  expect(lightNames).toContain('--color-destructive-text');
   expect(lightNames).toContain('--color-warning-text');
   expect(lightNames).toContain('--color-ok-bg');
   expect(lightNames).toContain('--color-warning-bg');
@@ -46,6 +47,47 @@ test('every extra theme defines exactly the variables light defines, once each',
     const declared = names(variantBlock(themesCss, theme));
     expect(declared.length, theme).toBe(new Set(declared).size);
     expect([...declared].sort(), theme).toEqual(lightNames);
+  }
+});
+
+function luminance(palette: Record<string, string>, name: string): number {
+  const color = palette[name];
+  const reference = /^var\((--color-[\w-]+)\)$/.exec(color);
+  if (reference) return luminance(palette, reference[1]);
+
+  let red: number, green: number, blue: number;
+  if (/^#[\da-f]{6}$/i.test(color)) {
+    [red, green, blue] = [1, 3, 5].map(start => {
+      const channel = parseInt(color.slice(start, start + 2), 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+  } else {
+    const match = /^oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)\)$/.exec(color);
+    if (!match) throw new Error(`Unsupported ${name}: ${color}`);
+    const [lightness, chroma, hue] = match.slice(1).map(Number);
+    const labA = chroma * Math.cos(hue * Math.PI / 180), labB = chroma * Math.sin(hue * Math.PI / 180);
+    const long = (lightness + 0.3963377774 * labA + 0.2158037573 * labB) ** 3;
+    const medium = (lightness - 0.1055613458 * labA - 0.0638541728 * labB) ** 3;
+    const short = (lightness - 0.0894841775 * labA - 1.2914855480 * labB) ** 3;
+    red = 4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short;
+    green = -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short;
+    blue = -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short;
+  }
+  const clamp = (channel: number) => Math.min(1, Math.max(0, channel));
+  return 0.2126 * clamp(red) + 0.7152 * clamp(green) + 0.0722 * clamp(blue);
+}
+
+test("every extra theme's destructive-text reads at AA on its surfaces", () => {
+  for (const theme of ['light', 'dark', ...EXTRA_THEMES]) {
+    const palette = Object.fromEntries(EXTRA_THEMES.includes(theme) ? declarations(variantBlock(themesCss, theme)) : [
+      ...declarations(variantBlock(tokensCss, theme)), ...declarations(variantBlock(globalCss, theme)),
+    ]);
+    const ink = luminance(palette, '--color-destructive-text');
+    for (const surface of ['muted', 'accent', 'card', 'background', 'bad-bg']) {
+      const background = luminance(palette, `--color-${surface}`);
+      const ratio = (Math.max(ink, background) + 0.05) / (Math.min(ink, background) + 0.05);
+      expect(ratio, `${theme} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
   }
 });
 
