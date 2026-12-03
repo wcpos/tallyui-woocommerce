@@ -40,6 +40,8 @@ export function OutboxProvider({ children, transportFor, storage }: {
     transport: () => transport!,
     // Without the store maximum, every first send is capped at v3; v7 carries the note (TallyUI ADR-083).
     getMaxOrderCreateVersion: () => latestCatalogue.current?.capabilities?.orderCreate,
+    // ADR-099: the store's custom-line facts, read on a first send; absent means none (order.create 14 only for listed facts).
+    getCustomLineFacts: () => latestCatalogue.current?.capabilities?.customLineFacts,
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
   return <OutboxContext.Provider value={transport ? { ...outbox, enabled: true } : { enabled: false }}>{children}</OutboxContext.Provider>;
