@@ -100,6 +100,15 @@ test('removeLeg journals and voids a leg nothing refuses', async () => {
   expect(result.current.voidError).toBeUndefined();
 });
 
+test('removeLeg sends an earlier rounded cash leg to the sale\'s refusal while a later cash leg carries an entry, without journalling', async () => {
+  const { result, voidTender, bulkInsert } = setup([takenCash('a', 1000), takenCash('b', 500)], {
+    cashRoundings: [{ paymentId: 'a', minor: 2 }, { paymentId: 'b', minor: -1 }],
+  });
+  await act(async () => { await result.current.removeLeg('a'); });
+  expect(voidTender.mock.calls).toEqual([['a']]);
+  expect(bulkInsert).not.toHaveBeenCalled();
+});
+
 test('double tapping Cancel payments journals once and shows no error', async () => {
   const { result, voidTender, cancelTender, bulkInsert } = setup([takenCash('a', 1000), takenCash('b', 500)]);
   const voidOnce = voidTender.getMockImplementation()!;
