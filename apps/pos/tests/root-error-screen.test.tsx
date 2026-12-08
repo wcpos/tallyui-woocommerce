@@ -121,3 +121,24 @@ test('a check that throws warns it could not check', async () => {
   expect(body()).not.toContain('Nothing is waiting');
   expect(actions.schedule).not.toHaveBeenCalled();
 });
+
+test('Try again is disabled while the check runs', async () => {
+  let finish!: (check: LocalDataCheck) => void;
+  setup({ check: () => new Promise<LocalDataCheck>(resolve => { finish = resolve; }) });
+  fireEvent.click(screen.getByTestId('root-error-reset'));
+  expect(screen.getByTestId('root-error-retry').getAttribute('aria-disabled')).toBe('true');
+  await act(async () => { finish(unsentTwo); });
+  fireEvent.click(screen.getByTestId('root-error-confirm-cancel'));
+  expect(screen.getByTestId('root-error-retry').getAttribute('aria-disabled')).not.toBe('true');
+});
+
+// React remounts an error boundary's fallback after each captured error (react-dom 19 finishClassComponent), so no key is needed.
+test('a re-crash after Try again starts on a clean screen', async () => {
+  setup({ ok: false });
+  await openConfirm();
+  fireEvent.click(screen.getByTestId('root-error-confirm-reset'));
+  expect(screen.getByTestId('root-error-reset-failed')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('root-error-retry'));
+  expect(screen.getByTestId('root-error-screen')).not.toBeNull();
+  expect(screen.queryByTestId('root-error-reset-failed')).toBeNull();
+});

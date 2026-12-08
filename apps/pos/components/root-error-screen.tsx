@@ -56,7 +56,7 @@ export function RootErrorScreen({
           <Text testID="root-error-line" className="text-center text-sm text-muted-foreground">Try again keeps everything on this device.</Text>
           <Text testID="root-error-detail" selectable className="w-full rounded-md bg-muted px-3 py-2 font-mono text-xs text-muted-foreground">{String(error)}</Text>
           {failed ? <Text testID="root-error-reset-failed" className="text-center text-sm text-destructive">Could not schedule the reset. Close the app completely, open it again, and retry.</Text> : null}
-          <Button testID="root-error-retry" className="w-full" onPress={retry}><Text>Try again</Text></Button>
+          <Button testID="root-error-retry" className="w-full" disabled={checking} onPress={retry}><Text>Try again</Text></Button>
           <Button testID="root-error-reset" variant="outline" className="w-full" disabled={checking} onPress={() => { void start(); }}>
             <Text>Reset app data and restart</Text>
           </Button>
