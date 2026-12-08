@@ -52,7 +52,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
           const products = docs.map(doc => doc.toJSON()).sort((a, b) => a.name.localeCompare(b.name));
           setValue(previous => ({ ...previous, products, productsLoaded: true }));
         }));
-        subscriptions.push(started.replication.notice$.subscribe(notice => {
+        subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
         }));
         await started.replication.awaitInitialReplication();

@@ -1,8 +1,8 @@
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { ServerCapabilities, SyncContext, TallyConnector } from '@tallyui/core';
+import type { ServerCapabilities, SyncContext, SyncNotice, TallyConnector } from '@tallyui/core';
 import {
   createRequestMetrics, createTallyDatabase, meteredFetch, persistRequestMetrics, readSyncCadence,
-  REQUEST_METRICS_COLLECTION, requestMetricsCollection, startCatalogueReconcile, startReplication,
+  REQUEST_METRICS_COLLECTION, replicationGeneration, requestMetricsCollection, resetCollection, startCatalogueReconcile, startReplication,
   startSyncCadence, SYNC_CADENCE_COLLECTION, syncCadence$, syncCadenceCollection,
 } from '@tallyui/database';
 import type {
@@ -10,6 +10,7 @@ import type {
   TallyReplicationState,
 } from '@tallyui/database';
 import type { RxCollection } from 'rxdb';
+import { BehaviorSubject, switchMap, type Observable } from 'rxjs';
 import {
   addPrinterProfileCollection, addScannerProfileCollection, type PrinterProfileCollection, type ScannerProfileCollection,
 } from '@tallyui/pos';
@@ -49,6 +50,10 @@ export interface Catalogue {
   syncCadence: SyncCadenceCollection;
   // The polling runner; D10c reads nextDueAtMs$.
   cadence: SyncCadenceRunner;
+  // The products replication's notice; it follows the replication across clearAndSync.
+  notice$: Observable<SyncNotice | undefined>;
+  // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
+  clearAndSync(name: 'products' | 'coupons'): Promise<void>;
   setAccessToken(token: string): void;
   stop(): Promise<void>;
 }
@@ -102,33 +107,64 @@ export async function startCatalogue(
   const logStore = attachLogStore(logs);
   // RxDB fixes the page size at start, so a change on the Performance page applies from the next start.
   const { pullBatchSize } = cadenceProfile;
-  const replication = startReplication({ collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize });
-  const couponReplication = startReplication({
-    collection: db.coupons, adapter: connector.replication!.coupons!, context, pullBatchSize,
-  });
-  const reconcile = startCatalogueReconcile({
+  const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };
+  const couponOptions = { collection: db.coupons, adapter: connector.replication!.coupons!, context, pullBatchSize };
+  // A collection that was ever reset resumes under its generation's checkpoint.
+  let replication = startReplication({ ...productOptions, generation: await replicationGeneration(db.products) });
+  let couponReplication = startReplication({ ...couponOptions, generation: await replicationGeneration(db.coupons) });
+  const startProductReconcile = () => startCatalogueReconcile({
     collection: db.products, adapter: connector.reconcile!.catalogue!, context,
     reSync: () => replication.reSync(), log: logCatalogueChecks('products'),
   });
-  const couponReconcile = startCatalogueReconcile({
+  let reconcile = startProductReconcile();
+  const startCouponReconcile = () => startCatalogueReconcile({
     collection: db.coupons, adapter: connector.reconcile!.coupons!, context,
     reSync: () => couponReplication.reSync(), stateId: 'coupons-reconcile',
     startDelayMs: 0, intervalMs: COUPON_RECONCILE_INTERVAL_MS, log: logCatalogueChecks('coupons'),
   });
+  let couponReconcile = startCouponReconcile();
   // Products only, one check per tick, so the page's "~60 requests per hour" holds; coupons keep their
   // 15-minute reconcile. No connectivity tracker: the app passes none to startReplication either.
   // v2's apply.pull rows report each batch saved from the store.
   const pullLogs = [logPulledBatches(replication, 'products'), logPulledBatches(couponReplication, 'coupons')];
-  const cadence = startSyncCadence({ targets: [replication], cadence$: syncCadence$(syncCadence) });
+  // The arrows read the current replication, so the cadence follows clearAndSync.
+  const cadence = startSyncCadence({
+    targets: [{ reSync: () => replication.reSync(), isPaused: () => replication.isPaused() }], cadence$: syncCadence$(syncCadence),
+  });
+  const products$ = new BehaviorSubject(replication);
+  const resets = new Map<string, Promise<void>>();
+  // The runner and pull log stop before the reset and start again on the new replication.
+  async function reset(name: 'products' | 'coupons') {
+    const products = name === 'products';
+    (products ? reconcile : couponReconcile).stop();
+    pullLogs[products ? 0 : 1].unsubscribe();
+    const state = await resetCollection({
+      ...(products ? productOptions : couponOptions), state: products ? replication : couponReplication,
+      reconcileStateIds: [products ? 'catalogue-reconcile' : 'coupons-reconcile'],
+    });
+    if (products) { products$.next(replication = state); reconcile = startProductReconcile(); }
+    else { couponReplication = state; couponReconcile = startCouponReconcile(); }
+    pullLogs[products ? 0 : 1] = logPulledBatches(state, name);
+  }
   return {
     db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
-    connector, store, cashier, capabilities, replication, couponReplication, requestMetrics, syncCadence, cadence,
+    connector, store, cashier, capabilities, requestMetrics, syncCadence, cadence,
+    get replication() { return replication; },
+    get couponReplication() { return couponReplication; },
+    notice$: products$.pipe(switchMap(state => state.notice$)),
+    clearAndSync(name) {
+      // A second call while one runs gets the same promise, not a second reset.
+      const running = resets.get(name) ?? reset(name).finally(() => resets.delete(name));
+      resets.set(name, running);
+      return running;
+    },
     setAccessToken(token) {
       Object.assign(context.headers, connector.auth.getHeaders({ token }));
       void replication.resume();
       void couponReplication.resume();
     },
     async stop() {
+      await Promise.allSettled(resets.values());
       for (const pullLog of pullLogs) pullLog.unsubscribe();
       await logStore.detach();
       cadence.stop();

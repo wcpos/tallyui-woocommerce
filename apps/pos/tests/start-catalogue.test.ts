@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
-import { setSyncCadence, startCatalogueReconcile } from '@tallyui/database';
+import { setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
-import { databaseName, startCatalogue } from '../lib/catalogue/start-catalogue';
+import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -13,7 +13,10 @@ import { memoryStorage } from './memory-storage';
 
 vi.mock('@tallyui/database', async importOriginal => {
   const actual = await importOriginal<typeof import('@tallyui/database')>();
-  return { ...actual, startCatalogueReconcile: vi.fn(options => actual.startCatalogueReconcile(options)) };
+  return {
+    ...actual, startCatalogueReconcile: vi.fn(options => actual.startCatalogueReconcile(options)),
+    startReplication: vi.fn(options => actual.startReplication(options)),
+  };
 });
 
 let session: Session;
@@ -31,7 +34,9 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function fakeStore({ status = 200, advertised = [], site, coupons = [] }: { status?: number; advertised?: string[]; site?: Response | (() => Response); coupons?: any[] }) {
+function fakeStore({ status = 200, advertised = [], site, coupons = [], productList = () => products }: {
+  status?: number; advertised?: string[]; site?: Response | (() => Response); coupons?: any[]; productList?: () => typeof products;
+}) {
   return vi.fn<typeof fetch>(async input => {
     const url = new URL(String(input));
     if (url.pathname.endsWith('/stores')) return Response.json(stores);
@@ -54,7 +59,7 @@ function fakeStore({ status = 200, advertised = [], site, coupons = [] }: { stat
     }
     if (!url.pathname.endsWith('/products')) throw new Error(`Unexpected request: ${url.pathname}`);
     const modifiedAfter = url.searchParams.get('modified_after');
-    const matching = products.filter(product => !modifiedAfter || product.date_modified_gmt > modifiedAfter);
+    const matching = productList().filter(product => !modifiedAfter || product.date_modified_gmt > modifiedAfter);
     const ordered = [...matching].sort(url.searchParams.get('orderby') === 'modified'
       ? (a, b) => b.date_modified_gmt.localeCompare(a.date_modified_gmt) : (a, b) => a.id - b.id);
     const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -328,6 +333,108 @@ test('passes each catalogue check a log that writes its rows', async () => {
       expect(rows.find(row => row.message === 'Fetched records again for missing details · 3')?.detail)
         .toContain('"collection":"coupons"');
     });
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+async function productIds(catalogue: Catalogue) {
+  return (await catalogue.db.products.find().exec()).map(doc => doc.toJSON().id as number);
+}
+
+test('clearAndSync products empties the collection and downloads what the store lists now', async () => {
+  let listed = products;
+  vi.stubGlobal('fetch', fakeStore({ productList: () => listed }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    const before = catalogue.replication;
+    const [dropped, ...kept] = products;
+    listed = kept;
+    await catalogue.clearAndSync('products');
+    await vi.waitFor(async () => expect(await productIds(catalogue)).toEqual(expect.arrayContaining(kept.map(product => product.id))));
+    expect(await productIds(catalogue)).not.toContain(dropped.id);
+    expect(catalogue.replication).not.toBe(before);
+    expect(before.isStopped()).toBe(true);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('the cadence checks the new products replication after clearAndSync', async () => {
+  const fetchImpl = fakeStore({});
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    await catalogue.clearAndSync('products');
+    await catalogue.replication.awaitInSync();
+    const before = productRequests(fetchImpl).length;
+    catalogue.cadence.tickNow();
+    await vi.waitFor(() => expect(productRequests(fetchImpl).length).toBeGreaterThan(before));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('clearAndSync coupons replaces the coupons with what the store lists now', async () => {
+  const published = {
+    id: 7, code: 'save10', status: 'publish', discount_type: 'percent', amount: '10',
+    date_modified_gmt: '2026-10-01T00:00:00', usage_count: 0, used_by: [],
+    meta_data: [{ key: '_woocommerce_pos_uuid', value: 'c-7' }],
+  };
+  const coupons = [published];
+  vi.stubGlobal('fetch', fakeStore({ coupons }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const couponIds = async () => (await catalogue.coupons.find().exec()).map(coupon => coupon.id);
+  try {
+    await vi.waitFor(async () => expect(await couponIds()).toEqual([7]));
+    const before = catalogue.couponReplication;
+    coupons.splice(0, 1, { ...published, id: 9, code: 'save20', meta_data: [{ key: '_woocommerce_pos_uuid', value: 'c-9' }] });
+    await catalogue.clearAndSync('coupons');
+    await vi.waitFor(async () => expect(await couponIds()).toEqual([9]));
+    expect(catalogue.couponReplication).not.toBe(before);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a restart starts each replication under its stored reset generation', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  try {
+    await first.replication.awaitInitialReplication();
+    await first.clearAndSync('products');
+  } finally {
+    await first.stop();
+  }
+  vi.mocked(startReplication).mockClear();
+  const second = await startCatalogue(session, { storage });
+  try {
+    const calls = vi.mocked(startReplication).mock.calls.map(([options]) => options);
+    expect(calls.find(options => options.collection === second.db.products)?.generation).toBe(1);
+    expect(calls.find(options => options.collection === second.db.coupons)?.generation).toBe(0);
+  } finally {
+    await second.stop();
+  }
+});
+
+test('notice$ follows the products replication after clearAndSync', async () => {
+  const fetchImpl = fakeStore({});
+  let refuse = false;
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => refuse && new URL(String(input)).pathname.endsWith('/products')
+    ? Response.json({ code: 'wcpos_update_required' }, { status: 426 })
+    : fetchImpl(String(input), init)));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    await catalogue.clearAndSync('products');
+    await catalogue.replication.awaitInitialReplication();
+    refuse = true;
+    const notice = firstValueFrom(catalogue.notice$.pipe(filter(value => value !== undefined)));
+    catalogue.cadence.tickNow();
+    await expect(notice).resolves.toMatchObject({ code: 'till_update_required', fixedBy: 'till' });
   } finally {
     await catalogue.stop();
   }
