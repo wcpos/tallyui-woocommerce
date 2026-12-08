@@ -97,6 +97,16 @@ test('offers no Send again for a refusal kept for reconciliation', async () => {
   expect(screen.queryByTestId('db-rejected-requeue-x')).toBeNull();
 });
 
+// requeue() skips what isRequeueableOrder refuses (@tallyui/pos 6.19.0): an admin-rejected sale stays a person's decision.
+test('offers no Send again for an admin-rejected sale, and still one for a store_configuration refusal', async () => {
+  await insertOrder('ad', { syncStatus: 'rejected', error: { code: 'platform_error', message: 'Rejected', data: { platformCode: 'TALLY_ADMIN_REJECTED' } } });
+  await insertOrder('sc', { syncStatus: 'rejected', error: { code: 'store_configuration', message: 'A store setting needs changing.' } });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />);
+  expect(await screen.findByTestId('db-rejected-row-ad')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-requeue-ad')).toBeNull();
+  expect(screen.getByTestId('db-rejected-requeue-sc')).not.toBeNull();
+});
+
 test('follows the orders: a requeued order leaves and a new refusal appears', async () => {
   await insertOrder('r1', { syncStatus: 'rejected' });
   render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />);

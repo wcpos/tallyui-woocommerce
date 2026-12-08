@@ -206,6 +206,19 @@ test('no Save to store while the sale awaits the store, once it is saved, or whe
 
 const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });
 
+// requeue() skips what isRequeueableOrder refuses (@tallyui/pos 6.19.0), so the button never offers it.
+test('no Save to store for an admin-rejected sale', () => {
+  const adminRejected = order({ error: { code: 'platform_error', message: 'No.', data: { platformCode: 'TALLY_ADMIN_REJECTED' } } });
+  render(<ReceiptSyncOrder posOrder={adminRejected} onRequeue={vi.fn()} />);
+  expect(screen.queryByTestId(BUTTON)).toBeNull();
+});
+
+test('no Save to store for a sale whose store order the till is settling', () => {
+  const settling = order({ storeSettlement: { kind: 'cancel', state: 'sending', attemptId: 'a1', at: '2026-01-01T00:00:00.000Z' } });
+  render(<ReceiptSyncOrder posOrder={settling} onRequeue={vi.fn()} />);
+  expect(screen.queryByTestId(BUTTON)).toBeNull();
+});
+
 test('a second press while one is in flight does nothing', () => {
   const onRequeue = vi.fn(() => new Promise<number>(() => {}));
   render(<ReceiptSyncOrder posOrder={order()} onRequeue={onRequeue} />);

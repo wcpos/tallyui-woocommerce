@@ -1,22 +1,21 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button, Text } from '@tallyui/components';
-import { isRequeueable, type PosOrder } from '@tallyui/pos';
+import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
 import { toast } from '../lib/toast/toast';
 
 // v2 common.failed_to_save_order (core.json:657); v2 pos_cart.order_synced is core.json:34, :38.
 export const SYNC_FAILED_TITLE = 'Failed to save order';
 
-type SyncState = Pick<PosOrder, 'syncStatus' | 'serverRefs' | 'error'>;
+type SyncState = Pick<PosOrder, 'syncStatus' | 'serverRefs' | 'error' | 'storeOrderId' | 'storeSettlement'>;
 
 /** v2 use-receipt-document.ts:100-102 shows the button when the sale is unsaved; here only a refusal requeue can resend. */
 export function canSyncOrder(order: SyncState | undefined): boolean {
-  if (!order || order.syncStatus !== 'rejected' || order.serverRefs?.orderId) return false;
-  return isRequeueable(order.error?.code);
+  return !!order && order.syncStatus === 'rejected' && !order.serverRefs?.orderId && isRequeueableOrder(order);
 }
 
 // v2 receipt-actions.tsx:24-38: "Save to store", disabled while it works; v2 hooks/use-sync-order.ts pushes the order again.
 export function ReceiptSyncOrder({ posOrder, onRequeue }: {
-  posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error'> | undefined;
+  posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error' | 'storeOrderId' | 'storeSettlement'> | undefined;
   onRequeue(orderIds: string[]): Promise<number>;
 }): JSX.Element | null {
   const guard = useRef(false);

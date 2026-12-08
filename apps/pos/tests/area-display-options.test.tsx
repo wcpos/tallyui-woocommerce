@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -40,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -148,7 +149,12 @@ test("the display options tooltip shows on hover and is gone once Order Settings
   expect(screen.getByTestId('orders-display-options')).not.toBeNull();
   expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.click(screen.getByTestId('orders-display-close'));
+  // The tooltip waits v2's 700 ms after the pointer enters (@tallyui 6.19.0), as area-toolbar-guards.test.tsx proves.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   fireEvent.pointerEnter(button);
+  act(() => { vi.advanceTimersByTime(699); });
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
   expect(screen.getByRole('tooltip').textContent).toBe('Order Settings');
   fireEvent.click(button);
   expect(screen.getByTestId('orders-display-options')).not.toBeNull();

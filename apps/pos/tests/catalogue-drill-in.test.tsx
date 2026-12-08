@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
 });
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 // T-Shirt (102, Merch) with three full variants: S / Black (104), S / White (105), M / Black (106).
 const attributes = [
@@ -334,10 +334,18 @@ test('while drilled in, a dimmed chip shows v2\'s tooltip on hover; an undimmed 
   render(<><CatalogueView connector={createWooCommerceConnector()} currency={stores[0].currency} products={[products[0], shirt]}
     storeName={stores[0].name} cashierName="Paul" status="ready" onSignOut={() => {}} onAddEntry={vi.fn()} /><PortalHost /></>);
   const tooltip = () => screen.queryByRole('tooltip')?.textContent ?? null;
+  // The tooltip waits v2's 700 ms after the pointer enters (@tallyui 6.19.0), as area-toolbar-guards.test.tsx proves.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  // A dimmed chip is disabled, so its wrapper, the chip's parent, is the trigger; pointerenter does not bubble to it.
   const hovered = (testID: string) => {
-    fireEvent.pointerEnter(screen.getByTestId(testID));
+    const wrapper = screen.getByTestId(testID).parentElement;
+    expect(wrapper).not.toBeNull();
+    fireEvent.pointerEnter(wrapper!);
+    act(() => { vi.advanceTimersByTime(699); });
+    expect(tooltip()).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
     const shown = tooltip();
-    fireEvent.pointerLeave(screen.getByTestId(testID));
+    fireEvent.pointerLeave(wrapper!);
     expect(tooltip()).toBeNull();
     return shown;
   };

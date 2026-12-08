@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
@@ -18,11 +18,21 @@ beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+// The tooltip waits v2's 700 ms after the pointer enters (@tallyui 6.19.0), as area-toolbar-guards.test.tsx proves.
+function hover(element: Element) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.pointerEnter(element);
+  act(() => { vi.advanceTimersByTime(699); });
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
+}
 
 const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products,
@@ -332,7 +342,7 @@ test('each Tile Fields switch is v2\'s FormSwitch row, and pressing its label to
 test("the sliders icon's tooltip shows on hover and is gone once the sheet opens, as v2's web tooltip closes on click", () => {
   render(<><CatalogueView {...props} /><PortalHost /></>);
   const button = screen.getByTestId('catalogue-settings-button');
-  fireEvent.pointerEnter(button);
+  hover(button);
   expect(screen.getByRole('tooltip').textContent).toBe('Product settings');
   fireEvent.click(button);
   expect(screen.getByTestId('catalogue-settings')).not.toBeNull();
@@ -342,7 +352,7 @@ test("the sliders icon's tooltip shows on hover and is gone once the sheet opens
 test("the sliders icon's tooltip closes when the pointer leaves, with no press, as v2's hover tooltip", () => {
   render(<><CatalogueView {...props} /><PortalHost /></>);
   const button = screen.getByTestId('catalogue-settings-button');
-  fireEvent.pointerEnter(button);
+  hover(button);
   expect(screen.getByRole('tooltip').textContent).toBe('Product settings');
   fireEvent.pointerLeave(button);
   expect(screen.queryByRole('tooltip')).toBeNull();
