@@ -1,7 +1,7 @@
 import { useContext, type JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Dialog, DialogOverlay, DialogPortal, DialogTitle, IconButton, Receipt, Text, XIcon } from '@tallyui/components';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptData, legStatus, type ReceiptConfig, type SentOrder } from '@tallyui/pos';
 import { Dialog as DialogPrimitive } from '@tallyui/primitives';
@@ -23,7 +23,7 @@ export function OpenSaleReceipt({ open, onClose, side, order, config }: {
   const data = buildReceiptData({ ...order, payments: order.payments.filter(payment => legStatus(payment) !== 'voided') }, config);
   const receipt = { ...data, header: { ...data.header, orderNumber: `${order.id.slice(-8)} (draft)` } };
   const dueMinor = receipt.totals.totalMinor - receipt.payments.reduce((sum, payment) => sum + payment.amountMinor, 0);
-  const money = formatMoney({ amount: dueMinor, currency: receipt.currency }) ?? String(dueMinor);
+  const money = formatMoney({ amount: dueMinor, currency: receipt.currency }) ?? plainMoney({ amount: dueMinor, currency: receipt.currency });
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogPortal>
     <DialogOverlay className={railShown && side === 'left' ? BESIDE_RAIL : undefined} />
     <DialogPrimitive.Content testID="open-sale-receipt" dataSet={{ side }} className={ORDER_SHEET[side](railShown)}>

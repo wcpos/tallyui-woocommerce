@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext } from 'react';
-import { formatMoney, type Money, type MoneyFormat } from '@tallyui/core';
+import { formatMoney, minorToMajor, minorUnitDigits, type Money, type MoneyFormat } from '@tallyui/core';
 
 /**
  * The store's money format together with the currency it belongs to. v2 formats an order with the order's own
@@ -17,6 +17,11 @@ export function formatStoreMoney(money: Money, store?: StoreMoney, locale?: stri
     return formatMoney(money, locale, decimals === undefined ? store.format : { ...store.format, decimals });
   }
   return decimals === undefined ? formatMoney(money, locale) : formatMoney(money, locale, { decimals });
+}
+
+/** The plain major-unit amount (`'3.75'`, never the minor `375`) for when `formatStoreMoney` gives no string. */
+export function plainMoney(money: Money): string {
+  return minorToMajor(money.amount, minorUnitDigits(money.currency));
 }
 
 /**
