@@ -23,7 +23,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 const REFUSAL = 'Finish or cancel the payment first.';
 
 beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(undefined); });
-afterEach(() => { cleanup(); dismissToast(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); dismissToast(); });
 
 async function switchToAna() {
   render(<AppRailShown.Provider value={true}><AreaToolbar area="orders" title="Orders" onBack={vi.fn()} /><PortalHost /></AppRailShown.Provider>);
@@ -92,7 +92,11 @@ test("hovering the sync button shows v2's Sync tooltip, and a press still syncs 
   render(<><TableCount shown={1} total={1} active={false} onSync={onSync} /><PortalHost /></>);
   const button = screen.getByTestId('data-table-sync');
   expect(screen.queryByRole('tooltip')).toBeNull();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   fireEvent.pointerEnter(button);
+  act(() => { vi.advanceTimersByTime(699); });
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
   expect(screen.getByRole('tooltip').textContent).toBe('Sync');
   fireEvent.click(button);
   expect(onSync).toHaveBeenCalledTimes(1);

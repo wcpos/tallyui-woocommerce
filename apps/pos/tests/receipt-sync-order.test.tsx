@@ -130,7 +130,7 @@ test('canSyncOrder: only a refused, unsaved, requeueable order', () => {
   expect(canSyncOrder(undefined)).toBe(false);
 });
 
-test('a refused sale\'s receipt offers Save to store; pressing it resends the sale with a new command id and toasts Order #305 synced', async () => {
+test('a refused sale\'s receipt offers Save to store; pressing it resends the sale under the same command id and toasts Order #305 synced', async () => {
   const send = refuseThenApply();
   await sellEspresso(send);
   await vi.waitFor(() => expect(screen.getByTestId('receipt-store-line').textContent).toBe(NOT_SAVED));
@@ -141,7 +141,8 @@ test('a refused sale\'s receipt offers Save to store; pressing it resends the sa
     expect(screen.queryByTestId('receipt-store-line')).toBeNull();
   });
   expect(send).toHaveBeenCalledTimes(2);
-  expect(send.mock.calls[1][0][0].id).not.toBe(send.mock.calls[0][0][0].id);
+  // store_configuration is in SAME_COMMAND_CODES (@tallyui/pos 6.19.0 order-outbox.ts:25), so the resend keeps the id.
+  expect(send.mock.calls[1][0][0].id).toBe(send.mock.calls[0][0][0].id);
   // The till's own success toast (Espresso added to cart) shares the stack, so count by title.
   await vi.waitFor(() => expect(getToasts().filter(t => t.type === 'success' && t.title === 'Order #305 synced')).toHaveLength(1));
 }, 20_000);
@@ -203,7 +204,7 @@ test('no Save to store while the sale awaits the store, once it is saved, or whe
   expect(screen.queryByTestId(BUTTON)).toBeNull();
 }, 20_000);
 
-const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', ...refused('store_configuration'), ...extra });
+const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });
 
 test('a second press while one is in flight does nothing', () => {
   const onRequeue = vi.fn(() => new Promise<number>(() => {}));
@@ -227,14 +228,14 @@ test('a requeue of 0 or a throw toasts Failed to save order', async () => {
   expect(onRequeue).toHaveBeenCalledTimes(2);
 });
 
-test('an order still carrying the pressed command id is not read as the outcome', async () => {
+test('an order still carrying the pressed copy\'s updatedAt is not read as the outcome', async () => {
   const onRequeue = vi.fn().mockResolvedValue(1);
   const view = render(<ReceiptSyncOrder posOrder={order()} onRequeue={onRequeue} />);
   fireEvent.click(screen.getByTestId(BUTTON));
   await act(async () => { await Promise.resolve(); });
   view.rerender(<ReceiptSyncOrder posOrder={order()} onRequeue={onRequeue} />);
   expect(getToasts()).toEqual([]);
-  view.rerender(<ReceiptSyncOrder posOrder={order({ commandId: 'c2' })} onRequeue={onRequeue} />);
+  view.rerender(<ReceiptSyncOrder posOrder={order({ updatedAt: '2026-01-01T00:00:01.000Z' })} onRequeue={onRequeue} />);
   await vi.waitFor(() => expect(getToasts().map(t => [t.type, t.title])).toEqual([['error', 'Failed to save order']]));
 });
 
