@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
 import { type StoreOrder } from '@tallyui/core';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
@@ -199,6 +199,6 @@ function NotPaidLine({ order }: { order: StoreOrder }) {
   const formatMoney = useFormatStoreMoney();
   const { owing, remainingMinor } = orderPaymentState(order);
   if (!owing) return null;
-  const money = formatMoney({ amount: remainingMinor, currency: order.currency }) ?? String(remainingMinor);
+  const money = formatMoney({ amount: remainingMinor, currency: order.currency }) ?? plainMoney({ amount: remainingMinor, currency: order.currency });
   return <Text testID="receipt-not-paid" className="pb-2 text-sm text-warning-text">{`Not paid · ${money} due`}</Text>;
 }

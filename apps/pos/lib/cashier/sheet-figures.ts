@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import type { PosOrder } from '@tallyui/pos';
-import { formatStoreMoney, type StoreMoney } from '../money/store-money';
+import { formatStoreMoney, plainMoney, type StoreMoney } from '../money/store-money';
 import { dayRange } from '../reports/today-sales';
 
 export interface SalesTotal { count: number; totalMinor: number }
@@ -40,9 +40,9 @@ export function useCashierSalesToday(orders: RxCollection<PosOrder> | null | und
   return orders ? total : { count: 0, totalMinor: 0 };
 }
 
-/** Minor units as store money (in the store's format when given and in its currency); falls back to the bare number when formatMoney cannot format. */
+/** Minor units as store money (in the store's format when given and in its currency); falls back to the plain major-unit amount when formatMoney cannot format. */
 export function sheetMoney(minor: number, currency: string, locale?: string, store?: StoreMoney): string {
-  return formatStoreMoney({ amount: minor, currency }, store, (locale ?? 'en-US').replaceAll('_', '-')) ?? String(minor);
+  return formatStoreMoney({ amount: minor, currency }, store, (locale ?? 'en-US').replaceAll('_', '-')) ?? plainMoney({ amount: minor, currency });
 }
 
 /** The "In the drawer" value, or undefined when the sheet shows no drawer. */

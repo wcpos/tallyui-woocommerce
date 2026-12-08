@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Avatar, Button, Dialog, DialogContent, IconButton, Text, XIcon } from '@tallyui/components';
 import { type StoreOrder } from '@tallyui/core';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { customerInitials } from '../lib/customers/customer-table';
 import { orderCustomerName } from '../lib/orders/customer-name';
 import { wooStatusLabel } from '../lib/orders/order-history';
@@ -108,7 +108,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing }: 
   // v2 view.tsx:156-162: Sync is the footer's `record` slot, outline (dialog/index.tsx:376); v2 draws no busy state, this disables it.
   const sync = onSync && <Button testID="order-modal-sync" variant="outline" disabled={syncing} className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onSync}><Text>Sync</Text></Button>;
   const gross = (net: number, tax: number) => order.pricesIncludeTax ? net + tax : net;
-  const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? String(amount);
+  const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? plainMoney({ amount, currency: order.currency });
   const refunded = order.refunds.reduce((sum, refund) => sum + refund.amountMinor, 0);
   const partial = refunded > 0 && refunded < order.totalMinor;
   const statusLabel = partial ? 'Partially refunded' : wooStatusLabel(order.status);
