@@ -15,6 +15,7 @@ import { RegisterProvider } from '../lib/register/register-context';
 import { UnreadLogsProvider } from '../lib/logs/unread-errors';
 import { Toaster } from '../components/toaster';
 import { LocalDataResetGate } from '../components/local-data-reset-gate';
+import { RootErrorBoundary } from '../components/root-error-screen';
 import { AppFrame } from '../components/app-rail';
 import { UpdateRequiredGate } from '../components/update-required';
 import { railNavigation } from '../lib/layout/rail-routes';
@@ -40,6 +41,8 @@ function RailFrame({ children }: { children: ReactNode }) {
 export default function RootLayout() {
   // v2 clears before hydration, before any provider opens a database.
   return (
+    // v2 apps/main/app/_layout.tsx:121: a root boundary round the whole tree, with Try again and a checked reset.
+    <RootErrorBoundary>
     <LocalDataResetGate>
       {/* v2 contexts/scale: this device's Scale step (Settings > Theme), round the stack and the toaster. */}
       <ScaleSettingProvider>
@@ -73,5 +76,6 @@ export default function RootLayout() {
         </FontSettingProvider>
       </ScaleSettingProvider>
     </LocalDataResetGate>
+    </RootErrorBoundary>
   );
 }

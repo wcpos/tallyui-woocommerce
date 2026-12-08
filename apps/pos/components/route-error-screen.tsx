@@ -8,7 +8,7 @@ import { Button, Card, createSvgIcon, Text } from '@tallyui/components';
 import { useIsWide } from '../lib/layout/wide';
 
 // v2's tone `bad` glyph, tabler `alert` (components/src/icon/svg/tabler/alert.svg).
-const AlertGlyph = createSvgIcon('AlertGlyph', () => <Path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0m9-4v4m0 4h.01" />);
+export const AlertGlyph = createSvgIcon('AlertGlyph', () => <Path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0m9-4v4m0 4h.01" />);
 
 /** v2 DETAIL_MAX: one line of the thrown message, never a wall and never a stack. */
 export const DETAIL_MAX = 300;
