@@ -55,8 +55,10 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
         }));
-        await started.replication.awaitInitialReplication();
-        if (!disposed) setValue(previous => ({ ...previous, status: 'ready' }));
+        // Readiness follows the current products replication, so a Clear and Refresh holds the till at syncing.
+        subscriptions.push(started.productsReady$.subscribe(ready => {
+          if (!disposed) setValue(previous => ({ ...previous, status: ready ? 'ready' : 'syncing' }));
+        }));
       } catch (error) {
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.
         if (!disposed && error instanceof SessionExpiredError) {

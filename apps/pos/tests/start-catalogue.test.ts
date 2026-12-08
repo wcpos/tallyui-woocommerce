@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
-import { setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
+import { resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
@@ -16,6 +16,7 @@ vi.mock('@tallyui/database', async importOriginal => {
   return {
     ...actual, startCatalogueReconcile: vi.fn(options => actual.startCatalogueReconcile(options)),
     startReplication: vi.fn(options => actual.startReplication(options)),
+    resetCollection: vi.fn(options => actual.resetCollection(options)),
   };
 });
 
@@ -438,4 +439,118 @@ test('notice$ follows the products replication after clearAndSync', async () => 
   } finally {
     await catalogue.stop();
   }
+});
+
+/** A store whose product pages wait until `open()`, so the first products sync cannot finish before it. */
+function gatedStore() {
+  const store = fakeStore({});
+  let open!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith('/products')) await gate;
+    return store(String(input), init);
+  }));
+  return open;
+}
+
+/** Holds the next reset's new replication at its initial sync until the returned release is called. */
+function holdNextReset() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const original = vi.mocked(resetCollection).getMockImplementation()!;
+  vi.mocked(resetCollection).mockImplementationOnce(async (options: any) => {
+    const state = await original(options);
+    const initial = state.awaitInitialReplication.bind(state);
+    state.awaitInitialReplication = async () => { await held; return initial(); };
+    return state;
+  });
+  return release;
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+
+test('R1: productsReady$ turns true after the first sync, and a products reset turns it false before cancelling', async () => {
+  const open = gatedStore();
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const first = catalogue.replication;
+  const seen: [boolean, boolean][] = [];
+  const subscription = catalogue.productsReady$.subscribe(ready => seen.push([ready, first.isStopped()]));
+  try {
+    open();
+    await vi.waitFor(() => expect(seen).toEqual([[false, false], [true, false]]));
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('products');
+    expect(seen).toEqual([[false, false], [true, false], [false, false]]);
+    await vi.waitFor(() => expect(catalogue.replication).not.toBe(first));
+    await settle();
+    // The old replication is cancelled and readiness waits for the new one's download.
+    expect(first.isStopped()).toBe(true);
+    expect(seen).toHaveLength(3);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(seen).toEqual([[false, false], [true, false], [false, false], [true, true]]));
+  } finally {
+    subscription.unsubscribe();
+    await catalogue.stop();
+  }
+});
+
+test('R2: a products reset during the first sync still ends with productsReady$ true', async () => {
+  const open = gatedStore();
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    const reset = catalogue.clearAndSync('products');
+    open();
+    await reset;
+    await vi.waitFor(async () => expect(await firstValueFrom(catalogue.productsReady$)).toBe(true));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test.each(['products', 'coupons'] as const)('R3: clearAndSync(%s) stays pending until the new replication downloads', async name => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const current = () => name === 'products' ? catalogue.replication : catalogue.couponReplication;
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    const before = current();
+    const release = holdNextReset();
+    let settled = false;
+    const reset = catalogue.clearAndSync(name).then(() => { settled = true; });
+    await vi.waitFor(() => expect(current()).not.toBe(before));
+    await settle();
+    expect(settled).toBe(false);
+    release();
+    await reset;
+    expect(settled).toBe(true);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R4: a failed reset rejects, starts the products check again and leaves productsReady$ true', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await vi.waitFor(async () => expect(await firstValueFrom(catalogue.productsReady$)).toBe(true));
+    const runners = vi.mocked(startCatalogueReconcile).mock.calls.length;
+    vi.mocked(resetCollection).mockRejectedValueOnce(new Error('reset failed'));
+    await expect(catalogue.clearAndSync('products')).rejects.toThrow('reset failed');
+    expect(vi.mocked(startCatalogueReconcile).mock.calls.length).toBe(runners + 1);
+    expect(await firstValueFrom(catalogue.productsReady$)).toBe(true);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R5: clearAndSync after stop() starts no replication, reset or check', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  await catalogue.stop();
+  // resetCollection starts its replication inside @tallyui/database, so its own count is the one that moves.
+  const counts = () => [startReplication, resetCollection, startCatalogueReconcile].map(fn => vi.mocked(fn).mock.calls.length);
+  const before = counts();
+  await expect(catalogue.clearAndSync('products')).resolves.toBeUndefined();
+  expect(counts()).toEqual(before);
 });

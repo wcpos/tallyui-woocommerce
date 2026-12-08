@@ -25,6 +25,7 @@ import { useStorageDegraded } from '../lib/storage-health';
 import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
+import { toast } from '../lib/toast/toast';
 import { type BrowseField, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
 import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, TAGS_LABEL } from './browse-terms-view';
 import { CatalogueDisplayOptions, CatalogueSettingsButton } from './catalogue-display-options';
@@ -461,7 +462,7 @@ export function CatalogueView({
   function clearAndSync() {
     dispatch({ type: 'clearAll', baseline, keep: undefined });
     setSyncPending(true);
-    onClearAndSync?.().catch(() => {}).finally(() => setSyncPending(false));
+    onClearAndSync?.().catch(() => { toast({ type: 'error', title: 'Clear and Refresh failed' }); }).finally(() => setSyncPending(false));
   }
 
   return (

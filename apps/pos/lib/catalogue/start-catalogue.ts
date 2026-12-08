@@ -52,7 +52,10 @@ export interface Catalogue {
   cadence: SyncCadenceRunner;
   // The products replication's notice; it follows the replication across clearAndSync.
   notice$: Observable<SyncNotice | undefined>;
+  // False until the current products replication's initial sync resolves; a products reset sets it false again.
+  productsReady$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
+  // Resolves once the new replication has downloaded the collection; does nothing after stop().
   clearAndSync(name: 'products' | 'coupons'): Promise<void>;
   setAccessToken(token: string): void;
   stop(): Promise<void>;
@@ -132,19 +135,42 @@ export async function startCatalogue(
     targets: [{ reSync: () => replication.reSync(), isPaused: () => replication.isPaused() }], cadence$: syncCadence$(syncCadence),
   });
   const products$ = new BehaviorSubject(replication);
+  const productsReady$ = new BehaviorSubject(false);
+  // A cancelled replication's initial sync never resolves, and a replaced one's is ignored.
+  const watchReady = (state: TallyReplicationState<any>) => void state.awaitInitialReplication()
+    .then(() => { if (state === replication) productsReady$.next(true); }, () => {});
+  watchReady(replication);
+  let stopped = false;
   const resets = new Map<string, Promise<void>>();
-  // The runner and pull log stop before the reset and start again on the new replication.
+  // stop() waits for these, the swaps of a replication, but not for a re-download.
+  const swaps = new Set<Promise<unknown>>();
+  // The runner and pull log stop before the reset and start again on the replication that holds afterwards.
+  function restart(name: 'products' | 'coupons') {
+    if (name === 'products') reconcile = startProductReconcile();
+    else couponReconcile = startCouponReconcile();
+    pullLogs[name === 'products' ? 0 : 1] = logPulledBatches(name === 'products' ? replication : couponReplication, name);
+  }
   async function reset(name: 'products' | 'coupons') {
     const products = name === 'products';
+    if (products) productsReady$.next(false);
     (products ? reconcile : couponReconcile).stop();
     pullLogs[products ? 0 : 1].unsubscribe();
-    const state = await resetCollection({
-      ...(products ? productOptions : couponOptions), state: products ? replication : couponReplication,
-      reconcileStateIds: [products ? 'catalogue-reconcile' : 'coupons-reconcile'],
-    });
-    if (products) { products$.next(replication = state); reconcile = startProductReconcile(); }
-    else { couponReplication = state; couponReconcile = startCouponReconcile(); }
-    pullLogs[products ? 0 : 1] = logPulledBatches(state, name);
+    let state: TallyReplicationState<any>;
+    try {
+      state = await resetCollection({
+        ...(products ? productOptions : couponOptions), state: products ? replication : couponReplication,
+        reconcileStateIds: [products ? 'catalogue-reconcile' : 'coupons-reconcile'],
+      });
+    } catch (error) {
+      // A failed reset keeps sync alive on whatever replication now holds, and nothing stays at syncing.
+      if (!stopped) { restart(name); if (products) productsReady$.next(true); }
+      throw error;
+    }
+    if (stopped) { await state.cancel(); return undefined; }
+    if (products) { products$.next(replication = state); watchReady(state); }
+    else couponReplication = state;
+    restart(name);
+    return state;
   }
   return {
     db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
@@ -152,9 +178,16 @@ export async function startCatalogue(
     get replication() { return replication; },
     get couponReplication() { return couponReplication; },
     notice$: products$.pipe(switchMap(state => state.notice$)),
+    productsReady$,
     clearAndSync(name) {
+      if (stopped) return Promise.resolve();
       // A second call while one runs gets the same promise, not a second reset.
-      const running = resets.get(name) ?? reset(name).finally(() => resets.delete(name));
+      const running = resets.get(name) ?? (async () => {
+        const swap = reset(name);
+        swaps.add(swap);
+        const state = await swap.finally(() => swaps.delete(swap));
+        await state?.awaitInitialReplication();
+      })().finally(() => resets.delete(name));
       resets.set(name, running);
       return running;
     },
@@ -164,7 +197,8 @@ export async function startCatalogue(
       void couponReplication.resume();
     },
     async stop() {
-      await Promise.allSettled(resets.values());
+      stopped = true;
+      await Promise.allSettled(swaps);
       for (const pullLog of pullLogs) pullLog.unsubscribe();
       await logStore.detach();
       cadence.stop();

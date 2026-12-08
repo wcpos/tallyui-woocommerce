@@ -5,6 +5,7 @@ import { Path } from 'react-native-svg';
 import { createSvgIcon, DropdownMenuItem, IconButton, Separator, Text, Tooltip, TooltipContent, TooltipTrigger } from '@tallyui/components';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useIsWide } from '../lib/layout/wide';
+import { toast } from '../lib/toast/toast';
 import { LongPressMenu } from './catalogue-filter-chips';
 
 // v2's surface (WCPOS monorepo packages/core/src/screens/main/components/data-table/surface.tsx), inset by v2's page
@@ -93,6 +94,7 @@ export function useCatalogueSync(name: 'products' | 'coupons'): { active: boolea
     void replication.awaitInSync().catch(() => {}).finally(() => setPending(false));
   }, clearAndSync() {
     setPending(true);
-    void catalogue.clearAndSync(name).catch(() => {}).finally(() => setPending(false));
+    void catalogue.clearAndSync(name).catch(() => { toast({ type: 'error', title: 'Clear and Refresh failed' }); })
+      .finally(() => setPending(false));
   } };
 }

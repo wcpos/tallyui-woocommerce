@@ -47,6 +47,8 @@ test('S2: with onClearAndSync a press only syncs, and a long press opens Sync an
   longPress(button());
   expect(screen.getByTestId('data-table-sync-menu-sync').textContent).toBe('Sync');
   expect(screen.getByTestId('data-table-sync-menu-clear').textContent).toBe('Clear and Refresh');
+  // react-native-web fires onPress from the click that follows the mouseup: the long press must swallow it.
+  fireEvent.click(button());
   // The long press opened the menu and fired no second tap.
   expect(onSync).toHaveBeenCalledTimes(1);
   expect(onClearAndSync).not.toHaveBeenCalled();
