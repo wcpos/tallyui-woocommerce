@@ -66,16 +66,12 @@ const DIMMED_CHIP_TOOLTIP = 'A product filter; not used inside a product’s var
 
 /** v2's dimmed slot (filter-bar.tsx:182-191): the dimmed chip is the trigger of a tooltip that says why it is off,
  *  with no menu around it. The chip stays disabled, as v2's Chip `dimmed` is, so a press reaches nothing; v2's web
- *  tooltip opens on hover, and TallyUI's opens only on a press, so the slot opens it as the pointer enters and
- *  closes it as the pointer leaves, through the trigger's own open and close (which place the content). */
+ *  tooltip opens on hover, and so does TallyUI's (@tallyui 6.19.0), on a wrapper, after v2's 700 ms delay, hiding on pointerdown as Radix does. */
 export function DimmedChipTooltip({ children }: { children: ReactElement }): JSX.Element {
-  const trigger = useRef<View & { open?(): void; close?(): void }>(null);
-  return <View onPointerEnter={() => trigger.current?.open?.()} onPointerLeave={() => trigger.current?.close?.()}>
-    <Tooltip>
-      <TooltipTrigger ref={trigger} asChild>{children}</TooltipTrigger>
-      <TooltipContent><Text>{DIMMED_CHIP_TOOLTIP}</Text></TooltipContent>
-    </Tooltip>
-  </View>;
+  return <Tooltip>
+    <TooltipTrigger asChild><Pressable role="none" focusable={false}>{children}</Pressable></TooltipTrigger>
+    <TooltipContent><Text>{DIMMED_CHIP_TOOLTIP}</Text></TooltipContent>
+  </Tooltip>;
 }
 
 /** v2's BarSlot (filter-bar.tsx:141-251): a long press opens the chip's menu from a hidden trigger laid over the chip. */

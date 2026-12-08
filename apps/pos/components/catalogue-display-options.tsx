@@ -1,5 +1,4 @@
 // v2's Product settings side sheet (WCPOS monorepo `packages/core/src/screens/main/pos/products/ui-settings-form.tsx`).
-import { useRef } from 'react';
 import type { JSX } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Path } from 'react-native-svg';
@@ -31,18 +30,13 @@ function countLabel(count: number, one: string, many: string): string { return `
 
 /** v2's UISettingsDialog trigger (ui-settings/index.tsx): the `filters` icon inside a Tooltip that names the panel.
  *  v2's web tooltip (Radix) opens on hover and closes when the trigger is clicked, so the tooltip is gone once the
- *  sheet opens. TallyUI's opens on a press instead, so the button opens it as the pointer enters, closes it as the
- *  pointer leaves, and closes it on its own press (after the primitive's toggle), through the trigger's own open and
- *  close, which place the content. */
+ *  sheet opens. TallyUI's tooltip (@tallyui 6.19.0) opens on hover after v2's 700 ms delay and hides on pointerdown, as Radix does. */
 export function SettingsTrigger({ testID, label, tooltip, onPress, className }: {
   testID: string; label: string; tooltip: string; onPress(): void; className?: string;
 }): JSX.Element {
-  const trigger = useRef<View & { open?(): void; close?(): void }>(null);
-  // The pointer handlers sit on the button itself, with no wrapper, so the trigger stays a direct child of its row.
   return <Tooltip>
-    <TooltipTrigger ref={trigger} asChild onPress={() => trigger.current?.close?.()}>
-      <IconButton testID={testID} variant="ghost" className={className} accessibilityLabel={label} onPress={onPress}
-        onPointerEnter={() => trigger.current?.open?.()} onPointerLeave={() => trigger.current?.close?.()}>
+    <TooltipTrigger asChild>
+      <IconButton testID={testID} variant="ghost" className={className} accessibilityLabel={label} onPress={onPress}>
         {/* v2's IconButton `name="filters"` (ui-settings/index.tsx:135): the Icon's default 18 px (icon/index.tsx:27
             `size-4.5`, icon-button/index.tsx:88), muted at rest (icon-button/index.tsx:93). */}
         <SlidersIcon testID={`${testID}-icon`} size={18} className="text-muted-foreground" />

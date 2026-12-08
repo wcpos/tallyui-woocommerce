@@ -23,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => dismissToast());
   cleanup();
   vi.restoreAllMocks();
@@ -36,6 +37,12 @@ const bea: Customer = {
   billing: { firstName: 'Bea', lastName: 'Smith', company: 'Bea Co', phone: '0400', email: 'bea@example.com',
     address1: '1 High St', city: 'Sydney', state: 'NSW', postcode: '2000', country: 'AU' },
 };
+
+// @tallyui/primitives 6.19.0: a hover opens the tooltip after v2's 700 ms delayDuration.
+function hover(el: HTMLElement) {
+  fireEvent.pointerEnter(el);
+  act(() => { vi.advanceTimersByTime(700); });
+}
 
 function renderScreen(search = vi.fn<CustomerSource['search']>().mockResolvedValue([]), onBack = vi.fn(),
   { create = vi.fn<CustomerSource['create']>(), createBlockedReason, get, update, canEditCustomers }: {
@@ -611,7 +618,8 @@ test('without the create capability the greyed Add new customer button says why 
   expect(screen.queryByRole('tooltip')).toBeNull();
   const trigger = screen.getByTestId('customers-add-trigger');
   expect(trigger.contains(add)).toBe(true);
-  fireEvent.pointerEnter(trigger);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(trigger);
   expect(screen.getByRole('tooltip').textContent).toBe(CREATE_CUSTOMERS_DENIED);
   fireEvent.click(add);
   expect(screen.queryByTestId('customer-form')).toBeNull();
@@ -629,7 +637,8 @@ test('with the create capability Add new customer shows its tooltip on hover and
   expect(screen.queryByTestId('customers-add-trigger')).toBeNull();
   const add = screen.getByRole('button', { name: 'Add new customer' });
   expect(screen.queryByRole('tooltip')).toBeNull();
-  fireEvent.pointerEnter(add);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(add);
   expect(screen.getByRole('tooltip').textContent).toBe('Add new customer');
   fireEvent.click(add);
   expect(screen.getByTestId('customer-form')).not.toBeNull();

@@ -2,7 +2,7 @@
 // `products/cells/price.tsx:24`, `components/product/price-with-tax.tsx:54-95`, core.json `common.excl_tax_amount`
 // "excl. {amount} tax", `common.incl_tax_amount` "incl. {amount} tax", `common.tax` "Tax"): off by default, nested one
 // gutter in under Price; on, a taxable price carries its tax line under it; off, the same line is the price's tooltip.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { moneyFromDecimalString } from '@tallyui/core';
@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -45,6 +46,12 @@ function variable(prices: [string, string], taxStatus: 'taxable' | 'none' = 'tax
   const variation = (id: number, price: string) => ({ ...product(id, `Hoodie ${id}`, price, 'none'), type: 'variation', status: 'publish' });
   return { ...product(3, 'Hoodie', '', taxStatus), type: 'variable', variations: [31, 32],
     variation_docs: [variation(31, prices[0]), variation(32, prices[1])] };
+}
+
+// @tallyui/primitives 6.19.0: a hover opens the tooltip after v2's 700 ms delayDuration.
+function hover(el: HTMLElement) {
+  fireEvent.pointerEnter(el);
+  act(() => { vi.advanceTimersByTime(700); });
 }
 
 function renderProducts(options: { price?: string; tax?: TileTax | null; hoodie?: ReturnType<typeof variable> } = {}) {
@@ -103,14 +110,16 @@ test('with Tax off, no line is drawn and the same text is the price\'s tooltip',
   expect(screen.getByTestId('product-price-1').textContent).toBe('$8.60');
   const trigger = screen.getByTestId('product-price-trigger-1');
   expect(trigger.contains(screen.getByTestId('product-price-1'))).toBe(true);
-  fireEvent.pointerEnter(trigger);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(trigger);
   expect(screen.getByRole('tooltip').textContent).toBe('excl. $0.86 tax');
 });
 
 test('a product that is not taxable shows no tax line either way', () => {
   renderProducts();
   expect(screen.queryByTestId('product-price-trigger-2')).toBeNull();
-  fireEvent.pointerEnter(screen.getByTestId('product-price-2'));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(screen.getByTestId('product-price-2'));
   expect(screen.queryByRole('tooltip')).toBeNull();
   switchTaxOn();
   expect(screen.getByTestId('product-price-tax-1').textContent).toBe('excl. $0.86 tax');
@@ -122,7 +131,7 @@ test('a product that is not taxable shows no tax line either way', () => {
   renderProducts({ tax: null });
   expect(screen.queryByTestId('product-price-tax-1')).toBeNull();
   expect(screen.queryByTestId('product-price-trigger-1')).toBeNull();
-  fireEvent.pointerEnter(screen.getByTestId('product-price-1'));
+  hover(screen.getByTestId('product-price-1'));
   expect(screen.queryByRole('tooltip')).toBeNull();
 });
 
@@ -171,12 +180,13 @@ test('with Tax off, each end\'s words are that end\'s tooltip', () => {
   expect(screen.getByTestId('product-price-3').textContent).toBe('$20.00 - $40.00');
   expect(screen.queryByTestId('product-price-tax-3-min')).toBeNull();
   expect(screen.queryByTestId('product-price-tax-3-max')).toBeNull();
-  fireEvent.pointerEnter(screen.getByTestId('product-price-trigger-3-min'));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(screen.getByTestId('product-price-trigger-3-min'));
   expect(screen.getByRole('tooltip').textContent).toBe('excl. $2.00 tax');
 
   cleanup();
   renderProducts();
-  fireEvent.pointerEnter(screen.getByTestId('product-price-trigger-3-max'));
+  hover(screen.getByTestId('product-price-trigger-3-max'));
   expect(screen.getByRole('tooltip').textContent).toBe('excl. $4.00 tax');
 });
 
@@ -191,9 +201,10 @@ test('a variable product that is not taxable, or with taxes off, shows no tax wo
 
   cleanup();
   renderProducts({ tax: null });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   for (const end of ['min', 'max']) {
     expect(screen.queryByTestId(`product-price-trigger-3-${end}`)).toBeNull();
-    fireEvent.pointerEnter(screen.getByTestId(`product-price-3-${end}`));
+    hover(screen.getByTestId(`product-price-3-${end}`));
   }
   expect(screen.queryByRole('tooltip')).toBeNull();
   expect(screen.getByTestId('product-price-3').textContent).toBe('$20.00 - $40.00');

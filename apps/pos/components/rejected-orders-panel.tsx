@@ -2,7 +2,7 @@ import { useRef, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Button, Text } from '@tallyui/components';
-import { isRequeueable, type PosOrder } from '@tallyui/pos';
+import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
 import { refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { toast } from '../lib/toast/toast';
 import { queuedAgo } from './queued-emails-panel';
@@ -53,7 +53,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, now = () => new Date() 
             <Text className="font-semibold">{label}</Text>
             <Text>{reason}</Text>
             <Text>{`refused ${queuedAgo(order.updatedAt, now())}`}</Text>
-            {isRequeueable(order.error?.code) && <Button variant="ghost" testID={`db-rejected-requeue-${order.id}`} disabled={busy} onPress={() => { void requeue(order.id); }}><Text>Send again</Text></Button>}
+            {isRequeueableOrder(order) && <Button variant="ghost" testID={`db-rejected-requeue-${order.id}`} disabled={busy} onPress={() => { void requeue(order.id); }}><Text>Send again</Text></Button>}
           </View>
         );
       })}

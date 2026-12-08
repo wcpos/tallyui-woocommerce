@@ -13,6 +13,7 @@ const labels: Record<keyof typeof labelKeys, string> = {
   amount: 'Amount', reason: 'Reason', sales: 'Sales', period_sales: 'Period sales', period_refunds: 'Period refunds',
   transactions: 'Transactions', refunds: 'Refunds', payment_method: 'Payment method', cashiers: 'Cashiers',
   late_refund: 'Late refund', refund_tax_unassigned: 'Refund tax, no recorded rate',
+  cards_to_check: 'Card payments to check', terminal_refunds_owed: 'Refunds owed',
   tax_rates: 'Tax rates', tax_rate: 'Tax rate', net: 'Net', tax: 'Tax', gross: 'Gross',
   perpetual_totals: 'Perpetual totals', perpetual_sales: 'Perpetual sales', perpetual_refunds: 'Perpetual refunds',
   unsynced_sales: 'Unsynced sales', short: 'Short', over: 'Over', exact: 'Exact', voided: 'Voided',
