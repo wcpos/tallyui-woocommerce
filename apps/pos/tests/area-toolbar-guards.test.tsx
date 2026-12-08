@@ -53,7 +53,7 @@ test('the area avatar switches cashier once the till lets it leave', async () =>
 });
 
 function SyncedCount() {
-  const sync = useCatalogueSync();
+  const sync = useCatalogueSync('products');
   return <TableCount shown={1} total={1} active={sync.active} onSync={sync.sync} />;
 }
 

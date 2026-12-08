@@ -90,6 +90,7 @@ export default function Catalogue() {
       status={status}
       notice={notice}
       onSync={catalogue ? async () => { catalogue.replication.reSync(); await catalogue.replication.awaitInSync(); } : undefined}
+      onClearAndSync={catalogue ? () => catalogue.clearAndSync('products') : undefined}
       onSignOut={() => { signOut(); router.replace('/connect'); }}
       onOpenProducts={() => router.push('/products')}
       onOpenOrders={() => router.push('/orders')}

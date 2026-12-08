@@ -401,7 +401,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
   const [drill, setDrill] = useState<Drill | null>(null);
   const { width } = useWindowDimensions();
   const pointer = usePointer();
-  const sync = useCatalogueSync();
+  const sync = useCatalogueSync('products');
   const locale = storeLocale?.replaceAll('_', '-');
   const formatMoney = useFormatStoreMoney();
   const storeMoney = useStoreMoney();
@@ -579,7 +579,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           // v2 data-table/footer.tsx:52-55: the caption start fills the row, the count and sync keep their width.
           <CaptionRowInset><View className="flex-row items-center">
             <View testID="products-caption-start" className="min-w-0 flex-1 flex-row items-center">{captionStart}</View>
-            <TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} />
+            <TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} onClearAndSync={sync.clearAndSync ? () => { clear(); sync.clearAndSync!(); } : undefined} />
           </View></CaptionRowInset>
         )}
       </View>
