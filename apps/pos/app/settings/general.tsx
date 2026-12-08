@@ -8,6 +8,7 @@ import { useRequestContext } from '../../lib/auth/request-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
 import { customerSource } from '../../lib/customers/customer-source';
 import { useDefaultCustomer, useDefaultCustomerSetting } from '../../lib/customers/default-customer';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function GeneralSettingsRoute() {
   const { session, ready } = useSession();

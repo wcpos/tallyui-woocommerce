@@ -3,6 +3,7 @@ import { CatalogueUnavailable } from '../../components/catalogue-unavailable';
 import { HealthScreen } from '../../components/health-screen';
 import { useSession } from '../../lib/auth/session-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function HealthDatabase() {
   const { session, ready } = useSession();

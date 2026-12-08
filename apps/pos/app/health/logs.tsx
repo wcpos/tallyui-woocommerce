@@ -7,6 +7,7 @@ import { useSession } from '../../lib/auth/session-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
 import { IDLE_OUTBOX_STATE, outboxSyncStats } from '../../lib/logs/log-view';
 import { useOutbox } from '../../lib/sale/outbox-context';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function HealthLogs() {
   const { session, ready } = useSession();

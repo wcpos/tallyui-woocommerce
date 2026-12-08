@@ -6,6 +6,7 @@ import { useSession } from '../../lib/auth/session-context';
 import { useRequestContext } from '../../lib/auth/request-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
 import { useChosenReaders } from '../../lib/card-readers/smart-readers';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function CardReadersSettingsRoute() {
   const { session, ready } = useSession();

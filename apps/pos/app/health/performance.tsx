@@ -4,6 +4,7 @@ import { PerformanceScreen } from '../../components/performance-screen';
 import { PerformanceSync } from '../../components/performance-sync';
 import { useSession } from '../../lib/auth/session-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function HealthPerformance() {
   const { session, ready } = useSession();
