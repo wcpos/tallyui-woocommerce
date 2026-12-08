@@ -104,7 +104,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 25 | App-too-old gate | core/update-required.tsx | W/components/update-required.tsx | MATCH | – | – | |
 | 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | none | MISSING | behaviour | M | No "update the plugin to continue" |
 | 27 | Root error screen with reset and unsent count | root error | W/app/_layout.tsx | MISSING | behaviour | M | No root boundary: a render crash has no recovery |
-| 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | PARTIAL | behaviour | S | Catalogue route only |
+| 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | PARTIAL | behaviour | S | Catalogue route (gate); Settings and Store health pages (inline bar, v2 area-page.tsx:53-57); the list routes still have none |
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
 | 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Tap only; no clear-and-sync or collection reset |
