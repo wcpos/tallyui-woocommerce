@@ -4,7 +4,7 @@ import { Platform, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Receipt, SyncStatus, Text } from '@tallyui/components';
 import { catalogueEntries, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
-import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CatalogueEntry, CustomerSummary, OutboxState } from '@tallyui/pos';
@@ -488,7 +488,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
               {receiptCoupons.map(coupon => (
                 <View key={coupon.code} className="flex-row justify-between">
                   <Text>{`Coupon ${coupon.code}`}</Text>
-                  <Text>{`-${formatMoney({ amount: coupon.amountMinor, currency: receiptCurrency }) ?? coupon.amountMinor}`}</Text>
+                  <Text>{`-${formatMoney({ amount: coupon.amountMinor, currency: receiptCurrency }) ?? plainMoney({ amount: coupon.amountMinor, currency: receiptCurrency })}`}</Text>
                 </View>
               ))}
             </View>
