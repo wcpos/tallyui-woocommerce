@@ -1,6 +1,5 @@
 import { Slot, usePathname, useRouter, type Href } from 'expo-router';
 import { View } from 'react-native';
-import { InlineErrorBoundary } from '../../components/inline-error-boundary';
 import { SessionHoldBanner } from '../../components/session-hold-banner';
 import { SettingsArea, type SettingsNavItem } from '../../components/settings/settings-area';
 import { UnreadBadge } from '../../components/unread-badge';
@@ -29,8 +28,7 @@ export default function HealthLayoutRoute() {
       onNavigate={href => router.push(href as Href)}
       onIndex={() => router.dismissTo('/health')}
       onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}>
-      {/* v2 navigation-area/area-page.tsx:53: a page that throws shows the error bar; the area stays usable. */}
-      <InlineErrorBoundary resetKey={pathname}><Slot /></InlineErrorBoundary>
+      <Slot />
     </SettingsArea>
     </View>
   );

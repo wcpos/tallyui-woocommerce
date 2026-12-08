@@ -8,6 +8,7 @@ import { useRequestContext } from '../../lib/auth/request-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
 import { deletePrinterProfile, savePrinterProfile, setDefaultPrinterProfile, usePrinterProfiles } from '../../lib/printing/printer-profiles';
 import { useStoreTemplates } from '../../lib/receipts/use-store-templates';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function PrintingSettingsRoute() {
   const { session, ready } = useSession();

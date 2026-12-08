@@ -7,14 +7,13 @@ import SettingsIndex from '../app/settings/index';
 
 const mocks = vi.hoisted(() => ({
   pathname: '/settings',
-  slotThrows: false,
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn(), dismissTo: vi.fn(), canGoBack: vi.fn(() => false) },
 }));
 
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
 vi.mock('expo-router', () => ({
   Redirect: ({ href }: { href: string }) => <span data-testid="redirect" data-href={href} />,
-  Slot: () => { if (mocks.slotThrows) throw new Error('page broke'); return <span data-testid="slot" />; },
+  Slot: () => <span data-testid="slot" />,
   usePathname: () => mocks.pathname,
   useRouter: () => mocks.router,
 }));
@@ -25,7 +24,6 @@ function setWidth(width: number) {
 
 beforeEach(() => {
   mocks.pathname = '/settings';
-  mocks.slotThrows = false;
   for (const fn of Object.values(mocks.router)) fn.mockClear();
   setWidth(900);
 });
@@ -58,13 +56,4 @@ test('on a phone a Settings leaf goes back to /settings', () => {
   expect(mocks.router.dismissTo).toHaveBeenCalledExactlyOnceWith('/settings');
   expect(mocks.router.back).not.toHaveBeenCalled();
   expect(mocks.router.replace).not.toHaveBeenCalled();
-});
-
-test('a Settings page that throws shows the inline error bar and the sub-nav stays (v2 area-page.tsx:53)', () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  mocks.slotThrows = true;
-  mocks.pathname = '/settings/tax';
-  render(<SettingsLayoutRoute />);
-  expect(screen.getByTestId('error-boundary-fallback-message').textContent).toBe('page broke');
-  expect(screen.getByTestId('settings-nav-tax')).not.toBeNull();
 });

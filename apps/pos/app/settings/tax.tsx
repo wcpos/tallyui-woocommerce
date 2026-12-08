@@ -4,6 +4,7 @@ import { TaxSettings } from '../../components/settings/tax-settings';
 import { useSession } from '../../lib/auth/session-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
 import { useTillStoreSettingsState } from '../../lib/sale/store-settings-context';
+export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function TaxSettingsRoute() {
   const { session, ready } = useSession();
