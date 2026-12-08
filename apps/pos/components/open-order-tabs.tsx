@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react
 import { Platform, Pressable, ScrollView, View, type ViewProps } from 'react-native';
 import { Path } from 'react-native-svg';
 import { createSvgIcon, Text } from '@tallyui/components';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { tabWho } from '../lib/sale/tab-who';
 import { ChevronDownIcon } from './select-chevron';
 
@@ -195,7 +195,7 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
           <Text testID={`open-order-tab-${id}-who`} numberOfLines={1}
             className={`max-w-52 ${selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}>{who}</Text>
           <Text testID={`open-order-tab-${id}-amount`} numberOfLines={1} className="text-muted-foreground tabular-nums">
-            {formatMoney({ amount: totalMinor, currency }, locale) ?? String(totalMinor)}
+            {formatMoney({ amount: totalMinor, currency }, locale) ?? plainMoney({ amount: totalMinor, currency })}
             {/* Only the age carries the warning tone; the separator stays muted (v2 TabContent). */}
             {stale ? <>{' · '}<Text testID={`open-order-tab-${id}-age`} className="font-semibold text-warning-text">
               {`${Math.round(delta / HOUR_MS)} h`}

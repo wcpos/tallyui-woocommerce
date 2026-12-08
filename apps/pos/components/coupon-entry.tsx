@@ -3,7 +3,7 @@ import type { JSX } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { moneyFromDecimalString } from '@tallyui/core';
-import { useFormatStoreMoney, type FormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney, type FormatStoreMoney } from '../lib/money/store-money';
 import { Button, DialogFooter, Input, Text, XIcon } from '@tallyui/components';
 import type { useSale } from '@tallyui/pos';
 import { toast } from '../lib/toast/toast';
@@ -33,7 +33,7 @@ export function CouponRows({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
   const formatMoney = useFormatStoreMoney();
   const applied = sale.order.display.coupons ?? [];
   if (!applied.length) return null;
-  const minus = (amountMinor: number) => `−${formatMoney({ amount: amountMinor, currency: sale.order.currency }) ?? amountMinor}`;
+  const minus = (amountMinor: number) => `−${formatMoney({ amount: amountMinor, currency: sale.order.currency }) ?? plainMoney({ amount: amountMinor, currency: sale.order.currency })}`;
   return (
     <>
       {applied.map(coupon => (

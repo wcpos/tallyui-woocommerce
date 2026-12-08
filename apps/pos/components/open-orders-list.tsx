@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { IconButton, Text, XIcon } from '@tallyui/components';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { getInitials } from '../lib/cashier/initials';
 import { cartContentsLine, relativeAge } from '../lib/sale/cart-contents';
 import { UserIcon } from './icons';
@@ -77,7 +77,7 @@ export function OpenOrdersList({ parked, current, currentOpenedAt, currency, loc
               <Text testID={`open-orders-row-${row.id}-items`} numberOfLines={1} className="text-sm text-muted-foreground">{cartContentsLine(row) || 'Empty'}</Text>
             </View>
             <View className="items-end gap-0.5">
-              <Text className="tabular-nums">{formatMoney({ amount: row.totalMinor, currency }, locale) ?? String(row.totalMinor)}</Text>
+              <Text className="tabular-nums">{formatMoney({ amount: row.totalMinor, currency }, locale) ?? plainMoney({ amount: row.totalMinor, currency })}</Text>
               {/* From STALE_AFTER_MS the age turns the warning tone (v2 cart/open-orders-list.tsx). */}
               {Number.isNaN(span) ? null : <Text testID={`open-orders-row-${row.id}-age`}
                 className={span >= STALE_AFTER_MS ? 'text-sm font-semibold text-warning-text' : 'text-sm text-muted-foreground'}>{relativeAge(0, span)}</Text>}

@@ -1,7 +1,6 @@
-import { minorToMajor, minorUnitDigits } from '@tallyui/core';
 import type { Money, StockLevel } from '@tallyui/core';
 import { roundMicrosToMinor, taxMicros } from '@tallyui/pos';
-import { formatStoreMoney, type StoreMoney } from '../money/store-money';
+import { formatStoreMoney, plainMoney, type StoreMoney } from '../money/store-money';
 import type { LineItem, TaxContext } from '@tallyui/pos';
 
 /** What a tile needs from the till's tax settings; SaleScreen passes useTax()'s value. */
@@ -10,7 +9,7 @@ export type TileStockMark = { kind: 'count'; value: number; label: string } | { 
 
 // v2's tile-words.tsx money words in the store's format (store currency only); a currency formatMoney can't format reads as its plain amount.
 export function formatTileMoney(money: Money, store?: StoreMoney): string {
-  return formatStoreMoney(money, store) ?? minorToMajor(money.amount, minorUnitDigits(money.currency));
+  return formatStoreMoney(money, store) ?? plainMoney(money);
 }
 
 // v2's tile-words.tsx never marks a variable parent sold out.

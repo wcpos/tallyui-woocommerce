@@ -86,7 +86,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 12 | Screen bar: menu, store, offline badge, bell, avatar | core/components/bar-controls | W/components/register-bar-shell.tsx | MATCH | – | – | |
 | 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | MISSING | behaviour | L | Empty sheet only: no feed, kinds or mark-read |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
-| 15 | Sale screen splits into two panes | split at 640 | wide.ts `SALE_SPLIT_MIN_WIDTH` 900 | PARTIAL | look | S | 640 to 899 px gets the phone layout (small tablets in portrait) |
+| 15 | Sale screen splits into two panes | split at 768 (height 480) | wide.ts `SALE_SPLIT_MIN_WIDTH` 900 | PARTIAL | look | S | 768 to 899 px gets the phone layout (small tablets in portrait) |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No count animation or haptic |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
@@ -103,8 +103,8 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 24 | Session hold banner | core/components/session-hold-banner | W/components/session-hold-banner.tsx | MATCH | – | – | |
 | 25 | App-too-old gate | core/update-required.tsx | W/components/update-required.tsx | MATCH | – | – | |
 | 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | none | MISSING | behaviour | M | No "update the plugin to continue" |
-| 27 | Root error screen with reset and unsent count | root error | W/app/_layout.tsx | MISSING | behaviour | M | No root boundary: a render crash has no recovery |
-| 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | PARTIAL | behaviour | S | Catalogue route (gate); Settings and Store health pages (inline bar, v2 area-page.tsx:53-57); the list routes still have none |
+| 27 | Root error screen with reset and unsent count | root error | W/components/root-error-screen.tsx | MATCH | behaviour | M | Try again remounts; reset counts unsent and asks first (v2 root-error.tsx) |
+| 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | PARTIAL | behaviour | S | Catalogue route (gate); Settings and Store health pages (inline bar, v2 area-page.tsx:53-57); the list routes still have none (#671) |
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
 | 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Tap only; no clear-and-sync or collection reset |
