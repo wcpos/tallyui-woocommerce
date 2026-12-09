@@ -16,7 +16,7 @@ import { signOutQuestion, startCountThen } from '../lib/cashier/sign-out-questio
 import { inCartCounts } from '../lib/catalogue/tile-words';
 import { needsAnyPick } from '../lib/catalogue/variation-match';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
-import { useIsWide } from '../lib/layout/wide';
+import { useIsSaleSplit } from '../lib/layout/wide';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { buildReceiptIdentity } from '../lib/receipts/receipt-identity';
@@ -191,7 +191,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const receiptOrderId = sale.stage.kind === 'receipt' ? sale.stage.posOrder.id : null;
   const printCount = useReceiptPrintCount(receiptOrderId);
   const [receiptSettings] = useReceiptSettings();
-  const wide = useIsWide();
+  const split = useIsSaleSplit();
   const [cartOpen, setCartOpen] = useState(false);
   // The register panel lives in RegisterControls (the cart side); the cashier sheet's drawer door, on the bar over the
   // cart, is the one way into it (v2 register-bar.tsx: "the avatar's sheet is the one door to the panel").
@@ -255,7 +255,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2's `onTill` (extensions/commands/commands.ts:13-18): the chords only on the till, never at checkout or on the
   // receipt. v2's `inCart` also needs the cart shown (`hasSurface('cart')`): on a phone, the Cart tab selected.
   const chords = props.searchChord !== false && sale.stage.kind === 'cart';
-  const phoneLayout = !wide;
+  const phoneLayout = !split;
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
@@ -414,7 +414,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
   const cartPane = (
     <View testID="cart-pane" className="flex-1 bg-card p-2">
-      {!wide && message ? <Text>{message}</Text> : null}
+      {!split && message ? <Text>{message}</Text> : null}
       {sale.stage.kind === 'cart' ? (
         <>
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
@@ -446,7 +446,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <OpenSaleReceipt open={billOpen} onClose={() => setBillOpen(false)} side={viewState.position} order={sale.order}
             config={{ storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined }} />
         </>
-      ) : sale.stage.kind === 'tender' ? wide ? <>
+      ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
         <CheckoutOrderLines order={sale.order} />
         <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
@@ -522,8 +522,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   );
 
   const multiTender = outbox.enabled && props.multiplePayments === true && sale.stage.kind === 'tender';
-  useWedgeScanner(onTenderScan, props.scanActive !== false && multiTender && wide);
-  if (wide) {
+  useWedgeScanner(onTenderScan, props.scanActive !== false && multiTender && split);
+  if (split) {
     const shown = liveWidth ?? viewState.width;
     // v2 keeps no inset on the products column's edge facing the cart (pos-columns.tsx `GroundInnerEdge`, lib/ground.ts:
     // 84-110 INNER_RIGHT/INNER_LEFT `pr-0`/`pl-0`): the handle is that gutter, so the column's 12 px bleeds under it.

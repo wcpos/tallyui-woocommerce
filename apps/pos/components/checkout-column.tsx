@@ -14,7 +14,7 @@ import { TenderPane } from './tender-pane';
 
 /**
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
- * the ledger is the cart column's; on the phone layout (below 768 × 480) it fills the cart pane with the app's ledger under the tender.
+ * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  */
 export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, methods, methodsReady }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
