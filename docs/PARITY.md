@@ -86,7 +86,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 12 | Screen bar: menu, store, offline badge, bell, avatar | core/components/bar-controls | W/components/register-bar-shell.tsx | MATCH | – | – | |
 | 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | MISSING | behaviour | L | Empty sheet only: no feed, kinds or mark-read |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
-| 15 | Sale screen splits into two panes | split at 768 (height 480) | wide.ts `SALE_SPLIT_MIN_WIDTH` 900 | PARTIAL | look | S | 768 to 899 px gets the phone layout (small tablets in portrait) |
+| 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No count animation or haptic |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
@@ -318,9 +318,10 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 These differences from v2, and choices about scope, were made on purpose. A row above that touches one of them keeps
 it until the ruling changes.
 
-- **The sale screen splits into two panes from 900 px wide, not v2's 640** (row 15; front desk, 19 Nov 2026). At
-  768x1024 with the 60% default the cart is 277 px and drops its Price column
-  (`docs/v2-parity/till-split-768-cart.png`). Revisit once the app has translations and the cart has a narrow layout.
+- **The sale screen splits into two panes from 900 × 480, not v2's 768 × 480** (row 15; front desk, 19 Nov 2026
+  for the 900 px width, 9 Dec 2026 for v2's 480 px height rule). At 768x1024 with the 60% default the cart is 277 px
+  and drops its Price column (`docs/v2-parity/till-split-768-cart.png`). The front desk rules on 768 from
+  side-by-side screenshots of this app and v2 at 768x1024, 820x1180 and 899x700 (9 Dec 2026).
 - **Till chords** (row 22): Alt+N, Alt+←/→, Alt+D and Alt+P stay live in text fields, as in v2, except while a letter
   is being typed there (front desk, 19 Nov 2026).
 - **Register sessions are on for a till with no saved choice** (front desk, 11 Nov 2026, superseding the opt-in
