@@ -318,10 +318,10 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 These differences from v2, and choices about scope, were made on purpose. A row above that touches one of them keeps
 it until the ruling changes.
 
-- **The sale screen splits into two panes from 900 × 480, not v2's 768 × 480** (row 15; front desk, 19 Nov 2026 for the 900 px width, 9 Dec 2026 for v2's 480 px height rule). At
-  768x1024 with the 60% default the cart is 277 px and drops its Price column
-  (`docs/v2-parity/till-split-768-cart.png`). The front desk rules on 768 from side-by-side screenshots of this
-  app and v2 at 768x1024, 820x1180 and 899x700 (9 Dec 2026).
+- **The sale screen splits into two panes from 900 × 480, not v2's 768 × 480** (row 15; front desk, 19 Nov 2026
+  for the 900 px width, 9 Dec 2026 for v2's 480 px height rule). At 768x1024 with the 60% default the cart is 277 px
+  and drops its Price column (`docs/v2-parity/till-split-768-cart.png`). The front desk rules on 768 from
+  side-by-side screenshots of this app and v2 at 768x1024, 820x1180 and 899x700 (9 Dec 2026).
 - **Till chords** (row 22): Alt+N, Alt+←/→, Alt+D and Alt+P stay live in text fields, as in v2, except while a letter
   is being typed there (front desk, 19 Nov 2026).
 - **Register sessions are on for a till with no saved choice** (front desk, 11 Nov 2026, superseding the opt-in
