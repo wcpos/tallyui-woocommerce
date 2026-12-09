@@ -86,7 +86,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 12 | Screen bar: menu, store, offline badge, bell, avatar | core/components/bar-controls | W/components/register-bar-shell.tsx | MATCH | – | – | |
 | 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | MISSING | behaviour | L | Empty sheet only: no feed, kinds or mark-read |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
-| 15 | Sale screen splits into two panes | split at 768 (height 480) | wide.ts `SALE_SPLIT_MIN_WIDTH` 900 | PARTIAL | look | S | 768 to 899 px gets the phone layout (small tablets in portrait) |
+| 15 | Sale screen splits into two panes | split at 768 (height 480) | W/components/sale-screen.tsx `useIsWide` | MATCH | – | – | v2 device.ts: two columns from 768 × 480, phone tabs below; the rail and the till share the boundary |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No count animation or haptic |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
