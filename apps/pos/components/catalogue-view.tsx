@@ -25,6 +25,7 @@ import { useStorageDegraded } from '../lib/storage-health';
 import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
+import { toast } from '../lib/toast/toast';
 import { type BrowseField, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
 import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, TAGS_LABEL } from './browse-terms-view';
 import { CatalogueDisplayOptions, CatalogueSettingsButton } from './catalogue-display-options';
@@ -92,6 +93,8 @@ export interface CatalogueViewProps {
   inCartCounts?: ReadonlyMap<string, number>;
   /** Re-runs the product sync for the footer's Sync button (v2 `sync-button.tsx`); without it no button shows. */
   onSync?(): Promise<void>;
+  /** Clears and re-downloads the products for the Sync button's long-press menu (v2 `sync-button.tsx`); without it, no menu. */
+  onClearAndSync?(): Promise<void>;
   /** SaleScreen draws the PosBar itself, over the cart column (v2 cart/index.tsx RegisterBar) or over both phone
    *  panes, so the catalogue leaves its own out and starts with its search row. */
   hideBar?: boolean;
@@ -126,7 +129,7 @@ export function CatalogueView({
   onOpenDatabaseHealth,
   connector, currency, products, storeName, cashierName, cashierControl, status, notice, onSignOut, onOpenProducts, onOpenOrders, onOpenCoupons, onOpenCustomers, onOpenReports, onOpenHealth, onOpenSettings, onOpenSupport, onSelect, onAddEntry, onScan, message, locked = null,
   viewState: controlledViewState, onViewStateChange,
-  tax, captionStart, inCartCounts, onSync, hideBar, searchChord, onRevealSearch, scanActive,
+  tax, captionStart, inCartCounts, onSync, onClearAndSync, hideBar, searchChord, onRevealSearch, scanActive,
 }: CatalogueViewProps): JSX.Element {
   const [quickFilters, setQuickFilters] = useQuickFilters();
   const [savedBarOrder, setBarOrder] = useFilterBarOrder();
@@ -455,6 +458,12 @@ export function CatalogueView({
     // A failed sync reports itself through the replication's notice and status.
     onSync().catch(() => {}).finally(() => setSyncPending(false));
   }
+  // v2 clears the search and the filters before the reset (components/data-table/footer.tsx:74); clearAll does both.
+  function clearAndSync() {
+    dispatch({ type: 'clearAll', baseline, keep: undefined });
+    setSyncPending(true);
+    onClearAndSync?.().catch(() => { toast({ type: 'error', title: 'Clear and Refresh failed' }); }).finally(() => setSyncPending(false));
+  }
 
   return (
     <ConnectorProvider connector={connector} traitContext={{ currency }}>
@@ -523,7 +532,7 @@ export function CatalogueView({
         <View testID="data-table-caption-row" className="flex-row items-center gap-2 px-3 py-2">
           <View testID="data-table-caption-start" className="min-w-0 flex-1 flex-row items-center">{captionStart}</View>
           <Text testID="data-table-count" className="text-sm text-muted-foreground">{countLabel}</Text>
-          {onSync ? <SyncButton testID="catalogue-sync" size={16} active={syncing || syncPending} onSync={sync} /> : null}
+          {onSync ? <SyncButton testID="catalogue-sync" size={16} active={syncing || syncPending} onSync={sync} onClearAndSync={onClearAndSync ? clearAndSync : undefined} /> : null}
         </View>
         </View>
       </View>

@@ -362,7 +362,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   // v2 picks the row by pointer (list-frame/index.tsx:158): a touch tablet gets the touch rows.
   const pointer = usePointer();
   const touchRows = width < NARROW_WIDTH || pointer === 'coarse';
-  const sync = useCatalogueSync();
+  const sync = useCatalogueSync('coupons');
   const locale = storeLocale?.replaceAll('_', '-');
   const formatMoney = useFormatStoreMoney();
 
@@ -468,7 +468,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
       </View>
       <TableSurface testID="coupons-table-surface">{body}</TableSurface>
       {shown.length > 0 && (
-        <CaptionRowInset><TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} /></CaptionRowInset>
+        <CaptionRowInset><TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} onClearAndSync={sync.clearAndSync ? () => { clear(); sync.clearAndSync!(); } : undefined} /></CaptionRowInset>
       )}
     </View>
   );
