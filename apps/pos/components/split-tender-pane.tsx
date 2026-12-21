@@ -5,12 +5,11 @@ import type { ViewProps } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Text, TenderPane, useTender } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedDue } from '@tallyui/pos';
-import type { TenderAction, TenderKey, useSale } from '@tallyui/pos';
+import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
-import { percentOfMinor } from '../lib/sale/percent-of';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { PercentChips, PercentTile, PlanStrip } from './split-plan';
+import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed } from './tender-pane';
 
 /**
@@ -82,7 +81,7 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
-/** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys, percent and plan strip. */
+/** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
 export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline, voiding }: {
   sale: ReturnType<typeof useSale>; methods: readonly PaymentMethodDescriptor[];
   /** D7: false strips every descriptor's rounding (the shipped `TILL_CASH_ROUNDING`). */
@@ -100,33 +99,11 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const offered = useMemo(() => [...boundWriteOff(base, balance, entries)], [base, balance, entries]);
   const tenderMethods = useMemo(() => [...base], [base]);
   const { state, dispatch } = useTender(sale, tenderMethods);
-  const [percent, setPercent] = useState<number | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
-  // The pane re-runs an effect whenever `dispatch` changes, so `send` and `share` stay stable and read refs.
-  const now = useRef({ percent, balance });
-  now.current = { percent, balance };
-  const share = useCallback((next: number) => {
-    now.current.percent = next;
-    setPercent(next);
-    dispatch({ type: 'set-entry', minor: percentOfMinor(now.current.balance, next) });
-  }, [dispatch]);
-  // The pane's own actions come through here: in percent entry a key edits the share; anything else ends percent entry.
-  const send = useCallback((action: TenderAction) => {
-    const typed = now.current.percent;
-    if (typed !== null && action.type === 'key') {
-      const key: TenderKey = action.key;
-      share(key === 'clear' ? 0 : key === 'backspace' ? Math.floor(typed / 10) : Math.min(100, typed * 10 + Number(key)));
-      return;
-    }
-    if (typed !== null && action.type !== 'tender-recorded') { now.current.percent = null; setPercent(null); }
-    dispatch(action);
-  }, [dispatch, share]);
   const autoComplete = useAutoComplete(sale, voiding);
   const onTaken = useCallback((paymentId: string) => {
     if (!onlineNow.current) onRecordedOffline(paymentId);
-    now.current.percent = null;
-    setPercent(null);
     autoComplete(paymentId);
   }, [onRecordedOffline, autoComplete]);
   // D3: offline, a take waits for the cashier; the app's timeout always settles it and closes the dialog with it.
@@ -175,7 +152,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
-      send({ type: 'key', key: name });
+      dispatch({ type: 'key', key: name });
     },
   };
   // The plan strip reads the legs the pane's plan counts (its `before` ids, else `from`).
@@ -188,7 +165,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const planned = plan ? planLegs(plan, since, balance) : null;
   // WCPOS v2: tender-pane.tsx:285-334. The library pane has no "less than planned" hint, so the app keeps it (B-2b H1).
   let hint = '';
-  if (planned && percent === null && state.entryMinor > 0 && state.entryMinor < planned.thisPaymentMinor) {
+  if (planned && state.entryMinor > 0 && state.entryMinor < planned.thisPaymentMinor) {
     const short = `Less than planned · ${fmt(planned.thisPaymentMinor - state.entryMinor)} moves to`;
     const toCome = planned.legs.filter(leg => leg.state === 'todo').length;
     hint = toCome === 2 ? `${short} payments ${planned.label.n + 1} and ${planned.label.n + 2}`
@@ -198,19 +175,14 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
-    <TenderPane sale={sale} state={state} dispatch={send} methods={offered} back={false} ledger={false}
+    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit
       beforeTake={beforeTake} onTaken={onTaken} offline={!online} />
-    {balance > 0 && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
-      {state.splitView && !plan && percent === null && <PercentTile disabled={held} onPress={() => share(0)} />}
-      {percent !== null && <>
-        <PercentChips percent={percent} disabled={held} onPick={share} />
-        <Text testID="tender-percent-hint" className="w-full text-center text-sm text-muted-foreground">{`${percent} % of ${fmt(balance)} · type another share`}</Text>
-      </>}
-      {planned && <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}
+    {balance > 0 && planned && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
+      <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}
         onChange={() => {
           reopen.current = true;
-          send({ type: 'clear-plan', balanceMinor: balance });
-        }} />}
+          dispatch({ type: 'clear-plan', balanceMinor: balance });
+        }} />
       {hint ? <Text testID="tender-plan-hint" className="w-full text-center text-sm text-muted-foreground">{hint}</Text> : null}
     </View>}
     {/* WCPOS v2: tender-pane.tsx:587-591, core.json pos_checkout.store_not_answering. */}

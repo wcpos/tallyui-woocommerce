@@ -206,7 +206,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 105 | Card readers settings | core/settings/card-readers | W/components/settings/card-readers-settings.tsx | PARTIAL | behaviour | M | Smart-reader pick only |
 | 106 | Tips | ledger pane | none | MISSING | money | M | |
 | 107 | Several payments, payment ledger | ledger pane | W ledger-pane.tsx; C transport.ts:347 | PARTIAL | behaviour | M | Only on stores reporting `order_payments_list` |
-| 108 | Split by ways and by percent | split plan | W/components/split-plan.tsx | MATCH | – | – | |
+| 108 | Split by ways and by percent | split plan | L/components/src/sale/tender-pane.tsx (percentSplit); W/components/split-plan.tsx | MATCH | – | – | Percent of the rest from the library pane; the Type chip is not marked pressed until something is typed (v2 marks it on opening); Percent is missing from Split after an underpaid last share until Split is closed and reopened (#677) |
 | 109 | Split by items | unit-stepper.tsx | L/pos/src/tender/split-units.ts unmounted | MISSING | behaviour | M | |
 | 110 | Send invoice / pay later | submit-gateway-payment.ts | none | MISSING | behaviour | M | |
 | 111 | Cancel a taken payment | cancel-payment-view.tsx | W/components/cancel-payment-view.tsx | PARTIAL | money | M | Written to a local journal; nothing voided or refunded at a processor |

@@ -2,34 +2,6 @@ import type { JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from '@tallyui/components';
 import type { PlanLeg } from '@tallyui/pos';
-import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
-
-// WCPOS v2: tender-pane.tsx:171.
-const PERCENTS = [10, 20, 25, 50];
-
-// WCPOS v2: tender-pane.tsx:752-758. The library pane (5.8.0) has no Percent tile, so the app keeps it (B-2b parity P5).
-export function PercentTile({ onPress, disabled }: { onPress: () => void; disabled: boolean }): JSX.Element {
-  return <Pressable accessibilityRole="button" testID="tender-percent" disabled={disabled} onPress={onPress}
-    className="min-w-20 items-center justify-center gap-1 rounded-lg border border-border bg-card px-3 py-2">
-    <Text className="text-center text-base font-semibold text-foreground">Percent</Text>
-    <Text className="text-center text-sm text-muted-foreground">a share</Text>
-  </Pressable>;
-}
-
-// WCPOS v2: tender-pane.tsx:790-812. `percent` is the typed share; Type clears it for the keypad.
-export function PercentChips({ percent, onPick, disabled }: {
-  percent: number; onPick: (percent: number) => void; disabled: boolean;
-}): JSX.Element {
-  const chip = (testID: string, label: string, on: boolean, value: number) => <Pressable key={testID} accessibilityRole="button" testID={testID}
-    aria-pressed={on} className={filterChipClassName(on)} disabled={disabled} onPress={() => onPick(value)}>
-    <Text className={filterChipTextClassName(on)}>{label}</Text>
-  </Pressable>;
-  return <>
-    <Text className="w-full text-center text-sm text-muted-foreground">Percent of the rest</Text>
-    {PERCENTS.map(value => chip(`tender-percent-${value}`, `${value} %`, percent === value, value))}
-    {chip('tender-percent-type', 'Type', !PERCENTS.includes(percent), 0)}
-  </>;
-}
 
 // WCPOS v2: tender-pane.tsx:337-352, 485-584. The library pane's `tender-plan` is only "n of ways", so the app keeps its strip (B-2b P8-P11).
 export function PlanStrip({ legs, taken, paidMinor, onChange, fmt, disabled }: {
