@@ -519,7 +519,10 @@ test('P6: a method tile keeps the percent, as v2', async () => {
   fireEvent.click(screen.getByTestId('tender-percent'));
   fireEvent.click(screen.getByTestId('tender-percent-50'));
   expect(text('tender-entry-amount')).toBe('$10.00');
+  expect(text('tender-take')).toContain('Cash');
   fireEvent.click(screen.getByTestId('tender-method-pos_card'));
+  expect(text('tender-take')).not.toContain('Cash');
+  expect(text('tender-take')).toContain('Card');
   expect(screen.getByTestId('tender-percent-50').getAttribute('aria-pressed')).toBe('true');
   expect(text('tender-entry-amount')).toBe('$10.00');
   expect(text('tender-take')).toContain('$10.00');
