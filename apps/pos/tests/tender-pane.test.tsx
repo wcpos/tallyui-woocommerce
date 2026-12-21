@@ -455,8 +455,7 @@ test('useElapsed resets when active changes, so a second save waits the full del
   expect(result.current).toBe(true);
 });
 
-// WCPOS v2: tender-pane.tsx:171, 732-812. The library pane has no Percent tile; the app keeps it beside the pane's even
-// tiles (B-2b parity P5-P7, a GAP).
+// WCPOS v2: tender-pane.tsx:171, 732-812. The library pane's `percentSplit` draws the tile and the chips (B-2b parity P5-P7).
 test('P5-P7: the Split strip offers the Percent tile, and Percent shows the four shares and Type', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
   expect(screen.queryByTestId('tender-percent')).toBeNull();
@@ -467,7 +466,7 @@ test('P5-P7: the Split strip offers the Percent tile, and Percent shows the four
   expect(screen.getByText('Percent of the rest')).not.toBeNull();
   expect([10, 20, 25, 50].map(value => text(`tender-percent-${value}`))).toEqual(['10 %', '20 %', '25 %', '50 %']);
   expect(text('tender-percent-type')).toBe('Type');
-  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('false');
   expect(screen.queryByTestId('tender-percent')).toBeNull();
   expect(text('tender-entry-amount')).toBe('$0.00');
 }, 20_000);
@@ -480,7 +479,7 @@ test('P6: 50 % of a 20.00 balance is a 10.00 leg, and 50 % of the rest after it 
   fireEvent.click(screen.getByTestId('tender-percent-50'));
   expect(screen.getByTestId('tender-percent-50').getAttribute('aria-pressed')).toBe('true');
   expect(text('tender-entry-amount')).toBe('$10.00');
-  expect(text('tender-percent-hint')).toBe('50 % of $20.00 · type another share');
+  expect(text('tender-entry-hint')).toBe('50 % of $20.00 · type another share');
   expect(text('tender-take')).toContain('$10.00');
   fireEvent.click(screen.getByTestId('tender-take'));
   await act(async () => {});
@@ -491,10 +490,10 @@ test('P6: 50 % of a 20.00 balance is a 10.00 leg, and 50 % of the rest after it 
   fireEvent.click(screen.getByTestId('tender-percent'));
   fireEvent.click(screen.getByTestId('tender-percent-50'));
   expect(text('tender-entry-amount')).toBe('$5.00');
-  expect(text('tender-percent-hint')).toBe('50 % of $10.00 · type another share');
+  expect(text('tender-entry-hint')).toBe('50 % of $10.00 · type another share');
 }, 20_000);
 
-// WCPOS v2: tender-pane.tsx:180-183 has no decimal key, so a typed share is a whole percent; percentOfMinor caps it at the balance.
+// WCPOS v2: tender-pane.tsx:180-183 has no decimal key, so a typed share is a whole percent; the library's percentOfMinor caps it at the balance.
 test('P7: a typed share is a whole percent of the balance, and above 100 % takes the balance', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
   fireEvent.click(screen.getByTestId('tender-split-chip'));
@@ -505,23 +504,25 @@ test('P7: a typed share is a whole percent of the balance, and above 100 % takes
   fireEvent.click(screen.getByTestId('tender-keypad-key-1'));
   fireEvent.click(screen.getByTestId('tender-keypad-key-2'));
   expect(text('tender-entry-amount')).toBe('$2.40');
-  expect(text('tender-percent-hint')).toBe('12 % of $20.00 · type another share');
+  expect(text('tender-entry-hint')).toBe('12 % of $20.00 · type another share');
   expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(screen.getByTestId('tender-keypad-key-5'));
   expect(text('tender-entry-amount')).toBe('$20.00');
+  expect(text('tender-entry-hint')).toBe('100 % of $20.00');
   expect(text('tender-take')).toContain('$20.00');
 }, 20_000);
 
-// WCPOS v2: tender-pane.tsx:790-812, 893, 905. Any other pane action leaves percent entry.
-test('P6: a quick amount or a method tile leaves percent entry and the entry follows the pane', async () => {
+// WCPOS v2: tender-state.ts `pick-method` keeps the percent.
+test('P6: a method tile keeps the percent, as v2', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
   fireEvent.click(screen.getByTestId('tender-split-chip'));
   fireEvent.click(screen.getByTestId('tender-percent'));
   fireEvent.click(screen.getByTestId('tender-percent-50'));
   expect(text('tender-entry-amount')).toBe('$10.00');
   fireEvent.click(screen.getByTestId('tender-method-pos_card'));
-  expect(screen.queryByTestId('tender-percent-50')).toBeNull();
-  expect(screen.queryByTestId('tender-percent-hint')).toBeNull();
+  expect(screen.getByTestId('tender-percent-50').getAttribute('aria-pressed')).toBe('true');
+  expect(text('tender-entry-amount')).toBe('$10.00');
+  expect(text('tender-take')).toContain('$10.00');
 }, 20_000);
 
 test.each([false, true])('multi %s: the tender has the Checkout title bar with an X labelled Close, and no Back', async multi => {

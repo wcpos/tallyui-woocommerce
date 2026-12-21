@@ -354,6 +354,115 @@ test('P13: a voided leg leaves the plan strip and the untouched entry follows th
   expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$3.00');
 });
 
+const plain = { methods: [cash(null), appCard], rounds: false };
+const hint = () => screen.getByTestId('tender-entry-hint').textContent;
+function openPercent() {
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  fireEvent.click(screen.getByTestId('tender-percent'));
+}
+
+test('X1: after 25 % in cash, 50 % of the rest on card rounds half-up to the cent', async () => {
+  await start({ ...plain, priceMinor: 1001, voiding: () => true });
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-25'));
+  expect(hint()).toBe('25 % of $10.01 · type another share');
+  expect(takeText()).toBe('Take $2.50 in Cash');
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([250]);
+  expect(screen.queryByTestId('tender-percent-type')).toBeNull();
+  expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$7.51');
+  await pick('pos_card');
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(hint()).toBe('50 % of $7.51 · type another share');
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([250, 376]);
+  expect(legs().map(leg => leg.method)).toEqual(['cash', 'external']);
+  expect(run.sale.order.balanceDueMinor).toBe(375);
+});
+
+test('X2: typing 100 % settles the sale and completes it once', async () => {
+  await start({ ...plain, priceMinor: 600 });
+  openPercent();
+  for (const digit of [1, 0, 0]) fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));
+  expect(hint()).toBe('100 % of $6.00');
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([600]);
+  expect(run.completes).toBe(1);
+});
+
+test('X3: Type clears the share to 0 % and takes nothing', async () => {
+  await start({ ...plain, priceMinor: 600 });
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  fireEvent.click(screen.getByTestId('tender-percent-type'));
+  expect(hint()).toBe('0 % of $6.00 takes nothing · type a larger share');
+  expect(screen.getByTestId('tender-take').getAttribute('aria-disabled')).toBe('true');
+  await take();
+  expect(legs()).toHaveLength(0);
+});
+
+test('X4: offline, cancelling keeps the share selected and confirming records it offline', async () => {
+  await start({ ...plain, priceMinor: 600, status: 'offline', voiding: () => true });
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  await take();
+  expect(within(screen.getByTestId('checkout-offline-dialog')).getByRole('heading').textContent).toBe('Take $3.00 in Cash while offline?');
+  fireEvent.click(screen.getByTestId('checkout-offline-cancel'));
+  await act(async () => {});
+  expect(legs()).toHaveLength(0);
+  expect(screen.getByTestId('tender-percent-50').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByTestId('tender-percent-50').getAttribute('aria-disabled')).not.toBe('true');
+  await take();
+  fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  await act(async () => {});
+  expect(legs().map(leg => leg.amountMinor)).toEqual([300]);
+  expect(run.offline).toEqual([legs()[0].id]);
+});
+
+test('X5: voiding a percent leg restores the balance for the next share', async () => {
+  await start({ ...plain, priceMinor: 600, voiding: () => true });
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([300]);
+  await act(async () => { await run.cancel.removeLeg(legs()[0].id); });
+  expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$6.00');
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(hint()).toBe('50 % of $6.00 · type another share');
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([300]);
+});
+
+test('X6: a share unpayable in cash offers payable amounts and picking the lower one leaves percent entry', async () => {
+  await start({ priceMinor: 1001, voiding: () => true });
+  openPercent();
+  fireEvent.click(screen.getByTestId('tender-percent-50'));
+  expect(screen.getByTestId('tender-take').getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByTestId('tender-payable-below')).not.toBeNull();
+  expect(screen.getByTestId('tender-payable-above')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('tender-payable-below'));
+  expect(screen.queryByTestId('tender-percent-50')).toBeNull();
+  expect(takeText()).toBe('Take $5.00 in Cash');
+  await take();
+  expect(legs().map(leg => leg.amountMinor)).toEqual([500]);
+  expect(entries()).toEqual([]);
+});
+
+test('X7: physical digits and Backspace edit the whole percent', async () => {
+  await start({ ...plain, priceMinor: 600 });
+  openPercent();
+  const pane = screen.getByTestId('split-tender');
+  fireEvent.keyDown(pane, { key: '2' });
+  fireEvent.keyDown(pane, { key: '5' });
+  expect(hint()).toBe('25 % of $6.00 · type another share');
+  expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$1.50');
+  fireEvent.keyDown(pane, { key: 'Backspace' });
+  expect(hint()).toBe('2 % of $6.00 · type another share');
+  expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$0.12');
+});
+
 test('K1-K3: physical digits, Backspace and Clear drive the entry; a modifier key is ignored', async () => {
   await start({ priceMinor: 600 });
   const pane = screen.getByTestId('split-tender');
