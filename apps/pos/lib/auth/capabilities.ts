@@ -61,8 +61,8 @@ export async function fetchCashierCapabilities(
   }
 }
 
-/** Whether the store's plugin has the permission registry (2.1.0 or later). An unread version counts as one that does,
- *  so it never opens the gates (ADR 0006). */
+/** Whether the store's plugin has the permission registry (2.1.0 or later). An answer that cannot be read counts as a
+ *  plugin that has it, so it never opens the gates (ADR 0006). */
 export async function fetchPermissionRegistry(
   session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
@@ -74,9 +74,10 @@ export async function fetchPermissionRegistry(
     if (body === null || typeof body !== 'object' || Array.isArray(body)) return true;
     if (body.wcpos_version === undefined) return false;
     if (typeof body.wcpos_version !== 'string') return true;
-    // v2's rule (utils/src/permission-registry.ts): major and minor only, so 2.1.0-beta.1 has the registry.
-    const version = /^(\d+)\.(\d+)/.exec(body.wcpos_version);
-    if (!version) return false;
+    // Major and minor only, as in v2 (utils/src/permission-registry.ts), so 2.1.0-beta.1 has the registry. Unlike v2,
+    // which reads "nonsense" as older, a version with no major and minor counts as having it.
+    const version = /^v?(\d+)\.(\d+)/i.exec(body.wcpos_version.trim());
+    if (!version) return true;
     const major = Number(version[1]);
     return major > 2 || (major === 2 && Number(version[2]) >= 1);
   } catch {

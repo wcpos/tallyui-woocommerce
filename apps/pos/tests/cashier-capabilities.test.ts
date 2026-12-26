@@ -112,12 +112,16 @@ test.each(Object.entries(SELLING))('%s opens on %s alone', (gate, capability) =>
 });
 
 test.each<{ name: string; reply: () => Response; registry: boolean }>([
-  ...['2.1.0', '2.1.0-beta.1', '3.0.0', '10.0.0'].map(version => ({ name: version, reply: () => Response.json({ wcpos_version: version }), registry: true })),
-  ...['2.0.9', '1.9.0', 'nonsense'].map(version => ({ name: version, reply: () => Response.json({ wcpos_version: version }), registry: false })),
+  ...['2.1.0', '2.1.0-beta.1', '3.0.0', '10.0.0', 'v2.1.0', ' 2.1.0', ' v2.1.0 ', 'V2.1.0', 'nonsense', '', 'v', '2', 1.9]
+    .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: true })),
+  ...['2.0.9', '1.9.0', 'v2.0.9', ' 1.9.0 ']
+    .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: false })),
   { name: 'a missing field', reply: () => Response.json({ name: 'Store' }), registry: false },
   { name: 'HTTP 404', reply: () => Response.json({ wcpos_version: '2.1.0' }, { status: 404 }), registry: false },
   { name: 'a thrown request', reply: () => { throw new Error('offline'); }, registry: true },
+  { name: 'an aborted request', reply: () => { throw new DOMException('Timed out', 'TimeoutError'); }, registry: true },
   { name: 'HTTP 500', reply: () => Response.json({ wcpos_version: '2.0.9' }, { status: 500 }), registry: true },
+  { name: 'HTTP 503', reply: () => Response.json({ wcpos_version: '2.0.9' }, { status: 503 }), registry: true },
   { name: 'invalid JSON', reply: () => new Response('<html>'), registry: true },
   { name: 'a null body', reply: () => Response.json(null), registry: true },
   { name: 'an array body', reply: () => Response.json([]), registry: true },
