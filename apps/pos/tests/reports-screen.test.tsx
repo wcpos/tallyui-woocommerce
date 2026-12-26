@@ -2235,3 +2235,32 @@ test('a closure panel React cannot draw shows the bar in the panel, and Dismiss 
   expect(bars()).toEqual([]);
   expect(screen.getByTestId('closure-row-ann')).not.toBeNull();
 }, 20_000);
+
+test("Sales and Closures each have their own scroll view, so neither opens at the other's position", async () => {
+  await setup();
+  const sales = screen.getByTestId('reports-sales-room');
+  await enterClosures();
+  const closures = screen.getByTestId('reports-closures-room');
+  expect(closures).not.toBe(sales);
+  fireEvent.click(screen.getByTestId('reports-back-sales'));
+  expect(await screen.findByTestId('reports-sales-room')).not.toBe(closures);
+}, 20_000);
+
+test('a closure whose figures cannot be worked out shows the bar with the list, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  const { breakdowns } = app.register.lastClosure!;
+  // Only the panel's sums read the movements; the list does not.
+  await copyClosure(app, 'odd', { number: 2, breakdowns: { ...breakdowns, movements: { id: 'm1' } } });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-odd'));
+  await waitFor(() => expect(bars()).toHaveLength(1));
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(screen.getByTestId('closure-row-odd')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(bars()).toEqual([]));
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(screen.getByTestId('closure-row-odd')).not.toBeNull();
+}, 20_000);

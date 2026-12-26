@@ -252,7 +252,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           </View>
         : <Text testID="reports-title" numberOfLines={1} className="min-w-0 shrink font-semibold text-foreground">{scopeTitle}</Text>} />
       {reportsRoom === 'closures' ? <>
-        <ScrollView testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
+        {/* Keyed: without the keys React keeps one scroll view for both rooms, and its position with it. */}
+        <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
           {/* v2 reports/index.tsx `renderScopeRow`: the date and the cashier chip, then Export CSV at the right. */}
           <View testID="closures-scope-row" className="flex-row flex-wrap items-center gap-2">
             <View className="shrink-0"><ReportsPeriod preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
@@ -289,7 +290,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
           onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
-        <ScrollView testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
+        <ScrollView key="sales" testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
         <TillStrip orders={orders} currency={currency} locale={locale} resolveCashierName={resolveCashierName}
           onPrintXReport={printXReport} onReprint={openSheet} onOpenClosure={closure => setOpenClosureId(closure.id)}
           onOpenClosures={() => setReportsRoom('closures')} />
@@ -329,7 +330,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           categories={categories} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} />
         </ScrollView>
       </>}
-      {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
+      {openClosure && <ListErrorBoundary key={openClosure.id} onDismiss={() => setOpenClosureId(null)}>
+        <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />
+      </ListErrorBoundary>}
       {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
         onPrint={print} onClose={closeSheet}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
