@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { Closure, RegisterSession } from '@tallyui/pos';
+import { advancePerpetual, mintClosureNumber, type Closure, type RegisterSession } from '@tallyui/pos';
 import { chooseRegister, unfinishedOutside } from '../lib/register/register-binding';
 import { openOrderStore } from '../lib/sale/order-store';
 
@@ -39,7 +39,7 @@ test('unfinishedOutside finds the newest unfinished session at a register the st
   const store = await openOrderStore(`tallywoo_orders_${crypto.randomUUID()}`, getRxStorageMemory());
   try {
     const { register_sessions: sessions, closures } = store.orders.database.collections;
-    const find = (ids: string[] = [], boundId: string | null = null) => unfinishedOutside(sessions, closures, ids, boundId);
+    const find = (ids: string[] = [], boundId: string | null = null) => unfinishedOutside(sessions, closures, 'store', ids, boundId);
     const session = (id: string, register_id: string, status: RegisterSession['status'], hour: string) => sessions.insert({
       id, register_id, status, opened_at_gmt: `2026-12-01T${hour}:00:00Z`, counted_float_minor: 0,
     });
@@ -47,14 +47,21 @@ test('unfinishedOutside finds the newest unfinished session at a register the st
 
     // Closed with its closure written: finished, however new it is.
     await session('done', 'r-done', 'closed', '20');
-    await closures.insert({
+    const closure = {
       id: 'closure-1', session_id: 'done', register_id: 'r-done', number: 1,
       opened_at: '2026-12-01T20:00:00Z', closed_at: '2026-12-01T21:00:00Z',
       till_expected: {}, expected: {}, counted: {}, variance: {},
       period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0,
       unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test',
       breakdowns: {}, order_ids: [], movement_ids: [], print_count: 0,
-    } as unknown as Closure);
+    } as unknown as Closure;
+    await closures.insert(closure);
+    expect(await find()).toBeNull();
+
+    // Its closure is written but still reserved: the close is finished once the reservation is applied.
+    await mintClosureNumber(sessions, 'store', 'r-done', closure);
+    expect(await find()).toBe('r-done');
+    await advancePerpetual(sessions, 'store', 'r-done', { salesMinor: 0, refundsMinor: 0, closureId: 'closure-1' });
     expect(await find()).toBeNull();
 
     await session('half-closed', 'r-half', 'closed', '08');

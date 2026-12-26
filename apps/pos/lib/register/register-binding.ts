@@ -1,6 +1,6 @@
 // Which of the store's registers this till uses (v2 binds the only register without asking and offers a picker for several).
 import type { RegisterInfo } from '@tallyui/core';
-import { readFresh, type ClosureCollection, type RegisterSessionCollection } from '@tallyui/pos';
+import { readFresh, readRegister, type ClosureCollection, type RegisterSessionCollection } from '@tallyui/pos';
 
 export type BindingChoice = { bind: { id: string; name: string } } | 'keep' | 'choose';
 
@@ -20,15 +20,18 @@ export function chooseRegister({ bound, registers, unfinished }: {
 
 /** The register of the newest unfinished session that is not at one of `registerIds`. A closed session with no closure
  *  is unfinished too: its close still has to be written. An unfinished session at the bound register comes first: the
- *  answer is then `boundId`, or null when the store lists it. */
+ *  answer is then `boundId`, or null when the store lists it. A session whose closure is written but still reserved in the
+ *  register document, not applied, is unfinished as well: its totals still have to be added. */
 export async function unfinishedOutside(
-  sessions: RegisterSessionCollection, closures: ClosureCollection, registerIds: readonly string[], boundId: string | null,
+  sessions: RegisterSessionCollection, closures: ClosureCollection, storeKey: string, registerIds: readonly string[], boundId: string | null,
 ): Promise<string | null> {
   const isOutside = (row: { register_id: string }) => !registerIds.includes(row.register_id);
   const rows = await readFresh(sessions, { selector: {} });
   if (!rows.some(isOutside)) return null;
   const written = new Set((await readFresh(closures, { selector: {} })).map(row => row.session_id));
-  const unfinished = rows.filter(row => row.status !== 'closed' || !written.has(row.id))
+  const buckets = Object.values((await readRegister(sessions))?.stores[storeKey]?.registers ?? {});
+  const reserved = new Set(buckets.flatMap(({ closure_reservation: held }) => held && !held.applied ? [held.row.session_id] : []));
+  const unfinished = rows.filter(row => row.status !== 'closed' || !written.has(row.id) || reserved.has(row.id))
     .sort((a, b) => b.opened_at_gmt.localeCompare(a.opened_at_gmt));
   const first = unfinished.find(row => row.register_id === boundId) ?? unfinished.find(isOutside);
   return first && isOutside(first) ? first.register_id : null;

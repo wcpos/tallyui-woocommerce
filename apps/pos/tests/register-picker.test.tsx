@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope, RegisterInfo } from '@tallyui/core';
-import { bindRegister, readBoundRegister, readFresh, RegisterHeldCashChangedError, unbindRegister, type CommandTransport, type RegisterSession } from '@tallyui/pos';
+import { advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
@@ -24,10 +24,10 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 
-// The library's own binding writes, wrapped so N7, R5 and R8 can make one fail.
+// The library's own binding writes and first read, wrapped so N7, R5, R8 and S5 can make one fail.
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
-  return { ...pos, bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister) };
+  return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister) };
 });
 
 const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
@@ -662,4 +662,131 @@ test('R8: a binding that cannot be removed stays drawn, and an empty list then k
   app.stop();
   expect(await storedBinding()).toEqual(GONE);
   expect(await sessionRows()).toEqual([]);
+});
+
+/** GONE's session is closed and its closure row written; the close is finished once its reservation is applied. The
+ *  register document is written by the library's own calls, in the order `writeClosure` makes them. */
+const seedClose = async ({ applied }: { applied: boolean }) => {
+  await bindTo(GONE);
+  await seedSession('reserved', GONE.id, 'closed');
+  await atRest(async ({ register_sessions, closures }, storeKey) => {
+    await mintClosureNumber(register_sessions, storeKey, GONE.id, {
+      id: 'reserved', session_id: 'reserved', register_id: GONE.id, number: 0,
+      opened_at: '2026-12-01T09:00:00Z', closed_at: '2026-12-01T17:00:00Z',
+      till_expected: {}, expected: { cash: 10000 }, counted: { cash: 10000 }, variance: { cash: 0 },
+      period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0,
+      unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test',
+      breakdowns: {}, order_ids: [], movement_ids: [], print_count: 0,
+    } as unknown as Closure);
+    const { row } = (await readRegister(register_sessions))!.stores[storeKey].registers![GONE.id].closure_reservation!;
+    await closures.insert({ ...row, order_ids: [], movement_ids: [] });
+    if (applied) await advancePerpetual(register_sessions, storeKey, GONE.id, { salesMinor: 0, refundsMinor: 0, closureId: 'reserved' });
+  });
+};
+/** Has the next call of `write` store at once and answer after `release`. */
+function holdAnswer(write: typeof bindRegister | typeof unbindRegister) {
+  const mock = vi.mocked(write as typeof bindRegister);
+  const store = mock.getMockImplementation()!;
+  const stored = vi.fn();
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  mock.mockImplementationOnce(async (...args) => { await store(...args); stored(); await released; });
+  return { stored, release };
+}
+/** Signs in cashier `id` of the first cashier's store. */
+function signInAs(app: ReturnType<typeof start>, id: number, site: ReturnType<typeof siteAt>) {
+  sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state: 's', site }));
+  act(() => { app.auth.completeSignIn(`?state=s&access_token=b&refresh_token=b&expires_at=2000000000&id=${id}&uuid=cashier-${id}&display_name=Cashier`); });
+}
+
+test('S1: a close interrupted after its closure was written keeps its register, so it can be finished', async () => {
+  await seedClose({ applied: false });
+  let snapshot!: ReturnType<typeof holdReads>;
+  // Only the snapshot of a session reads the movements: the till has not seen the session when the list is decided.
+  const app = start(async () => { snapshot = holdReads(app.collections.cash_movements); return [FRONT]; });
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  await act(async () => snapshot.release());
+  await waitFor(() => expect(app.register.session?.id).toBe('reserved'));
+  expect(await screen.findByTestId('register-column-finish-close-button')).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(GONE);
+});
+
+test('S2: a finished close at a register that is gone lets the till move', async () => {
+  await seedClose({ applied: true });
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.session).toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+});
+
+test('S3: a binding removed as the cashier signed out is not drawn again when they return', async () => {
+  await bindTo(GONE);
+  const { site } = loadSession()!;
+  const unbind = holdAnswer(unbindRegister);
+  const app = start(vi.fn<ListRegisters>(async () => { throw new Error('offline'); }).mockResolvedValueOnce([FRONT, BACK]));
+  await waitFor(() => expect(unbind.stored).toHaveBeenCalled());
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  act(() => app.auth.signOut());
+  await act(async () => unbind.release());
+  await settle();
+  signInAs(app, 2, site);
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  expect(app.register.boundRegisterId).toBeNull();
+  expect(screen.getByTestId('register-picker-unreachable-retry')).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('S4: a pick still being saved for one cashier does not refuse the next cashier\'s', async () => {
+  const first = loadSession()!;
+  const list = lists(FRONT, BACK);
+  const app = start(list);
+  const row = await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  const pick = holdAnswer(bindRegister);
+  fireEvent.click(row);
+  await waitFor(() => expect(pick.stored).toHaveBeenCalled());
+  signInAs(app, 3, first.site);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${BACK.id}`));
+  await boundTo(app, BACK.id);
+  await act(async () => pick.release());
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
+});
+
+test('S5: a register document that cannot be read at the start draws the unreachable card; Try again reads it again', async () => {
+  // The first call is the order store's own, as it opens.
+  const ensure = vi.mocked(ensureRegister).getMockImplementation()!;
+  vi.mocked(ensureRegister).mockImplementationOnce(ensure).mockRejectedValueOnce(new Error('disk error'));
+  const list = lists(FRONT);
+  const app = start(list);
+  const retry = await screen.findByTestId('register-picker-unreachable-retry');
+  expectNoCart();
+  expect(list).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
+test('S6: a list request that never settles is asked again when the till comes back online', async () => {
+  const stalled = pending();
+  const list = lists(FRONT).mockImplementationOnce(stalled.list);
+  const app = start(list);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('register-list-loading')).not.toBeNull();
+  app.setOnline('offline');
+  app.setOnline('online-website-available');
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(list).toHaveBeenCalledTimes(2);
+  await act(async () => stalled.answer(BACK));
+  await settle();
+  expect(app.register.registers).toEqual([FRONT]);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
 });

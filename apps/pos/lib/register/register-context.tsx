@@ -62,18 +62,32 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     setLiveVersion(v => v + 1);
   }, []);
 
+  const [attempt, setAttempt] = useState(0);
+  // The database whose first read failed: with no device register the list is never asked for.
+  const [failedHost, setFailedHost] = useState<Host | null>(null);
+  // An opening writes at the register it was pressed at and a decision moves the till, so on one database each waits for
+  // the other. A turn that failed lets the next one run.
+  const turns = useRef(new WeakMap<Host, Promise<unknown>>());
+  const inTurn = <T,>(host: Host, run: () => Promise<T>): Promise<T> => {
+    const turn = (turns.current.get(host) ?? Promise.resolve()).then(run, run);
+    turns.current.set(host, turn);
+    return turn;
+  };
   useEffect(() => {
     if (!host || !storeKey) return;
     let mounted = true;
-    void (async () => {
+    void inTurn(host, async () => {
       const doc = await ensureRegister(host, REGISTER_ID);
       const stored = await readBoundRegister(host, storeKey);
       if (!mounted) return;
-      setDevice({ host, id: doc.id, name: doc.name });
-      if (stored) setBinding({ storeKey, ...stored });
-    })();
+      // The same object on a retry: a new one would ask for the list a second time.
+      setDevice(current => current?.host === host ? current : { host, id: doc.id, name: doc.name });
+      // With nothing stored, a binding still drawn from this cashier's last time here is gone.
+      setBinding(current => stored ? { storeKey, ...stored } : current?.storeKey === storeKey ? null : current);
+      setFailedHost(null);
+    }).catch(() => { if (mounted) setFailedHost(host); });
     return () => { mounted = false; };
-  }, [host, storeKey]);
+  }, [host, storeKey, attempt]);
 
   const catalogueValue = useCatalogue();
   const { catalogue } = catalogueValue;
@@ -85,20 +99,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     || (!!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register)));
   const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
   const registers = list?.registers ?? NO_REGISTERS;
-  const registerList = list?.state ?? 'loading';
-  const [attempt, setAttempt] = useState(0);
+  const registerList = list?.state ?? (host && failedHost === host ? 'unreachable' : 'loading');
   const requesting = useRef(false);
   // The databases a session was seen in since the start: there the till keeps its register until the next start, as the
   // cashier may still be looking at the closure of the one they just closed.
   const sessionSeen = useRef(new WeakSet<Host>());
-  // An opening writes at the register it was pressed at and a decision moves the till, so on one database each waits for
-  // the other. A turn that failed lets the next one run.
-  const turns = useRef(new WeakMap<Host, Promise<unknown>>());
-  const inTurn = <T,>(host: Host, run: () => Promise<T>): Promise<T> => {
-    const turn = (turns.current.get(host) ?? Promise.resolve()).then(run, run);
-    turns.current.set(host, turn);
-    return turn;
-  };
   const latestHost = useRef(host);
   latestHost.current = host;
   useEffect(() => {
@@ -112,7 +117,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
         await inTurn(host, async () => {
           if (!live) return;
           const bound = await readBoundRegister(host, storeKey);
-          const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, registers.map(register => register.id), bound?.id ?? null);
+          const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, storeKey, registers.map(register => register.id), bound?.id ?? null);
           if (!live) return;
           const outsideName = outside === bound?.id ? bound?.name : outside === own.id ? own.name : 'This till';
           const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
@@ -138,22 +143,23 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const online = useIsOnline();
   const wasOnline = useRef(online);
   useEffect(() => {
-    if (online && !wasOnline.current) retryRegisters();
+    // Also while a request is pending: one that stalled as the connection dropped may never settle.
+    if (online && !wasOnline.current && registerList !== 'ready') setAttempt(n => n + 1);
     wasOnline.current = online;
   }, [online]);
 
   const unbound = setting && outbox.enabled && host !== null && boundRegisterId === null;
-  const picking = useRef(false);
+  const picking = useRef(new WeakSet<Host>());
   const pickRegister = (id: string) => {
     const picked = registers.find(register => register.id === id);
-    if (!host || !unbound || !picked || picking.current) return;
-    picking.current = true;
+    if (!host || !unbound || !picked || picking.current.has(host)) return;
+    picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
       await bindRegister(host, storeKey, { id: picked.id, name: picked.name });
       if (latestHost.current === host) setBinding({ storeKey, id: picked.id, name: picked.name });
     }).catch(() => { toast({ type: 'error', title: 'Could not save the register. Try again.' }); })
-      .finally(() => { picking.current = false; });
+      .finally(() => { picking.current.delete(host); });
   };
 
   const enabled = setting && outbox.enabled && !!boundRegisterId;
