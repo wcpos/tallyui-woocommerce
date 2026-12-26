@@ -74,7 +74,8 @@ export function databaseName(session: Session): string {
 }
 
 export async function startCatalogue(
-  session: Session, options: { storage?: unknown; fetchImpl?: typeof fetch } = {},
+  // onProgress gets the percent done as each step of the start ends; a failed start reports only the steps that ended.
+  session: Session, options: { storage?: unknown; fetchImpl?: typeof fetch; onProgress?: (percent: number) => void } = {},
 ): Promise<Catalogue> {
   const connector = createWooCommerceConnector();
   const requestMetrics = createRequestMetrics();
@@ -86,17 +87,20 @@ export async function startCatalogue(
     fetch: meteredFetch((input, init) => globalThis.fetch(input, init), requestMetrics, { serverLoadHeader: 'X-Server-Load' }),
   };
   const store = await fetchStoreInfo(session, context.headers, options.fetchImpl);
+  options.onProgress?.(25);
   const [permissions, registry] = await Promise.all([
     fetchCashierCapabilities(session, context.headers, options.fetchImpl),
     fetchPermissionRegistry(session, context.headers, options.fetchImpl),
   ]);
   const cashier: CashierCapabilities = { ...permissions, registry };
   const capabilities = await connector.capabilities?.(context);
+  options.onProgress?.(50);
   const db = await createTallyDatabase({
     connector, name: databaseName(session),
     // SQLite-wasm per ADR 0004; tests pass memory storage explicitly.
     storage: options.storage ?? appStorage(),
   });
+  options.onProgress?.(75);
   // House rule: local-only collections, never replicated.
   const {
     parked_carts: parkedCarts, receipt_emails: receiptEmails, logs, sync_cadence: syncCadence, request_metrics,
@@ -115,6 +119,7 @@ export async function startCatalogue(
   // Also local only (v2 device-local schema); the Print Dialog stays in memory, never stored.
   const printerProfiles = await addPrinterProfileCollection(db);
   const scannerProfiles = await addScannerProfileCollection(db);
+  options.onProgress?.(90);
   const logStore = attachLogStore(logs);
   // RxDB fixes the page size at start, so a change on the Performance page applies from the next start.
   const { pullBatchSize } = cadenceProfile;
