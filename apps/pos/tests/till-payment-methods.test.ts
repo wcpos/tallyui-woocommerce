@@ -1,14 +1,28 @@
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { APP_PAYMENT_METHODS, tillPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const key = 'tallywoo.payment_methods.v1';
+const baseUrl = 'https://shop.example/wp-json/wcpos/v2';
+const context = () => ({ connectorId: 'woo', baseUrl, headers: {} });
+const cashOnly = [APP_PAYMENT_METHODS[0]];
+const stored = () => JSON.parse(localStorage.getItem(key) ?? '{}');
+const seed = () => localStorage.setItem(key, JSON.stringify({ [baseUrl]: cashOnly }));
+const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-test('undefined, empty and core defaults select the app cash and card descriptors', () => {
-  for (const input of [undefined, [], defaultPaymentMethods()]) {
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+test('undefined and core defaults select the app cash and card descriptors', () => {
+  for (const input of [undefined, defaultPaymentMethods()]) {
     expect(tillPaymentMethods(input)).toBe(APP_PAYMENT_METHODS);
   }
+  expect(tillPaymentMethods([])).toEqual([]);
   expect(APP_PAYMENT_METHODS.map(method => method.id)).toEqual(['pos_cash', 'pos_card']);
   expect(APP_PAYMENT_METHODS.map(method => method.kind)).toEqual(['cash', 'card']);
   expect(APP_PAYMENT_METHODS.map(wireMethodOf)).toEqual(['cash', 'external']);
@@ -24,28 +38,32 @@ test('a fork list is returned unchanged with its cash rounding intact', () => {
   expect(result[0].defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
 });
 
-test('reader-only methods select the app descriptors', () => {
-  const readers = APP_PAYMENT_METHODS.map(method => ({ ...method, capture: { ...method.capture, mode: 'reader' } }));
-  expect(tillPaymentMethods(readers)).toBe(APP_PAYMENT_METHODS);
+const readers = APP_PAYMENT_METHODS.map(method => ({ ...method, capture: { ...method.capture, mode: 'reader' } }));
+test('reader-only methods leave no tiles', () => {
+  expect(tillPaymentMethods(readers)).toEqual([]);
 });
 
 test('the app descriptors never round', () => {
   for (const method of APP_PAYMENT_METHODS) expect(method.defaults.rounding).toBeNull();
 });
 
-test('a rejected paymentMethods request warns once and settles ready with the app descriptors', async () => {
+test('L4: a rejected first read warns once, offers retry and stops retrying on unmount', async () => {
   const error = new Error('Unavailable');
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const connector = { paymentMethods: vi.fn().mockRejectedValue(error) };
-  const context = () => ({ connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} });
-  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  const { result, unmount } = renderHook(() => useTillPaymentMethods(connector, context));
   expect(result.current.ready).toBe(false);
-  expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
-  await waitFor(() => expect(result.current.ready).toBe(true));
-  expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+  expect(result.current.methods).toEqual([]);
+  await advance();
+  expect(result.current).toMatchObject({ ready: false, methods: [], problem: 'unread' });
+  expect(localStorage.getItem(key)).toBeNull();
   expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+  await advance(60_000);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
   expect(warn).toHaveBeenCalledTimes(1);
   expect(warn).toHaveBeenCalledWith('till payment methods:', error);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('a connector without paymentMethods is ready at once with the app descriptors', () => {
@@ -57,27 +75,130 @@ test('a connector without paymentMethods is ready at once with the app descripto
   expect(context).not.toHaveBeenCalled();
 });
 
-test('a resolved fork list reaches the till with its cash rounding', async () => {
+test.each([true, false])('L1: the answered list keeps its cash rounding and is stored (older list %s)', async older => {
+  if (older) seed();
   const [cash, card] = APP_PAYMENT_METHODS;
   const methods: PaymentMethodDescriptor[] = [
     { ...cash, defaults: { ...cash.defaults, rounding: { incrementMinor: 5, mode: 'nearest' } } }, card,
   ];
   const connector = { paymentMethods: vi.fn().mockResolvedValue(methods) };
-  const context = () => ({ connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} });
   const { result } = renderHook(() => useTillPaymentMethods(connector, context));
   expect(result.current.ready).toBe(false);
-  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(result.current.methods).toEqual([]);
+  await advance();
+  expect(result.current.ready).toBe(true);
+  expect(stored()).toEqual({ [baseUrl]: methods });
   expect(result.current.methods).toBe(methods);
   expect(result.current.methods[0].defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
   expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
 });
 
-test('a resolved 404 (core defaults) settles ready with the app descriptors', async () => {
+test.each([true, false])('L6: a 404 uses the app descriptors and clears only this site (older list %s)', async older => {
+  const other = { 'https://other.example': cashOnly };
+  if (older) localStorage.setItem(key, JSON.stringify({ ...other, [baseUrl]: cashOnly }));
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const connector = { paymentMethods: vi.fn().mockResolvedValue(defaultPaymentMethods()) };
-  const context = () => ({ connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} });
   const { result } = renderHook(() => useTillPaymentMethods(connector, context));
-  await waitFor(() => expect(result.current.ready).toBe(true));
+  await advance();
+  expect(result.current.ready).toBe(true);
   expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+  expect(stored()).toEqual(older ? other : {});
   expect(warn).not.toHaveBeenCalled();
+});
+
+test.each(['network', '500'])('L2: %s failure keeps exactly the stored methods', async failure => {
+  seed();
+  vi.stubGlobal('fetch', async () => {
+    if (failure === 'network') throw new TypeError('offline');
+    return new Response(null, { status: 500 });
+  });
+  const connector = createWooCommerceConnector();
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  expect(result.current.methods).toEqual([]);
+  await advance();
+  expect(result.current.ready).toBe(true);
+  expect(result.current.methods).toEqual(cashOnly);
+  expect(result.current.methods.map(m => m.id)).not.toContain('pos_card');
+  expect(stored()).toEqual({ [baseUrl]: cashOnly });
+});
+
+test('L3: reopening offline uses the list saved by the previous mount', async () => {
+  const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(cashOnly).mockRejectedValue(new Error('offline')) };
+  const first = renderHook(() => useTillPaymentMethods(connector, context));
+  await advance();
+  first.unmount();
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  await advance();
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  expect(result.current.ready).toBe(true);
+  expect(result.current.methods).toEqual(cashOnly);
+  expect(result.current.methods.map(m => m.id)).not.toContain('pos_card');
+  expect(stored()).toEqual({ [baseUrl]: cashOnly });
+});
+
+test.each([true, false])('L5: a silent store times out at 30 seconds (stored list %s)', async saved => {
+  if (saved) seed();
+  vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  }));
+  const connector = createWooCommerceConnector();
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  await advance(29_999);
+  expect(result.current).toMatchObject({ ready: false, methods: [], reading: true });
+  await advance(1);
+  expect(result.current).toMatchObject({ ready: saved, methods: saved ? cashOnly : [], reading: false });
+  expect(result.current.problem).toBe(saved ? undefined : 'unread');
+  expect(stored()).toEqual(saved ? { [baseUrl]: cashOnly } : {});
+});
+
+test.each([{ methods: [] }, { methods: readers }])('L7: an unusable list is stored and can be retried ($methods)', async ({ methods }) => {
+  seed();
+  const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(methods).mockResolvedValue(cashOnly) };
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  await advance(60_000);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(stored()).toEqual({ [baseUrl]: methods });
+  act(() => { result.current.retry(); result.current.retry(); });
+  expect(result.current.reading).toBe(true);
+  await advance();
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  expect(result.current.methods).toEqual(cashOnly);
+});
+
+test.each([
+  { row: 'L8', saved: true, hold: false },
+  { row: 'L9', saved: true, hold: true },
+  { row: 'L10', saved: false, hold: true },
+])('$row: quiet recovery (saved $saved, hold $hold)', async ({ saved, hold }) => {
+  if (saved) seed();
+  const next = [APP_PAYMENT_METHODS[1]];
+  const connector = { paymentMethods: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(next) };
+  const { result, rerender } = renderHook(open => useTillPaymentMethods(connector, context, open), { initialProps: false });
+  await advance();
+  rerender(hold);
+  await advance(59_999);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+  expect(result.current.methods).toEqual(saved ? cashOnly : []);
+  expect(result.current.problem).toBe(saved ? undefined : 'unread');
+  await advance(1);
+  expect(stored()).toEqual({ [baseUrl]: next });
+  expect(result.current.ready).toBe(true);
+  expect(result.current.methods).toEqual(saved && hold ? cashOnly : next);
+  rerender(false);
+  expect(result.current.methods).toEqual(next);
+  await advance(60_000);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  JSON.stringify({ 'https://other.example': cashOnly }), '{',
+  JSON.stringify({ [baseUrl]: [...cashOnly, { ...cashOnly[0], defaults: null }] }),
+])('L11: an unrelated or invalid stored list is ignored and left intact (%#)', async raw => {
+  localStorage.setItem(key, raw);
+  const connector = { paymentMethods: vi.fn().mockRejectedValue(new Error('offline')) };
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  await advance();
+  expect(result.current).toMatchObject({ ready: false, problem: 'unread', methods: [] });
+  expect(localStorage.getItem(key)).toBe(raw);
 });

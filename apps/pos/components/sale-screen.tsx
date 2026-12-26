@@ -203,7 +203,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }));
   // ADR-094 D5: the split path's payment-method descriptors; it mounts the pane only once a connector has answered.
   const splitConnector = outbox.enabled && props.multiplePayments === true && auth?.session ? connector : undefined;
-  const tillMethods = useTillPaymentMethods(splitConnector, requestContext);
+  const tillMethods = useTillPaymentMethods(splitConnector, requestContext, sale.stage.kind === 'tender');
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
@@ -412,7 +412,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} methods={tillMethods.methods}
-    methodsReady={splitConnector !== undefined && tillMethods.ready} />;
+    methodsReady={splitConnector !== undefined && tillMethods.ready} problem={tillMethods.problem}
+    reading={tillMethods.reading} retry={tillMethods.retry} />;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
   const cartPane = (

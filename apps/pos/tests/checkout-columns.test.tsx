@@ -52,7 +52,7 @@ function OrderStoreReady() {
 }
 
 /** Two Espresso ($6.00) and a Cold Brew ($4.00), then Checkout. */
-async function checkout({ multi = true, width = 1024, position = 'left', offline = false } = {}) {
+async function checkout({ multi = true, width = 1024, position = 'left', offline = false, problem = false } = {}) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', position }));
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
@@ -75,8 +75,31 @@ async function checkout({ multi = true, width = 1024, position = 'left', offline
   setLineQuantity('Espresso', 2);
   if (width >= 900) expect(within(screen.getByTestId('pos-cart-panel')).queryAllByTestId('quantity-popover-trigger')).toHaveLength(2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId(multi ? 'tender-keypad' : 'checkout-keypad');
+  await screen.findByTestId(problem ? 'tender-methods-problem' : multi ? 'tender-keypad' : 'checkout-keypad');
 }
+
+test.each([
+  ['unread', 'The payment methods could not be read from the store.'],
+  ['none', "This store has no payment method the till can use. Switch one on in the store's POS settings."],
+])('%s: checkout shows an alert, Retry and Cancel without payment tiles', async (problem, message) => {
+  const read = vi.fn().mockResolvedValueOnce(problem === 'unread' ? new Response(null, { status: 500 })
+    : Response.json({ schema: 1, contract: '1.3', methods: [] })).mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const fetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
+  await checkout({ problem: true });
+  const alert = screen.getByTestId('tender-methods-problem');
+  expect(alert.getAttribute('role')).toBe('alert');
+  expect(alert.textContent).toBe(message);
+  expect(screen.queryByTestId('tender-method-pos_cash')).toBeNull();
+  expect(screen.getByTestId('checkout-close')).not.toBeNull();
+  expect(screen.getByTestId('checkout-ledger-empty')).not.toBeNull();
+  const retry = screen.getByTestId('tender-methods-retry');
+  expect(retry.textContent).toBe('Try again');
+  fireEvent.click(retry);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(retry.getAttribute('aria-disabled') === 'true' || retry.hasAttribute('disabled')).toBe(true);
+  await screen.findByTestId('tender-method-pos_cash');
+}, 20_000);
 
 const cart = () => within(screen.getByTestId('pos-cart-panel'));
 // The split path's tender is the library TenderPane (ADR-094 B-2b); the single path keeps the app's.
