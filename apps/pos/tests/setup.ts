@@ -4,6 +4,8 @@ import { configure, getConfig } from '@testing-library/react';
 // length, and until then the screen shows its loading state (#692). A test's own stub replaces this.
 globalThis.fetch = (input) => {
   const url = typeof input === 'object' && 'url' in input ? input.url : String(input);
+  // A store without the list.
+  if (new URL(url, 'https://shop.example').pathname.endsWith('/payment-methods')) return Promise.resolve(new Response(null, { status: 404 }));
   return Promise.reject(new TypeError(`Tests do not use the network: ${url}`));
 };
 

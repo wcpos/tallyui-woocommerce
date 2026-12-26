@@ -10,7 +10,9 @@ import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { loadSession, saveSession } from '../lib/auth/session';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
+import paymentMethods from './fixtures/fork-payment-methods.json';
 import * as CatalogueContext from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -47,6 +49,48 @@ function OrderStoreReady() {
   const outbox = useOutbox();
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
+
+test('a quiet read adds Card only after the open cash payment is cancelled and reopened', async () => {
+  const key = 'tallywoo.payment_methods.v1';
+  const site = loadSession()!.site.wcposApiUrl;
+  localStorage.setItem(key, JSON.stringify({ [site]: [APP_PAYMENT_METHODS[0]] }));
+  const read = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(Response.json(paymentMethods));
+  const fetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read()
+    : String(input).endsWith('/stores') ? Response.json(stores) : fetch(input));
+  const connector = createWooCommerceConnector();
+  const storage = getRxStorageMemory();
+  const view = (multi: boolean) => (
+    <SessionProvider>
+      <OutboxProvider storage={storage}>
+        <OrderStoreReady />
+        <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={multi} />
+        <PortalHost />
+      </OutboxProvider>
+    </SessionProvider>
+  );
+  const { rerender } = render(view(false));
+  await screen.findByText('Order store ready');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    rerender(view(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByText('Espresso'));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(screen.getByTestId('tender-method-pos_cash')).not.toBeNull();
+    expect(screen.queryByTestId('tender-method-pos_card')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(JSON.parse(localStorage.getItem(key)!)[site]).toHaveLength(2);
+    expect(screen.queryByTestId('tender-method-pos_card')).toBeNull();
+    fireEvent.click(screen.getByTestId('checkout-close'));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(screen.getByTestId('tender-method-pos_card')).not.toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+}, 20_000);
 
 test.each([
   { scenario: 'a scan adds a line during the two-pane checkout', code: '2000000000015', leg: false, before: '$3.00', after: '$6.00', quantity: '2' },
@@ -187,6 +231,7 @@ test('the existing outbox transport sees a catalogue capability that arrives lat
   const catalogue = vi.spyOn(CatalogueContext, 'useCatalogue').mockReturnValue({ catalogue: null, products: [], status: 'starting' });
   // connector 5.6.1 reads /site (stock WCPOS 1.10.20) and /status, which must advertise order_payments_list for a split.
   const fetchStub = vi.fn<typeof fetch>(async input => String(input).endsWith('/site') ? Response.json({ wcpos_version: '1.10.20' })
+    : String(input).endsWith('/payment-methods') ? new Response(null, { status: 404 })
     : String(input).endsWith('/status') ? Response.json({ capabilities: ['order_payments_list'] }) : Response.json({
     document: { id: 115, status: 'completed', total: '6.000000' }, currentRevision: 'r1',
   }, { status: 201 }));
