@@ -5,12 +5,12 @@ import { orderPaymentOptions } from './order-payment-methods';
 test('store methods keep their order and title even when an order names the method differently', () => {
   const cash = paymentMethodOf('cash');
   const card = paymentMethodOf('external');
-  expect(orderPaymentOptions([cash, card, cash], [{ payments: [
+  expect(orderPaymentOptions([card, cash, card], [{ payments: [
     { method: 'cash', title: 'Old cash', amountMinor: 300 },
     { method: 'ach', title: 'ACH', amountMinor: 100 },
   ] }])).toEqual([
-    { value: 'cash', label: 'Cash', kind: 'cash' },
     { value: 'external', label: 'Card terminal', kind: 'card' },
+    { value: 'cash', label: 'Cash', kind: 'cash' },
     { value: 'ach', label: 'ACH', kind: 'other' },
   ]);
 });
