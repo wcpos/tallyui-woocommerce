@@ -80,9 +80,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const [sales, setSales] = useState<PosOrder[]>([]);
   const [successors, setSuccessors] = useState<PosOrder[]>([]);
   const [rows, setRows] = useState<Closure[]>([]);
-  // The document the print sheet shows; `reprint` is the one mounted for the browser's print.
+  // The document the print sheet shows, mounted for the browser's print as long as the sheet is open.
   const [sheet, setSheet] = useState<Closure | 'x' | 'summary' | null>(null);
-  const [reprint, setReprint] = useState<Closure | 'x' | 'summary' | 'table' | null>(null);
+  const [tablePrint, setTablePrint] = useState(false);
+  const reprint = sheet ?? (tablePrint ? 'table' : null);
   // The open sheet's document printed, so its button says Print again.
   const [printed, setPrinted] = useState(false);
   const [openClosureId, setOpenClosureId] = useState<string | null>(null);
@@ -118,9 +119,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const { closures, openSession } = closuresScope(rows, { range: closuresRange, registerId: register.boundRegisterId ?? '',
     storeKey, cashier: closuresCashier, today, active });
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
-  const print = (shown: typeof reprint) => { setReprint(shown); setPrintRequest(value => value + 1); };
-  // The last print's document goes as a sheet opens, so the sheet's button starts from its own label.
-  const openSheet = (shown: typeof sheet) => { setReprint(null); setPrinted(false); setSheet(shown); };
+  const print = () => setPrintRequest(value => value + 1);
+  const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };
   const printXReport = () => openSheet('x');
   const reportCashierRows = reportCashiers([...(user ? [user] : []), ...cashiers.map(entry => entry.tokens.user)]);
   // The register's resolver too (register-context.tsx), so a closure's names match the ones it was stamped with.
@@ -222,7 +222,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // An X-report's sheet closes when the session it shows ends.
   useEffect(() => setSheet(shown => shown === 'x' ? null : shown), [register.session?.id]);
   useEffect(() => {
-    if (!reprint) return;
+    if (!printRequest) return;
     // Portal publishes to its host in an effect; print after that DOM update.
     const timer = setTimeout(() => {
       const failure = printReceipt('report');
@@ -230,7 +230,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       else setPrinted(true);
     }, 0);
     return () => clearTimeout(timer);
-  }, [reprint, printRequest]);
+  }, [printRequest]);
 
   return (
     <View className="flex-1 bg-background" dataSet={reprint ? { print: 'hide' } : undefined}>
@@ -315,7 +315,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         </ReportsHero>
         <ReportCards period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
           categories={categories} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} />
-        {openTable && table && <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => print('table')}
+        {openTable && table && <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => { setTablePrint(true); print(); }}
           filters={openTable === 'products' && categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
             icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
@@ -324,7 +324,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       </ScrollView>}
       {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
       {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
-        onPrint={() => print(sheet)} onClose={() => setSheet(null)}>{documentOf(sheet, true)}</PrintSheet>}
+        onPrint={print} onClose={() => setSheet(null)}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
         {reprint === 'table'
           ? table && <SalesTablePrint table={table} storeName={storeName} scope={panelScope} locale={locale} />

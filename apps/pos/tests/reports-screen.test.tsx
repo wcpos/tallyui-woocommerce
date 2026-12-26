@@ -1917,7 +1917,6 @@ async function checkSheet(button: HTMLElement, kind: 'closure' | 'sales-summary'
   // A print on opening would come from a timer: let it run.
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(print).not.toHaveBeenCalled();
-  expect(screen.queryByTestId(printId)).toBeNull();
   expect(sheet.getAllByRole('heading')[0].textContent).toBe(want.title);
   expect(sheet.getByTestId('print-sheet-description').textContent).toBe(want.description);
   expect(sheet.getByTestId('print-sheet-print').textContent).toBe(want.label);
@@ -1925,6 +1924,8 @@ async function checkSheet(button: HTMLElement, kind: 'closure' | 'sales-summary'
   expect(preview.hasAttribute('data-print')).toBe(false);
   expect(getComputedStyle(preview).display).not.toBe('none');
   const shown = lines(previewId);
+  // The browser's own print command prints this too, before the sheet's button is pressed.
+  expect(lines(printId)).toEqual(shown);
   fireEvent.click(sheet.getByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printed).toEqual([shown]);
@@ -1995,6 +1996,33 @@ test('Print summary opens the summary in a sheet under its own test ids before i
   // With the print mounted beside the preview, no id is on screen twice.
   const ids = screen.getAllByTestId(/^sales-summary/).map(node => node.getAttribute('data-testid'));
   expect(new Set(ids).size).toBe(ids.length);
+}, 20_000);
+
+test("closing the summary's sheet, with Close or Escape, takes its print document away and prints nothing", async () => {
+  await setup();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const hidden = () => screen.getByTestId('reports-hero').closest('[data-print="hide"]') !== null;
+  const openSheet = async () => {
+    fireEvent.click(screen.getByTestId('reports-print-summary'));
+    await screen.findByTestId('sales-summary-print');
+    expect(hidden()).toBe(true);
+  };
+  const closed = async () => {
+    await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sales-summary-print')).toBeNull());
+    expect(hidden()).toBe(false);
+  };
+  await openSheet();
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await closed();
+  await openSheet();
+  fireEvent.keyDown(screen.getByTestId('reports-print-sheet'), { key: 'Escape' });
+  await closed();
+  // A print on opening or closing would come from a timer: let it run.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(print).toHaveBeenCalledTimes(1);
 }, 20_000);
 
 test.each([

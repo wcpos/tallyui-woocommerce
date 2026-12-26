@@ -82,7 +82,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     }
   }, [register?.enabled, register?.session?.status, register?.lastClosure]);
   if (!register?.enabled) return <>{children}</>;
-  const xReport = !showClosure && register.session && {
+  // The X-report's sheet and its print document are mounted together, so the browser's own print command prints it too.
+  const xReport = showXReport && !showClosure && register.session && {
     kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
     registerName: register.registerName ?? 'This till',
     resolveCashierName: (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id),
@@ -95,7 +96,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     return doc;
   } } };
   return (
-    <View className="flex-1" dataSet={showClosure || (xPrint > 0 && register.session) ? { print: 'hide' } : undefined}>
+    <View className="flex-1" dataSet={showClosure || xReport ? { print: 'hide' } : undefined}>
       {/* No row of its own over the column: v2 draws one bar over the cart (cart/index.tsx RegisterBar), so the
           register's pill is RegisterBarShell's and the way into the panel is the cashier sheet's drawer door.
           No registerName: a Tally till has one register, so RegisterPanel titles itself "Register", as v2
@@ -108,12 +109,12 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
         openedBy={opener ? { name: opener } : undefined} />
-      {showXReport && xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
+      {xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
         description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
         printed={printed} onPrint={printXReport} onClose={() => setShowXReport(false)}>
         <ClosurePrint {...xReport} preview />
       </PrintSheet>}
-      {xPrint > 0 && xReport && <Portal name="x-report-print">
+      {xReport && <Portal name="x-report-print">
         <ClosurePrint {...xReport} />
       </Portal>}
       {showClosure && register.lastClosure && <>

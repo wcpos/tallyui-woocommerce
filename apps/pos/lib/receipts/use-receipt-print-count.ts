@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { REPORT_DOCUMENTS } from './print-receipt';
 import { readReceiptPrints, recordReceiptPrint } from './receipt-prints';
 
 // Every listener of one print (the sale's and Orders' sheets can share an order) gets the same Event: count each id once.
@@ -11,6 +12,8 @@ export function useReceiptPrintCount(orderId: string | null): number {
     if (orderId === null || typeof window === 'undefined') return;
     // The count persists on this device only; afterprint also fires when the dialog is cancelled.
     const onAfterPrint = (event: Event) => {
+      // A mounted report document is what printed (print-receipt.ts), not this receipt.
+      if (document.querySelector(REPORT_DOCUMENTS)) return;
       const ids = counted.get(event) ?? new Set<string>();
       if (!ids.has(orderId)) { counted.set(event, ids.add(orderId)); recordReceiptPrint(orderId); }
       setState({ orderId, count: readReceiptPrints(orderId) });
