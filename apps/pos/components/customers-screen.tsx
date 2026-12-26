@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
@@ -100,6 +100,10 @@ function searchErrorMessage(cause: unknown): string {
     : `Could not reach the store's customers: ${(cause as Error).message}`;
 }
 
+function CustomersList({ onEndReached, children }: { onEndReached(): void; children: ReactNode }) {
+  return <ScrollView testID="customers-body" {...useNearEnd(onEndReached)}>{children}</ScrollView>; // The near-end memory leaves with the list.
+}
+
 export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, defaultCountry }: CustomersScreenProps): JSX.Element {
   const { term, query, type, set } = useSearchTerm();
   const [results, setResults] = useState<Customer[]>([]);
@@ -125,7 +129,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   // '' is the default list; one typed character keeps it rather than loading it again.
   const asked = query.length < MIN_QUERY_CHARS ? '' : query;
 
-  useEffect(() => {
+  useLayoutEffect(() => { // Before a scroll can reach loadMore with the new search and the old page.
     const mine = ++request.current;
     setResults([]);
     setTotal(null);
@@ -162,7 +166,6 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       setMore(undefined);
     }, () => { if (mine === request.current) setMore('failed'); });
   }
-  const scroll = useNearEnd(loadMore);
   function clear() { set(''); }
   function retry() { setAttempt(n => n + 1); }
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
@@ -218,7 +221,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     <EmptyState kind={asked ? 'no-results' : 'empty'} title={asked ? 'No customers match your search' : 'No customers yet'} description={asked ? undefined : 'Customers you add, and anyone who buys from you, will appear here.'} action={asked ? { label: 'Clear search', onPress: clear } : undefined} />
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
-      <ScrollView testID="customers-body" {...scroll}>
+      <CustomersList onEndReached={loadMore}>
         {touchRows ? shown.map(c => (
           <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
@@ -246,7 +249,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
           <Text>More customers couldn't be loaded.</Text>
           <Button testID="customers-more-retry" disabled={searching} onPress={() => loadMore(true)}><Text>Try again</Text></Button>
         </>}
-      </ScrollView>
+      </CustomersList>
   );
   const listing = !error && !searching && results.length > 0;
   const addButton = <IconButton testID="customers-add-button" accessibilityLabel="Add new customer" variant="ghost" accessibilityHint={createBlockedReason}

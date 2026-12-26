@@ -824,6 +824,42 @@ test.each(['success', 'failure'])('a new search drops a late page %s and pages w
   expect(searchPage.mock.calls).toEqual([[''], ['', 2], ['smith'], ['smith', 2]]);
 });
 
+test('a new search whose rows are exactly as tall still asks for its own page 2', async () => {
+  const pending = new Promise<CustomerPage>(() => {});
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>((query, page) => page ? pending
+    : Promise.resolve({ customers: query ? fullPage.map(c => ({ ...c, id: `s${c.id}` })) : fullPage, total: 57 }));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  await screen.findByTestId('customers-page-spinner');
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  await screen.findByTestId('customers-row-s100');
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2], ['smith'], ['smith', 2]]);
+});
+
+// RNW's ScrollView drops a scroll within 16 ms of the last and sends it 100 ms later (ScrollViewBase.js
+// handleScrollEnd), to the props the list last had even once it has unmounted.
+test('a trailing scroll that fires after the search changed asks for no page of the old search', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: fullPage, total: 57 })
+    .mockReturnValue(new Promise<CustomerPage>(() => {}));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 1200);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  act(() => { vi.advanceTimersByTime(200); });
+  scrollTo(0, 1200);
+  scrollTo(600, 1200);
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(searchPage.mock.calls).toEqual([[''], ['smith']]);
+  act(() => { vi.advanceTimersByTime(100); });
+  expect(searchPage.mock.calls).toEqual([[''], ['smith']]);
+});
+
 test('without searchPage a scroll asks for nothing', async () => {
   const { search } = await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue(fullPage));
   scrollTo(1400, 2000);
