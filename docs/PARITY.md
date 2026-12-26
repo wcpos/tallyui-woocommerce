@@ -88,7 +88,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
-| 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No count animation or haptic |
+| 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
 | 20 | Themes, fonts, Scale, icon set | theme settings | theme-settings.tsx, W/themes.css | PARTIAL | look | S | Ten themes, fonts and Scale are there; no icon-set choice |
