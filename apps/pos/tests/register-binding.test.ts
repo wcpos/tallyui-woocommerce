@@ -39,7 +39,7 @@ test('unfinishedOutside finds the newest unfinished session at a register the st
   const store = await openOrderStore(`tallywoo_orders_${crypto.randomUUID()}`, getRxStorageMemory());
   try {
     const { register_sessions: sessions, closures } = store.orders.database.collections;
-    const find = (ids: string[] = []) => unfinishedOutside(sessions, closures, ids);
+    const find = (ids: string[] = [], boundId: string | null = null) => unfinishedOutside(sessions, closures, ids, boundId);
     const session = (id: string, register_id: string, status: RegisterSession['status'], hour: string) => sessions.insert({
       id, register_id, status, opened_at_gmt: `2026-12-01T${hour}:00:00Z`, counted_float_minor: 0,
     });
@@ -68,6 +68,13 @@ test('unfinishedOutside finds the newest unfinished session at a register the st
     expect(await find(['r-open'])).toBe('r-counting');
     expect(await find(['r-open', 'r-counting'])).toBe('r-half');
     expect(await find(['r-open', 'r-counting', 'r-half'])).toBeNull();
+
+    // The bound register's own unfinished session comes before a newer one elsewhere, whether the store lists it or not.
+    expect(await find(['r-counting'], 'r-counting')).toBeNull();
+    expect(await find([], 'r-counting')).toBe('r-counting');
+    expect(await find([], 'r-half')).toBe('r-half');
+    // Finished there: as with nothing bound.
+    expect(await find([], 'r-done')).toBe('r-open');
   } finally {
     await store.close();
   }

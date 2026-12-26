@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope, RegisterInfo } from '@tallyui/core';
-import { bindRegister, readBoundRegister, readFresh, RegisterHeldCashChangedError, type CommandTransport, type RegisterSession } from '@tallyui/pos';
+import { bindRegister, readBoundRegister, readFresh, RegisterHeldCashChangedError, unbindRegister, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
@@ -24,10 +24,10 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 
-// The library's own bindRegister, wrapped so N7 can make one write fail.
+// The library's own binding writes, wrapped so N7, R5 and R8 can make one fail.
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
-  return { ...pos, bindRegister: vi.fn(pos.bindRegister) };
+  return { ...pos, bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister) };
 });
 
 const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
@@ -505,9 +505,9 @@ function holdReads(collection: Collections[keyof Collections], which: (selector:
 }
 const settle = () => act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
 
-/** A till with GONE stored and its open card drawn, while the store's list is still on its way. */
-async function waitingAtGone() {
-  await bindTo(GONE);
+/** A till with `register` stored and its open card drawn, while the store's list is still on its way. */
+async function waitingAt(register: { id: string; name: string }) {
+  await bindTo(register);
   const slow = pending();
   const app = start(slow.list);
   await screen.findByTestId('open-register-card');
@@ -516,16 +516,22 @@ async function waitingAtGone() {
   return { app, answer: slow.answer };
 }
 
-/** The opened session kept its register: bound there, stored there, and the only session on the device. */
-async function expectOpenAtGone(app: ReturnType<typeof start>) {
-  await waitFor(() => expect(app.register.registerList).toBe('ready'));
-  expect(app.register.boundRegisterId).toBe(GONE.id);
+const waitingAtGone = () => waitingAt(GONE);
+const sessionRows = () => atRest(collections => readFresh(collections.register_sessions, { selector: {} }));
+
+/** The opened session kept its register: bound there, stored there, and beside `others` the only session on the device. */
+async function expectOpenAt(register: { id: string; name: string }, app: ReturnType<typeof start>, { list = 'ready', others = [] as unknown[] } = {}) {
+  await waitFor(() => expect(app.register.registerList).toBe(list));
+  expect(app.register.boundRegisterId).toBe(register.id);
   await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(app.register.session?.register_id).toBe(register.id);
   app.stop();
-  expect(await storedBinding()).toEqual(GONE);
-  const sessions = await atRest(collections => readFresh(collections.register_sessions, { selector: {} }));
-  expect(sessions).toEqual([expect.objectContaining({ status: 'open', register_id: GONE.id })]);
+  expect(await storedBinding()).toEqual(register);
+  const sessions = await sessionRows();
+  expect(sessions).toHaveLength(others.length + 1);
+  expect(sessions).toEqual(expect.arrayContaining([...others, expect.objectContaining({ status: 'open', register_id: register.id })]));
 }
+const expectOpenAtGone = (app: ReturnType<typeof start>) => expectOpenAt(GONE, app);
 
 test('R1: a list that arrives while an opening is being written waits for it, and the till keeps its register', async () => {
   const { app, answer } = await waitingAtGone();
@@ -539,25 +545,28 @@ test('R1: a list that arrives while an opening is being written waits for it, an
   await expectOpenAtGone(app);
 });
 
-test('R2: an opening that finishes while the list is being decided has the decision made again', async () => {
+test('R2: an opening pressed while the list is being decided waits, and is refused at the register the till left', async () => {
   const { app, answer } = await waitingAtGone();
   // The decision reads the sessions of every register; the opening and the snapshot name theirs.
   const decision = holdReads(app.collections.register_sessions, selector => !selector.includes('register_id'));
-  // Only the snapshot of an open session reads the movements: the till has not seen the session when the decision ends.
-  const snapshot = holdReads(app.collections.cash_movements);
   answer(FRONT);
   await waitFor(() => expect(decision.held).toHaveBeenCalledTimes(1));
   await pressOpen();
-  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
   await settle();
-  expect(app.register.session).toBeNull();
+  expect(app.register.boundRegisterId).toBe(GONE.id);
   await act(async () => decision.release());
+  await boundTo(app, FRONT.id);
   await waitFor(() => expect(app.register.registerList).toBe('ready'));
-  await act(async () => snapshot.release());
-  await expectOpenAtGone(app);
+  await settle();
+  // The new register's loading rows replaced the card and its error line: an empty card asks for the count again.
+  expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('');
+  expect(getToasts()).toEqual([]);
+  expect(await readFresh(app.collections.register_sessions, { selector: {} })).toEqual([]);
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app);
 });
 
-test('R3: a refused opening does not hold the list back: the store\'s only register is bound, before it is stored', async () => {
+test('R3: a refused opening does not hold the list back: the store\'s only register is bound once it is stored', async () => {
   const { app, answer } = await waitingAtGone();
   await act(async () => {
     await expect(app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000, heldCashMinor: 500 }))
@@ -567,11 +576,90 @@ test('R3: a refused opening does not hold the list back: the store\'s only regis
   let store!: () => void;
   const stored = new Promise<void>(resolve => { store = resolve; });
   vi.mocked(bindRegister).mockImplementationOnce(async (...binding) => { await stored; return write(...binding); });
+  const writes = vi.mocked(bindRegister).mock.calls.length;
   answer(FRONT);
-  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(bindRegister).toHaveBeenCalledTimes(writes + 1));
+  await settle();
+  expect(app.register.boundRegisterId).toBe(GONE.id);
   await act(async () => store());
+  await boundTo(app, FRONT.id);
   await waitFor(() => expect(app.register.registerList).toBe('ready'));
   app.stop();
   expect(await storedBinding()).toEqual(FRONT);
-  expect(await atRest(collections => readFresh(collections.register_sessions, { selector: {} }))).toEqual([]);
+  expect(await sessionRows()).toEqual([]);
+});
+
+test('R4: an opening handed out before the till moved is refused afterwards', async () => {
+  const { app, answer } = await waitingAtGone();
+  const { openSession } = app.register.actions;
+  answer(FRONT);
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  await act(async () => {
+    await expect(openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 })).rejects.toThrow('The register has changed. Open it again.');
+  });
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+  expect(await sessionRows()).toEqual([]);
+});
+
+test('R5: a move that cannot be stored leaves the till where it is, and it opens there', async () => {
+  const { app, answer } = await waitingAtGone();
+  vi.mocked(bindRegister).mockRejectedValueOnce(new Error('disk full'));
+  answer(FRONT);
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  await openWithFloat(app);
+  await expectOpenAt(GONE, app, { list: 'unreachable' });
+});
+
+test('R6: a session just opened at the bound register keeps the till, over an older one at a register that is gone', async () => {
+  await seedSession('left-open', GONE.id, 'open');
+  const { app, answer } = await waitingAt(FRONT);
+  // Only the snapshot of an open session reads the movements: the till has not seen the session when the list is decided.
+  const snapshot = holdReads(app.collections.cash_movements);
+  await pressOpen();
+  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
+  await settle();
+  expect(app.register.session).toBeNull();
+  answer(FRONT, BACK);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  await act(async () => snapshot.release());
+  await expectOpenAt(FRONT, app, { others: [expect.objectContaining({ id: 'left-open', status: 'open', register_id: GONE.id })] });
+});
+
+test('R7: an opening that never settles does not hold up the next cashier\'s till', async () => {
+  await bindTo(GONE);
+  const list = lists(FRONT).mockImplementationOnce(() => new Promise(() => {}));
+  const app = start(list);
+  await screen.findByTestId('open-register-card');
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  const opening = holdReads(app.collections.closures);
+  await pressOpen();
+  await waitFor(() => expect(opening.held).toHaveBeenCalled());
+  sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state: 's', site: siteAt(`https://other.example/${crypto.randomUUID()}`) }));
+  act(() => { app.auth.completeSignIn('?state=s&access_token=b&refresh_token=b&expires_at=2000000000&id=3&uuid=other&display_name=Other'); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(await readFresh(app.collections.register_sessions, { selector: {} })).toEqual([]);
+  await act(async () => opening.release());
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+  expect(await sessionRows()).toEqual([]);
+});
+
+test('R8: a binding that cannot be removed stays drawn, and an empty list then keeps it', async () => {
+  await bindTo(GONE);
+  vi.mocked(unbindRegister).mockRejectedValueOnce(new Error('disk full'));
+  const app = start(lists().mockResolvedValueOnce([FRONT, BACK]));
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  app.setOnline('offline');
+  app.setOnline('online-website-available');
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(GONE);
+  expect(await sessionRows()).toEqual([]);
 });

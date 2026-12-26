@@ -19,14 +19,17 @@ export function chooseRegister({ bound, registers, unfinished }: {
 }
 
 /** The register of the newest unfinished session that is not at one of `registerIds`. A closed session with no closure
- *  is unfinished too: its close still has to be written. */
+ *  is unfinished too: its close still has to be written. An unfinished session at the bound register comes first: the
+ *  answer is then `boundId`, or null when the store lists it. */
 export async function unfinishedOutside(
-  sessions: RegisterSessionCollection, closures: ClosureCollection, registerIds: readonly string[],
+  sessions: RegisterSessionCollection, closures: ClosureCollection, registerIds: readonly string[], boundId: string | null,
 ): Promise<string | null> {
-  const outside = (await readFresh(sessions, { selector: {} })).filter(row => !registerIds.includes(row.register_id));
-  if (outside.length === 0) return null;
+  const isOutside = (row: { register_id: string }) => !registerIds.includes(row.register_id);
+  const rows = await readFresh(sessions, { selector: {} });
+  if (!rows.some(isOutside)) return null;
   const written = new Set((await readFresh(closures, { selector: {} })).map(row => row.session_id));
-  const unfinished = outside.filter(row => row.status !== 'closed' || !written.has(row.id))
+  const unfinished = rows.filter(row => row.status !== 'closed' || !written.has(row.id))
     .sort((a, b) => b.opened_at_gmt.localeCompare(a.opened_at_gmt));
-  return unfinished[0]?.register_id ?? null;
+  const first = unfinished.find(row => row.register_id === boundId) ?? unfinished.find(isOutside);
+  return first && isOutside(first) ? first.register_id : null;
 }
