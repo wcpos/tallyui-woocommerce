@@ -1,4 +1,5 @@
 import { hasActor, presetFilters, summarizeOutboxHealth, type LogLevel, type OutboxState } from '@tallyui/pos';
+import type { OnlineStatus } from '../online/online-status';
 import { SOFTWARE_NAME, SOFTWARE_VERSION } from '../software';
 import type { LogRecord } from './log-store';
 
@@ -68,7 +69,7 @@ export function formatLogTime(timestamp: number, now: number): string {
 
 /** v2's events today and errors today: rows since the start of the local day. */
 export function logStats(rows: LogRecord[], now: number): { eventsToday: number; errorsToday: number } {
-  const today = rows.filter(row => row.timestamp >= startOfLocalDay(now));
+  const today = rows.filter(row => row.level !== 'debug' && row.timestamp >= startOfLocalDay(now));
   return { eventsToday: today.length, errorsToday: today.filter(row => row.level === 'error').length };
 }
 
@@ -90,7 +91,8 @@ export function outboxSyncStats(sales: OutboxState, tillUpdates: OutboxState = I
 }
 
 // v2 takes the stuck records as their own input, so the copy shows the same counts as the stats.
-export function buildDebugInfo({ now, storeName, siteUrl, rows, verbose, sync }: {
+export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity, rows, verbose, sync }: {
+  platform: string; connectivity: OnlineStatus;
   now: number; storeName: string; siteUrl: string; rows: LogRecord[]; verbose: boolean; sync: OutboxSyncStats;
 }): string {
   const { eventsToday, errorsToday } = logStats(rows, now);
@@ -102,7 +104,8 @@ export function buildDebugInfo({ now, storeName, siteUrl, rows, verbose, sync }:
   ];
   return [
     `${SOFTWARE_NAME} debug info — ${new Date(now).toISOString()}`,
-    `App version: ${SOFTWARE_VERSION}`, `Store: ${storeName}`, `Site: ${siteUrl}`,
+    `App version: ${SOFTWARE_VERSION}`, `Platform: ${platform}`, `Store: ${storeName}`, `Site: ${siteUrl}`,
+    `Connectivity: ${connectivity}`,
     `Events today: ${eventsToday}`, `Errors today: ${errorsToday}`, `Stuck records: ${sync.stuck}`,
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,
