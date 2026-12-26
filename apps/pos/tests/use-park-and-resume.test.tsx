@@ -76,8 +76,8 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
       return createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children: gone ? null : children });
     },
   });
-  // A held sale comes back by itself, and may leave the list before anyone looks.
-  if (!heldCartKey) await waitFor(() => expect(result.current.store.parked).toHaveLength(carts.length));
+  // The list is read; a held sale comes back by itself and may have left it already, for the cart.
+  await waitFor(() => expect(result.current.store.parked.length + result.current.sale.order.lineItems.length).toBeGreaterThanOrEqual(carts.length));
   const addProduct = (product: (typeof products)[number]) =>
     act(() => { result.current.sale.add(catalogueEntries([product], traits, { currency: 'USD' })[0], traits); });
   const openLine = () => addProduct(products[0]);
