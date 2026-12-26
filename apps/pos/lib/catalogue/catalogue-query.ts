@@ -5,6 +5,7 @@ import type { CatalogueFilters, QuickFilter } from './quick-filters';
 
 /** What the catalogue shows: the search, the filters, a sort that overrides the settings' sort, and the open browse place. */
 export interface CatalogueQuery {
+  draft: string;
   term: string;
   filters: CatalogueFilters;
   sortOverride: ProductSort | null;
@@ -12,6 +13,7 @@ export interface CatalogueQuery {
 }
 
 export type CatalogueQueryAction =
+  | { type: 'draft'; draft: string }
   | { type: 'search'; term: string }
   | { type: 'filter'; filters: CatalogueFilters }
   | { type: 'open'; place: BrowsePlace | null }
@@ -29,12 +31,13 @@ export type CatalogueQueryAction =
   | { type: 'clearAll'; baseline: CatalogueFilters; keep?: 'categories' | 'tags' };
 
 export function initialCatalogueQuery(baseline: CatalogueFilters): CatalogueQuery {
-  return { term: '', filters: baseline, sortOverride: null, place: null };
+  return { draft: '', term: '', filters: baseline, sortOverride: null, place: null };
 }
 
 export function catalogueQuery(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQuery {
   switch (action.type) {
-    case 'search': return { ...state, term: action.term };
+    case 'draft': return { ...state, draft: action.draft };
+    case 'search': return { ...state, draft: action.term, term: action.term };
     case 'filter': return { ...state, filters: action.filters };
     case 'open': return { ...state, place: action.place };
     case 'stockSettingChanged': return { ...state, filters: rebaseStockStatus(state.filters, action.showOutOfStock) };
@@ -42,13 +45,13 @@ export function catalogueQuery(state: CatalogueQuery, action: CatalogueQueryActi
     case 'browseByChanged': return { ...state, place: null };
     case 'applyQuickFilter': {
       const patch = quickFilterToQueryPatch(action.quickFilter);
-      return { ...state, term: patch.search, filters: { ...action.baseline, ...patch.filters }, sortOverride: action.quickFilter.sort ?? null };
+      return { ...state, draft: patch.search, term: patch.search, filters: { ...action.baseline, ...patch.filters }, sortOverride: action.quickFilter.sort ?? null };
     }
     case 'clearQuickFilter': return initialCatalogueQuery(action.baseline);
-    case 'appliedQuickFilterGone': return { ...state, term: '', filters: action.baseline, sortOverride: null };
+    case 'appliedQuickFilterGone': return { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null };
     case 'clearAll': {
       const kept = action.keep ? state.filters[action.keep] : undefined;
-      return { ...state, term: '', filters: kept?.length ? { ...action.baseline, [action.keep!]: kept } : action.baseline };
+      return { ...state, draft: '', term: '', filters: kept?.length ? { ...action.baseline, [action.keep!]: kept } : action.baseline };
     }
   }
 }
