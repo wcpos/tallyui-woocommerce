@@ -556,8 +556,8 @@ test('R5: clearAndSync after stop() starts no replication, reset or check', asyn
 });
 
 /** Starts a catalogue, waits until it is ready and records what productsReady$ says from there. */
-async function readyCatalogue() {
-  vi.stubGlobal('fetch', fakeStore({}));
+async function readyCatalogue(fetchImpl: unknown = fakeStore({})) {
+  vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
   await vi.waitFor(async () => expect(await firstValueFrom(catalogue.productsReady$)).toBe(true));
   const seen: boolean[] = [];
@@ -614,4 +614,152 @@ test('R8: a failed coupons reset gives productsReady$ back', async () => {
   } finally {
     await catalogue.stop();
   }
+});
+
+const coupon = {
+  id: 7, code: 'save10', status: 'publish', discount_type: 'percent', amount: '10',
+  date_modified_gmt: '2026-10-01T00:00:00', usage_count: 0, used_by: [],
+  meta_data: [{ key: '_woocommerce_pos_uuid', value: 'c-7' }],
+};
+type Answer = (url: URL, token: string | null) => Promise<Response | void> | Response | void;
+
+/** A ready catalogue with its coupons stored; `answer` then replies first to every request, or leaves it to the store. */
+async function answeredCatalogue(options: Parameters<typeof fakeStore>[0] = { coupons: [coupon] }) {
+  const store = fakeStore(options);
+  const till: { answer: Answer } = { answer: () => {} };
+  const { catalogue, seen } = await readyCatalogue(vi.fn<typeof fetch>(async (input, init) =>
+    await till.answer(new URL(String(input)), new Headers(init?.headers).get('Authorization')) ?? store(String(input), init)));
+  await vi.waitFor(async () => expect(await couponCodes(catalogue)).toHaveLength(options.coupons?.length ?? 0));
+  return { catalogue, seen, till };
+}
+
+async function couponCodes(catalogue: Catalogue) {
+  return (await catalogue.coupons.find().exec()).map(doc => doc.code);
+}
+
+/** Clears the collection and records what it holds when the call resolves. */
+function clearAndRead(catalogue: Catalogue, name: 'products' | 'coupons') {
+  const ended = vi.fn();
+  void catalogue.clearAndSync(name)
+    .then(() => name === 'products' ? productIds(catalogue) : couponCodes(catalogue)).then(ended, ended);
+  return ended;
+}
+
+const isCoupons = (url: URL) => url.pathname.endsWith('/coupons');
+const refused = (status: number) => new Response(null, { status });
+
+test('R9: a coupons reset is over once the coupons are stored, not when their first empty pull ends', async () => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  try {
+    const gates = { list: Promise.withResolvers<void>(), documents: Promise.withResolvers<void>() };
+    till.answer = url => isCoupons(url) ? gates[url.searchParams.has('include') ? 'documents' : 'list'].promise : undefined;
+    const ended = clearAndRead(catalogue, 'coupons');
+    for (const gate of [gates.list, gates.documents]) {
+      await settle();
+      expect(seen).toEqual([true, false]);
+      expect(ended).not.toHaveBeenCalled();
+      gate.resolve();
+    }
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(['save10']));
+    expect(seen).toEqual([true, false, true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R10: a coupons reset ends when the store has no coupons', async () => {
+  const { catalogue, seen } = await answeredCatalogue({});
+  try {
+    const ended = clearAndRead(catalogue, 'coupons');
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith([]));
+    expect(seen).toEqual([true, false, true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R11: a coupons reset the store refuses (403) rejects and gives productsReady$ back', async () => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  try {
+    till.answer = url => isCoupons(url) ? refused(403) : undefined;
+    await expect(catalogue.clearAndSync('coupons')).rejects.toMatchObject({ code: 'forbidden', status: 403 });
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true]));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+// R12: products. R13: the coupons' list, and the coupon documents the list leads to.
+test.each([
+  { rule: 'R12', name: 'products', refuses: (url: URL) => url.pathname.endsWith('/products') },
+  { rule: 'R13', name: 'coupons', refuses: isCoupons },
+  { rule: 'R13 (documents)', name: 'coupons', refuses: (url: URL) => isCoupons(url) && url.searchParams.has('include') },
+] as const)('$rule: a $name reset with a refused sign-in waits for the new token and its records', async ({ name, refuses }) => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  try {
+    const asked = vi.fn();
+    till.answer = (url, token) => {
+      if (!refuses(url) || token !== 'Bearer t1') return undefined;
+      asked();
+      return refused(401);
+    };
+    const ended = clearAndRead(catalogue, name);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await settle();
+    expect(seen).toEqual([true, false]);
+    expect(ended).not.toHaveBeenCalled();
+    catalogue.setAccessToken('t2');
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+    expect(ended).toHaveBeenCalledWith(name === 'coupons' ? ['save10'] : expect.arrayContaining(products.map(product => product.id)));
+    expect(seen).toEqual([true, false, true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R14: a reset that fails after its cancel rejects and syncs on a new replication, ready once that is back', async () => {
+  let listed = products;
+  const { catalogue, seen, till } = await answeredCatalogue({ productList: () => listed });
+  try {
+    await catalogue.clearAndSync('products');
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true]));
+    const before = catalogue.replication;
+    const runners = vi.mocked(startCatalogueReconcile).mock.calls.length;
+    const gate = Promise.withResolvers<void>();
+    till.answer = url => url.pathname.endsWith('/products') ? gate.promise : undefined;
+    vi.mocked(resetCollection).mockImplementationOnce(async options => {
+      await options.state.cancel();
+      throw new Error('reset failed');
+    });
+    await expect(catalogue.clearAndSync('products')).rejects.toThrow('reset failed');
+    expect(catalogue.replication).not.toBe(before);
+    expect(catalogue.replication.isStopped()).toBe(false);
+    // The first reset stored generation 1.
+    expect(vi.mocked(startReplication).mock.lastCall?.[0]).toMatchObject({ generation: 1 });
+    expect(vi.mocked(startCatalogueReconcile).mock.calls.length).toBe(runners + 1);
+    await settle();
+    expect(seen).toEqual([true, false, true, false]);
+    listed = [...products, {
+      ...products[0], id: 990001, date_modified_gmt: '2099-01-01T00:00:00',
+      meta_data: [{ ...products[0].meta_data[0], value: 'p-990001' }],
+    }];
+    gate.resolve();
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true, false, true]));
+    expect(await productIds(catalogue)).toContain(990001);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test.each(['products', 'coupons'] as const)('R15: stop() while clearAndSync(%s) swaps leaves the call pending', async name => {
+  const { catalogue } = await answeredCatalogue();
+  const swap = Promise.withResolvers<void>();
+  const original = vi.mocked(resetCollection).getMockImplementation()!;
+  vi.mocked(resetCollection).mockImplementationOnce(async options => { await swap.promise; return original(options); });
+  const ended = clearAndRead(catalogue, name);
+  const stopped = catalogue.stop();
+  swap.resolve();
+  await stopped;
+  await settle();
+  expect(ended).not.toHaveBeenCalled();
 });
