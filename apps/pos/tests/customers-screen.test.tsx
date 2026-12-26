@@ -904,3 +904,14 @@ test('a customer row that throws while it is built shows the bar; a search that 
   expect(await screen.findByTestId('customers-row-7')).not.toBeNull();
   expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
 });
+
+test('a customer row that throws shows the bar; Sync, which returns a healthy customer for the same empty search, clears it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  const { search } = renderScreen(vi.fn<CustomerSource['search']>().mockResolvedValueOnce([broken]).mockResolvedValueOnce([gee]));
+  expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('data-table-sync'));
+  expect(await screen.findByTestId('customers-row-7')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(search.mock.calls).toEqual([[''], ['']]);
+});

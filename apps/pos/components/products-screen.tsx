@@ -486,7 +486,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
     <EmptyState kind="no-results" title="No variations found" />
   );
   // v2's DrillIn: the crumb, then the pane on its own card, the variations under the table's labels.
-  const pane = (): ReactNode => drilled ? (
+  const pane = drilled ? (
     // v2's drill-in.tsx:58-70: the focused crumb and variations share Escape-to-back.
     <LevelBack testID="products-variations-pane" onBack={() => setDrill(null)}>
       <View testID="products-crumb-row" className={`flex-row flex-wrap items-center gap-2 pb-2 ${gutter}`}>
@@ -504,7 +504,8 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           </Button>
         ) : null}
       </View>
-      <TableSurface testID="products-variations-surface">
+      {/* Only the list: a broken row leaves the crumb and Escape, the way back. */}
+      <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-variations-surface">
         {variations.length === 0 ? noVariations : touchRows ? (
           <ScrollView testID="products-variations-body">
             {variations.map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={drilled} currency={currency} locale={locale} />)}
@@ -513,7 +514,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           // In the doc's order, as v2's pane lists them (menu_order); its head row has no sort.
           <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} showUnsellable />
         )}
-      </TableSurface>
+      </TableSurface>}</ListErrorBoundary>
     </LevelBack>
   ) : null;
 
@@ -584,9 +585,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
               ? <Button testID="products-filter-clear-all" variant="ghost" onPress={() => setFilters({})}><Text>Clear all</Text></Button> : undefined} />
           </ScrollView></ListErrorBoundary>
         </View>
-        <ListErrorBoundary resetKey={query}>
-          {() => drilled ? pane() : <TableSurface testID="products-table-surface">{body()}</TableSurface>}
-        </ListErrorBoundary>
+        {drilled ? pane : <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-table-surface">{body()}</TableSurface>}</ListErrorBoundary>}
         {drilled ? (
           // v2's VariationTableFooter: the parent's own variation list is the total, never fewer than are drawn.
           variations.length > 0 && <CaptionRowInset>

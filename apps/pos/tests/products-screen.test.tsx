@@ -658,3 +658,36 @@ test('a touch row that throws while it is built shows the bar in place of the li
   expect(screen.getByTestId('search-products')).not.toBeNull();
   expect(screen.getByTestId('products-filter-row')).not.toBeNull();
 });
+
+// The variation's option is not a string: variationName throws for it, and nothing in the product's own row reads it.
+const brokenVariationShirt = () => product(3, 'Shirt', { type: 'variable', variations: [31],
+  variation_docs: [variation(31, { attributes: [{ name: 'Size', option: 42 }] })] });
+
+test('a touch variation row that throws shows the bar under the crumb; Escape and the crumb go back to the products', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  setWidth(390);
+  renderScreen([brokenVariationShirt()]);
+  for (const goBack of [
+    () => fireEvent.keyDown(screen.getByTestId('products-crumb-row'), { key: 'Escape' }),
+    () => fireEvent.click(screen.getByTestId('products-breadcrumb-back')),
+  ]) {
+    fireEvent.click(screen.getByTestId('product-variations-3'));
+    expect(screen.getByTestId('error-boundary-fallback')).not.toBeNull();
+    expect(screen.queryByTestId('products-row-31')).toBeNull();
+    expect(screen.getByTestId('products-crumb-row')).not.toBeNull();
+    goBack();
+    expect(screen.getByTestId('products-row-3')).not.toBeNull();
+    expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  }
+});
+
+test('a table variation row that throws shows the bar under the crumb', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  setWidth(1280);
+  renderScreen([brokenVariationShirt()]);
+  expect(rowIds()).toEqual(['product-row-3']);
+  fireEvent.click(screen.getByTestId('product-variations-3'));
+  expect(screen.getByTestId('error-boundary-fallback')).not.toBeNull();
+  expect(screen.queryByTestId('products-variations-body')).toBeNull();
+  expect(screen.getByTestId('products-crumb-row')).not.toBeNull();
+});
