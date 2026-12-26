@@ -7,6 +7,7 @@ import type { CategoryFigures } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
 import { cashierLabel } from '../lib/reports/sales-tables';
 import type { Period } from '../lib/reports/sales-room';
+import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
 
 export type ReportTable = 'orders' | 'payments' | 'where-sold' | 'taxes' | 'products' | 'categories' | 'cashiers';
@@ -274,7 +275,9 @@ const TWO_COLUMNS_MIN_WIDTH = 600;
 
 /** v2 reports/cards/index.tsx PeriodSection: Orders, Payments, Where sold, Top products, Categories, Cashiers and Taxes in columns that follow the measured width. */
 export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable, cashiers = [], products = [],
-  categories = { parts: [], unknownLines: 0, totalLines: 0 }, allLeftOut }: CardProps & {
+  categories = { parts: [], unknownLines: 0, totalLines: 0 }, allLeftOut, resetKey }: CardProps & {
+  /** The choices behind the figures: a new one tries a broken card again. */
+  resetKey?: string;
   /** The period the product and category rows were counted from; defaults to period. */
   linePeriod?: Period;
   onOpenTable(table: ReportTable): void; cashiers?: readonly ReportCashier[]; products?: readonly ProductFigure[];
@@ -295,9 +298,13 @@ export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable
     <View testID="reports-period-section" className="gap-4" onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       {Array.from({ length: Math.ceil(cards.length / columns) }, (_, row) => (
         <View key={row} testID={`reports-period-row-${row}`} className="flex-row gap-4">
-          {Array.from({ length: columns }, (_, cell) => (
-            <View key={cell} className="min-w-0 flex-1">{cards[row * columns + cell]}</View>
-          ))}
+          {Array.from({ length: columns }, (_, cell) => {
+            const card = cards[row * columns + cell];
+            // Keyed by its card, so a bar goes with the card when the columns change.
+            return <View key={cell} className="min-w-0 flex-1">
+              {card && <ListErrorBoundary key={card.key} resetKey={resetKey}>{card}</ListErrorBoundary>}
+            </View>;
+          })}
         </View>
       ))}
     </View>

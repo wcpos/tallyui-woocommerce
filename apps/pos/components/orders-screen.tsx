@@ -16,6 +16,7 @@ import { useSearchTerm } from '../lib/search-term';
 import { ORDERS_COLUMNS, OrdersTable } from './orders-table';
 import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
+import { ListErrorBoundary } from './inline-error-boundary';
 import { OrderDetailSheet, orderPaymentState } from './order-detail';
 import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
@@ -181,7 +182,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       </AreaToolbar>
       {outbox.enabled && !opened && !viewing && <RefusedOrdersNotice className={`pb-3 ${gutter}`} orders={outbox.orders} onOpen={open} onReview={onReview} />}
       {outbox.enabled && history && fields.length > 0 && !opened && !viewing && <View className={`pb-3 ${gutter}`}>
-        <ScrollView testID="orders-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        <ListErrorBoundary><ScrollView testID="orders-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
           <OrderFilterBar value={value} onChange={setValue} fields={fields} initial={initial} timezone={TIMEZONE}
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
@@ -195,7 +196,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
                 if (mine === customerRequest.current) setFound(customers.map(({ id, name }) => ({ value: id, label: name })));
               } catch { /* Keep the last list. */ }
             } : undefined} />
-        </ScrollView>
+        </ScrollView></ListErrorBoundary>
       </View>}
       {outbox.enabled
         ? opened
@@ -214,7 +215,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />
               : <EmptyState kind="empty" title="No orders yet" description="Sales you take will appear here." />
-            : <OrdersTable local={local} store={orders} footer={footer} active={loading} total={total}
+            // `loading` is in the key: a new search or filter tries the list again when its answer arrives.
+            : <ListErrorBoundary resetKey={`${search}:${loading}`}>{() => <OrdersTable local={local} store={orders} footer={footer} active={loading} total={total}
               placeholder={loading && local.length === 0 && orders.length === 0}
               // v2's guard (useGuardedExtendLimit): none while a page loads, when exhausted, or after a failure until Try again.
               onEndReached={() => { if (hasMore && !loading && !failed) void loadPage(page + 1, search); }}
@@ -228,7 +230,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
                 // The Customer chip names the customer from its options.
                 if (id !== '0') setFound(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
               } : undefined}
-              onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />
+              onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
         onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
