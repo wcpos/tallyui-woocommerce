@@ -28,6 +28,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
   const { session, hold, ready } = useSession();
   const [value, setValue] = useState<CatalogueContextValue>({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
   const [attempt, setAttempt] = useState(0);
+  // The sign-in the store refused at the last start, until a start with another token follows it.
+  const [refusal, setRefusal] = useState<{ home: string; userId: number; token: string } | null>(null);
   const latestSession = useRef(session);
   const latestHold = useRef(hold);
   const active = useRef<{ catalogue: Catalogue; token: string } | null>(null);
@@ -38,6 +40,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
   const token = session?.tokens.accessToken;
 
   useEffect(() => {
+    // Whatever starts or ends here makes an earlier refusal history: another cashier or store gets this one start only.
+    setRefusal(null);
     const initialSession = latestSession.current;
     // Start only after the first refresh settles, so a start never runs on a token that refresh is replacing.
     if (!initialSession || !ready) {
@@ -80,6 +84,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         if (!disposed && refused) {
           latestHold.current(initialSession.tokens.accessToken);
           setValue(previous => ({ ...previous, status: 'error', progress: undefined, error: 'The store did not accept this sign-in. Log in again to load the catalogue.' }));
+          // Below 50 percent only, as for `retry`: from there on the database may be half made.
+          if (reached < 50) setRefusal({ home: initialSession.site.home, userId: initialSession.tokens.user.id, token: initialSession.tokens.accessToken });
           return;
         }
         if (!disposed) setValue(previous => ({
@@ -97,6 +103,14 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
       if (catalogue) void catalogue.stop();
     };
   }, [home, userId, ready, attempt]);
+
+  // The same cashier has another token than the refused one: start again, once per refusal. The refused start has ended by
+  // then, so no two starts run side by side. The token may also have come in before the refusal did.
+  useEffect(() => {
+    if (!refusal || !token || refusal.home !== home || refusal.userId !== userId || refusal.token === token) return;
+    setRefusal(null);
+    setAttempt(previous => previous + 1);
+  }, [refusal, home, userId, token]);
 
   useEffect(() => {
     if (active.current && active.current.catalogue === value.catalogue && token && active.current.token !== token) {
