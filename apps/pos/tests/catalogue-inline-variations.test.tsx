@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -12,6 +12,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
 import { cartTabCount } from './phone-tabs-helpers';
+import { classesOf } from './classes-of';
 
 // v2's `variationsStyle: 'inline'` in grid view (tiles/inline-variable-tile.tsx): a variable product's tile opens a
 // popover holding the variation picker; Add puts the variation in the cart and closes it.
@@ -69,6 +70,20 @@ test('choosing S and Black then Add passes the entry for 104 once and closes the
   expect(onAddEntry).toHaveBeenCalledTimes(1);
   expect(onAddEntry.mock.calls[0][0].variant.id).toBe('104');
   expect(popover()).toBeNull();
+});
+
+test('on a phone the variations open as a bottom sheet, and Add passes the entry and closes it', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  const { onAddEntry } = renderView();
+  openPopover();
+  expect(classesOf('variations-popover-102')).toContain('bottom-0');
+  pick('S');
+  pick('Black');
+  add();
+  expect(onAddEntry).toHaveBeenCalledTimes(1);
+  expect(onAddEntry.mock.calls[0][0].variant.id).toBe('104');
+  // The sheet leaves the page once its exit has played.
+  await waitFor(() => expect(popover()).toBeNull());
 });
 
 test('with no variationsStyle stored the tap drills in, with no popover', () => {

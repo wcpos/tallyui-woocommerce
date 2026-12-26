@@ -37,7 +37,7 @@ export function InlineVariableTile({ doc, entries, groups, currency, traits, til
     };
   }, [open]);
 
-  // v2 opens it side="right"; TallyUI 3.20.1's PopoverContent places only top or bottom (gap noted).
+  // TallyUI 6.58.0 opens a bottom sheet on phones. Anchored panels open only above or below the tile, unlike v2's side="right".
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
