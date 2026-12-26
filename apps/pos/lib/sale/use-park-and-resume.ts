@@ -5,6 +5,7 @@ import type { ParkedCartStore } from './use-parked-carts';
 import type { CartRestore } from './use-cart-restore';
 
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
+const CHANGED = 'The sale changed while it was being parked. Try again.';
 
 export interface ParkAndResume {
   /** The parked carts without the one being resumed, whose record stays stored until its lines are back. */
@@ -42,6 +43,9 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Null on the receipt stage, where the builder still holds the finished sale: a resume must never park that one.
   const currentOrder = useRef<typeof sale.order | null>(null);
   currentOrder.current = sale.stage.kind === 'receipt' ? null : sale.order;
+  // The same order on every stage: it tells whether the till has left a sale, which its receipt has not.
+  const latestOrder = useRef(sale.order);
+  latestOrder.current = sale.order;
   // The Undo toast calls the resumeCart of the render that voided, so what may have changed since is read from here.
   const latest = useRef(context);
   latest.current = context;
@@ -70,10 +74,19 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try { return await work(); } finally { running.current = undefined; }
   }
 
+  // Stores a copy of the open sale. Every change makes a new order object, so when `order` is no longer the open one it was
+  // paid, finished or edited meanwhile: the copy is out of date, is deleted again, and undefined is resolved.
+  async function storeCopy(order: typeof sale.order, store: ParkedCartStore): Promise<ParkedCart | undefined> {
+    const copy = parkCart(order, undefined, openedAtNow.current);
+    await store.park(copy);
+    if (currentOrder.current === order) return copy;
+    await store.discard(copy.id);
+    return undefined;
+  }
+
   async function park() {
-    const cart = parkCart(sale.order, undefined, currentOpenedAt);
     try {
-      await context.store.park(cart);
+      if (!await storeCopy(latestOrder.current, context.store)) return CHANGED;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -117,16 +130,20 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try {
       if (!held && !store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       const open = currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
-      const copy = open && parkCart(open, undefined, openedAtNow.current);
-      if (copy) await store.park(copy);
+      const copy = open && await storeCopy(open, store);
+      if (open && !copy) return 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
+      // The till could not leave the open sale (a payment on it, or a newSale that threw): its copy would be the same sale twice.
+      const dropCopy = async () => { if (copy && latestOrder.current.id === open.id) await store.discard(copy.id); };
       const broken = await cartRestore.restore(selected, async () => {
         if (currentOrder.current) setOpened({ id: currentOrder.current.id, at: selected.parkedAt });
         await store.discard(selected.id).catch(error => {
           notRemoved = `The sale is open, but its parked copy could not be removed: ${error instanceof Error ? error.message : String(error)}.`;
         });
+      }).catch(async (error: unknown) => {
+        await dropCopy().catch(() => {});
+        throw error;
       });
-      // The till could not leave the open sale (a payment on it began meanwhile): its copy would be the same sale twice.
-      if (broken !== null && copy && currentOrder.current?.id === open.id) await store.discard(copy.id);
+      if (broken !== null) await dropCopy();
       return broken === null ? notRemoved : `${broken} It is still in the parked sales.`;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -137,13 +154,15 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Resolves the parked cart, undefined for an empty cart, or the failure message.
   async function hold(): Promise<ParkedCart | undefined | string> {
     // Only an open cart is parked: on the receipt stage the builder still holds the finished sale, which must never come back.
-    if (sale.stage.kind !== 'cart' || !sale.order.lineItems.length) return undefined;
-    const held = parkCart(sale.order, undefined, currentOpenedAt);
+    const open = currentOrder.current;
+    if (sale.stage.kind !== 'cart' || !open?.lineItems.length) return undefined;
+    let held: ParkedCart | undefined;
     try {
-      await context.store.park(held);
+      held = await storeCopy(open, context.store);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
+    if (!held) return CHANGED;
     try { if (context.heldCartKey) localStorage.setItem(context.heldCartKey, held.id); } catch {}
     sale.newSale();
     currentOrder.current = null;
