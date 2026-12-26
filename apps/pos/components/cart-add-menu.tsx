@@ -29,7 +29,8 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 
 type CartProps = ComponentProps<typeof Cart>;
 
-export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords }: {
+export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
+  canApplyDiscounts = true, canAddCustomLines = true }: {
   sale: CartProps['sale'];
   taxClasses?: CartProps['taxClasses'];
   coupons: RxCollection | null; // the synced coupons, when the app has them
@@ -37,19 +38,22 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
   customers?: CustomerSource | null;     // the store's customers; without them there is no Add new customer
   createCustomersBlockedReason?: string; // why the cashier cannot create customers (v2's capability tooltip)
   chords?: boolean;                      // the till chords are live (sale-screen's gate)
+  canApplyDiscounts?: boolean;           // the cashier's discount permission: the quick discount
+  canAddCustomLines?: boolean;           // the cashier's custom line permission: custom item, fee and shipping
 }): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const [dialog, setDialog] = useState<'customer' | 'misc-product' | 'fee' | 'shipping' | 'discount' | null>(null);
   const [kind, setKind] = useState<'quick' | 'coupon'>('quick');
+  const couponCollection = couponsOffered && coupons ? coupons : null;
+  const discountOffered = canApplyDiscounts || couponCollection !== null;
   // v2's alt+d → pos.cart.discount opens this menu's Add Discount (pos/cart/add-cart-items-menu.tsx:41
   // useRegisterSurface('discount', …)), only on a cart with lines (commands.ts onOrder).
   useChord('KeyD', () => { setKind('quick'); setDialog('discount'); },
-    chords === true && sale.order.lineItems.length > 0 && dialog === null);
+    chords === true && discountOffered && sale.order.lineItems.length > 0 && dialog === null);
   const close = () => setDialog(null);
   const onOpenChange = (open: boolean) => { if (!open) close(); };
-  // The Cart's own rule for its Add charge control (chargesOffered).
-  const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= 5;
-  const couponCollection = couponsOffered && coupons ? coupons : null;
+  // The Cart's own rule for its Add charge control (chargesOffered), and the cashier's permission.
+  const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= 5 && canAddCustomLines;
   return <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -72,15 +76,15 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
                 ? <Text className="text-xs text-muted-foreground">{createCustomersBlockedReason}</Text> : null}
             </View>
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
+          {(chargesOffered || discountOffered) && <DropdownMenuSeparator />}
         </>}
         {/* v2 pos/cart/add-cart-items-menu.tsx order: miscellaneous product, fee, discount, shipping. */}
         {chargesOffered && <DropdownMenuItem testID="cart-add-menu-misc-product" onPress={() => setDialog('misc-product')} className="gap-2">
           <BoxIcon testID="cart-add-menu-misc-product-icon" {...ICON} /><Text>Add custom item</Text></DropdownMenuItem>}
         {chargesOffered && <DropdownMenuItem testID="cart-add-menu-fee" onPress={() => setDialog('fee')} className="gap-2">
           <InvoiceIcon testID="cart-add-menu-fee-icon" {...ICON} /><Text>Add Fee</Text></DropdownMenuItem>}
-        <DropdownMenuItem testID="cart-add-menu-discount" onPress={() => { setKind('quick'); setDialog('discount'); }} className="gap-2">
-          <TagIcon testID="cart-add-menu-discount-icon" {...ICON} /><Text>Add Discount</Text></DropdownMenuItem>
+        {discountOffered && <DropdownMenuItem testID="cart-add-menu-discount" onPress={() => { setKind('quick'); setDialog('discount'); }} className="gap-2">
+          <TagIcon testID="cart-add-menu-discount-icon" {...ICON} /><Text>Add Discount</Text></DropdownMenuItem>}
         {chargesOffered && <DropdownMenuItem testID="cart-add-menu-shipping" onPress={() => setDialog('shipping')} className="gap-2">
           <ShippingIcon testID="cart-add-menu-shipping-icon" {...ICON} /><Text>Add Shipping</Text></DropdownMenuItem>}
       </DropdownMenuContent>
@@ -105,13 +109,13 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
       <DialogContent testID="add-discount-dialog" className="w-full max-w-lg">
         <DialogHeader><DialogTitle>Add Discount</DialogTitle></DialogHeader>
         {/* v2's SegmentedControl under the header (pos/cart/add-discount-sheet.tsx:22-34). */}
-        {couponCollection && <Segmented testID="add-discount-kind" label="Discount kind" value={kind}
+        {couponCollection && canApplyDiscounts && <Segmented testID="add-discount-kind" label="Discount kind" value={kind}
           onChange={value => { if (value === 'quick' || value === 'coupon') setKind(value); }}
           segments={[{ value: 'quick', label: 'Quick discount', testID: 'add-discount-kind-quick' },
             { value: 'coupon', label: 'Coupon', testID: 'add-discount-kind-coupon' }]} />}
-        {couponCollection && kind === 'coupon'
+        {couponCollection && (kind === 'coupon' || !canApplyDiscounts)
           ? <CouponPicker sale={sale} coupons={couponCollection} currency={sale.order.currency} onClose={close} />
-          : <DiscountForm title="Order discount" currency={sale.order.currency} onClose={close}
+          : canApplyDiscounts && <DiscountForm title="Order discount" currency={sale.order.currency} onClose={close}
             onApply={discount => { const result = sale.applyDiscount(null, discount); if (result === null) cartLogger.info('Quick discount added'); return result; }} />}
       </DialogContent>
     </Dialog>}
