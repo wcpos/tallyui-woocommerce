@@ -278,7 +278,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 154 | Re-open an order into the cart | orders/use-reopen-order.ts | none (refused-order reopen only) | MISSING | behaviour | M | |
 | 155 | Delete an order | view.tsx | none | MISSING | behaviour | S | |
 | 156 | Invoice actions (cancel, send again) | view.tsx | none | MISSING | behaviour | S | |
-| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | none | MISSING | behaviour | L | |
+| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | order-detail.tsx, order-edit-tab.tsx | PARTIAL | behaviour | L | Missing status, customer, addresses, tax ids, currency, cashier, store, sale day and meta. |
 | 158 | Per-order sync | view.tsx | order-detail.tsx | MATCH | – | – | |
 
 ### Products, customers, coupons screens

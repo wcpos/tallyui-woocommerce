@@ -56,7 +56,13 @@ test.each<CashierCapabilities>([
     canEditCustomers: false,
     canCreateCustomers: false,
     canDeleteCustomers: false,
+    canReopenSales: false,
   });
+});
+
+test('only reopen_woocommerce_pos_sales permits editing a store order', () => {
+  expect(deriveUserCapabilities({ known: true, granted: ['edit_shop_orders'] }).canReopenSales).toBe(false);
+  expect(deriveUserCapabilities({ known: true, granted: ['reopen_woocommerce_pos_sales'] }).canReopenSales).toBe(true);
 });
 
 test.each(['create_customers', 'promote_users'])('%s permits creating customers', capability => {

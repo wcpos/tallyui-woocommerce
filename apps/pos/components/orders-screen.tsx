@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
-import { type PaymentMethodDescriptor, type StoreOrder } from '@tallyui/core';
+import { type PaymentMethodDescriptor, type StoreOrder, type SyncContext } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
-import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig } from '@tallyui/pos';
+import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig, type UseOrderEditOptions } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
 import type { CashierName } from '../lib/auth/cashier-name';
 import { useRegister } from '../lib/register/register-context';
@@ -18,6 +18,7 @@ import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
 import { ListErrorBoundary } from './inline-error-boundary';
 import { OrderDetailSheet, orderPaymentState } from './order-detail';
+import { OrderEditTab } from './order-edit-tab';
 import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
@@ -37,8 +38,9 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
+  orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; storageDegraded: boolean };
   storeId?: string;
   cashierId?: string;
   /** The cashiers signed in on this device, for the order sheet's identity line. */
@@ -233,6 +235,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
+        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} /> : undefined}
         onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
     </View>
