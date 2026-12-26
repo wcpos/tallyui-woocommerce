@@ -1,6 +1,7 @@
 // Each area page exports the error bar as its own route ErrorBoundary, so it mounts below the area navigator (v2 area-page.tsx:53-57).
 import { expect, test, vi } from 'vitest';
 import { AreaErrorBar } from '../components/inline-error-boundary';
+import { RouteErrorScreen } from '../components/route-error-screen';
 
 vi.mock('expo-router', () => ({ Redirect: () => null }));
 // These page bodies pull in react-native Flow source Vitest cannot load; the boundary export does not depend on them.
@@ -19,4 +20,9 @@ test('each Settings page has the area error bar as its own route ErrorBoundary',
 test('each Store health page has the area error bar as its own route ErrorBoundary', async () => {
   const pages = await Promise.all([import('../app/health/database'), import('../app/health/performance'), import('../app/health/logs')]);
   for (const page of pages) expect(page.ErrorBoundary).toBe(AreaErrorBar);
+});
+
+test('Products, Coupons and Customers export the route error screen as ErrorBoundary', async () => {
+  const pages = await Promise.all([import('../app/products'), import('../app/coupons'), import('../app/customers')]);
+  for (const page of pages) expect(page.ErrorBoundary).toBe(RouteErrorScreen);
 });
