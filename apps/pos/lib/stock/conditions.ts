@@ -3,14 +3,15 @@ import { evaluateStock, existingCartQuantity, lineStockDocs } from './stock-guar
 
 export type UnmetStock = { lineId: string; name: string; available: number | null; fit: number; fix: 'reduce' | 'remove' };
 
-// v2 conditions/evaluate.ts:29-68: every eligible line is judged, including unknown records.
-export function unmetStock(lines: readonly LineItem[], products: readonly any[], getId: (doc: any) => string): UnmetStock[] {
+// v2 conditions/evaluate.ts:29-68: every eligible line is judged, including unknown records. While the catalogue is
+// not ready an unknown record may only be waiting for its download, so its line is skipped.
+export function unmetStock(lines: readonly LineItem[], products: readonly any[], getId: (doc: any) => string, catalogueReady = true): UnmetStock[] {
   const unmet: UnmetStock[] = [];
   for (const line of lines) {
     if (line.custom || line.storeLineId !== undefined || !(line.quantity > 0)) continue;
     const docs = lineStockDocs(products, getId, line);
     if (!docs) {
-      unmet.push({ lineId: line.id, name: line.name, available: null, fit: 0, fix: 'remove' });
+      if (catalogueReady) unmet.push({ lineId: line.id, name: line.name, available: null, fit: 0, fix: 'remove' });
       continue;
     }
     const existing = existingCartQuantity(lines.filter(other => other.id !== line.id), line.productId, line.variantId, docs);

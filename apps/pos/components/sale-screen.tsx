@@ -57,7 +57,7 @@ import type { CustomerSource } from '../lib/customers/customer-source';
 import { CustomerPicker } from './customer-picker';
 import { TaxBasedOnCaption } from './tax-based-on-caption';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
-import { useReceiptEmailSender, type ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
+import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { ReceiptEmail } from './receipt-email';
 import { ReceiptIdentity } from './receipt-identity';
 import { ReceiptZoom } from './receipt-zoom';
@@ -148,8 +148,6 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   // The cashier's receipt template pick, in memory and for one order (v2 use-template-renderer.ts:267-285).
   const [templatePick, setTemplatePick] = useState<{ orderId: string; id: string } | null>(null);
-  useReceiptEmailSender({ collection: mailer ? receiptEmails ?? null : null, mailer: mailer ?? null,
-    orders: outbox.enabled ? outbox.orders : null });
   const outboxOrders = outbox.enabled ? outbox.orders : null;
   const discountCodes = useMemo(() => props.couponCollections && outboxOrders
     ? saleDiscountCodes({ ...props.couponCollections, orders: outboxOrders }) : undefined, [props.couponCollections, outboxOrders]);
@@ -189,8 +187,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const inCart = useMemo(() => inCartCounts(sale.order.lineItems), [sale.order.lineItems]);
   const unmet = useMemo(() => props.storeSettings.preventOverselling === true && props.productsLoaded !== false
-    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId) : [],
-    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId]);
+    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId, props.status === 'ready') : [],
+    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId, props.status]);
   const receiptOrderId = sale.stage.kind === 'receipt' ? sale.stage.posOrder.id : null;
   const printCount = useReceiptPrintCount(receiptOrderId);
   const [receiptSettings] = useReceiptSettings();

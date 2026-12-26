@@ -109,7 +109,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
 | 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Long press opens Sync and Clear and Refresh on the till, Products and Coupons (#674). Orders and Customers are tap only; both are read online here, so there is no local copy to clear yet |
-| 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Clear and re-download, no Conflicted, Attention or Registers panels |
+| 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Conflicted, Attention or Registers panels |
 | 33 | Store health: performance | core/health | W/app/health/performance.tsx | MATCH | – | – | Content not compared line by line |
 | 34 | Logs | core/logs | W/components/logs-screen.tsx | PARTIAL | behaviour | S | Today's counts and Copy debug info are there. With Verbose on, debug rows count as events today (v2 never counts them), and the copied text lacks the WordPress, WooCommerce and WCPOS versions, the platform, connectivity and the last server check |
 | 35 | Support (embedded Discord) | core/support | W/components/support-screen.tsx | MISSING | behaviour | M | Two GitHub links |
@@ -234,7 +234,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 127 | Printer profiles and printer per template | core/settings/printer, printing | W/components/settings/printing-settings.tsx, printer-dialog.tsx | PARTIAL | behaviour | M | Network profiles are saved and routed in settings, then never used; no code page, columns, cut |
 | 128 | Printer discovery, test print, setup report | packages/printer | none | MISSING | behaviour | M | |
 | 129 | Cash drawer kick | `autoOpenDrawer`, descriptor `open_drawer` | L/pos/src/print/escpos/drawer.ts unused | MISSING | behaviour | M | |
-| 130 | Reprint and email from Orders | orders view → receipt | W/components/order-detail.tsx | PARTIAL | behaviour | S | Print yes; email only on the sale screen |
+| 130 | Reprint and email from Orders | orders view → receipt | W/components/order-detail.tsx; W/components/orders-screen.tsx | MATCH | – | – | |
 
 ### Refunds
 
