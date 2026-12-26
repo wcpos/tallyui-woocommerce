@@ -129,7 +129,7 @@ test('switching to a cashier whose sign-in expired forgets them', async () => {
   expect(loadCashiers()[home]).toEqual([]);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(`${site.wcposApiUrl}/auth/refresh`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WCPOS': '1' },
-    body: JSON.stringify({ refresh_token: b.tokens.refreshToken }),
+    body: JSON.stringify({ refresh_token: b.tokens.refreshToken }), signal: expect.any(AbortSignal),
   });
 });
 
@@ -186,7 +186,7 @@ test('signInSaved signs a saved cashier in from their stored sign-in', async () 
   expect(result.current.savedSites).toEqual([{ site, cashiers: [b] }]);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(`${site.wcposApiUrl}/auth/refresh`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WCPOS': '1' },
-    body: JSON.stringify({ refresh_token: a.tokens.refreshToken }),
+    body: JSON.stringify({ refresh_token: a.tokens.refreshToken }), signal: expect.any(AbortSignal),
   });
 });
 

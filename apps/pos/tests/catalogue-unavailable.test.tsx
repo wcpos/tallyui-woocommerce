@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
@@ -95,7 +96,8 @@ function drawStart() {
   function Notice() {
     const value = useCatalogue();
     retry = value.retry;
-    return <CatalogueUnavailable message={value.error ?? value.status} />;
+    const { held } = useSession();
+    return <><CatalogueUnavailable message={value.error ?? value.status} /><span data-testid="held">{String(held)}</span></>;
   }
   render(<SessionProvider><CatalogueProvider><Notice /></CatalogueProvider></SessionProvider>);
   return () => retry;
@@ -124,16 +126,29 @@ test.each([[25, true], [50, false]])('R2: a start that fails after %i percent of
   expect(retryButton() !== null).toBe(offered);
 });
 
-test('R3: a refused sign-in offers no Try again', async () => {
-  mocks.startCatalogue.mockReset().mockRejectedValue(new SessionExpiredError());
+test.each([
+  { from: 'the start', error: new SessionExpiredError() },
+  { from: 'the connector', error: new ConnectorUnauthorizedError('WooCommerce status: HTTP 401', 401) },
+])('R3: a sign-in refused to $from is held and offers no Try again', async ({ error }) => {
+  mocks.startCatalogue.mockReset().mockRejectedValue(error);
   drawStart();
   await screen.findByText('The store did not accept this sign-in. Log in again to load the catalogue.');
   expect(retryButton()).toBeNull();
+  expect(screen.getByTestId('held').textContent).toBe('true');
 });
 
-test('R4: quick presses leave exactly one running catalogue', async () => {
+test('R3: a 403 to the connector shows its message and Try again, and holds nothing', async () => {
+  mocks.startCatalogue.mockReset().mockRejectedValue(new ConnectorUnauthorizedError('WooCommerce status: HTTP 403', 403));
+  drawStart();
+  await screen.findByText('WooCommerce status: HTTP 403');
+  expect(retryButton()).not.toBeNull();
+  expect(screen.getByTestId('held').textContent).toBe('false');
+});
+
+test('R4: quick presses and a late one start exactly once', async () => {
   const starts: { stop: ReturnType<typeof vi.fn>; resolve: () => void }[] = [];
-  mocks.startCatalogue.mockReset().mockRejectedValueOnce(new Error(TOO_LATE)).mockImplementation(() => new Promise(resolve => {
+  const failed = new Error(TOO_LATE);
+  mocks.startCatalogue.mockReset().mockRejectedValueOnce(failed).mockRejectedValueOnce(failed).mockImplementation(() => new Promise(resolve => {
     const stop = vi.fn(async () => {});
     starts.push({ stop, resolve: () => resolve({
       stop, db: { products: { find: () => ({ $: of([]) }) } }, notice$: of(undefined), productsReady$: of(true),
@@ -141,12 +156,17 @@ test('R4: quick presses leave exactly one running catalogue', async () => {
   }));
   const retry = drawStart();
   await screen.findByText(TOO_LATE);
+  const oldest = retry()!;
+  await act(async () => { fireEvent.click(retryButton()!); });
+  await screen.findByText(TOO_LATE);
+  expect(mocks.startCatalogue).toHaveBeenCalledTimes(2);
   const pressed = retry()!;
   await act(async () => { fireEvent.click(retryButton()!); fireEvent.click(retryButton()!); });
-  // A press that comes after the button went replaces the start that is running.
+  // A press that comes after the button went does nothing: the start that is running cannot be cancelled.
   await act(async () => { pressed(); });
-  expect(starts.length).toBeGreaterThan(1);
+  await act(async () => { oldest(); });
+  expect(starts).toHaveLength(1);
   await act(async () => { starts.forEach(({ resolve }) => resolve()); });
   await screen.findByText('ready');
-  expect(starts.map(({ stop }) => stop.mock.calls.length)).toEqual(starts.map((_, index) => (index < starts.length - 1 ? 1 : 0)));
+  expect(starts[0].stop).not.toHaveBeenCalled();
 });

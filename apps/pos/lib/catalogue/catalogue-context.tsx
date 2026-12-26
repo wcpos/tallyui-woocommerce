@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
+import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { SessionExpiredError } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { storageStartMessage } from '../storage-start-failure';
@@ -74,7 +75,9 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         }));
       } catch (error) {
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.
-        if (!disposed && error instanceof SessionExpiredError) {
+        // The connector's own check refuses with its own error; its 403 is not a hold, as signing in again returns the same user.
+        const refused = error instanceof SessionExpiredError || (error instanceof ConnectorUnauthorizedError && error.status === 401);
+        if (!disposed && refused) {
           latestHold.current(initialSession.tokens.accessToken);
           setValue(previous => ({ ...previous, status: 'error', progress: undefined, error: 'The store did not accept this sign-in. Log in again to load the catalogue.' }));
           return;
@@ -82,7 +85,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         if (!disposed) setValue(previous => ({
           ...previous, status: 'error', progress: undefined, error: storageStartMessage(error) ?? (error instanceof Error ? error.message : String(error)),
           // From 50 percent on the database may be half made, so only a page reload is a safe way to start again.
-          retry: reached < 50 ? () => setAttempt(count => count + 1) : undefined,
+          // Once per start: a start that is running cannot be cancelled, and a second one would open the same database twice.
+          retry: reached < 50 ? () => { if (!disposed) setAttempt(attempt + 1); } : undefined,
         }));
       }
     })();

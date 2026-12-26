@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { fetchWithDeadline, START_REQUEST_TIMEOUT_MS } from '../lib/online/fetch-with-deadline';
+import { fetchWithDeadline, START_REQUEST_TIMEOUT_MS, StoreTimeoutError } from '../lib/online/fetch-with-deadline';
 
 const URL_ = 'https://shop.example/wp-json/wcpos/v2/stores';
 const TOO_LATE = 'The store did not answer in 30 seconds.';
@@ -39,29 +39,33 @@ test('D1: a request that is never answered ends after 30 seconds', async () => {
   expect(ended).toHaveBeenCalledTimes(1);
   // The request meter leaves out an AbortError, so the name matters.
   await expect(request).rejects.toMatchObject({ name: 'Error', message: TOO_LATE });
+  await expect(request).rejects.toBeInstanceOf(StoreTimeoutError);
 });
 
-test('D2: a body that never ends counts against the same 30 seconds', async () => {
-  stubFetch(init => new Response(new ReadableStream({ start: body => onAbort(init?.signal, reason => body.error(reason)) })));
-  const response = await fetchWithDeadline(URL_);
-  const read = response.json();
-  const ended = watch(read);
+test.each([
+  { how: 'the signal\'s reason', reject: (reason: unknown) => reason },
+  { how: 'a plain AbortError', reject: () => new DOMException('The operation was aborted.', 'AbortError') },
+])('D2: a body that never ends, and is aborted with $how, ends the request itself after the same 30 seconds', async ({ reject }) => {
+  stubFetch(init => new Response(new ReadableStream({ start: body => onAbort(init?.signal, reason => body.error(reject(reason))) })));
+  const request = fetchWithDeadline(URL_);
+  const ended = watch(request);
   await vi.advanceTimersByTimeAsync(29_999);
   expect(ended).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  await expect(read).rejects.toThrow(TOO_LATE);
+  expect(ended).toHaveBeenCalledTimes(1);
+  await expect(request).rejects.toMatchObject({ name: 'Error', message: TOO_LATE });
+  await expect(request).rejects.toBeInstanceOf(StoreTimeoutError);
 });
 
-test('D3: an answer comes back as it is, and the limit passing afterwards changes nothing', async () => {
+test('D3: an answer comes back as it is, still unread, and leaves no timer', async () => {
   const answer = Response.json({ ok: true });
   const stub = stubFetch(() => answer);
   const init = { method: 'POST', headers: { 'X-WCPOS': '1' }, body: '{}' };
   const response = await fetchWithDeadline(URL_, init);
+  expect(vi.getTimerCount()).toBe(0);
   expect(response).toBe(answer);
   expect(stub).toHaveBeenCalledExactlyOnceWith(URL_, { ...init, signal: expect.any(AbortSignal) });
   expect(await response.json()).toEqual({ ok: true });
-  await vi.advanceTimersByTimeAsync(START_REQUEST_TIMEOUT_MS);
-  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('D4: the caller\'s own signal ends the request with its own reason, during it or before it', async () => {
@@ -78,6 +82,16 @@ test('D4: the caller\'s own signal ends the request with its own reason, during 
   const gone = new Error('already gone');
   before.abort(gone);
   await expect(fetchWithDeadline(URL_, { signal: before.signal })).rejects.toBe(gone);
+});
+
+test('D4: an answered request leaves no listener on the caller\'s signal', async () => {
+  stubFetch(() => Response.json({ ok: true }));
+  const { signal } = new AbortController();
+  const add = vi.spyOn(signal, 'addEventListener');
+  const remove = vi.spyOn(signal, 'removeEventListener');
+  await fetchWithDeadline(URL_, { signal });
+  expect(add).toHaveBeenCalledTimes(1);
+  expect(remove).toHaveBeenCalledExactlyOnceWith('abort', add.mock.calls[0][1]);
 });
 
 test('D5: a request that fails gives the same error and leaves no timer', async () => {

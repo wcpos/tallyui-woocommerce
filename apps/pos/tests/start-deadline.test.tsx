@@ -33,13 +33,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-/** A store that accepts every request to `silent` and never answers it; as in a browser, an aborted signal ends it.
- *  Returns the signal each of those requests came with. */
-function storeSilentOn(silent: string) {
+/** A store that accepts every request to `silent` and, after the first `answered`, never answers it; as in a browser,
+ *  an aborted signal ends it. Returns the signal each request without an answer came with. */
+function storeSilentOn(silent: string, answered = 0) {
   const signals: (AbortSignal | null | undefined)[] = [];
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const { pathname, searchParams } = new URL(String(input));
-    if (pathname.endsWith(silent)) {
+    if (pathname.endsWith(silent) && answered-- <= 0) {
       const signal = init?.signal;
       signals.push(signal);
       return new Promise<Response>((_, reject) => {
@@ -88,12 +88,12 @@ function holdLimits() {
 /** Time enough for whatever does not wait for the store. */
 const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 30); }); });
 
-/** Starts on a store silent on `silent`, which the start asks `times` times, one after the other. */
-async function startPast(silent: string, times: number): Promise<Catalogue> {
-  const signals = storeSilentOn(silent);
+/** Starts on a store silent on `silent` after the first `answered`, which the start then asks `times` times, one after the other. */
+async function startPast(silent: string, times: number, answered = 0, onProgress?: (percent: number) => void): Promise<Catalogue> {
+  const signals = storeSilentOn(silent, answered);
   const pass = holdLimits();
   const ended = vi.fn();
-  const start = startCatalogue(session, { storage: getRxStorageMemory() });
+  const start = startCatalogue(session, { storage: getRxStorageMemory(), onProgress });
   start.then(ended, ended);
   for (let asked = 1; asked <= times; asked++) {
     await waitFor(() => expect(signals).toHaveLength(asked));
@@ -116,10 +116,14 @@ test('S1: the till opens when /site never answers, and keeps the permission gate
   await expectProductsSync(catalogue);
 });
 
-test('S2: the till opens when /status never answers', async () => {
-  catalogue = await startPast('/status', 1);
-  expect(catalogue.capabilities?.multiplePayments).toBe(false);
-  await expectProductsSync(catalogue);
+test.each([
+  { silent: '/status', answered: 0 },
+  // The start's own request is answered, the connector's is not.
+  { silent: '/stores', answered: 1 },
+])('S2: the start fails when the connector\'s $silent never answers', async ({ silent, answered }) => {
+  const onProgress = vi.fn();
+  await expect(startPast(silent, 1, answered, onProgress)).rejects.toThrow(TOO_LATE);
+  expect(onProgress).toHaveBeenLastCalledWith(25);
 });
 
 test('S2: the till opens when the cashier\'s permissions never come', async () => {

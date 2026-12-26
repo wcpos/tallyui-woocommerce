@@ -23,7 +23,7 @@ import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollect
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
 import { logPulledBatches } from '../logs/pull-log';
-import { fetchWithDeadline } from '../online/fetch-with-deadline';
+import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
 import { fetchStoreInfo } from './store-info';
 import type { StoreInfo } from './store-info';
 import { logCatalogueChecks } from '../logs/catalogue-check-log';
@@ -96,9 +96,20 @@ export async function startCatalogue(
     fetchPermissionRegistry(session, context.headers, options.fetchImpl),
   ]);
   const cashier: CashierCapabilities = { ...permissions, registry };
+  let unanswered: StoreTimeoutError | undefined;
   const capabilities = await connector.capabilities?.({
-    ...context, fetch: meteredFetch(fetchWithDeadline, requestMetrics, metering),
+    ...context,
+    fetch: meteredFetch(async (input, init) => {
+      try {
+        return await fetchWithDeadline(input, init);
+      } catch (error) {
+        if (error instanceof StoreTimeoutError && !String(input).endsWith('/site')) unanswered = error;
+        throw error;
+      }
+    }, requestMetrics, metering),
   });
+  // The connector swallows it, and without the store's answer the till would offer payment tiles the store may have switched off.
+  if (unanswered) throw unanswered;
   options.onProgress?.(50);
   const db = await createTallyDatabase({
     connector, name: databaseName(session),
