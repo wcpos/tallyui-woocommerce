@@ -3,6 +3,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { APP_PAYMENT_METHODS, tillPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import forkList from './fixtures/fork-payment-methods.json';
 import { memoryStorage } from './memory-storage';
 
 const key = 'tallywoo.payment_methods.v1';
@@ -94,17 +95,100 @@ test.each([true, false])('L1: the answered list keeps its cash rounding and is s
   expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
 });
 
-test.each([true, false])('L6: a 404 uses the app descriptors and clears only this site (older list %s)', async older => {
-  const other = { 'https://other.example': cashOnly };
-  if (older) localStorage.setItem(key, JSON.stringify({ ...other, [baseUrl]: cashOnly }));
+const [cashRow, cardRow] = forkList.methods;
+const unreadable = [{ ...cashRow, schema: 2 }, { ...cardRow, capture: null }];
+const notFound = () => new Response(null, { status: 404 });
+const rows = (methods: unknown[]) => () => Response.json({ ...forkList, methods });
+const cardList = [expect.objectContaining({ id: 'pos_card', title: 'Card' })];
+/** The real connector with one HTTP answer per read of the list; the last one repeats. */
+function mountHttp(...answers: (() => Response)[]) {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const connector = { paymentMethods: vi.fn().mockResolvedValue(defaultPaymentMethods()) };
+  let reads = 0;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('/stores')) return Response.json([{ currency: 'EUR' }]);
+    return answers[Math.min(reads++, answers.length - 1)]();
+  });
+  const connector = createWooCommerceConnector();
   const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  // The connector warns about unreadable rows itself.
+  const warnings = () => warn.mock.calls.filter(([text]) => text === 'till payment methods:').length;
+  return { result, reads: () => reads, warn, warnings };
+}
+
+test.each([null, JSON.stringify({ 'https://other.example': cashOnly })])(
+  'L6: without a stored list a 404 gives the app descriptors and stores nothing (%#)', async raw => {
+    if (raw) localStorage.setItem(key, raw);
+    const { result, reads, warn } = mountHttp(notFound);
+    await advance();
+    expect(result.current.ready).toBe(true);
+    expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+    await advance(60_000);
+    expect(reads()).toBe(1);
+    expect(localStorage.getItem(key)).toBe(raw);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+test.each([
+  { row: 'a 404', answer: notFound }, { row: 'only unreadable rows', answer: rows(unreadable) },
+])('L12: $row keeps the stored list and asks again after 60 seconds', async ({ answer }) => {
+  seed();
+  const { result, reads, warnings } = mountHttp(answer, rows([cardRow]));
   await advance();
-  expect(result.current.ready).toBe(true);
+  expect(result.current).toMatchObject({ ready: true, problem: undefined });
+  expect(result.current.methods).toEqual(cashOnly);
+  expect(result.current.methods.map(m => m.id)).not.toContain('pos_card');
+  expect(stored()).toEqual({ [baseUrl]: cashOnly });
+  await advance(59_999);
+  expect(reads()).toBe(1);
+  await advance(1);
+  expect(reads()).toBe(2);
+  expect(result.current.methods).toEqual(cardList);
+  expect(stored()).toEqual({ [baseUrl]: cardList });
+  expect(warnings()).toBe(1);
+});
+
+test('L13: only unreadable rows without a stored list leave no tiles and ask again', async () => {
+  const { result, reads } = mountHttp(rows(unreadable));
+  await advance();
+  expect(result.current).toMatchObject({ ready: false, problem: 'unread', methods: [] });
+  await advance(60_000);
+  expect(reads()).toBe(2);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test('L14: a stored entry that cannot be used and a 404 give the app descriptors and stay as they are', async () => {
+  const raw = JSON.stringify({ [baseUrl]: [{ ...cashOnly[0], defaults: null }] });
+  localStorage.setItem(key, raw);
+  const { result, reads } = mountHttp(notFound);
+  await advance(60_000);
   expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
-  expect(stored()).toEqual(older ? other : {});
-  expect(warn).not.toHaveBeenCalled();
+  expect(reads()).toBe(1);
+  expect(localStorage.getItem(key)).toBe(raw);
+});
+
+test.each([
+  { row: 'no rows', sent: [], kept: cashOnly },
+  { row: 'every row switched off', sent: [cashRow, cardRow].map(row => ({ ...row, pos_enabled: false })), kept: [] },
+])('L15: $row leaves no tiles and the right stored list', async ({ sent, kept }) => {
+  seed();
+  const { result, reads } = mountHttp(rows(sent));
+  await advance(60_000);
+  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(reads()).toBe(1);
+  expect(stored()).toEqual({ [baseUrl]: kept });
+});
+
+test('L16: Try again restarts the 60 seconds instead of adding a second timer', async () => {
+  const { result, reads } = mountHttp(() => new Response(null, { status: 500 }));
+  await advance(30_000);
+  expect(reads()).toBe(1);
+  act(() => { result.current.retry(); });
+  await advance();
+  expect(reads()).toBe(2);
+  await advance(30_000);
+  expect(reads()).toBe(2);
+  await advance(30_000);
+  expect(reads()).toBe(3);
 });
 
 test.each(['network', '500'])('L2: %s failure keeps exactly the stored methods', async failure => {
