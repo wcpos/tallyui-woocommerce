@@ -130,9 +130,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const counted = leftOutNow.size === 0 ? shown : shown.filter(order => !leftOutNow.has(order.id));
   // #628: the replaced set comes from every loaded order and their successors, not the cashier-, untick- or period-filtered list.
   const replaced = useMemo(() => replacedOrderIds([...sales, ...successors]), [sales, successors]);
-  // PARITY 176/177: under Store, the store's POS orders joined to this till's by clientOrderId, once the whole read
-  // lands (store-read.ts); otherwise this till's figures stand under the line. A store order with no copy on this till
-  // has no cashier (gap G1), so a chosen cashier counts only this till's orders until the read takes cashierId.
+  // PARITY 176/177: joined orders use this till's cashier first, then the store's cashierId.
   const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced) : { orders: null, line: null }, [scope, storeRead, sales, replaced]);
   const storeOrders = store.orders?.filter(order =>
     (cashierId === null || order.cashierRef === cashierId) && !leftOutNow.has(order.key));
@@ -141,8 +139,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // Products and categories are this till's lines until the store read carries lines (plan PR 4), so their totals,
   // shares and names are this till's too.
   const tillPeriod = storeOrders ? salesRoom(counted, roomOptions).today : room.today;
-  // A store order with no copy on this till has no cashier (gap G1), so a chosen cashier's figures are this till's.
-  const figuresName = storeOrders && cashierId === null ? storeName : registerName;
+  // Store figures cover every till even when a cashier is chosen.
+  const figuresName = storeOrders ? storeName : registerName;
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
   const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? registerName : figuresName}`;
   const periodButton = <ReportsPeriod preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
