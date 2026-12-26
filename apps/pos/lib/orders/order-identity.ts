@@ -1,11 +1,12 @@
 import type { StoreOrder } from '@tallyui/core';
+import { cashierNameFor, type CashierName } from '../auth/cashier-name';
 import { dateTimeLabel } from './order-days';
 import { WOO_CREATED_VIA_OPTIONS } from './order-history';
 
-/** The names this till can put to an order's ids: its own store and the signed-in cashier. */
+/** The names this till can put to an order's ids: its own store and the cashiers signed in on this device. */
 export interface KnownIdentity {
   store?: { id: string; name: string };
-  cashier?: { id: string; name: string };
+  cashiers?: readonly CashierName[];
 }
 
 /**
@@ -14,11 +15,10 @@ export interface KnownIdentity {
  */
 export function orderIdentity(order: Pick<StoreOrder, 'placedAt' | 'storeId' | 'cashierId' | 'createdVia'>, known: KnownIdentity, now: Date): string {
   const { storeId, cashierId, createdVia } = order;
-  const nameOf = (id: string, who?: { id: string; name: string }) => who && String(who.id) === String(id) ? who.name : '';
   return [
     dateTimeLabel(order.placedAt, now),
-    storeId && Number(storeId) > 0 ? nameOf(storeId, known.store) || String(storeId) : '',
-    cashierId && String(cashierId) !== '0' ? nameOf(cashierId, known.cashier) || `Cashier #${cashierId}` : '',
+    storeId && Number(storeId) > 0 ? (String(known.store?.id) === String(storeId) && known.store?.name) || String(storeId) : '',
+    cashierId && String(cashierId) !== '0' ? cashierNameFor(known.cashiers ?? [], String(cashierId)) : '',
     WOO_CREATED_VIA_OPTIONS.find(option => option.value === createdVia)?.label ?? (createdVia || 'Unknown'),
   ].filter(Boolean).join(' · ');
 }
