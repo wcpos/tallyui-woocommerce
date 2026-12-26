@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Redirect, useRouter } from 'expo-router';
+import type { SyncContext } from '@tallyui/core';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -24,8 +25,15 @@ export default function Orders() {
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
   const storageDegraded = useStorageDegraded(catalogue?.db);
-  const editContext = useMemo(() => connector?.orderEdit && session ? context() : null,
-    [connector, session?.site.wcposApiUrl, session?.tokens.accessToken]);
+  const siteUrl = session?.site.wcposApiUrl;
+  const userId = session?.tokens.user.id;
+  // One object for a cashier at a site, its token read at each request: a renewed token must not start the edit form
+  // again and lose what the cashier was typing.
+  const editContext = useMemo<SyncContext | null>(() => connector?.orderEdit && siteUrl !== undefined ? {
+    connectorId: connector.id,
+    baseUrl: siteUrl,
+    get headers() { return context().headers; },
+  } : null, [connector, context, siteUrl, userId]);
   const tillMethods = useTillPaymentMethods(connector, context);
   const history = useMemo(() => connector ? orderHistorySource(connector, context) : null, [connector, context]);
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);

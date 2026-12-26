@@ -1,0 +1,80 @@
+import { cleanup, render } from '@testing-library/react';
+import type { SyncContext } from '@tallyui/core';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import Orders from '../app/orders';
+
+const mocks = vi.hoisted(() => ({
+  session: {} as unknown,
+  catalogue: {} as unknown,
+  orderEdit: undefined as { context: SyncContext } | undefined,
+}));
+
+vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
+vi.mock('expo-router', () => ({
+  Redirect: () => null,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), canGoBack: () => false, back: vi.fn() }),
+}));
+vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true, session: mocks.session }) }));
+vi.mock('../lib/catalogue/catalogue-context', () => ({
+  useCatalogue: () => ({ catalogue: mocks.catalogue, error: null }),
+}));
+vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => null }));
+vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));
+vi.mock('../components/orders-screen', () => ({
+  OrdersScreen: ({ orderEdit }: { orderEdit?: { context: SyncContext } }) => { mocks.orderEdit = orderEdit; return null; },
+}));
+
+const connector = {
+  id: 'woocommerce', orderEdit: {},
+  auth: { getHeaders: ({ token }: { token: string }) => ({ Authorization: `Bearer ${token}` }) },
+};
+const mayReopen = { known: true, granted: ['reopen_woocommerce_pos_sales'] };
+
+const signIn = (accessToken: string, id = 2) => {
+  mocks.session = {
+    site: { name: 'Store', home: 'https://shop.example', wcposApiUrl: 'https://shop.example/wp-json/wcpos/v2' },
+    tokens: { accessToken, user: { id, displayName: 'Cashier' } },
+  };
+};
+const open = (cashier: unknown, withConnector: unknown = connector) => {
+  mocks.catalogue = {
+    connector: withConnector, cashier, store: { id: 1, name: 'Store' }, db: { products: {} }, receiptEmails: {},
+  };
+};
+
+beforeEach(() => { mocks.orderEdit = undefined; signIn('first'); open(mayReopen); });
+afterEach(cleanup);
+
+test('a renewed token keeps the edit context and is used', () => {
+  const { rerender } = render(<Orders />);
+  const before = mocks.orderEdit!.context;
+  expect(before).toMatchObject({ connectorId: 'woocommerce', baseUrl: 'https://shop.example/wp-json/wcpos/v2' });
+  expect(before.headers).toEqual({ Authorization: 'Bearer first' });
+  signIn('second');
+  rerender(<Orders />);
+  expect(mocks.orderEdit!.context).toBe(before);
+  expect(before.headers).toEqual({ Authorization: 'Bearer second' });
+});
+
+test('another cashier gets a context of their own', () => {
+  const { rerender } = render(<Orders />);
+  const before = mocks.orderEdit!.context;
+  signIn('first', 3);
+  rerender(<Orders />);
+  expect(mocks.orderEdit!.context).toBeDefined();
+  expect(mocks.orderEdit!.context).not.toBe(before);
+});
+
+test('only a cashier who may reopen sales gets the edit', () => {
+  const { rerender } = render(<Orders />);
+  expect(mocks.orderEdit).toBeDefined();
+  for (const [cashier, withConnector] of [
+    [{ known: true, granted: [] }, connector],
+    [{ known: false, reason: 'Unavailable' }, connector],
+    [mayReopen, { ...connector, orderEdit: undefined }],
+  ]) {
+    open(cashier, withConnector);
+    rerender(<Orders />);
+    expect(mocks.orderEdit).toBeUndefined();
+  }
+});
