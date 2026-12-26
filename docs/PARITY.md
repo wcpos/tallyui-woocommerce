@@ -73,7 +73,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
 | 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:199 | MISSING | behaviour | M | "One store, no Switch"; the library sheet has the rows, the app does not mount it |
-| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | All eleven of v2's gates are derived (`W/lib/auth/capabilities.ts:52-70`); two are mounted, creating and editing a customer, since the other nine guard edits this till does not have yet. Each arrives with its feature |
+| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | v2 has some thirty gates (`core/hooks/user-capabilities.ts:91-142`); eleven are derived here (`W/lib/auth/capabilities.ts:52-70`) and two mounted, creating and editing a customer. The cart's own are missing: discounts, coupons, prices, custom lines, taxes, voids and the drawer are open to every cashier |
 | 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No server versions, licence status or release-notes link |
 
 ### Shell and layouts
@@ -107,10 +107,10 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | PARTIAL | behaviour | S | Catalogue route (gate); Settings and Store health pages (inline bar, v2 area-page.tsx:53-57); the list routes still have none (#671) |
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
-| 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | MATCH | – | – | Long press opens Sync and Clear and Refresh on the till, Products and Coupons (#674) |
+| 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Long press opens Sync and Clear and Refresh on the till, Products and Coupons (#674). Orders and Customers are tap only; both are read online here, so there is no local copy to clear yet |
 | 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Clear and re-download, no Conflicted, Attention or Registers panels |
 | 33 | Store health: performance | core/health | W/app/health/performance.tsx | MATCH | – | – | Content not compared line by line |
-| 34 | Logs | core/logs | W/components/logs-screen.tsx | MATCH | – | – | Today's counts and Copy debug info are there; v2's Share debug replaces Copy on native only, which this till does not ship yet |
+| 34 | Logs | core/logs | W/components/logs-screen.tsx | PARTIAL | behaviour | S | Today's counts and Copy debug info are there. With Verbose on, debug rows count as events today (v2 never counts them), and the copied text lacks the WordPress, WooCommerce and WCPOS versions, the platform, connectivity and the last server check |
 | 35 | Support (embedded Discord) | core/support | W/components/support-screen.tsx | MISSING | behaviour | M | Two GitHub links |
 | 36 | Mini-apps, printer wizard | core/mini-apps | none | MISSING | behaviour | L | No host |
 | 37 | Pro upgrade strip | core/components/upgrade-notice | none | MISSING | behaviour | S | No Pro or licence surface (may be a deliberate omission) |
@@ -168,7 +168,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 74 | Fee: fixed or percent, includes tax, tax class | cart/add-fee.tsx | cart-add-menu.tsx ChargeForm | PARTIAL | money | S | Amount Includes Tax starts in the store's tax mode (v2: on; Desk Q4, ADR-075) and is hidden on a percent fee, which then follows the store's mode (v2 shows it). The % toggle and the switch are mounted since wiring pass 2 |
 | 75 | Shipping: method, amount, tax | cart/add-shipping.tsx | cart-add-menu.tsx | PARTIAL | money | S | No method select; Amount Includes Tax starts in the store's tax mode (v2: on). The switch and "No tax" (orderCreate 6) are mounted since wiring pass 2 |
 | 76 | Order-level discount | cart/add-discount-sheet.tsx (pos-discount coupon line) | cart-add-menu.tsx | PARTIAL | money | M | A library discount, not v2's server coupon line; reconciliation with Woo totals not traced |
-| 77 | Coupons: apply, validate, remove | cart/add-coupon.tsx | W/components/coupon-entry.tsx | PARTIAL | money | S | Validation is faithful, and picking from the synced coupons only is v2's own way. Missing: the "New coupon" button beside the picker (needs row 175); needs orderCreate 6 |
+| 77 | Coupons: apply, validate, remove | cart/add-coupon.tsx | W/components/coupon-entry.tsx | PARTIAL | money | S | Picking from the synced coupons only is v2's own way. Missing: the "New coupon" button beside the picker (needs row 175), and the plugin coupon types the store declares it calculates, which v2 applies online; here every such type is refused. Needs orderCreate 6 |
 | 78 | Per-line coupon discount display | cells/subtotal | – | UNVISITED | – | – | |
 | 79 | Customer search and pick, guest | cart/cart-header.tsx | W/components/customer-picker.tsx | PARTIAL | behaviour | M | Online search only, no local customers: cannot pick offline |
 | 80 | Add customer from the cart | cart/add-customer.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | S | Name, email, phone; no addresses |
@@ -226,7 +226,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 120 | Download PDF | receipt | none | MISSING | behaviour | S | |
 | 121 | Email receipt and the offline queue | receipt/email-queue | W/components/receipt-email.tsx | MATCH | – | – | |
 | 122 | Sync order from the receipt | receipt | W/components/receipt-sync-order.tsx | MATCH | – | – | |
-| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | MATCH | – | – | "COPY n · printed time", as v2's copy line |
+| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store), and the time is the device's, not the store's zone |
 | 124 | Auto print | receipt/headless-auto-print.tsx | W/components/auto-print-setting.tsx | PARTIAL | behaviour | S | Opens the browser dialog; v2 prints silently to a printer |
 | 125 | Built-in receipt layout | packages/receipt-renderer | L/components/src/sale/receipt.tsx | PARTIAL | look | S | No logo or QR outside store templates |
 | 126 | Real printer output (network, USB, Bluetooth, ePOS, Star, cloud) | packages/printer | W/lib/receipts/print-receipt.ts:64; L/pos/src/print/escpos unused | MISSING | behaviour | L | Everything is `window.print`; the library's ESC/POS code is not used |
@@ -288,7 +288,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 160 | Inline price and sale price edit | products/cells EditablePrice | products-screen.tsx:1-11 "read-only" | MISSING | money | L | |
 | 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MISSING | behaviour | M | |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
-| 163 | Products sort | products.tsx | products-screen.tsx | MATCH | – | – | Price sorts; Regular price and Sale price do not, as v2's columns |
+| 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2. The choice is not remembered (v2 keeps it), and there is no Date created column, which the product schema does not sync |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | PARTIAL | behaviour | S | No per-attribute selects or variation search in the drilled view |
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
