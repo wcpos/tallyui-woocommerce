@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { catalogueQuery, initialCatalogueQuery, takeOutShortcut } from './catalogue-query';
 import type { CatalogueQuery, CatalogueQueryAction } from './catalogue-query';
-import { quickFilterToQueryPatch } from './quick-filters';
+import { isQuickFilterActive, quickFilterToQueryPatch } from './quick-filters';
 import type { CatalogueFilters, QuickFilter } from './quick-filters';
 
 const state: CatalogueQuery = {
@@ -208,4 +208,48 @@ test("stockSettingChanged moves the shortcut's baseline with the filters, so lea
   const shown = catalogueQuery(inLunch, { type: 'stockSettingChanged', showOutOfStock: true });
   expect(shown).toEqual({ ...inLunch, filters: { categories: [7, 8], price: { max: 9 } }, place: { kind: 'shortcut', quickFilter: lunch, baseline: {} } });
   expect(catalogueQuery(shown, { type: 'open', place: null })).toEqual({ ...root, filters: {} });
+});
+
+test('after a quick filter goes, every limit has a pill, an open level or a saved active chip', () => {
+  const a: QuickFilter = { id: 'a', type: 'quick', label: 'Coffee', conditions: [{ field: 'categories', value: [25] }] };
+  const b: QuickFilter = { ...a, id: 'b', label: 'Cheap coffee', conditions: [...a.conditions, { field: 'price', value: { max: 5 } }] };
+  const c: QuickFilter = { ...a, id: 'c', label: 'Simple', conditions: [{ field: 'type', value: 'simple' }] };
+  const previous = [a, b, c];
+  let checked = 0;
+  for (const place of ['none', 'shortcut', 'categories']) {
+    let opened = initialCatalogueQuery(baseline);
+    if (place === 'shortcut') opened = catalogueQuery(opened, { type: 'openShortcut', quickFilter: a, baseline });
+    if (place === 'categories') opened = catalogueQuery(opened, { type: 'open', place: { kind: 'term', id: 25, name: 'Coffee' } });
+    for (const last of ['none', 'a', 'b', 'sale', 'changed category']) {
+      let before = last === 'none' ? opened : catalogueQuery(opened, { type: 'applyQuickFilter', quickFilter: last === 'a' ? a : b, baseline });
+      if (last === 'sale') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, on_sale: true } });
+      if (last === 'changed category') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, categories: [27] } });
+
+      for (const gone of previous) {
+        const saved = previous.filter(qf => qf !== gone);
+        for (const hiddenPills of [[], ['categories']] as const) {
+          const result = catalogueQuery(before, {
+            type: 'quickFilterGone', previous, saved, goneIds: [gone.id], baseline, baselineSort: null,
+            hiddenPills, placeField: place === 'categories' ? 'categories' : undefined,
+          });
+          const { filters, term, sortOverride } = result;
+          const active = saved.some(qf => isQuickFilterActive(qf, { filters, search: term, sort: sortOverride }, null, baseline));
+          const pills = ['stock_status', 'on_sale', 'categories', 'tags'].filter(key => !hiddenPills.some(id => id === key));
+          const own = result.place?.kind === 'shortcut' ? result.place.quickFilter.conditions : [];
+          const scenario = JSON.stringify([place, last, gone.id, hiddenPills]);
+          for (const key of Object.keys({ ...baseline, ...filters }) as (keyof CatalogueFilters)[]) {
+            if (filters[key] === baseline[key]) continue;
+            const held = own.some(condition => condition.field === key && JSON.stringify(condition.value) === JSON.stringify(filters[key]));
+            const level = result.place?.kind === 'term' && key === 'categories';
+            expect(active || pills.includes(key) || level || held, `${scenario} ${key}`).toBe(true);
+          }
+          if (last === 'sale' && (place === 'categories' || (place === 'shortcut' && gone !== a))) {
+            expect(filters.categories, scenario).toEqual([25]);
+          }
+          checked++;
+        }
+      }
+    }
+  }
+  expect(checked).toBe(90);
 });

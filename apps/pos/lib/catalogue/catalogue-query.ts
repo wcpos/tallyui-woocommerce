@@ -1,5 +1,6 @@
 import type { ProductSort } from '@tallyui/pos';
 import type { BrowsePlace } from '../../components/browse-terms-view';
+import { BUILT_IN_PILL_IDS, type BuiltInPillId } from './filter-bar-pills';
 import { catalogueFilterBaseline, isQuickFilterActive, quickFilterToQueryPatch, rebaseStockStatus } from './quick-filters';
 import type { CatalogueFilters, QuickFilter, QuickFilterCondition } from './quick-filters';
 
@@ -25,6 +26,10 @@ export type CatalogueQueryAction =
   | { type: 'applyQuickFilter'; quickFilter: QuickFilter; baseline: CatalogueFilters }
   /** Pressing the active quick filter restores the baseline and returns to the browse root, as v2. */
   | { type: 'clearQuickFilter'; baseline: CatalogueFilters }
+  /** Close a deleted or changed shortcut, keeping another applied chip in full, or reset a lost applied chip.
+   *  Restore the baseline for any remaining limit that no chip, pill or open level shows. */
+  | { type: 'quickFilterGone'; previous: QuickFilter[]; saved: QuickFilter[]; goneIds: string[]; baseline: CatalogueFilters;
+      baselineSort: ProductSort | null; hiddenPills: readonly BuiltInPillId[]; placeField?: 'categories' | 'tags' }
   /** The applied quick filter was deleted or changed in the filter bar, or the empty state's Clear filters was pressed,
    *  so the catalogue resets to the baseline but stays in its browse place. An open shortcut goes back to how it opened. */
   | { type: 'appliedQuickFilterGone'; baseline: CatalogueFilters }
@@ -101,6 +106,35 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
     case 'browseByChanged': return { ...takeOutShortcut(state), place: null };
     case 'applyQuickFilter': return applied(state, action.quickFilter, action.baseline);
     case 'clearQuickFilter': return initialCatalogueQuery(action.baseline);
+    case 'quickFilterGone': {
+      const { previous, saved, goneIds, baseline, baselineSort, hiddenPills, placeField } = action;
+      const isActive = (qf: QuickFilter, query: CatalogueQuery) => isQuickFilterActive(qf,
+        { filters: query.filters, search: query.term, sort: query.sortOverride ?? baselineSort }, baselineSort, baseline);
+      const own = state.place?.kind === 'shortcut' ? state.place.quickFilter : null;
+      const active = previous.find(qf => isActive(qf, state));
+      let next = state;
+      if (own && goneIds.includes(own.id)) {
+        next = !isActive(own, state) && active && !goneIds.includes(active.id)
+          ? applied({ ...state, place: null }, active, baseline) : takeOutShortcut(state);
+      } else if (active && goneIds.includes(active.id)) {
+        next = reduce(state, { type: 'appliedQuickFilterGone', baseline });
+      }
+      if (saved.some(qf => isActive(qf, next))) return next;
+
+      const shown = new Set<keyof CatalogueFilters>(BUILT_IN_PILL_IDS.filter(id => !hiddenPills.includes(id)));
+      if (placeField) shown.add(placeField);
+      if (next.place?.kind === 'shortcut') {
+        for (const key of heldKeys(next.filters, next.place.quickFilter)) shown.add(key);
+      }
+      const keys = Object.keys({ ...baseline, ...next.filters }) as (keyof CatalogueFilters)[];
+      for (const key of keys) {
+        if (shown.has(key) || next.filters[key] === baseline[key]) continue;
+        const filters = { ...next.filters, [key]: baseline[key] };
+        if (baseline[key] === undefined) delete filters[key];
+        next = { ...next, filters };
+      }
+      return next;
+    }
     case 'appliedQuickFilterGone': return state.place?.kind === 'shortcut' ? applied(state, state.place.quickFilter, action.baseline) : { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null };
     case 'clearAll': {
       if (action.keep === 'shortcut') return state.place?.kind === 'shortcut'

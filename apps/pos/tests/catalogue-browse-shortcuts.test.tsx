@@ -254,6 +254,63 @@ test('deleting another applied quick filter gives the open shortcut its products
   expect(root()).toEqual(['browse-all-products', 'browse-shortcut-dear']);
 });
 
+const cheapCoffee = quick('cheap', 'Coffee up to 5', [...breakfast.conditions, { field: 'price', value: { max: 5 } }]);
+
+test.each(['deleting', 'editing'])('%s the open shortcut keeps another applied quick filter in full', change => {
+  open([breakfast, cheapCoffee]);
+  // Get the chip's results through All products before the filter displaces the root tiles.
+  press('browse-all-products');
+  press('quick-filter-cheap');
+  const expected = tiles();
+  expect(expected).toEqual([84, 80]);
+  press('quick-filter-cheap');
+
+  press('browse-shortcut-coffee');
+  expect(tiles()).toEqual([84, 80, 92]);
+  press('quick-filter-cheap');
+  expect(crumb()).toBe('ShortcutsBreakfast');
+  openFilterBar();
+  if (change === 'deleting') {
+    press('filter-bar-delete-coffee');
+    press('filter-bar-delete-confirm');
+  } else {
+    press('filter-bar-edit-coffee');
+    press('quick-filter-term-categories-27');
+    press('quick-filter-save');
+  }
+  expect(crumb()).toBeNull();
+  expect(lit('cheap')).toBe('true');
+  expect(tiles()).toEqual(expected);
+});
+
+test('deleting the open shortcut after pressing On Sale keeps the pill and drops the hidden price', () => {
+  const mug = { ...products[1], id: 93, name: 'Mug', sku: 'SALE', categories: products[2].categories,
+    price: '8.00', regular_price: '9.00', sale_price: '8.00' };
+  open([breakfast, cheapCoffee], 'grid', { products: [...catalogue, mug] });
+  press('browse-shortcut-coffee');
+  press('quick-filter-cheap');
+  press('filter-pill-on_sale');
+  expect(lit('cheap')).toBe('false');
+  expect(tiles()).toEqual([84]);
+  openFilterBar();
+  press('filter-bar-delete-coffee');
+  press('filter-bar-delete-confirm');
+  expect(crumb()).toBeNull();
+  expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('true');
+  expect(tiles()).toEqual([84, 93]);
+});
+
+test('deleting the applied shortcut returns to the root even when an earlier chip has the same conditions', () => {
+  open([quick('earlier', 'Earlier', breakfast.conditions), breakfast]);
+  press('browse-shortcut-coffee');
+  openFilterBar();
+  press('filter-bar-delete-coffee');
+  press('filter-bar-delete-confirm');
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-earlier']);
+  press('browse-all-products');
+  expect(tiles()).toEqual([84, 80, 92, 102]);
+});
+
 test("removing the open shortcut from its chip's menu shows the root, and the question does not come back", () => {
   wideWindow();
   open([breakfast, dear]);

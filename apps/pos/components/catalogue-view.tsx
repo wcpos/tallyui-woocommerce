@@ -337,13 +337,15 @@ export function CatalogueView({
       dispatch({ type: 'applyQuickFilter', quickFilter: qf, baseline });
     }
   }
+  // Reconcile the query only when a saved quick filter disappears or its conditions or sort change.
   function changeQuickFilters(next: QuickFilter[]) {
-    // An open shortcut that was deleted or changed closes. Any other applied quick filter that was resets the catalogue
-    // to the baseline, or to the open shortcut as it opened.
-    const applied = quickFilters.find(isActive);
-    const own = shortcut?.quickFilter, saved = next.find(qf => qf.id === own?.id);
-    if (own && JSON.stringify([saved?.conditions, saved?.sort]) !== JSON.stringify([own.conditions, own.sort])) dispatch({ type: 'open', place: null });
-    else if (applied && !next.some(qf => qf.id === applied.id && isActive(qf))) dispatch({ type: 'appliedQuickFilterGone', baseline });
+    const goneIds = quickFilters.filter(qf => {
+      const saved = next.find(item => item.id === qf.id);
+      return !saved || JSON.stringify([saved.conditions, saved.sort]) !== JSON.stringify([qf.conditions, qf.sort]);
+    }).map(qf => qf.id);
+    if (goneIds.length) dispatch({
+      type: 'quickFilterGone', previous: quickFilters, saved: next, goneIds, baseline, baselineSort: viewState.sort, hiddenPills, placeField,
+    });
     setQuickFilters(next);
   }
   // v2's showPill (use-filter-bar-commands.ts); a pill switched off also puts its filter back to the baseline, so
