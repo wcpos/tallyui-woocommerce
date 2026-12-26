@@ -1194,7 +1194,7 @@ test('a failed Undo of a void leaves the cart empty and says why', async () => {
     fireEvent.click(cartPane().getByTestId('cart-foot-more'));
     fireEvent.click(screen.getByText('Order details'));
     fireEvent.click(screen.getByTestId('order-details-void'));
-    vi.spyOn(parkedCarts, 'findOne').mockReturnValueOnce({ remove: () => Promise.reject(new Error('disk full')) } as never);
+    vi.spyOn(parkedCarts, 'insert').mockRejectedValueOnce(new Error('disk full'));
     await act(async () => { fireEvent.click(screen.getByTestId('toast-action')); });
     expect((await screen.findAllByText('disk full')).length).toBeGreaterThan(0);
     expect(queryCartItem('Espresso')).toBeNull();
