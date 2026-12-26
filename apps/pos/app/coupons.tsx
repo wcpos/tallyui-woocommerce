@@ -5,6 +5,9 @@ import { SessionHoldBanner } from '../components/session-hold-banner';
 import { useSession } from '../lib/auth/session-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 
+// As on the till, a screen render error leaves the navigation rail usable.
+export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-screen';
+
 export default function Coupons() {
   const { session, ready } = useSession();
   const { catalogue, error } = useCatalogue();
