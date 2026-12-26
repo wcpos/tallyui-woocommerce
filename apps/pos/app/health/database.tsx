@@ -15,8 +15,10 @@ export default function HealthDatabase() {
   );
   return <HealthScreen receiptEmails={catalogue.receiptEmails} runner={catalogue.cadence}
     collections={[
-      { key: 'products', label: 'Products', collection: catalogue.db.products, onSyncNow: () => catalogue.replication.resume() },
-      { key: 'coupons', label: 'Coupons', collection: catalogue.coupons, onSyncNow: () => catalogue.couponReplication.resume() },
+      { key: 'products', label: 'Products', collection: catalogue.db.products, onSyncNow: () => catalogue.replication.resume(),
+        onClear: () => catalogue.clearAndSync('products') },
+      { key: 'coupons', label: 'Coupons', collection: catalogue.coupons, onSyncNow: () => catalogue.couponReplication.resume(),
+        onClear: () => catalogue.clearAndSync('coupons') },
       { key: 'parked', label: 'Parked sales', collection: catalogue.parkedCarts },
     ]} />;
 }

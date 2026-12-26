@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { Text } from '@tallyui/components';
 import { PortalHost } from '@tallyui/primitives';
 import { CartSettingsDialog } from '../components/cart-settings';
@@ -91,6 +91,42 @@ test('ReceiptPrintSheet does not print without autoPrint or without an order', (
   unmount();
   render(sheet({ orderId: null, autoPrint: true }));
   expect(print).not.toHaveBeenCalled();
+});
+
+/** Mounts a report document, as an open report sheet does; returns its removal, with the page's observers run. */
+function mountReport() {
+  const report = document.body.appendChild(document.createElement('div'));
+  report.setAttribute('data-print', 'summary');
+  onTestFinished(() => report.remove());
+  return () => act(async () => { report.remove(); });
+}
+
+test('the auto print waits until no report document is mounted, then prints once', async () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const closeReport = mountReport();
+  const { unmount } = render(sheet({ orderId, autoPrint: true }));
+  // Another change to the page while the report is still there does not print.
+  await act(async () => { document.body.appendChild(document.createElement('i')).remove(); });
+  expect(print).not.toHaveBeenCalled();
+  await closeReport();
+  expect(print).toHaveBeenCalledTimes(1);
+  await mountReport()();
+  expect(print).toHaveBeenCalledTimes(1);
+  unmount();
+  render(sheet({ orderId, autoPrint: true }));
+  expect(print).toHaveBeenCalledTimes(1);
+});
+
+test('a receipt closed while its auto print waits prints nothing and keeps its attempt', async () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const closeReport = mountReport();
+  render(sheet({ orderId, autoPrint: true })).unmount();
+  await closeReport();
+  expect(print).not.toHaveBeenCalled();
+  render(sheet({ orderId, autoPrint: true }));
+  expect(print).toHaveBeenCalledTimes(1);
 });
 
 test('a failed auto print shows the error and Print again', () => {

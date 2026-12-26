@@ -5,26 +5,32 @@ import { catalogueEntries } from '@tallyui/pos';
 
 export interface ParkedLine {
   productId: string; variantId?: string; quantity: number; name: string; discounts: Discount[];
+  sku?: string; picks?: Record<string, string>;
+  price?: { unitMinor: number; regularMinor?: number; taxInclusive: boolean };
   custom?: { priceMinor: number; sku?: string; taxClass?: string; taxStatus: 'taxable' | 'none' };
 }
 export interface ParkedCharge {
   name: string; amountMinor: number; taxStatus: 'taxable' | 'none'; taxClass?: string;
+  amountIncludesTax?: boolean;
 }
 export interface ParkedCart {
   id: string; parkedAt: string; lines: ParkedLine[]; orderDiscounts: Discount[]; itemCount: number; totalMinor: number;
   customer?: { id: string; name: string; email?: string; billing?: CustomerAddress; shipping?: CustomerAddress };
-  fees?: ParkedCharge[]; shipping?: Array<ParkedCharge & { methodId?: string }>;
+  fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
+  note?: string;
   coupons?: string[];
+  currency?: string;
 }
 
 export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 4, primaryKey: 'id', type: 'object',
+  version: 5, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
+    note: { type: 'string' },
     customer: {
       type: 'object', properties: {
         id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, billing: addressSchema, shipping: addressSchema,
@@ -34,6 +40,10 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
       type: 'object', properties: {
         productId: { type: 'string' }, variantId: { type: 'string' },
         quantity: { type: 'number' }, name: { type: 'string' },
+        sku: { type: 'string' }, picks: { type: 'object', additionalProperties: { type: 'string' } },
+        price: { type: 'object', properties: {
+          unitMinor: { type: 'integer' }, regularMinor: { type: 'integer' }, taxInclusive: { type: 'boolean' },
+        }, required: ['unitMinor', 'taxInclusive'], additionalProperties: false },
         custom: { type: 'object', properties: {
           priceMinor: { type: 'integer' }, sku: { type: 'string' }, taxClass: { type: 'string' },
           taxStatus: { type: 'string', enum: ['taxable', 'none'] },
@@ -49,12 +59,14 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
     fees: { type: 'array', items: {
       type: 'object', properties: {
         name: { type: 'string' }, amountMinor: { type: 'integer' }, taxClass: { type: 'string' },
+        amountIncludesTax: { type: 'boolean' }, percent: { type: 'number' },
         taxStatus: { type: 'string', enum: ['taxable', 'none'] },
       }, required: ['name', 'amountMinor', 'taxStatus'],
     } },
     shipping: { type: 'array', items: {
       type: 'object', properties: {
         name: { type: 'string' }, amountMinor: { type: 'integer' }, taxClass: { type: 'string' }, methodId: { type: 'string' },
+        amountIncludesTax: { type: 'boolean' },
         taxStatus: { type: 'string', enum: ['taxable', 'none'] },
       }, required: ['name', 'amountMinor', 'taxStatus'],
     } },
@@ -65,7 +77,8 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
       }, required: ['type', 'value'],
     } },
     coupons: { type: 'array', items: { type: 'string' } },
-    itemCount: { type: 'integer' }, totalMinor: { type: 'integer' },
+    currency: { type: 'string' },
+    itemCount: { type: 'number' }, totalMinor: { type: 'integer' },
   },
   required: ['id', 'parkedAt', 'lines', 'orderDiscounts', 'itemCount', 'totalMinor'],
   indexes: ['parkedAt'],
@@ -75,7 +88,8 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v1 carts have no charges or custom lines.
 // v2 carts have no coupons.
 // v3 customers have no addresses, and they restore taxed on the shop base.
-export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc };
+// v4 carts have no currency and their catalogue lines no parked prices, and they restore at today's catalogue prices.
+export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -95,37 +109,55 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
       ...(order.customer.billing ? { billing: definedFields(order.customer.billing) } : {}),
       ...(order.customer.shipping ? { shipping: definedFields(order.customer.shipping) } : {}),
       // No taxIds yet (#626): the first PR that puts them on the sale's customer (setTaxIds, a connector read, or a
-      // customer passed to setCustomer with them) adds them here with schema v5, and turns the #626 test.todo into a test.
+      // customer passed to setCustomer with them) adds them here with schema v6, and turns the #626 test.todo into a test.
     } } : {}),
-    lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus }) => ({
+    ...(order.note ? { note: order.note } : {}),
+    lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
+      regularUnitPriceMinor, taxInclusive, anyAttributes, attributes }) => ({
       productId, ...(custom ? { custom: {
         priceMinor: unitPriceMinor, taxStatus: taxStatus ?? 'taxable',
         ...(sku ? { sku } : {}), ...(taxClass !== undefined ? { taxClass } : {}),
-      } } : { variantId }), quantity, name, discounts: discounts.map(discountFields),
+      } } : {
+        ...(variantId !== undefined ? { variantId } : {}), ...(sku ? { sku } : {}),
+        price: { unitMinor: unitPriceMinor, taxInclusive, ...(regularUnitPriceMinor !== undefined ? { regularMinor: regularUnitPriceMinor } : {}) },
+        ...(anyAttributes?.length ? { picks: Object.fromEntries(anyAttributes.map(key => [key, attributes![key]])) } : {}),
+      }), quantity, name, discounts: discounts.map(discountFields),
     })),
-    ...(order.fees?.length ? { fees: order.fees.map(({ name, amountMinor, taxStatus, taxClass }) => ({
+    ...(order.fees?.length ? { fees: order.fees.map(({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}),
+      ...(percent !== undefined ? { percent } : {}),
+      ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
-    ...(order.shipping?.length ? { shipping: order.shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId }) => ({
+    ...(order.shipping?.length ? { shipping: order.shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}), ...(methodId !== undefined ? { methodId } : {}),
+      ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
     orderDiscounts: order.discounts.map(discountFields),
     ...(order.coupons?.length ? { coupons: order.coupons.map(coupon => coupon.code) } : {}),
     itemCount: order.lineItems.reduce((count, line) => count + line.quantity, 0),
     totalMinor: order.totalMinor,
+    currency: order.currency,
   };
 }
 
-type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' | 'order' | 'setCustomer'>;
+type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
+  'order' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
   sale: RestoreSale, parked: ParkedCart, products: any[], traits: ProductTraits<any>, currency: string,
 ): Generator<void, string[], RestoreSale> {
   const problems: string[] = [];
+  // A parked price is a number in the parked currency, so it means nothing in another one.
+  const currencyChanged = parked.currency !== undefined && parked.currency !== currency;
+  if (currencyChanged && parked.lines.some(line => line.price)) {
+    problems.push("The store's currency has changed since this sale was parked: products are at today's prices.");
+  }
   sale.setCustomer(parked.customer ?? null);
   // A customer whose addresses change the tax context rebuilds the sale's builder; add lines after that render (#623).
   if (parked.customer) sale = yield;
+  if (parked.note) sale.setNote(parked.note);
+  const rename: { lineId: string; name: string }[] = [];
   for (const line of parked.lines) {
     if (line.custom) {
       const added = sale.addCustomLine({ name: line.name, quantity: line.quantity, ...line.custom });
@@ -147,14 +179,48 @@ export function* restoreCart(
       problems.push(`${line.name} is no longer available.`);
       continue;
     }
-    sale.add(entry, traits);
+    const added = sale.add(line.picks ? { ...entry, picks: line.picks } : entry, traits);
+    if (typeof added === 'string') { problems.push(`${line.name} was refused: ${added}.`); continue; }
     sale = yield;
-    const lineId = sale.order.lineItems.find(item => item.productId === line.productId && item.variantId === entry.variant.id)!.id;
-    sale.setQuantity(lineId, line.quantity);
+    const { lineId } = added;
+    const item = sale.order.lineItems.find(item => item.id === lineId)!;
+    // A zero-width space survives trim and keeps add from merging split lines until all are in, even at different prices.
+    const repeated = parked.lines.some(other => other !== line && other.productId === line.productId && other.variantId === line.variantId);
+    if (repeated) rename.push({ lineId, name: line.name });
+    const name = repeated ? line.name + '\u200b' : line.name;
+    if (name !== item.name) {
+      const refused = sale.updateLine(lineId, { name });
+      if (refused) problems.push(`Name for ${line.name} was refused: ${refused}.`);
+    }
+    if (line.sku !== undefined && line.sku !== item.sku) {
+      const refused = sale.updateLine(lineId, { sku: line.sku });
+      if (refused) problems.push(`SKU for ${line.name} was refused: ${refused}.`);
+    }
+    const price = currencyChanged ? undefined : line.price;
+    if (price && price.taxInclusive !== item.taxInclusive) {
+      problems.push(`${line.name} is at today's price: the store's tax setting has changed.`);
+    } else if (price) {
+      if (price.unitMinor !== item.unitPriceMinor) {
+        const refused = sale.setUnitPrice(lineId, price.unitMinor);
+        if (refused) problems.push(`Price for ${line.name} was refused: ${refused}.`);
+      }
+      if (price.regularMinor !== item.regularUnitPriceMinor) {
+        const refused = sale.updateLine(lineId, { regularUnitPriceMinor: price.regularMinor ?? null });
+        if (refused) problems.push(`Price for ${line.name} was refused: ${refused}.`);
+      }
+    }
+    if (line.quantity !== item.quantity) {
+      const refused = sale.setQuantity(lineId, line.quantity);
+      if (refused) problems.push(`Quantity for ${line.name} was refused: ${refused}.`);
+    }
     for (const discount of line.discounts) {
       const refused = sale.applyDiscount(lineId, discount);
       if (refused) problems.push(`Discount for ${line.name} was refused: ${refused}.`);
     }
+  }
+  for (const { lineId, name } of rename) {
+    const refused = sale.updateLine(lineId, { name });
+    if (refused) problems.push(`Name for ${name} was refused: ${refused}.`);
   }
   for (const charge of parked.fees ?? []) {
     const refused = sale.addFee(charge);

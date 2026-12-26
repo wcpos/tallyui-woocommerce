@@ -3,8 +3,10 @@
 export type ReceiptPaperWidth = '58mm' | '80mm' | 'a4';
 export const RECEIPT_PAPER_WIDTH: ReceiptPaperWidth = '80mm';
 
-// The NO_CLOSURE prefix lets a mounted closure document print instead.
-const NO_CLOSURE = ':root:not(:has([data-print="closure"]))';
+// The report documents (closure-print, sales-summary-print, sales-table-print). The till stays mounted under Reports, so
+// the NO_REPORT prefix lets a mounted one print instead of a receipt left open there.
+export const REPORT_DOCUMENTS = '[data-print="closure"], [data-print="summary"], [data-print="table"]';
+const NO_REPORT = `:root:not(:has(${REPORT_DOCUMENTS}))`;
 let areas = 0;
 // Each mounted receipt sheet prints from its own area, so a receipt left on a hidden stack screen never prints with another.
 export function nextReceiptArea(): string { areas += 1; return `receipt-${areas}`; }
@@ -24,10 +26,10 @@ export function receiptPrintCss(paperWidth: ReceiptPaperWidth, area: string): st
   const width = paperWidth === 'a4' ? '210mm' : paperWidth;
   return `
 @media print {
-  ${NO_CLOSURE}:has(${AREA}), ${NO_CLOSURE} :has(${AREA}) { display: block !important; position: static !important; width: auto !important; min-width: 0 !important; max-width: none !important; height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; background: #fff !important; }
-  ${NO_CLOSURE} :has(${AREA}) > :not(:has(${AREA})):not(${AREA}), ${NO_CLOSURE} ${AREA} [data-print="hide"] { display: none !important; }
-  ${NO_CLOSURE} ${AREA} { display: block !important; width: ${width} !important; max-width: ${width} !important; margin: 0 auto !important; background: #fff !important; }
-  ${NO_CLOSURE} ${AREA} * { color: #000 !important; background-color: transparent !important; border-color: #000 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  ${NO_REPORT}:has(${AREA}), ${NO_REPORT} :has(${AREA}) { display: block !important; position: static !important; width: auto !important; min-width: 0 !important; max-width: none !important; height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; background: #fff !important; }
+  ${NO_REPORT} :has(${AREA}) > :not(:has(${AREA})):not(${AREA}), ${NO_REPORT} ${AREA} [data-print="hide"] { display: none !important; }
+  ${NO_REPORT} ${AREA} { display: block !important; width: ${width} !important; max-width: ${width} !important; margin: 0 auto !important; background: #fff !important; }
+  ${NO_REPORT} ${AREA} * { color: #000 !important; background-color: transparent !important; border-color: #000 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 `;
 }
@@ -42,9 +44,9 @@ export function installReceiptPrintStyle(area: string, paperWidth: ReceiptPaperW
   const page = document.createElement('style');
   page.setAttribute('data-receipt-page', '');
   page.textContent = receiptPageCss(paperWidth);
-  // A mounted closure document prints with its own margins, as the receipt CSS already steps aside for it.
+  // A mounted report document prints with its own margins, as the receipt CSS already steps aside for it.
   const beforeprint = () => {
-    if (active[active.length - 1] === style && !page.isConnected && !document.querySelector('[data-print="closure"]')) document.head.appendChild(page);
+    if (active[active.length - 1] === style && !page.isConnected && !document.querySelector(REPORT_DOCUMENTS)) document.head.appendChild(page);
   };
   const afterprint = () => page.remove();
   if (typeof window.addEventListener === 'function') {
@@ -58,13 +60,14 @@ export function installReceiptPrintStyle(area: string, paperWidth: ReceiptPaperW
   };
 }
 
-export function printReceipt(): string | null {
+/** Opens the print dialog; null when it ran, else why it did not. `subject` names the document in that message. */
+export function printReceipt(subject = 'receipt'): string | null {
   if (typeof window === 'undefined' || typeof window.print !== 'function') return 'This browser cannot open the print dialog.';
   try {
     window.print();
     return null;
   } catch (error) {
-    return `The receipt did not print: ${error instanceof Error ? error.message : String(error)}`;
+    return `The ${subject} did not print: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 

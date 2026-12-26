@@ -20,6 +20,7 @@ import { openRegisterPanel, sessionsOff, toggleRegisterSessions } from './cart-h
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { REGISTER_SESSIONS_KEY } from '../lib/register/register-setting';
 import { cartPane, openCartTab, openProductsTab } from './phone-tabs-helpers';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { classesOf } from './classes-of';
 
 beforeEach(() => {
@@ -41,7 +42,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function setup(online?: OnlineStatus) {
   let register!: ReturnType<typeof useRegister>;
@@ -148,8 +149,8 @@ test("the register panel is v2's right-hand sheet, names the store and opener, a
   expect(screen.getByTestId('register-panel-opened-by')).not.toBeNull();
   fireEvent.click(screen.getByTestId('register-panel-print'));
   expect(await screen.findByTestId('register-panel-print-sheet')).not.toBeNull();
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('X report');
   expect(print).not.toHaveBeenCalled();
-  expect(screen.queryByTestId('closure-print-document')).toBeNull();
   const preview = screen.getByTestId('closure-preview-document');
   expect(preview.textContent).toContain('X report');
   expect(preview.textContent).toContain('Paul');
@@ -159,9 +160,9 @@ test("the register panel is v2's right-hand sheet, names the store and opener, a
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printed).toContain('X report');
   expect(printed).toContain('Paul');
-  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
   expect(screen.getByTestId('register-panel-print-sheet')).not.toBeNull();
-  expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again');
+  expect(screen.getByTestId('closure-print-document')).not.toBeNull();
 }, 20_000);
 
 test('the X-report preview and printed document agree apart from the Printed line', async () => {
@@ -182,6 +183,19 @@ test('the X-report preview and printed document agree apart from the Printed lin
   expect(preview.filter(line => !line?.startsWith('Printed:'))).toEqual(printed.filter(line => !line?.startsWith('Printed:')));
 }, 20_000);
 
+test("closing the X-report's sheet takes its print document away", async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  await screen.findByTestId('closure-print-document');
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+}, 20_000);
+
 test('closing the X-report leaves the register panel open and reopening resets the print button', async () => {
   vi.stubGlobal('print', vi.fn());
   localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
@@ -198,6 +212,56 @@ test('closing the X-report leaves the register panel open and reopening resets t
   expect(screen.getByTestId('register-panel')).not.toBeNull();
   fireEvent.click(screen.getByTestId('register-panel-print'));
   expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print X-report');
+}, 20_000);
+
+test("closing the X-report's sheet right after Print cancels that print; the next one prints once", async () => {
+  const print = vi.fn();
+  vi.stubGlobal('print', print);
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  // The print's timer cannot run between two synchronous events.
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await settle();
+  expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull();
+  expect(print).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('register-panel-print'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  await settle();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test.each([
+  ['throws', () => { throw new Error('blocked'); }, 'The report did not print: blocked'],
+  ['is missing', undefined, 'This browser cannot open the print dialog.'],
+])('the X-report sheet: a window.print that %s leaves the first label and says why; a print that ran says Print again', async (_, broken, title) => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  dismissToast();
+  vi.stubGlobal('print', broken);
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ title, type: 'error' })]));
+  await act(async () => {});
+  expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print X-report');
+  expect(screen.getByTestId('closure-print-document')).not.toBeNull();
+  dismissToast();
+  const print = vi.fn();
+  vi.stubGlobal('print', print);
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(getToasts()).toEqual([]);
 }, 20_000);
 
 test('open, pay out, sell, count and close, then reuse the counted float', async () => {

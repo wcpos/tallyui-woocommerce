@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     receiptEmails: {}, db: { products: {} }, coupons: {}, parkedCarts: {},
     replication: { resume: vi.fn(async () => {}) },
     couponReplication: { resume: vi.fn(async () => {}) },
+    clearAndSync: vi.fn(async (_key: string) => {}),
   },
 }));
 
@@ -37,4 +38,14 @@ test('the coupons row checks for changes through the coupon replication', async 
   await collections.find(row => row.key === 'products')!.onSyncNow!();
   expect(mocks.catalogue.replication.resume).toHaveBeenCalledTimes(1);
   expect(collections.find(row => row.key === 'parked')!.onSyncNow).toBeUndefined();
+});
+
+test('each Clear action clears its own collection, and parked sales have none', async () => {
+  render(<HealthDatabase />);
+  const { collections } = mocks.props!;
+  await collections.find(row => row.key === 'coupons')!.onClear!();
+  expect(mocks.catalogue.clearAndSync.mock.calls).toEqual([['coupons']]);
+  await collections.find(row => row.key === 'products')!.onClear!();
+  expect(mocks.catalogue.clearAndSync.mock.calls).toEqual([['coupons'], ['products']]);
+  expect(collections.find(row => row.key === 'parked')!.onClear).toBeUndefined();
 });

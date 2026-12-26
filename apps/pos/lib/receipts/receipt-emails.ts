@@ -37,13 +37,15 @@ export interface ReceiptEmail {
   lastAttemptAt?: string;
   /** v2 receipt/email.tsx "Save email to the customer" (core.json receipt.save_email_to_billing_address); read by the sender in a later job. */
   saveToBilling?: boolean;
+  /** The store's order id when the row was queued from a store order; without it the sender finds the id through the local sale. */
+  storeOrderId?: string;
   sentAt?: string;
   error?: string;
 }
 
 export type ReceiptEmailCollection = RxCollection<ReceiptEmail>;
 export const receiptEmailSchema: RxJsonSchema<ReceiptEmail> = {
-  version: 1, primaryKey: 'id', type: 'object',
+  version: 2, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     email: { type: 'string' },
@@ -53,12 +55,13 @@ export const receiptEmailSchema: RxJsonSchema<ReceiptEmail> = {
     nextAttemptAt: { type: 'string' },
     lastAttemptAt: { type: 'string' },
     saveToBilling: { type: 'boolean' },
+    storeOrderId: { type: 'string' },
     sentAt: { type: 'string' }, error: { type: 'string' },
   },
   required: ['id', 'email', 'status', 'queuedAt', 'attempts'],
   indexes: ['queuedAt'],
 };
-export const receiptEmailMigrationStrategies = { 1: (doc: any) => ({ ...doc, attempts: 0 }) };
+export const receiptEmailMigrationStrategies = { 1: (doc: any) => ({ ...doc, attempts: 0 }), 2: (doc: any) => doc };
 
 /** zod 4's `z.string().email()` pattern (zod/v4/core/regexes `email`): v2 receipt/email.tsx validates the address with it. */
 const EMAIL_PATTERN = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
@@ -70,11 +73,11 @@ export function isValidEmail(value: string): boolean {
 }
 
 export async function queueReceiptEmail(collection: ReceiptEmailCollection, orderId: string, email: string, now = new Date(),
-  options: { saveToBilling?: boolean } = {}) {
+  options: { saveToBilling?: boolean; storeOrderId?: string } = {}) {
   const trimmed = email.trim();
   if (!isValidEmail(trimmed)) throw new Error(INVALID_EMAIL_MESSAGE);
   return collection.upsert({ id: orderId, email: trimmed, status: 'queued', queuedAt: now.toISOString(), attempts: 0,
-    saveToBilling: options.saveToBilling === true });
+    saveToBilling: options.saveToBilling === true, ...(options.storeOrderId ? { storeOrderId: options.storeOrderId } : {}) });
 }
 
 export function useReceiptEmailSender({ collection, mailer, orders, now = defaultNow, sleep = defaultSleep }: {
@@ -95,7 +98,7 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
         for (const doc of docs) {
           if (stopped) return;
           const order = await orders!.findOne(doc.id).exec();
-          const orderId = order?.serverRefs?.orderId;
+          const orderId = doc.storeOrderId ?? order?.serverRefs?.orderId;
           if (!orderId || stopped || navigator.onLine === false) continue;
           const next = doc.getLatest().nextAttemptAt;
           if (next && Date.parse(next) > now()) continue;

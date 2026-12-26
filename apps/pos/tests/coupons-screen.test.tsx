@@ -694,3 +694,15 @@ test("at 390 the coupon chips sit on v2's ChipRow: one horizontal scroller, no w
   expect(String(props.contentContainerClassName).split(/\s+/)).toEqual(['items-center', 'gap-2']);
   expect(classesOf('coupons-filter-chips')).not.toContain('flex-wrap');
 });
+
+test('a coupon row that throws while it is built shows the bar in place of the list; the search and chips stay', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // A stand-in collection, so the malformed date reaches the screen whatever the collection's schema accepts.
+  const docs = [{ toJSON: () => ({ ...couponDocs[0], date_expires_gmt: 1234 }) }];
+  const coupons = { find: () => ({ $: { subscribe: (next: (found: typeof docs) => void) => { next(docs); return { unsubscribe() {} }; } } }) };
+  renderScreen(coupons as unknown as RxCollection);
+  expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
+  expect(rowCodes()).toEqual([]);
+  expect(screen.getByTestId('search-coupons')).not.toBeNull();
+  expect(screen.getByTestId('coupons-filter-row')).not.toBeNull();
+});
