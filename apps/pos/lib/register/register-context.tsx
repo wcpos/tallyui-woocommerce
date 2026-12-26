@@ -80,8 +80,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const listContext = useReportContext(catalogue?.connector, session);
   const own = host && device?.host === host ? device : null;
   // The device's own register serves a store that offers no list, and a till whose catalogue could not start.
+  // Capabilities that could not be read are undefined, which is not "no registers": the store is asked for its list.
   const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error'
-    || (!!catalogue && !(catalogue.capabilities?.register && catalogue.connector.listRegisters));
+    || (!!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register)));
   const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
   const registers = list?.registers ?? NO_REGISTERS;
   const registerList = list?.state ?? 'loading';

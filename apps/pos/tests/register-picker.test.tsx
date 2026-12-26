@@ -61,13 +61,16 @@ const pending = () => {
   return { list: vi.fn<ListRegisters>(() => new Promise(resolve => { answer = resolve; })), answer: (...registers: RegisterInfo[]) => answer(registers) };
 };
 
-/** The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. */
-function start(listRegisters: ListRegisters, { capable = true } = {}) {
+/**
+ * The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. Without
+ * one the connector cannot list. `unread`: the store's capabilities could not be read.
+ */
+function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false } = {}) {
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   function Probe() { snapshot = useRegister(); auth = useSession(); return null; }
   const connector = { ...createWooCommerceConnector(), listRegisters };
-  const value = { catalogue: { connector, capabilities: { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
+  const value = { catalogue: { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
   const send: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   });
@@ -298,6 +301,57 @@ test.each([
   expect(app.register.registers).toEqual([]);
   expect(list).toHaveBeenCalledTimes(calls);
   expect(place()).toBe(storeName);
+});
+
+test('unread capabilities, nothing stored, two registers: the picker is drawn and nothing is bound', async () => {
+  const list = lists(FRONT, BACK);
+  const app = start(list, { unread: true });
+  expect(await screen.findByTestId(`register-picker-row-${FRONT.id}`)).not.toBeNull();
+  expect(screen.getByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  expectNoCart();
+  expect(app.register.boundRegisterId).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test.each([
+  ['an empty list: the list was asked once', lists(), 1],
+  ['a connector that cannot list: nothing is asked', undefined, 0],
+])('unread capabilities, nothing stored, %s and the till uses the device\'s own register', async (_row, list, calls) => {
+  const app = start(list, { unread: true });
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  const own = app.register.deviceRegisterId;
+  expect(own).toEqual(expect.any(String));
+  expect(app.register.boundRegisterId).toBe(own);
+  expect(list?.mock.calls.length ?? 0).toBe(calls);
+  app.stop();
+  expect((await storedBinding())?.id).toBe(own);
+});
+
+test('unread capabilities, nothing stored, a list that fails: the unreachable card, nothing bound; Try again asks again', async () => {
+  const list = lists(FRONT, BACK).mockRejectedValueOnce(new Error('offline'));
+  const app = start(list, { unread: true });
+  const retry = await screen.findByTestId('register-picker-unreachable-retry');
+  expectNoCart();
+  expect(app.register.boundRegisterId).toBeNull();
+  expect(list).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  expect(await screen.findByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  expect(list).toHaveBeenCalledTimes(2);
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('unread capabilities, a stored register, a list that fails: the binding is kept and selling goes on', async () => {
+  await bindTo(BACK);
+  const app = start(vi.fn<ListRegisters>(async () => { throw new Error('offline'); }), { unread: true });
+  await openWithFloat(app);
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  expect(screen.queryByTestId('register-picker-unreachable')).toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
 });
 
 test('T12: with register sessions off the plain cart stands, with no picker', async () => {
