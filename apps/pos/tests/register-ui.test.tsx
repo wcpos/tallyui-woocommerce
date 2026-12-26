@@ -261,7 +261,7 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   fireEvent.click(screen.getByTestId('register-panel-dismiss'));
   await payCash();
   await openRegisterPanel();
-  await waitFor(() => expect(screen.getByTestId('register-panel-sales-count').textContent).toBe('1 sale this session'));
+  await waitFor(() => expect(screen.getByTestId('register-panel-session-sales').textContent).toContain('1 sale'));
   expect(within(screen.getByTestId('register-panel-expected')).getByText('$83.00')).not.toBeNull();
   fireEvent.click(screen.getByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '83.00' } });

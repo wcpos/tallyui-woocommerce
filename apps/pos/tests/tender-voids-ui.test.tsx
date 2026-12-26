@@ -222,6 +222,15 @@ test('Escape in the multi-payment tender with no payment returns to the cart wit
   expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
 }, 20_000);
 
+test('Escape from a pressed multi-payment keypad key returns to the cart with its lines', async () => {
+  await renderSale(true);
+  const key = screen.getByTestId('tender-keypad-key-1');
+  fireEvent.click(key);
+  fireEvent.keyDown(key, { key: 'Escape', bubbles: true });
+  expect(await screen.findByTestId('cart-checkout')).not.toBeNull();
+  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+}, 20_000);
+
 test('Escape after a payment opens the cancel view and voids nothing', async () => {
   await renderSale(true);
   await addCash();

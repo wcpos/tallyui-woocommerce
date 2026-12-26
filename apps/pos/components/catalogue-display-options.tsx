@@ -4,13 +4,14 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { Path } from 'react-native-svg';
 import { Button, createSvgIcon, Dialog, DialogContent, DialogTitle, IconButton, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Slider, Text, Tooltip, TooltipContent, TooltipTrigger, XIcon } from '@tallyui/components';
 import type { ProductSort } from '@tallyui/pos';
+import { moveItem } from '../lib/area-columns';
 import { BROWSE_BY, CATALOGUE_COLUMNS, CATALOGUE_TILE_FIELDS, CATALOGUE_VIEW_DEFAULTS } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState, PanelPosition, VariationsStyle } from '../lib/catalogue/catalogue-view-state';
 import { QUICK_FILTER_SORT_FIELDS, SORT_LABELS } from '../lib/catalogue/quick-filters';
 import { termOptions } from './catalogue-filter-chips';
 import { Segmented } from './segmented';
 import { LEFT_SHEET, RIGHT_SHEET, SHEET_TITLE, SheetCloseButton, RestoreDefaultsButton } from './sheet';
-import { ChevronDownIcon, FieldLabel, SELECT_FACE, SwitchRow } from './select-chevron';
+import { ChevronDownIcon, ColumnMoveButtons, FieldLabel, SELECT_FACE, SwitchRow } from './select-chevron';
 import { CheckIcon } from './icons';
 
 // lucide `sliders-horizontal`, v2's `filters` icon: the Product settings trigger and the areas' display options (area-display-options.tsx).
@@ -161,12 +162,14 @@ export function CatalogueDisplayOptions({ state, onChange, products, quickFilter
               onCheckedChange={next => onChange({ ...state, tileFields: { ...state.tileFields, [id]: next } })} />)}
           </View> : <View className="gap-2 px-1 pt-2">
             <Text className="text-sm font-semibold">Columns</Text>
-            {state.columns.map(({ id, visible }) => {
+            {state.columns.map(({ id, visible }, at) => {
               const label = CATALOGUE_COLUMNS.find(column => column.id === id)!.label;
-              return <SwitchRow key={id} label={label}
+              return <View key={id} className="flex-row items-center"><View className="min-w-0 flex-1"><SwitchRow label={label}
                 testID={`column-toggle-${id}`} accessibilityLabel={`Show ${label}`}
                 checked={visible} disabled={id === 'name'}
-                onCheckedChange={next => onChange({ ...state, columns: state.columns.map(c => c.id === id ? { ...c, visible: next } : c) })} />;
+                onCheckedChange={next => onChange({ ...state, columns: state.columns.map(c => c.id === id ? { ...c, visible: next } : c) })} /></View>
+                <ColumnMoveButtons label={label} testID={`column-toggle-${id}`} first={at === 0} last={at === state.columns.length - 1} onMove={by => onChange({ ...state, columns: moveItem(state.columns, at, by) })} />
+              </View>;
             })}
           </View>}
           <View testID="catalogue-settings-filter-bar" className="gap-2 px-1 pt-2">

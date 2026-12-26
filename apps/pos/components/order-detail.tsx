@@ -42,7 +42,7 @@ export function orderPaymentState(order: StoreOrder): { paidMinor: number; remai
 
 // v2's right side sheet (packages/components/src/dialog/index.tsx:61-78, 198-205): full height, square,
 // a left hairline on the card; size xl is w-160, which apps/main/global.css:53 makes 560px.
-export const ORDER_SHEET = 'left-auto right-0 top-0 h-full w-full max-w-[560px] translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
+export const ORDER_SHEET = 'fixed left-auto right-0 top-0 h-full w-full max-w-[560px] translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
 
 // v2's TABLE_HEAD_TEXT, the caption rank (packages/components/src/table/index.tsx:105, text/ladder.ts:18).
 const TABLE_HEAD_TEXT = 'text-xs font-medium uppercase tracking-wide text-muted-foreground';

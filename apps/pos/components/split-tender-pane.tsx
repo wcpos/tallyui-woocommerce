@@ -10,7 +10,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { PlanStrip } from './split-plan';
-import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed } from './tender-pane';
+import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
 /**
  * How long an offline take waits for the cashier's answer before it gives up (resolves false). The library pane never times
@@ -144,10 +144,11 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
       dispatch({ type: 'open-split' });
     }
   });
+  const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
   if (!tender) return null;
   // WCPOS v2: tender-pane.tsx:363-374.
-  const keys: ViewProps & { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void } = {
-    tabIndex: -1, onKeyDown: event => {
+  const keys: ViewProps & Record<'onKeyDown' | 'onKeyDownCapture', (event: KeyboardEvent<HTMLElement>) => void> = {
+    tabIndex: -1, onKeyDownCapture, onKeyDown: event => {
       const { key, metaKey, ctrlKey, altKey, target } = event;
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
@@ -175,7 +176,8 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
-    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit
+    {/* The app handles Escape, Backspace and digits so Escape goes Back. */}
+    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
       beforeTake={beforeTake} onTaken={onTaken} offline={!online} />
     {balance > 0 && planned && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
       <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}

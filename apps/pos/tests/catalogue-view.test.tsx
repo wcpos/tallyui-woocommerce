@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -39,9 +39,10 @@ test('renders fixture names, store, cashier and prices in the store currency', (
   expect(screen.getByText('3 products')).not.toBeNull();
 });
 
-test.each([products[0].sku, products[0].global_unique_id, 'Espres'])('searches by %s', term => {
+test.each([products[0].sku, products[0].global_unique_id, 'Espres'])('searches by %s', async term => {
   render(<CatalogueView {...props} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: term } });
+  await screen.findByText('Showing 1 of 3');
   expect(screen.getByText(products[0].name)).not.toBeNull();
   for (const product of products.slice(1)) expect(screen.queryByText(product.name)).toBeNull();
 });
@@ -126,11 +127,11 @@ test('shows notices and the error status on the single status line', () => {
 
 const ten = Array.from({ length: 10 }, (_, i) => ({ ...products[0], id: 1000 + i, name: i < 2 ? `Zebra ${i}` : `Plain ${i}`, sku: `TEN-${i}`, global_unique_id: '' }));
 
-test('the footer counts the products, or the shown of the total while a search narrows them', () => {
+test('the footer counts the products, or the shown of the total while a search narrows them', async () => {
   render(<CatalogueView {...props} products={ten} />);
   expect(screen.getByTestId('data-table-count').textContent).toBe('10 products');
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'Zebra' } });
-  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 2 of 10');
+  await waitFor(() => expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 2 of 10'));
   cleanup();
   render(<CatalogueView {...props} products={[products[0]]} />);
   expect(screen.getByTestId('data-table-count').textContent).toBe('1 product');
@@ -190,10 +191,10 @@ test('an empty store shows No products yet with its description and no Clear fil
   expect(screen.queryByTestId('no-data-message-action')).toBeNull();
 });
 
-test('a search with no matches names the census and conditions, and Clear filters brings the products back', () => {
+test('a search with no matches names the census and conditions, and Clear filters brings the products back', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'missing' } });
-  expect(emptyTitle()).toBe('None of the 3 products match “missing”, In Stock');
+  await waitFor(() => expect(emptyTitle()).toBe('None of the 3 products match “missing”, In Stock'));
   expect(screen.queryByTestId('no-data-message-description')).toBeNull();
   fireEvent.click(screen.getByTestId('no-data-message-action'));
   expect((screen.getByPlaceholderText('Search products') as HTMLInputElement).value).toBe('');
@@ -201,17 +202,17 @@ test('a search with no matches names the census and conditions, and Clear filter
   expect(screen.queryByTestId('no-data-message')).toBeNull();
 });
 
-test('a search with no matches does not name a pill hidden from the bar', () => {
+test('a search with no matches does not name a pill hidden from the bar', async () => {
   localStorage.setItem(FILTER_BAR_PILLS_KEY, JSON.stringify(['stock_status']));
   render(<CatalogueView {...props} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'missing' } });
-  expect(emptyTitle()).toBe('None of the 3 products match “missing”');
+  await waitFor(() => expect(emptyTitle()).toBe('None of the 3 products match “missing”'));
 });
 
-test('an empty store with a search names the zero census and conditions, and Clear filters clears the search', () => {
+test('an empty store with a search names the zero census and conditions, and Clear filters clears the search', async () => {
   render(<CatalogueView {...props} products={[]} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'missing' } });
-  expect(emptyTitle()).toBe('None of the 0 products match “missing”, In Stock');
+  await waitFor(() => expect(emptyTitle()).toBe('None of the 0 products match “missing”, In Stock'));
   expect(screen.queryByTestId('no-data-message-description')).toBeNull();
   fireEvent.click(screen.getByTestId('no-data-message-action'));
   expect((screen.getByPlaceholderText('Search products') as HTMLInputElement).value).toBe('');
@@ -232,11 +233,11 @@ test('All products with nothing on keeps the fallback title and has no Clear fil
   expect(screen.queryByTestId('no-data-message-action')).toBeNull();
 });
 
-test('a search at an empty catalogue root names the zero census', () => {
+test('a search at an empty catalogue root names the zero census', async () => {
   browseCategories();
   render(<CatalogueView {...props} products={[]} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'missing' } });
-  expect(emptyTitle()).toBe('None of the 0 products match “missing”, In Stock');
+  await waitFor(() => expect(emptyTitle()).toBe('None of the 0 products match “missing”, In Stock'));
 });
 
 test('Clear filters in a category level turns the quick filter off and keeps the level open', () => {
@@ -339,18 +340,18 @@ test('pressing a table row selects its product once', () => {
   expect(onSelect).toHaveBeenCalledWith(products[0]);
 });
 
-test('search filters the table', () => {
+test('search filters the table', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('view-mode-toggle'));
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'Espres' } });
-  expect(screen.getAllByTestId(/^product-row-/).map(node => node.getAttribute('data-testid'))).toEqual(['product-row-80']);
+  await waitFor(() => expect(screen.getAllByTestId(/^product-row-/).map(node => node.getAttribute('data-testid'))).toEqual(['product-row-80']));
 });
 
-test('search text survives toggling views', () => {
+test('search text survives toggling views', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'Espres' } });
   fireEvent.click(screen.getByTestId('view-mode-toggle'));
-  expect(screen.getAllByTestId(/^product-row-/).map(node => node.getAttribute('data-testid'))).toEqual(['product-row-80']);
+  await waitFor(() => expect(screen.getAllByTestId(/^product-row-/).map(node => node.getAttribute('data-testid'))).toEqual(['product-row-80']));
   fireEvent.click(screen.getByTestId('view-mode-toggle'));
   expect(screen.getAllByText(/^(Espresso|Cold Brew|T-Shirt)$/).map(node => node.textContent)).toEqual(['Espresso']);
 });

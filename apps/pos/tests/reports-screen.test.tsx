@@ -206,7 +206,7 @@ test('the till strip folds three paid-ins and counts no-sales and voids', async 
   expect(screen.getByTestId('till-expected-amount').textContent).toBe('$106.00');
   await movement('no-sale', null, 'Drawer check');
   await openRegisterPanel();
-  fireEvent.click(await screen.findByTestId('register-panel-movements'));
+  fireEvent.click(await screen.findByTestId('register-panel-expected'));
   fireEvent.click(await screen.findByTestId(`movement-void-${app.register.movements.find(row => row.reason === 'A')!.id}`));
   fireEvent.click(screen.getByTestId('register-panel-dismiss'));
   await waitFor(() => {
