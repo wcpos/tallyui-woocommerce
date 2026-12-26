@@ -1,11 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { bindRegister, ensureRegister, getBoundRegisterId, useRegisterSession, type UseRegisterSessionOptions } from '@tallyui/pos';
+import type { RegisterInfo } from '@tallyui/core';
+import { bindRegister, ensureRegister, readBoundRegister, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
+import { NO_CATALOGUE, useCatalogue } from '../catalogue/catalogue-context';
+import type { Catalogue } from '../catalogue/start-catalogue';
+import { useIsOnline } from '../online/online-status';
+import { useReportContext } from '../reports/store-read';
 import { useOutbox } from '../sale/outbox-context';
 import { ordersDatabaseName } from '../sale/order-store';
 import { SOFTWARE_VERSION } from '../software';
+import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
 import { useRegisterSessionsSetting } from './register-setting';
 
@@ -17,7 +23,20 @@ type Register = ReturnType<typeof useRegisterSession> & {
   setTenderInProgress: (on: boolean) => void;
   setting: boolean;
   setSetting: (on: boolean) => void;
+  /** The store's registers; empty until read, and for a store that has none. */
+  registers: RegisterInfo[];
+  registerList: 'loading' | 'ready' | 'unreachable';
+  /** Sessions are on and no register is bound: the till must not sell. */
+  unbound: boolean;
+  pickRegister: (id: string) => void;
+  retryRegisters: () => void;
+  /** The register this device made for itself, used at a store without registers. */
+  deviceRegisterId: string | null;
+  /** The float the store configured on the bound register. */
+  configuredFloatMinor: number | null;
 };
+type Host = RegisterSessionCollection;
+const NO_REGISTERS: RegisterInfo[] = [];
 const RegisterContext = createContext<Register | null>(null);
 
 export function RegisterProvider({ children }: { children: ReactNode }) {
@@ -28,6 +47,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const host = collections?.register_sessions ?? null;
   const storeKey = session ? ordersDatabaseName(session) : '';
   const [binding, setBinding] = useState<{ storeKey: string; id: string; name: string } | null>(null);
+  const [device, setDevice] = useState<{ host: Host; id: string; name: string } | null>(null);
+  // Kept with the database and catalogue it was read for, so after a store switch it reads as loading.
+  const [listed, setListed] = useState<{ host: Host; catalogue: Catalogue | null; registers: RegisterInfo[]; state: 'ready' | 'unreachable' } | null>(null);
   const boundRegisterId = host && binding?.storeKey === storeKey ? binding.id : null;
   const registerName = host && binding?.storeKey === storeKey ? binding.name : null;
   const [setting, setSetting] = useRegisterSessionsSetting();
@@ -44,14 +66,76 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     void (async () => {
       const doc = await ensureRegister(host, REGISTER_ID);
-      const id = getBoundRegisterId(doc, storeKey) ?? doc.id;
-      if (getBoundRegisterId(doc, storeKey) === null) {
-        await bindRegister(host, storeKey, { id, name: doc.name });
-      }
-      if (mounted) setBinding({ storeKey, id, name: doc.name });
+      const stored = await readBoundRegister(host, storeKey);
+      if (!mounted) return;
+      setDevice({ host, id: doc.id, name: doc.name });
+      if (stored) setBinding({ storeKey, ...stored });
     })();
     return () => { mounted = false; };
   }, [host, storeKey]);
+
+  const catalogueValue = useCatalogue();
+  const { catalogue } = catalogueValue;
+  const listContext = useReportContext(catalogue?.connector, session);
+  const own = host && device?.host === host ? device : null;
+  // The device's own register serves a store that offers no list, and a till whose catalogue could not start.
+  const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error'
+    || (!!catalogue && !(catalogue.capabilities?.register && catalogue.connector.listRegisters));
+  const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
+  const registers = list?.registers ?? NO_REGISTERS;
+  const registerList = list?.state ?? 'loading';
+  const [attempt, setAttempt] = useState(0);
+  const requesting = useRef(false);
+  useEffect(() => {
+    if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
+    let live = true;
+    requesting.current = true;
+    void (async () => {
+      try {
+        const registers = deviceOnly ? [] : await catalogue!.connector.listRegisters!(listContext!);
+        if (!live) return;
+        const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, registers.map(register => register.id));
+        const bound = await readBoundRegister(host, storeKey);
+        const outsideName = outside === bound?.id ? bound?.name : outside === own.id ? own.name : 'This till';
+        const choice = chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
+        // Keeping nothing leaves the till without a register, so it takes its own.
+        const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
+        if (!live) return;
+        if (bind) await bindRegister(host, storeKey, bind);
+        else if (choice === 'choose') await unbindRegister(host, storeKey);
+        if (!live) return;
+        if (bind) setBinding({ storeKey, ...bind });
+        else if (choice === 'choose') setBinding(null);
+        setListed({ host, catalogue, registers, state: 'ready' });
+      } catch {
+        if (live) setListed({ host, catalogue, registers: [], state: 'unreachable' });
+      } finally {
+        if (live) requesting.current = false;
+      }
+    })();
+    return () => { live = false; requesting.current = false; };
+  }, [host, storeKey, own, collections, deviceOnly, catalogue, listContext, attempt]);
+
+  const retryRegisters = () => { if (registerList === 'unreachable' && !requesting.current) setAttempt(n => n + 1); };
+  const online = useIsOnline();
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current) retryRegisters();
+    wasOnline.current = online;
+  }, [online]);
+
+  const unbound = setting && outbox.enabled && host !== null && boundRegisterId === null;
+  const latestHost = useRef(host);
+  latestHost.current = host;
+  const picking = useRef(false);
+  const pickRegister = (id: string) => {
+    const picked = registers.find(register => register.id === id);
+    if (!host || !unbound || !picked || picking.current) return;
+    picking.current = true;
+    void bindRegister(host, storeKey, { id: picked.id, name: picked.name })
+      .then(() => { if (latestHost.current === host) setBinding({ storeKey, id: picked.id, name: picked.name }); })
+      .finally(() => { picking.current = false; });
+  };
 
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
@@ -69,7 +153,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     },
     timezone: 'device', softwareVersion: SOFTWARE_VERSION, tenderInProgress,
   });
-  return <RegisterContext.Provider value={{ ...hookResult, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting }}>{children}</RegisterContext.Provider>;
+  return <RegisterContext.Provider value={{
+    ...hookResult, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
+    registers, registerList, unbound, pickRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
+    configuredFloatMinor: registers.find(register => register.id === boundRegisterId)?.defaultFloatMinor ?? null,
+  }}>{children}</RegisterContext.Provider>;
 }
 
 export function useRegister(): Register {

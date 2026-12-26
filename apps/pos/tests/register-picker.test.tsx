@@ -1,0 +1,323 @@
+import { noTaxSettings } from './fixtures/store-settings';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import * as ReactNative from 'react-native';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
+import type { OrderCreateEnvelope, RegisterInfo } from '@tallyui/core';
+import { bindRegister, readBoundRegister, readFresh, type CommandTransport, type RegisterSession } from '@tallyui/pos';
+import { PortalHost } from '@tallyui/primitives';
+import { SaleScreen } from '../components/sale-screen';
+import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { loadSession, PENDING_KEY, saveSession } from '../lib/auth/session';
+import { CatalogueContext } from '../lib/catalogue/catalogue-context';
+import type { Catalogue } from '../lib/catalogue/start-catalogue';
+import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
+import { OutboxProvider } from '../lib/sale/outbox-context';
+import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
+import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { openRegisterPanel, sessionsOff } from './cart-head-helpers';
+import products from './fixtures/products.json';
+import stores from './fixtures/stores.json';
+import { memoryStorage } from './memory-storage';
+
+const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
+const BACK = { id: '22222222-2222-4222-8222-222222222222', name: 'Back Counter' };
+const GONE = { id: '33333333-3333-4333-8333-333333333333', name: 'Old Counter' };
+const storeName = stores[0].name;
+
+const siteAt = (home: string) =>
+  ({ name: storeName, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` });
+let storage: ReturnType<typeof getRxStorageMemory>;
+
+beforeEach(() => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  storage = getRxStorageMemory();
+  saveSession({
+    site: siteAt(`https://shop.example/${crypto.randomUUID()}`),
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000,
+      user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+type ListRegisters = () => Promise<RegisterInfo[]>;
+const lists = (...registers: RegisterInfo[]) => vi.fn<ListRegisters>(async () => registers);
+const pending = () => {
+  let answer!: (registers: RegisterInfo[]) => void;
+  return { list: vi.fn<ListRegisters>(() => new Promise(resolve => { answer = resolve; })), answer: (...registers: RegisterInfo[]) => answer(registers) };
+};
+
+/** The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. */
+function start(listRegisters: ListRegisters, { capable = true } = {}) {
+  let snapshot!: ReturnType<typeof useRegister>;
+  let auth!: ReturnType<typeof useSession>;
+  function Probe() { snapshot = useRegister(); auth = useSession(); return null; }
+  const connector = { ...createWooCommerceConnector(), listRegisters };
+  const value = { catalogue: { connector, capabilities: { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
+  const send: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({
+    kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
+  });
+  const transportFor = () => ({ send });
+  const tree = (status: OnlineStatus) => (
+    <OnlineStatusContext.Provider value={{ status }}>
+      <SessionProvider>
+        <CatalogueContext.Provider value={value}>
+          <OutboxProvider transportFor={transportFor} storage={storage}>
+            <RegisterProvider>
+              <Probe />
+              <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
+                storeName={storeName} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
+                onSwitchCashier={async () => null} cashiers={[]} />
+              <PortalHost />
+            </RegisterProvider>
+          </OutboxProvider>
+        </CatalogueContext.Provider>
+      </SessionProvider>
+    </OnlineStatusContext.Provider>
+  );
+  const view = render(tree('online-website-available'));
+  return {
+    get register() { return snapshot; },
+    get auth() { return auth; },
+    setOnline: (status: OnlineStatus) => view.rerender(tree(status)),
+    stop: () => view.unmount(),
+  };
+}
+
+type Collections = Awaited<ReturnType<typeof openOrderStore>>['orders']['database']['collections'];
+/** Reads or seeds the till's database while no till is mounted. A stopped till closes its store a moment later. */
+async function atRest<T>(work: (collections: Collections, storeKey: string) => Promise<T>, session = loadSession()!): Promise<T> {
+  const storeKey = ordersDatabaseName(session);
+  const store = await vi.waitFor(() => openOrderStore(storeKey, storage));
+  try {
+    return await work(store.orders.database.collections, storeKey);
+  } finally {
+    await store.close();
+  }
+}
+const storedBinding = () => atRest((collections, storeKey) => readBoundRegister(collections.register_sessions, storeKey));
+const bindTo = (register: { id: string; name: string }) =>
+  atRest((collections, storeKey) => bindRegister(collections.register_sessions, storeKey, register).then(() => {}));
+// A close stamps the session's own id as its closure's before the closure is written (session-store.ts).
+const seedSession = (id: string, register_id: string, status: RegisterSession['status']) => atRest((collections, store_key) =>
+  collections.register_sessions.insert({ id, closure_id: status === 'closed' ? id : null, register_id, store_key, status, opened_at_gmt: '2026-12-01T09:00:00Z', counted_float_minor: 10000 }));
+
+const boundTo = (app: ReturnType<typeof start>, id: string) => waitFor(() => expect(app.register.boundRegisterId).toBe(id));
+const place = () => screen.getByTestId('register-bar-place').textContent;
+const pill = () => screen.queryByTestId('register-bar-pill')?.textContent;
+function expectNoCart() {
+  expect(screen.queryByTestId('cart-empty')).toBeNull();
+  expect(screen.queryByTestId('cart-checkout')).toBeNull();
+}
+async function openWithFloat(app: ReturnType<typeof start>) {
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await act(async () => {});
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+}
+
+test('T1: two registers draw the picker and no cart; the picked one is named and bound again at the next start', async () => {
+  const app = start(lists(FRONT, BACK));
+  expect(await screen.findByTestId(`register-picker-row-${FRONT.id}`)).not.toBeNull();
+  expectNoCart();
+  expect(pill()).toBe('Choose register');
+  expect(place()).toBe(storeName);
+  act(() => app.register.pickRegister('not-a-register'));
+  fireEvent.click(screen.getByTestId(`register-picker-row-${BACK.id}`));
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  expect(place()).toBe(`${storeName} · ${BACK.name}`);
+  // The picker is for an unbound till: a bound one does not move.
+  await act(async () => app.register.pickRegister(FRONT.id));
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
+
+  const again = start(lists(FRONT, BACK));
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  await waitFor(() => expect(again.register.registerList).toBe('ready'));
+  expect(again.register.boundRegisterId).toBe(BACK.id);
+  expect(screen.queryByTestId(`register-picker-row-${FRONT.id}`)).toBeNull();
+}, 20_000);
+
+test('T2: the only register is bound without asking, and its configured float is suggested', async () => {
+  const app = start(lists({ ...FRONT, defaultFloatMinor: 20000 }));
+  await boundTo(app, FRONT.id);
+  await screen.findByTestId('open-register-card');
+  expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('200.00');
+  expect(app.register.configuredFloatMinor).toBe(20000);
+  expect(app.register.registerName).toBe(FRONT.name);
+  expect(place()).toBe(storeName);
+});
+
+test('T3: while the list is on its way and nothing is stored, loading rows stand in for the cart', async () => {
+  start(pending().list);
+  expect(await screen.findByTestId('register-list-loading')).not.toBeNull();
+  expectNoCart();
+  expect(pill()).toBeUndefined();
+});
+
+test('T4: a list that fails with nothing stored draws the unreachable card; Try again asks once more and binds', async () => {
+  const second = pending();
+  const list = vi.fn<ListRegisters>(second.list).mockRejectedValueOnce(new Error('offline'));
+  const app = start(list);
+  const retry = await screen.findByTestId('register-picker-unreachable-retry');
+  expect(screen.getByTestId('register-picker-unreachable')).not.toBeNull();
+  expectNoCart();
+  expect(pill()).toBe('Offline');
+  expect(list).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  await act(async () => {});
+  // The card stays while the retry runs, and pressing it again asks nothing more.
+  fireEvent.click(screen.getByTestId('register-picker-unreachable-retry'));
+  await act(async () => {});
+  expect(list).toHaveBeenCalledTimes(2);
+  await act(async () => second.answer(FRONT));
+  await boundTo(app, FRONT.id);
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(screen.queryByTestId('register-picker-unreachable')).toBeNull();
+});
+
+test('a failed list is asked for again when the till comes back online', async () => {
+  const list = lists(FRONT).mockRejectedValueOnce(new Error('offline'));
+  const app = start(list);
+  await screen.findByTestId('register-picker-unreachable');
+  app.setOnline('offline');
+  expect(list).toHaveBeenCalledTimes(1);
+  app.setOnline('online-website-available');
+  await boundTo(app, FRONT.id);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+test('T5, T6: a session open at the device\'s own register keeps the till until it is closed; the next start moves it', async () => {
+  const before = start(lists(), { capable: false });
+  await openWithFloat(before);
+  const own = before.register.deviceRegisterId!;
+  expect(before.register.boundRegisterId).toBe(own);
+  const sessionId = before.register.session!.id;
+  before.stop();
+  expect((await storedBinding())?.id).toBe(own);
+
+  const app = start(lists(FRONT));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.boundRegisterId).toBe(own);
+  await waitFor(() => expect(app.register.session?.id).toBe(sessionId));
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  // Still the old register's: the cashier is looking at its closure.
+  expect(app.register.boundRegisterId).toBe(own);
+  app.stop();
+  const closures = await atRest(collections => readFresh(collections.closures, { selector: {} }));
+  expect(closures).toEqual([expect.objectContaining({ session_id: sessionId, register_id: own })]);
+
+  const next = start(lists(FRONT));
+  await boundTo(next, FRONT.id);
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(next.register.session).toBeNull();
+  expect(next.register.deviceRegisterId).toBe(own);
+}, 30_000);
+
+test('T7: a session closed without its closure keeps the till, so the close can be finished', async () => {
+  await bindTo(GONE);
+  await seedSession('half-closed', GONE.id, 'closed');
+  const app = start(lists(FRONT));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  expect(await screen.findByTestId('register-column-finish-close-button')).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(GONE);
+});
+
+test('T8: an unfinished session at a register the store does not list takes the till back', async () => {
+  await bindTo(FRONT);
+  await seedSession('left-open', GONE.id, 'open');
+  const app = start(lists(FRONT, BACK));
+  await boundTo(app, GONE.id);
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(app.register.registerName).toBe('This till');
+  app.stop();
+  expect(await storedBinding()).toEqual({ id: GONE.id, name: 'This till' });
+});
+
+test('T9: a bound register removed at the store gives way to the one left', async () => {
+  await bindTo(GONE);
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+});
+
+test('T9: with several registers left the cashier chooses, and the old binding is gone', async () => {
+  await bindTo(GONE);
+  const app = start(lists(FRONT, BACK));
+  expect(await screen.findByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  expectNoCart();
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('T10: a list that fails leaves a stored binding alone, and selling goes on', async () => {
+  await bindTo(BACK);
+  const app = start(vi.fn<ListRegisters>(async () => { throw new Error('offline'); }));
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  expect(app.register.registerName).toBe(BACK.name);
+  await openWithFloat(app);
+  expect(screen.queryByTestId('register-picker-unreachable')).toBeNull();
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
+});
+
+test.each([
+  ['without the register capability', false, 0],
+  ['with an empty register list', true, 1],
+])('T11: a store %s uses the device\'s own register', async (_store, capable, calls) => {
+  const list = lists();
+  const app = start(list, { capable });
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(app.register.boundRegisterId).toBe(app.register.deviceRegisterId);
+  expect(app.register.deviceRegisterId).toEqual(expect.any(String));
+  expect(app.register.registers).toEqual([]);
+  expect(list).toHaveBeenCalledTimes(calls);
+  expect(place()).toBe(storeName);
+});
+
+test('T12: with register sessions off the plain cart stands, with no picker', async () => {
+  sessionsOff();
+  const app = start(lists(FRONT, BACK));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.unbound).toBe(false);
+  expect(screen.getByTestId('cart-empty')).not.toBeNull();
+  expect(screen.queryByTestId(`register-picker-row-${FRONT.id}`)).toBeNull();
+  expect(pill()).toBeUndefined();
+});
+
+test('T13: a list that answers after the store changed writes no binding', async () => {
+  const first = loadSession()!;
+  const slow = pending();
+  const list = vi.fn<ListRegisters>(() => new Promise(() => {})).mockImplementationOnce(slow.list);
+  const app = start(list);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state: 's', site: siteAt(`https://other.example/${crypto.randomUUID()}`) }));
+  act(() => { app.auth.completeSignIn('?state=s&access_token=b&refresh_token=b&expires_at=2000000000&id=3&uuid=other&display_name=Other'); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  const second = loadSession()!;
+  expect(ordersDatabaseName(second)).not.toBe(ordersDatabaseName(first));
+  await act(async () => slow.answer(FRONT));
+  expect(app.register.boundRegisterId).toBeNull();
+  expect(screen.getByTestId('register-list-loading')).not.toBeNull();
+  app.stop();
+  for (const session of [first, second]) {
+    expect(await atRest((collections, storeKey) => readBoundRegister(collections.register_sessions, storeKey), session)).toBeNull();
+  }
+});

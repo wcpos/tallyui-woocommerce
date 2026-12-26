@@ -59,6 +59,26 @@ test('registerBarPill: sessions off reads Offline only when offline; sessions on
   expect(registerBarPill({ ...on, boundRegisterId: null }, false)).toBe('Choose a register');
 });
 
+test('registerBarPill: an unbound till asks for a register, reads Offline when the list cannot be read, and waits while it loads', () => {
+  const unbound = { enabled: false, unbound: true, boundRegisterId: null, session: null, overdue: false, closing: false };
+  expect(registerBarPill({ ...unbound, registerList: 'ready' }, true)).toBe('Choose a register');
+  expect(registerBarPill({ ...unbound, registerList: 'unreachable' }, true)).toBe('Offline');
+  expect(registerBarPill({ ...unbound, registerList: 'unreachable' }, false)).toBe('Offline');
+  expect(registerBarPill({ ...unbound, registerList: 'loading' }, true)).toBeNull();
+});
+
+test('with two registers the place names the bound one, and an unbound till reads v2\'s Choose register', () => {
+  const two = { registers: [{ id: 'a', name: 'Front Counter' }, { id: 'b', name: 'Back Counter' }], registerList: 'ready', session: null, overdue: false, closing: false };
+  vi.mocked(useRegister).mockReturnValue({ ...two, enabled: true, boundRegisterId: 'a', registerName: 'Front Counter' } as unknown as ReturnType<typeof useRegister>);
+  render(shell());
+  expect(screen.getByTestId('register-bar-place').textContent).toBe('Corner Café · Front Counter');
+  cleanup();
+  vi.mocked(useRegister).mockReturnValue({ ...two, enabled: false, unbound: true, boundRegisterId: null, registerName: null } as unknown as ReturnType<typeof useRegister>);
+  render(shell());
+  expect(screen.getByTestId('register-bar-place').textContent).toBe('Corner Café');
+  expect(screen.getByTestId('register-bar-pill').textContent).toBe('Choose register');
+});
+
 test('the bell opens the notifications sheet with its empty state, and Close shuts it', () => {
   render(<>{shell()}<PortalHost /></>);
   expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('data-testid')).toBe('register-bar-bell');

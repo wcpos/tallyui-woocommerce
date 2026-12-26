@@ -15,7 +15,9 @@ interface CatalogueContextValue {
   error?: string;
 }
 
-export const CatalogueContext = createContext<CatalogueContextValue>({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
+/** The value outside a CatalogueProvider: compare with it to know that none is mounted. */
+export const NO_CATALOGUE: CatalogueContextValue = { catalogue: null, products: [], productsLoaded: false, status: 'idle' };
+export const CatalogueContext = createContext<CatalogueContextValue>(NO_CATALOGUE);
 
 export function CatalogueProvider({ children }: { children: ReactNode }): JSX.Element {
   const { session, hold, ready } = useSession();
