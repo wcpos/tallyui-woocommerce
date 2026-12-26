@@ -162,7 +162,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       if (mine !== request.current) return;
       setResults(rows => [...new Map([...rows, ...result.customers].map(c => [c.id, c])).values()]);
       setTotal(previous => result.total ?? previous);
-      setLast({ page: page + 1, count: result.customers.length, total: result.total });
+      setLast({ page: page + 1, count: result.customers.length, total: result.total ?? total });
       setMore(undefined);
     }, () => { if (mine === request.current) setMore('failed'); });
   }

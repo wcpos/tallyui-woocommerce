@@ -781,6 +781,19 @@ test('without a total a full page asks for more and a short page stops', async (
   expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
 });
 
+test("a page without a total keeps the store's, so a full last page ends the list", async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: fullPage, total: 40 })
+    .mockResolvedValueOnce({ customers: fullPage.map(c => ({ ...c, id: `p2-${c.id}` })) })
+    .mockReturnValue(new Promise<CustomerPage>(() => {}));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 300);
+  await screen.findByTestId('customers-row-p2-100');
+  measure(600, 360);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
 test('a failed page keeps the customers and only Try again asks for that page again', async () => {
   const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
     .mockResolvedValueOnce({ customers: [gee], total: 57 })
