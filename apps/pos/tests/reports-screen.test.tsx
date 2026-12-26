@@ -1548,8 +1548,7 @@ async function printSummary() {
   fireEvent.click(screen.getByTestId('reports-print-summary'));
   fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByTestId('print-sheet-close'));
-  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  // The sheet stays open: the print document leaves with it, and the callers read that document.
   return printed[0];
 }
 
