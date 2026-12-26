@@ -11,7 +11,8 @@ export interface ParkAndResume {
   park(): Promise<string | null>;
   /** Resumes the parked cart with this id once the catalogue is ready; resolves null, or the message. */
   resume(id: string): Promise<string | null>;
-  /** Restores `cart` out of the parked list, parking a non-empty open cart in its place; while not ready, keeps it parked. */
+  /** Restores `cart` out of the parked list, parking a non-empty open cart in its place; while not ready, keeps it parked.
+   *  A restore that breaks puts it back in the list. Resolves null, or the message. */
   resumeCart(cart: ParkedCart): Promise<string | null>;
   /** Parks a non-empty open cart and records it under heldCartKey so it comes back after a redirect.
    *  Resolves the parked cart, undefined for an empty cart, or the failure message. */
@@ -89,6 +90,14 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       return error instanceof Error ? error.message : String(error);
     }
     const restored = await context.cartRestore.restore(selected);
+    if (restored !== null) {
+      try {
+        await latest.current.store.park(selected);
+      } catch (error) {
+        return `${restored} ${error instanceof Error ? error.message : String(error)}`;
+      }
+      return `${restored} It is back in the parked sales.`;
+    }
     if (currentOrder.current) setOpened({ id: currentOrder.current.id, at: selected.parkedAt });
     return restored;
   }

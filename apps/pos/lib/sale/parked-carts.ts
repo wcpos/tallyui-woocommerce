@@ -141,7 +141,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 }
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
-  'order' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote'>;
+  'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -156,6 +156,14 @@ export function* restoreCart(
   sale.setCustomer(parked.customer ?? null);
   // A customer whose addresses change the tax context rebuilds the sale's builder; add lines after that render (#623).
   if (parked.customer) sale = yield;
+  const { customer } = sale.order;
+  if (parked.customer && (customer?.id !== parked.customer.id || (customer.email ?? '') !== (parked.customer.email ?? ''))) {
+    const reason = sale.error ?? 'choose the customer again.';
+    problems.push(`${parked.customer.name} was refused: ${reason}${reason.endsWith('.') ? '' : '.'}`);
+    // A refusal leaves the till's default customer on the new sale: the parked sale comes back as Guest instead.
+    sale.setCustomer(null);
+    sale = yield;
+  }
   if (parked.note) sale.setNote(parked.note);
   const rename: { lineId: string; name: string }[] = [];
   for (const line of parked.lines) {
