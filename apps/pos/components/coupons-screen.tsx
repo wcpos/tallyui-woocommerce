@@ -25,6 +25,7 @@ import type { SvgIconProps } from '@tallyui/components';
 import { Popover } from '@tallyui/primitives';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { dayLabel } from '../lib/orders/order-days';
@@ -356,8 +357,14 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   const gutter = useAreaGutter();
   const { term, query, type, set } = useSearchTerm();
   const [filters, setFilters] = useState<CouponFilters>({});
-  // Not persisted, as Customers' sort.
-  const [sort, setSort] = useState<CouponSort>(DEFAULT_COUPON_SORT);
+  // Restore the last sort even when its column is hidden.
+  const [sort, setSort] = useState<CouponSort>(() =>
+    loadAreaSort('coupons', COUPONS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_COUPON_SORT));
+  const sortBy = (field: CouponSortField) => {
+    const next = nextSort(sort, field);
+    setSort(next);
+    saveAreaSort('coupons', next);
+  };
   const [settings, setSettings] = useAreaColumns('coupons', COUPONS_COLUMNS);
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158): a touch tablet gets the touch rows.
@@ -434,7 +441,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
             {columns.map(({ id, label, className }) => (
               <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)}>
                 {sortable(id)
-                  ? <SortHead id={id} label={label} sort={sort} chevronTestID="coupons-sort-chevron" onSort={() => setSort(s => nextSort(s, id))} />
+                  ? <SortHead id={id} label={label} sort={sort} chevronTestID="coupons-sort-chevron" onSort={() => sortBy(id)} />
                   : <Text testID={`coupons-header-${id}`}>{label}</Text>}
               </TableHead>
             ))}

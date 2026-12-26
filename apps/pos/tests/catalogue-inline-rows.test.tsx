@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
@@ -149,10 +149,10 @@ test('an expanded variation add button adds once and keeps the rows expanded', (
   expect(screen.queryByTestId('add-to-cart-row-102')).toBeNull();
 });
 
-test('the footer still counts products, not variation rows', () => {
+test('the footer still counts products, not variation rows', async () => {
   renderView([products[0], products[1], shirt]);
   search('T-Shirt');
-  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 1 of 3');
+  await waitFor(() => expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 1 of 3'));
   fireEvent.click(screen.getByTestId('product-row-102'));
   expect(variationRows()).toHaveLength(3);
   expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 1 of 3');
@@ -175,9 +175,10 @@ test('in grid view the inline style still opens the popover', () => {
   expect(variationRows()).toEqual([]);
 });
 
-test('variation SKU matches append the found count in the till table', () => {
+test('variation SKU matches append the found count in the till table', async () => {
   renderView();
   search('MER-TEE-S');
+  await screen.findByText(/2 variations found for/);
   expect(screen.getByTestId(`product-variations-${shirt.id}`).textContent)
     .toBe('3 variations - 2 variations found for "MER-TEE-S"');
 });
@@ -187,17 +188,19 @@ test('the till variations label stays plain without a search', () => {
   expect(screen.getByTestId(`product-variations-${shirt.id}`).textContent).toBe('3 variations');
 });
 
-test('expanded till rows show only the variations found by the search', () => {
+test('expanded till rows show only the variations found by the search', async () => {
   renderView();
   search('MER-TEE-S');
+  await screen.findByText(/2 variations found for/);
   fireEvent.click(toggle());
   expect(variationRows().map(row => row.getAttribute('data-testid')))
     .toEqual(['product-row-variation-104', 'product-row-variation-105']);
 });
 
-test('a parent name search expands every till variation', () => {
+test('a parent name search expands every till variation', async () => {
   renderView();
   search('shirt');
+  await screen.findByText('Showing 1 of 2');
   fireEvent.click(toggle());
   expect(variationRows()).toHaveLength(3);
 });

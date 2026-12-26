@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
-import { type StoreOrder } from '@tallyui/core';
+import { type PaymentMethodDescriptor, type StoreOrder } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig } from '@tallyui/pos';
@@ -9,6 +9,7 @@ import { useOutbox } from '../lib/sale/outbox-context';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
+import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { useSearchTerm } from '../lib/search-term';
 import { ORDERS_COLUMNS, OrdersTable } from './orders-table';
@@ -31,9 +32,10 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, onCustomerSearch, onReview }: {
+export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   cashierId?: string;
+  paymentMethods?: readonly PaymentMethodDescriptor[];
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
   onReview?(): void;
 }) {
@@ -45,6 +47,20 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
   const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
+  // A reload clears the rows, but the selected method still needs its label.
+  const [seenPayments, setSeenPayments] = useState<StoreOrder['payments']>([]);
+  useEffect(() => {
+    if (!orders.length) return;
+    setSeenPayments(previous => {
+      const seen = new Map(previous.map(payment => [payment.method, payment]));
+      for (const { payments } of orders) {
+        for (const payment of payments) {
+          if (payment.method && !seen.get(payment.method)?.title) seen.set(payment.method, payment);
+        }
+      }
+      return [...seen.values()];
+    });
+  }, [orders]);
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
@@ -145,6 +161,7 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
           contentContainerClassName="items-center gap-2">
           <OrderFilterBar value={value} onChange={setValue} fields={fields} initial={initial} timezone={TIMEZONE}
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
+              paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
               customer: [{ value: '0', label: 'Guest' }, ...found],
               cashier: cashierId !== undefined ? [{ value: cashierId, label: cashierName }] : [], createdVia: WOO_CREATED_VIA_OPTIONS }}
             onCustomerSearch={onCustomerSearch ? async text => {

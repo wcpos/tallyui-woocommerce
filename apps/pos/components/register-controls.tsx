@@ -9,6 +9,7 @@ import { useRegister } from '../lib/register/register-context';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
+import { XReportSheet } from './x-report-sheet';
 
 /** `inset` false drops the p-4 a settings group wants (the cart settings sheet's plain rows have none). */
 export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
@@ -49,15 +50,21 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   const panelOpen = controlled ? controlledOpen : ownOpen;
   const setPanelOpen = controlled ? onPanelOpenChange : setOwnOpen;
   const [showClosure, setShowClosure] = useState(false);
+  const [showXReport, setShowXReport] = useState(false);
+  const [printed, setPrinted] = useState(false);
   const [xPrint, setXPrint] = useState(0);
   const printXReport = () => setXPrint(n => n + 1);
   const hadCounting = useRef(false);
+  useEffect(() => {
+    if (!register?.session || showClosure) setShowXReport(false);
+  }, [register?.session, showClosure]);
   useEffect(() => {
     if (!xPrint) return;
     // Portal publishes to its host in an effect; print after that DOM update.
     const timer = setTimeout(() => {
       if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
       setXPrint(0);
+      setPrinted(true);
     }, 0);
     return () => clearTimeout(timer);
   }, [xPrint]);
@@ -73,6 +80,11 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     }
   }, [register?.enabled, register?.session?.status, register?.lastClosure]);
   if (!register?.enabled) return <>{children}</>;
+  const xReport = !showClosure && register.session && {
+    kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
+    registerName: register.registerName ?? 'This till',
+    resolveCashierName: (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id),
+  };
   // v2 open-register-card.tsx:62-70: the toast follows the cashier's own open, once openSession resolves
   // (core.json register.register_open_toast); a reload's hydration never calls it, so it never toasts.
   const withOpenToast = { ...register, actions: { ...register.actions, openSession: async (input: Parameters<typeof register.actions.openSession>[0]) => {
@@ -92,11 +104,14 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         {children}
       </RegisterColumn>
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
-        presentation="side" storeName={storeName} onPrintXReport={printXReport} openedBy={opener ? { name: opener } : undefined} />
-      {!showClosure && xPrint > 0 && register.session && <Portal name="x-report-print">
-        <ClosurePrint kind="x" closure={register.session} expected={register.expected} storeName={storeName} currency={currency} locale={locale}
-          registerName={register.registerName ?? 'This till'}
-          resolveCashierName={id => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id)} />
+        presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
+        openedBy={opener ? { name: opener } : undefined} />
+      {showXReport && xReport && <XReportSheet description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
+        printed={printed} onPrint={printXReport} onClose={() => setShowXReport(false)}>
+        <ClosurePrint {...xReport} preview />
+      </XReportSheet>}
+      {xPrint > 0 && xReport && <Portal name="x-report-print">
+        <ClosurePrint {...xReport} />
       </Portal>}
       {showClosure && register.lastClosure && <>
         <ClosureSheet register={register} currency={currency} onDone={() => setShowClosure(false)} onPrint={() => {

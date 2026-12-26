@@ -84,6 +84,15 @@ test('all mode also counts pending store orders and their unpaid amount', () => 
   ]));
 });
 
+test("store orders use the store's cashier unless this till has its own, and stay unknown without either", () => {
+  const orders = mergeRoomOrders([
+    { ...store[1], cashierId: '9' },
+    { ...store[0], cashierId: '9' },
+    { ...store[1], id: 'unknown' },
+  ], [local[0]], 'done');
+  expect(orders.map(order => order.cashierRef)).toEqual(['9', '7', null]);
+});
+
 test('a local-only merge equals salesRoom without double counting', () => {
   const options = { now, currency: 'USD', ...day };
   const room = salesRoomOf(mergeRoomOrders([], local, 'done'), options);

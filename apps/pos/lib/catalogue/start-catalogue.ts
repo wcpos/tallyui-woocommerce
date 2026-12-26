@@ -16,7 +16,7 @@ import {
 } from '@tallyui/pos';
 import { appStorage } from '../app-storage';
 import type { Session } from '../auth/session';
-import { fetchCashierCapabilities, type CashierCapabilities } from '../auth/capabilities';
+import { fetchCashierCapabilities, fetchPermissionRegistry, type CashierCapabilities } from '../auth/capabilities';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
@@ -82,7 +82,11 @@ export async function startCatalogue(
     fetch: meteredFetch((input, init) => globalThis.fetch(input, init), requestMetrics, { serverLoadHeader: 'X-Server-Load' }),
   };
   const store = await fetchStoreInfo(session, context.headers, options.fetchImpl);
-  const cashier = await fetchCashierCapabilities(session, context.headers, options.fetchImpl);
+  const [permissions, registry] = await Promise.all([
+    fetchCashierCapabilities(session, context.headers, options.fetchImpl),
+    fetchPermissionRegistry(session, context.headers, options.fetchImpl),
+  ]);
+  const cashier: CashierCapabilities = { ...permissions, registry };
   const capabilities = await connector.capabilities?.(context);
   const db = await createTallyDatabase({
     connector, name: databaseName(session),

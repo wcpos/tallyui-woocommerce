@@ -95,7 +95,7 @@ test('an on chip is v2\'s borderless selected tint with one selected ink on icon
   expect(screen.getByTestId('filter-pill-stock_status').querySelectorAll('svg')).toHaveLength(1);
   expect(glyph('filter-pill-remove-stock_status')).toBe('text-selected-foreground');
   expect(classesOf('filter-pill-on_sale')).toEqual(expect.arrayContaining(['border-border', 'bg-card']));
-  expect(glyph('filter-pill-on_sale')).toBe('');
+  expect(glyph('filter-pill-on_sale')).toBe('text-foreground');
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
   expect(classesOf('filter-pill-on_sale')).toEqual(expect.arrayContaining(['border-selected', 'bg-selected']));
   expect(classesOf('filter-pill-on_sale')).not.toContain('border-primary');

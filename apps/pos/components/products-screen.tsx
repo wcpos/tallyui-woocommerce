@@ -32,6 +32,7 @@ import { tileTaxLine } from '../lib/catalogue/tile-words';
 import type { TileTax } from '../lib/catalogue/tile-words';
 import { areaDisplayShown, useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { useSearchTerm } from '../lib/search-term';
@@ -91,6 +92,10 @@ export const PRODUCTS_COLUMNS: readonly AreaColumn<ProductsColumnId>[] = [
   { id: 'regular_price', label: 'Regular Price', visible: true },
   { id: 'sale_price', label: 'Sale Price', visible: true },
   { id: 'date_modified_gmt', label: 'Date Modified', visible: false },
+];
+// Only ids whose column in productColumns supplies a sortValue can restore a saved sort.
+export const PRODUCTS_SORT_FIELDS: readonly ProductsColumnId[] = [
+  'id', 'name', 'type', 'sku', 'barcode', 'stock_quantity', 'stock_status', 'price',
 ];
 const LABEL = Object.fromEntries(PRODUCTS_COLUMNS.map(({ id, label }) => [id, label])) as Record<ProductsColumnId, string>;
 
@@ -398,7 +403,11 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
   const [view, setView] = useCatalogueView();
   const inline = view.variationsStyle === 'inline';
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
-  const [sort, setSort] = useState<ProductSort | null>(NAME_ASC);
+  const [chosenSort, setSort] = useState<ProductSort | null>();
+  const changeSort = (next: ProductSort | null) => {
+    setSort(next);
+    saveAreaSort('products', next && { field: next.field, direction: next.dir });
+  };
   const [drill, setDrill] = useState<Drill | null>(null);
   const { width } = useWindowDimensions();
   const pointer = usePointer();
@@ -454,8 +463,14 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
   const total = products.length;
   // v2 picks the row by pointer (list-frame/index.tsx:158); the first-sync placeholders follow the row they stand in for.
   const touchRows = width < NARROW_WIDTH || pointer === 'coarse';
-  const listed = useMemo(() => sortProducts([...shown], touchRows ? NAME_ASC : sort,
-    (doc, field) => columns.find(column => column.id === field)?.sortValue?.(doc)) as ProductDoc[], [touchRows, shown, columns, sort]);
+  const sort = useMemo(() => {
+    if (touchRows) return NAME_ASC;
+    if (chosenSort !== undefined) return chosenSort;
+    const { field, direction } = loadAreaSort('products', PRODUCTS_SORT_FIELDS, { field: NAME_ASC.field, direction: NAME_ASC.dir });
+    return { field, dir: direction };
+  }, [touchRows, chosenSort]);
+  const listed = useMemo(() => sortProducts([...shown], sort,
+    (doc, field) => columns.find(column => column.id === field)?.sortValue?.(doc)) as ProductDoc[], [shown, columns, sort]);
   const items = useMemo(() => listed.flatMap<ProductRow>(doc => inline && expanded.has(doc.id) && doc.type === 'variable'
     ? [doc, ...drilledVariations(doc, filters, undefined, query).map(variation => ({ id: `variation-${variation.id}`, variationOf: doc, variation }))]
     : [doc]), [listed, inline, expanded, filters, query]);
@@ -544,7 +559,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           ))}
         </ScrollView>
       ) : (
-        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={setSort} showUnsellable />
+        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={changeSort} showUnsellable />
       );
 
   return (

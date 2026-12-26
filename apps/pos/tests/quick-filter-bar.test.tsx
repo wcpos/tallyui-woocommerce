@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { CatalogueView } from '../components/catalogue-view';
@@ -93,15 +93,15 @@ test('a quick filter with a search fills the search box', () => {
   expect(screen.queryByText('T-Shirt')).toBeNull();
 });
 
-test('typing in search turns the active quick filter off but keeps its filters', () => {
+test('typing in search turns the active quick filter off but keeps its filters', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('quick-filter-sale'));
   const search = screen.getByPlaceholderText('Search products');
   fireEvent.change(search, { target: { value: 'Cold' } });
-  expect(screen.getByTestId('quick-filter-sale').getAttribute('aria-pressed')).toBe('false');
+  await waitFor(() => expect(screen.getByTestId('quick-filter-sale').getAttribute('aria-pressed')).toBe('false'));
   expect(screen.getByText('Cold Brew')).not.toBeNull();
   fireEvent.change(search, { target: { value: 'Esp' } });
-  expect(screen.getByText('None of the 3 products match “Esp”, In Stock, On Sale')).not.toBeNull();
+  expect(await screen.findByText('None of the 3 products match “Esp”, In Stock, On Sale')).not.toBeNull();
 });
 
 test('the quick filter sort does not change the saved sort', () => {

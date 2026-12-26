@@ -17,6 +17,7 @@ import { CART_SETTINGS_DEFAULTS, isQuickDiscount, LINE_SORTS, normalizeCartColum
 import type { CartSettings } from '../lib/sale/cart-settings';
 import { AutoPrintReceiptSetting } from './auto-print-setting';
 import { RECEIPT_SETTINGS_DEFAULTS, saveReceiptSettings } from '../lib/receipts/receipt-settings';
+import { DISCOUNTS_DENIED, type SellingCapabilities } from '../lib/auth/capabilities';
 import { withRemovedToasts } from '../lib/toast/removed-from-cart-toast';
 import { SlideOver } from './slide-over';
 
@@ -226,16 +227,18 @@ export type CartWithSettingsProps = ComponentProps<typeof Cart> & {
   notice?: ReactNode;
   openOrdersList?: ReactNode; // the open-orders list, slid out of the strip over the cart (v2 cart/tabs.tsx:462-481)
   listOpen?: boolean;
+  selling?: SellingCapabilities; // the cashier's selling permissions; absent, every action is allowed
 };
 
 export function CartWithSettings({ position, onPositionChange, openOrders, coupons = null, couponsOffered = false, customer, customers = null,
-  createCustomersBlockedReason, chords, sale, note, notice, openOrdersList, listOpen = false, ...cartProps }: CartWithSettingsProps): JSX.Element {
+  createCustomersBlockedReason, chords, sale, note, notice, openOrdersList, listOpen = false, selling, ...cartProps }: CartWithSettingsProps): JSX.Element {
   const [settings, setSettings] = useCartSettings();
   // Where the strip sits in the cart pane: the list covers the cart on the far side of it (v2 cart/tabs.tsx:116,330-337).
   const [strip, setStrip] = useState({ y: 0, height: 0 });
   const openOrdersStrip = <View testID="cart-open-orders" onLayout={({ nativeEvent: { layout } }) => setStrip(was =>
     was.y === layout.y && was.height === layout.height ? was : { y: layout.y, height: layout.height })}>{openOrders}</View>;
   const top = settings.openOrdersPosition === 'top';
+  const canApplyDiscounts = selling?.canApplyDiscounts ?? true;
   return <>
     {top && openOrdersStrip}
     {/* Covered by the list, the cart leaves the tab order and the accessibility tree; the strip stays reachable to
@@ -247,12 +250,15 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
         <View className="min-w-0 flex-1">{customer}</View>
         {/* Covered, Alt+D must not reach the cart behind the list (cart.LEDGER.md:117). */}
         <CartAddMenu sale={sale} taxClasses={cartProps.taxClasses} coupons={coupons} couponsOffered={couponsOffered}
-          customers={customers} createCustomersBlockedReason={createCustomersBlockedReason} chords={chords && !listOpen} />
+          customers={customers} createCustomersBlockedReason={createCustomersBlockedReason} chords={chords && !listOpen}
+          canApplyDiscounts={canApplyDiscounts} canAddCustomLines={selling?.canAddCustomLines} />
         <CartSettingsDialog position={position} onPositionChange={onPositionChange} settings={settings} onSettingsChange={setSettings} />
       </View>
       {notice}
       {/* Sort a copy for display only: the order builder's lineItems keep the add order (receipts, parking, the order). */}
-      <Cart {...cartProps} quickDiscounts={settings.quickDiscounts} columns={settings.columns} sale={{ ...sale, ...withRemovedToasts(sale), order: { ...sale.order, lineItems: sortCartLines(sale.order.lineItems, settings.sortLines) } }} />
+      <Cart {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
+        // The library cannot hide a line's Discount action, so without the permission its form shows the refusal.
+        sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED }), order: { ...sale.order, lineItems: sortCartLines(sale.order.lineItems, settings.sortLines) } }} />
       {note}
     </View>
     {!top && openOrdersStrip}

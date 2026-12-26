@@ -3,16 +3,15 @@ import type { JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import type { TallyConnector } from '@tallyui/core';
 import { Button, Input, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Text } from '@tallyui/components';
-import { productSortValue, searchProducts, sortProducts } from '@tallyui/pos';
+import { searchProducts, sortProducts } from '@tallyui/pos';
 import type { ProductSort } from '@tallyui/pos';
-import { createQuickFilterId, isQuickFilterValid, matchesCatalogueFilters, QUICK_FILTER_CONDITION_FIELDS, QUICK_FILTER_SORT_FIELDS, quickFilterToQueryPatch } from '../lib/catalogue/quick-filters';
+import { catalogueSortValue, createQuickFilterId, isQuickFilterValid, matchesCatalogueFilters, QUICK_FILTER_CONDITION_FIELDS, QUICK_FILTER_SORT_FIELDS, quickFilterToQueryPatch, SORT_LABELS } from '../lib/catalogue/quick-filters';
 import type { QuickFilter, QuickFilterCondition, QuickFilterConditionField, QuickFilterSort } from '../lib/catalogue/quick-filters';
 import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
 import { CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
 
 const PREVIEW_LIMIT = 200;
 const fieldLabels = { categories: 'Category', tags: 'Tag', price: 'Price', on_sale: 'On Sale', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
-const sortLabels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', price: 'Price', stock: 'Stock Quantity' };
 const stockLabels = { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' };
 const typeLabels = { simple: 'Simple', variable: 'Variable', grouped: 'Grouped', external: 'External' };
 const starterIcons = { category: CategoryIcon, currency: CurrencyIcon, warehouse: WarehouseIcon, tag: TagIcon };
@@ -58,7 +57,7 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
       const matches = products.filter(doc => matchesCatalogueFilters(doc, patch.filters));
       const searched = patch.search.trim() ? searchProducts(matches, patch.search, connector.traits.product) : matches;
       setPreview(sortProducts([...searched], draft.sort ?? baselineSort,
-        (doc, field) => productSortValue(doc, field, connector.traits.product, { currency })));
+        (doc, field) => catalogueSortValue(doc, field, connector.traits.product, { currency })));
     }, 250);
     return () => clearTimeout(timer);
   }, [draft.conditions, draft.sort, products, connector.traits.product, currency, baselineSort]);
@@ -199,7 +198,7 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
       setDraft({ ...draft, conditions: [...draft.conditions, createCondition(firstUnusedField)] });
     }}><Text>Add condition</Text></Button>
     <Text>Order by</Text>
-    <Select value={draft.sort ? { value: draft.sort.field, label: sortLabels[draft.sort.field] } : { value: 'default', label: "The grid's usual order" }}
+    <Select value={draft.sort ? { value: draft.sort.field, label: SORT_LABELS[draft.sort.field] } : { value: 'default', label: "The grid's usual order" }}
       onValueChange={option => {
         if (!option) return;
         if (option.value === 'default') {
@@ -210,8 +209,8 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
       <SelectTrigger testID="quick-filter-sort-field"><SelectValue /></SelectTrigger>
       <SelectContent><SelectGroup>
         <SelectItem value="default" label="The grid's usual order" testID="quick-filter-sort-option-default"><Text>The grid's usual order</Text></SelectItem>
-        {QUICK_FILTER_SORT_FIELDS.map(field => <SelectItem key={field} value={field} label={sortLabels[field]}
-          testID={`quick-filter-sort-option-${field}`}><Text>{sortLabels[field]}</Text></SelectItem>)}
+        {QUICK_FILTER_SORT_FIELDS.map(field => <SelectItem key={field} value={field} label={SORT_LABELS[field]}
+          testID={`quick-filter-sort-option-${field}`}><Text>{SORT_LABELS[field]}</Text></SelectItem>)}
       </SelectGroup></SelectContent>
     </Select>
     {draft.sort && <View testID="quick-filter-sort-direction" className="flex-row flex-wrap items-center gap-2">

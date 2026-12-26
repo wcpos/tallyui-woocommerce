@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
-import { ProductsScreen } from '../components/products-screen';
+import { PRODUCTS_COLUMNS, PRODUCTS_SORT_FIELDS, ProductsScreen } from '../components/products-screen';
+import { saveAreaColumns } from '../lib/area-columns';
+import { memoryStorage } from './memory-storage';
 import fixtureProducts from './fixtures/products.json';
 import { CARD_CLASSES, textPropsOf } from './classes-of';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
@@ -27,11 +29,15 @@ function setWidth(width: number) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
 }
 
-beforeEach(() => { setWidth(1000); });
+beforeEach(() => {
+  setWidth(1000);
+  vi.stubGlobal('localStorage', memoryStorage());
+});
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function renderScreen(products: any[], onBack = vi.fn()) {
@@ -103,6 +109,51 @@ test('Regular Price and Sale Price heads do not sort; Price does', () => {
   expect(rowIds()).toEqual(['product-row-1', 'product-row-2', 'product-row-3']);
   fireEvent.click(screen.getByTestId('product-table-sort-price'));
   expect(rowIds()).toEqual(['product-row-2', 'product-row-3', 'product-row-1']);
+});
+
+test('Price order survives reopening and the third tap restores name order on the next visit', () => {
+  const products = [product(3, 'Cortado', { price: '20' }), product(1, 'Americano', { price: '30' }), product(2, 'Beans')];
+  const tapPrice = () => fireEvent.click(screen.getByTestId('product-table-sort-price'));
+  const first = renderScreen(products);
+  tapPrice();
+  first.unmount();
+  const second = renderScreen(products);
+  expect(rowIds()).toEqual(['product-row-2', 'product-row-3', 'product-row-1']);
+  tapPrice();
+  tapPrice();
+  expect(rowIds()).toEqual(['product-row-3', 'product-row-1', 'product-row-2']);
+  second.unmount();
+  renderScreen(products);
+  expect(rowIds()).toEqual(['product-row-1', 'product-row-2', 'product-row-3']);
+});
+
+test('only the fields accepted for a saved sort draw sort heads with all columns shown', () => {
+  saveAreaColumns('products', PRODUCTS_COLUMNS.map(column => ({ ...column, visible: true })));
+  renderScreen([product(1, 'Tea')]);
+  const heads = PRODUCTS_COLUMNS.filter(({ id }) => screen.queryByTestId(`product-table-sort-${id}`));
+  expect(heads.map(column => column.id)).toEqual(PRODUCTS_SORT_FIELDS);
+});
+
+test('Price still sorts for this visit when storage rejects writes', () => {
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
+  renderScreen([product(2, 'Tea'), product(1, 'Beans', { price: '20' })]);
+  expect(rowIds()).toEqual(['product-row-1', 'product-row-2']);
+  fireEvent.click(screen.getByTestId('product-table-sort-price'));
+  expect(rowIds()).toEqual(['product-row-2', 'product-row-1']);
+});
+
+test('the touch list keeps name order and leaves the saved table sort alone', () => {
+  const products = [product(2, 'Tea'), product(1, 'Beans', { price: '20' })];
+  const table = renderScreen(products);
+  fireEvent.click(screen.getByTestId('product-table-sort-price'));
+  table.unmount();
+  setWidth(390);
+  const touch = renderScreen(products);
+  expect(screen.getAllByTestId(/^products-row-\d+$/).map(el => el.getAttribute('data-testid'))).toEqual(['products-row-1', 'products-row-2']);
+  touch.unmount();
+  setWidth(1000);
+  renderScreen(products);
+  expect(rowIds()).toEqual(['product-row-2', 'product-row-1']);
 });
 
 test('Stock Status sorts in stock, on backorder, out of stock ascending, and back descending', () => {

@@ -16,8 +16,8 @@ import products from './fixtures/products.json';
 import { memoryStorage } from './memory-storage';
 
 // v2's pos-cart columns (initial-settings.json), written out so that a wrong default fails.
-const V2_COLUMNS: CartColumns = { quantity: { show: true, split: false }, image: { show: false }, name: { show: true, sku: false }, sku: { show: false }, price: { show: true, onSale: true }, regularPrice: { show: false }, total: { show: true },
-  order: ['quantity', 'image', 'name', 'sku', 'price', 'regularPrice', 'total'] };
+const V2_COLUMNS: CartColumns = { quantity: { show: true, split: false }, image: { show: false }, name: { show: true, sku: false }, sku: { show: false }, price: { show: true, onSale: true }, regularPrice: { show: false }, subtotal: { show: false }, total: { show: true, onSale: true },
+  order: ['quantity', 'image', 'name', 'sku', 'price', 'regularPrice', 'subtotal', 'total'] };
 const V2_COLUMNS_JSON = JSON.stringify(V2_COLUMNS);
 
 // No RegisterProvider here, so useRegister is null (no register switch) unless a test hands the sheet a register.
@@ -642,10 +642,10 @@ const columnLabels = () => screen.getAllByTestId(/^cart-columns-[a-zA-Z]+-show$/
 const checked = (testID: string) => screen.getByTestId(testID).getAttribute('aria-checked');
 const heads = () => screen.getAllByRole('columnheader').map(head => head.textContent);
 
-test('Cart Settings › Columns lists v2\'s seven columns in order, each a switch, with Split, SKU and On Sale nested', () => {
+test('Cart Settings › Columns lists v2\'s eight columns in order, each a switch, with Split, SKU and On Sale nested', () => {
   renderCart();
   fireEvent.click(screen.getByTestId('cart-settings-button'));
-  expect(columnLabels()).toEqual(['Qty', 'Image', 'Name', 'SKU', 'Price', 'Regular Price', 'Total']);
+  expect(columnLabels()).toEqual(['Qty', 'Image', 'Name', 'SKU', 'Price', 'Regular Price', 'Subtotal', 'Total']);
   for (const id of COLUMN_IDS) {
     const toggle = screen.getByTestId(`cart-columns-${id}-show`);
     expect(toggle.getAttribute('role')).toBe('switch');
@@ -655,7 +655,7 @@ test('Cart Settings › Columns lists v2\'s seven columns in order, each a switc
   expect(within(screen.getByTestId('cart-columns-quantity')).getByText('Split')).not.toBeNull();
   expect(within(screen.getByTestId('cart-columns-name')).getByText('SKU')).not.toBeNull();
   expect(within(screen.getByTestId('cart-columns-name')).getByRole('switch', { name: 'SKU' })).not.toBeNull();
-  expect(screen.getByRole('switch', { name: 'On Sale' })).not.toBeNull();
+  expect(screen.getAllByRole('switch', { name: 'On Sale' })).toHaveLength(2);
   // A column's display switches show only while the column is on (columns-form.tsx:126).
   fireEvent.click(screen.getByTestId('cart-columns-quantity-show'));
   expect(screen.queryByTestId('cart-columns-quantity-split')).toBeNull();
@@ -664,6 +664,14 @@ test('Cart Settings › Columns lists v2\'s seven columns in order, each a switc
   fireEvent.click(screen.getByTestId('cart-columns-price-show'));
   expect(screen.queryByTestId('cart-columns-price-onSale')).toBeNull();
   expect(JSON.parse(localStorage.getItem(CART_SETTINGS_KEY)!).columns).toEqual({ ...V2_COLUMNS, quantity: { show: false, split: false }, name: { show: false, sku: false }, price: { show: false, onSale: true } });
+});
+
+test('switching Subtotal on and Total’s On Sale off saves both settings', () => {
+  renderCart();
+  fireEvent.click(screen.getByTestId('cart-settings-button'));
+  fireEvent.click(screen.getByTestId('cart-columns-subtotal-show'));
+  fireEvent.click(screen.getByTestId('cart-columns-total-onSale'));
+  expect(loadCartSettings().columns).toEqual({ ...V2_COLUMNS, subtotal: { show: true }, total: { show: true, onSale: false } });
 });
 
 test('cart column defaults are v2\'s, and a save from before the column switches keeps its Split', () => {
@@ -675,10 +683,10 @@ test('cart column defaults are v2\'s, and a save from before the column switches
   storage.setItem(CART_SETTINGS_KEY, '{"columns":"x"}');
   expect(loadCartSettings(storage).columns).toEqual(V2_COLUMNS);
   storage.setItem(CART_SETTINGS_KEY, '{"columns":{"image":{"show":"yes"},"price":null,"total":{"show":false}}}');
-  expect(loadCartSettings(storage).columns).toEqual({ ...V2_COLUMNS, total: { show: false } });
+  expect(loadCartSettings(storage).columns).toEqual({ ...V2_COLUMNS, total: { show: false, onSale: true } });
   renderCart();
   fireEvent.click(screen.getByTestId('cart-settings-button'));
-  expect(COLUMN_IDS.map(id => checked(`cart-columns-${id}-show`))).toEqual(['true', 'false', 'true', 'false', 'true', 'false', 'true']);
+  expect(COLUMN_IDS.map(id => checked(`cart-columns-${id}-show`))).toEqual(['true', 'false', 'true', 'false', 'true', 'false', 'false', 'true']);
   expect(checked('cart-columns-name-sku')).toBe('false');
   expect(checked('cart-columns-price-onSale')).toBe('true');
 });
@@ -747,7 +755,7 @@ test('Price › On Sale defaults on, strikes the regular price above the price, 
   expect(follows(regular, screen.getByText('$4.00'))).toBe(true);
   fireEvent.click(screen.getByTestId('cart-settings-button'));
   expect(checked('cart-columns-price-onSale')).toBe('true');
-  fireEvent.click(screen.getByRole('switch', { name: 'On Sale' }));
+  fireEvent.click(screen.getByTestId('cart-columns-price-onSale'));
   expect(screen.queryByLabelText('Regular price $5.00')).toBeNull();
   expect(JSON.parse(localStorage.getItem(CART_SETTINGS_KEY)!).columns.price).toEqual({ show: true, onSale: false });
   first.unmount();
@@ -765,17 +773,18 @@ test('Move Qty down saves quantity second, reorders the cart heads, and Restore 
   fireEvent.click(screen.getByRole('switch', { name: 'Image' }));
   expect(heads()).toEqual(['Qty', '', 'Item', 'Price', 'Total']);
   fireEvent.click(screen.getByRole('button', { name: 'Move Qty down' }));
-  expect(JSON.parse(localStorage.getItem(CART_SETTINGS_KEY)!).columns.order).toEqual(['image', 'quantity', 'name', 'sku', 'price', 'regularPrice', 'total']);
+  expect(JSON.parse(localStorage.getItem(CART_SETTINGS_KEY)!).columns.order).toEqual(['image', 'quantity', 'name', 'sku', 'price', 'regularPrice', 'subtotal', 'total']);
   expect(heads()).toEqual(['', 'Qty', 'Item', 'Price', 'Total']);
   fireEvent.click(screen.getByTestId('ui-settings-restore-defaults'));
   expect(JSON.parse(localStorage.getItem(CART_SETTINGS_KEY)!).columns).toEqual(V2_COLUMNS);
-  expect(columnLabels()).toEqual(['Qty', 'Image', 'Name', 'SKU', 'Price', 'Regular Price', 'Total']);
+  expect(columnLabels()).toEqual(['Qty', 'Image', 'Name', 'SKU', 'Price', 'Regular Price', 'Subtotal', 'Total']);
   expect(heads()).toEqual(['Qty', 'Item', 'Price', 'Total']);
 });
 
 test.each([
   [{ quantity: { split: true } }, { ...V2_COLUMNS, quantity: { show: true, split: true } }],
-  [{ order: ['total', 'bogus', 'total', 3] }, { ...V2_COLUMNS, order: ['total', 'quantity', 'image', 'name', 'sku', 'price', 'regularPrice'] }],
+  [{ order: ['quantity', 'image', 'name', 'sku', 'price', 'regularPrice', 'total'] }, V2_COLUMNS],
+  [{ order: ['total', 'bogus', 'total', 3] }, { ...V2_COLUMNS, order: ['subtotal', 'total', 'quantity', 'image', 'name', 'sku', 'price', 'regularPrice'] }],
   [{ order: 'x' }, V2_COLUMNS],
 ])('old or malformed columns %j load with normalized defaults and order', (columns, expected) => {
   localStorage.setItem(CART_SETTINGS_KEY, JSON.stringify({ columns }));

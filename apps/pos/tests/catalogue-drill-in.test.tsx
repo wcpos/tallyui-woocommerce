@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import * as pos from '@tallyui/pos';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { ConnectorProvider } from '@tallyui/core';
 import { catalogueEntries } from '@tallyui/pos';
@@ -131,11 +132,12 @@ test('with In Stock on an out-of-stock variant is left out; with it off the vari
   expect(screen.getByTestId('tile-picture-variation-106').style.opacity).toBe('0.4');
 });
 
-test('typing in the search leaves the drill-in', () => {
+test('typing in the search leaves the drill-in', async () => {
   renderView();
   drillIn();
   expect(screen.getByTestId('drill-back')).not.toBeNull();
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'shirt' } });
+  await screen.findByText('Showing 1 of 2');
   expect(screen.queryByTestId('drill-back')).toBeNull();
   expect(variationTiles()).toEqual([]);
   expect(productTiles()).toEqual(['product-tile-102']);
@@ -470,14 +472,16 @@ test('a second Escape on the focused crumb returns to the root, with no click', 
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
 });
 
-test('the crumb focuses once on mount, without scrolling; a search in the level does not refocus it', () => {
+test('the crumb focuses once on mount, without scrolling; a search in the level does not refocus it', async () => {
   const focus = vi.spyOn(HTMLElement.prototype, 'focus');
   view({ browseBy: 'categories' });
   renderView();
   fireEvent.click(screen.getByTestId('browse-term-27'));
   expect(focus).toHaveBeenCalledTimes(1);
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  const searchProducts = vi.spyOn(pos, 'searchProducts');
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'shirt' } });
+  await waitFor(() => expect(searchProducts).toHaveBeenCalled());
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesMerch');
   expect(focus).toHaveBeenCalledTimes(1);
 });
