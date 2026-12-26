@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { ComponentProps, JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { ConnectorProvider } from '@tallyui/core';
+import { ConnectorProvider, moneyFromMajor } from '@tallyui/core';
 import type { TallyConnector } from '@tallyui/core';
 import { Button, CameraScanButton, CameraScannerPanel, defaultProductColumns, ProductGrid, ProductTable, SearchInput, Text } from '@tallyui/components';
 import type { ProductTableColumn } from '@tallyui/components';
 import { catalogueEntries, resolveGridColumns, searchProducts, sortProducts } from '@tallyui/pos';
 import type { CatalogueEntry } from '@tallyui/pos';
-import { catalogueQuery, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
+import { catalogueQuery, filtersBeyondShortcut, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState } from '../lib/catalogue/catalogue-view-state';
-import { captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, isQuickFilterActive, matchesCatalogueFilters, useQuickFilters } from '../lib/catalogue/quick-filters';
+import { captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, describeQuickFilter, isQuickFilterActive, matchesCatalogueFilters, quickFilterToQueryPatch, useQuickFilters } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter } from '../lib/catalogue/quick-filters';
 import { normalizeFilterBarOrder, useFilterBarOrder } from '../lib/catalogue/filter-bar-order';
 import { useHiddenPills } from '../lib/catalogue/filter-bar-pills';
@@ -19,6 +19,7 @@ import { optionsLabel, tileStockMark } from '../lib/catalogue/tile-words';
 import type { TileTax } from '../lib/catalogue/tile-words';
 import { needsAnyPick, variantMatchesStock } from '../lib/catalogue/variation-match';
 import { useIsWide } from '../lib/layout/wide';
+import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useStorageDegraded } from '../lib/storage-health';
@@ -28,7 +29,8 @@ import { useSearchChord } from '../lib/sale/use-search-chord';
 import { SEARCH_DEBOUNCE_MS } from '../lib/search-term';
 import { toast } from '../lib/toast/toast';
 import { type BrowseField, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
-import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, TAGS_LABEL } from './browse-terms-view';
+import type { BrowsePlace } from './browse-terms-view';
+import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, SHORTCUTS_LABEL, TAGS_LABEL } from './browse-terms-view';
 import { CatalogueDisplayOptions, CatalogueSettingsButton } from './catalogue-display-options';
 import { activeConditionLabels, CatalogueFilterChips } from './catalogue-filter-chips';
 import { LockedNotice } from './locked-notice';
@@ -193,13 +195,26 @@ export function CatalogueView({
   // and when the active quick filter is pressed; a search, a chip or Clear filters stay inside it.
   const [browsedBy, setBrowsedBy] = useState(viewState.browseBy);
   if (browsedBy !== viewState.browseBy) { setBrowsedBy(viewState.browseBy); dispatch({ type: 'browseByChanged' }); }
-  const field: BrowseField | null = viewState.browseBy === 'all' ? null : viewState.browseBy;
-  const browsing = field !== null;
-  const level = browsing ? place : null;
+  // The term field of the source; Browse by Shortcuts has none, so no chip folds under it.
+  const field: BrowseField | null = viewState.browseBy === 'all' || viewState.browseBy === 'shortcuts' ? null : viewState.browseBy;
+  const browsing = viewState.browseBy !== 'all';
+  // An open shortcut is read from the saved quick filters, so a rename shows in its level.
+  const level = useMemo(() => !browsing ? null : place?.kind !== 'shortcut' ? place
+    : { ...place, quickFilter: quickFilters.find(qf => qf.id === place.quickFilter.id) ?? place.quickFilter }, [browsing, place, quickFilters]);
+  const shortcut = level?.kind === 'shortcut' ? level : null;
+  const placeField = level === null ? undefined : field ?? undefined;
   // The terms count what the baseline lets through: with out-of-stock hidden, only in-stock products.
   const baselineProducts = useMemo(() => products.filter(doc => matchesCatalogueFilters(doc, baseline)), [products, baseline]);
-  const terms = useMemo(() => browseTerms(baselineProducts, field ?? 'categories'), [baselineProducts, field]);
-  const levelProducts = useMemo(() => level?.kind === 'term' ? productsInTerm(products, field!, level.id) : products, [products, field, level]);
+  const terms = useMemo(() => field === null ? [] : browseTerms(baselineProducts, field), [baselineProducts, field]);
+  const levelProducts = useMemo(() => {
+    if (level?.kind === 'term') return productsInTerm(products, field!, level.id);
+    if (level?.kind !== 'shortcut') return products;
+    // What the shortcut matches over the baseline, until the cashier's own Stock chip replaces the baseline's.
+    const own = quickFilterToQueryPatch(level.quickFilter);
+    const over = filters.stock_status === level.baseline.stock_status ? level.baseline : {};
+    const matching = products.filter(doc => matchesCatalogueFilters(doc, { ...over, ...own.filters }));
+    return own.search.trim() ? searchProducts(matching, own.search, connector.traits.product) : matching;
+  }, [products, field, level, filters.stock_status, connector.traits.product]);
   const items = useMemo(() => {
     const matching = levelProducts.filter(doc => matchesCatalogueFilters(doc, filters));
     const searched = searching ? searchProducts(matching, term, connector.traits.product) : matching;
@@ -308,8 +323,10 @@ export function CatalogueView({
     } }));
   })();
   const queryState = { filters, search: term, sort };
+  // An open shortcut's own values are the place's, not conditions the cashier set.
+  const beyond = shortcut ? filtersBeyondShortcut(filters, shortcut) : filters;
   // v2's `active` (filter-bar.tsx:495-503): set filters that differ from the baseline; an open level's place is not one.
-  const filtersOn = Object.entries(filters).filter(([key, value]) => !(level !== null && key === field) && (Array.isArray(value)
+  const filtersOn = Object.entries(beyond).filter(([key, value]) => !(level !== null && key === field) && (Array.isArray(value)
     ? value.length > 0 : value !== undefined && value !== null) && JSON.stringify(value) !== JSON.stringify(baseline[key as keyof typeof baseline])).length;
   const isActive = (qf: QuickFilter) => isQuickFilterActive(qf, queryState, viewState.sort, baseline);
   // Like v2, a press replaces the whole filter state, and pressing the active button restores the baseline.
@@ -320,10 +337,15 @@ export function CatalogueView({
       dispatch({ type: 'applyQuickFilter', quickFilter: qf, baseline });
     }
   }
+  // Reconcile the query only when a saved quick filter disappears or its conditions or sort change.
   function changeQuickFilters(next: QuickFilter[]) {
-    // An applied quick filter that was deleted or changed resets the catalogue to the baseline.
-    const applied = quickFilters.find(isActive);
-    if (applied && !next.some(qf => qf.id === applied.id && isActive(qf))) { dispatch({ type: 'appliedQuickFilterGone', baseline }); }
+    const goneIds = quickFilters.filter(qf => {
+      const saved = next.find(item => item.id === qf.id);
+      return !saved || JSON.stringify([saved.conditions, saved.sort]) !== JSON.stringify([qf.conditions, qf.sort]);
+    }).map(qf => qf.id);
+    if (goneIds.length) dispatch({
+      type: 'quickFilterGone', previous: quickFilters, saved: next, goneIds, baseline, baselineSort: viewState.sort, hiddenPills, placeField,
+    });
     setQuickFilters(next);
   }
   // v2's showPill (use-filter-bar-commands.ts); a pill switched off also puts its filter back to the baseline, so
@@ -365,13 +387,13 @@ export function CatalogueView({
           index.tsx:599): the source's field, for a term and All products alike, and for a product drilled
           inside the level. A product drilled from no level only dims it (filter-bar.tsx:508). */}
       <CatalogueFilterChips products={products} filters={filters} onChange={next => dispatch({ type: 'filter', filters: next })} dimmed={drilled !== undefined}
-        placeField={level === null ? undefined : field!} hidden={hiddenPills}
+        placeField={placeField} hidden={hiddenPills}
         order={barOrder} renderOther={id => {
           const qf = quickFilters.find(qf => qf.id === id);
           return qf ? <QuickFilterChip quickFilter={qf} active={isActive(qf)} onPress={pressQuickFilter} dimmed={drilled !== undefined} menu={chipMenu} /> : null;
         }}
         menu={{ onHide: id => showPill(id, false), onCustomise: chipMenu.onCustomise }} />
-      {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: level === null ? undefined : field! })} />}
+      {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: shortcut ? 'shortcut' : placeField })} />}
       {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter({ ...queryState, search: draft }, baseline, viewState.sort))} />}
     </ScrollView>
     {/* v2 index.tsx:607-610: the panel mounts under the chips, above the products, and keeps scanning after a decode. */}
@@ -381,19 +403,18 @@ export function CatalogueView({
     <StorageOutageBanner degraded={storageDegraded} onViewStatus={onOpenDatabaseHealth} />
     {/* v2 index.tsx:615: the locked notice is the column's last row, after the scanner panel. */}
     <LockedNotice lock={locked} />
-    <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
-      quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
-      baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
   </View>;
   // v2's conditionsBeyond (browse/level-place.ts:53): what Clear filters can clear. The open level is the place, not a condition.
-  const conditionsOn = searching || !filtersAtBaseline(filters, baseline) || quickFilters.some(isActive);
+  // Nor is an open shortcut's search; and among the shortcuts, one that changes nothing here (In Stock alone) is not on.
+  const conditionsOn = !filtersAtBaseline(beyond, baseline) || (!shortcut && (searching
+    || ((viewState.browseBy !== 'shortcuts' || sortOverride !== null) && quickFilters.some(isActive))));
   // v2's clearConditions: the search, the filters and a quick filter's sort go back to the baseline; the level stays.
   const clearFilters = () => dispatch({ type: 'appliedQuickFilterGone', baseline });
   // v2 counts no products: nothing narrows the baseline (pos/products/index.tsx:361, `!browsePlace && !conditionsOn`).
   const emptyStore = level === null && !conditionsOn;
-  const conditions = [...(searching ? [`“${term.trim()}”`] : []), ...activeConditionLabels({
-    products, filters, order: barOrder, hidden: hiddenPills,
-    placeField: level === null ? undefined : field!, quickFilters, isActive,
+  const conditions = [...(searching && !shortcut ? [`“${term.trim()}”`] : []), ...activeConditionLabels({
+    products, filters: beyond, order: barOrder, placeField, quickFilters, isActive,
+    hidden: shortcut ? [...hiddenPills, ...Object.keys(quickFilterToQueryPatch(shortcut.quickFilter).filters)] : hiddenPills,
   })].join(', ');
   const placeCount = level?.kind === 'term' ? terms.find(term => term.id === level.id)?.count : products.length;
   const placeName = level?.kind === 'term' ? level.name : undefined;
@@ -404,6 +425,17 @@ export function CatalogueView({
   const emptyState = <EmptyState kind={emptyStore ? 'empty' : 'no-results'} title={emptyTitle}
     description={emptyStore ? 'Products you add to the store will appear here.' : undefined}
     action={conditionsOn ? { label: 'Clear filters', onPress: clearFilters } : undefined} />;
+  const formatMoney = useFormatStoreMoney();
+  const describe = (quickFilter: QuickFilter) => describeQuickFilter(quickFilter, value => {
+    const money = moneyFromMajor(value, currency);
+    return (money && formatMoney(money)) ?? String(value);
+  });
+  // The root in the bar's own order, as v2.
+  const shortcuts = viewState.browseBy !== 'shortcuts' ? [] : barOrder.flatMap(id => quickFilters.filter(qf => qf.id === id))
+    .map(quickFilter => ({ quickFilter, description: describe(quickFilter) }));
+  const rootEntries = { terms, shortcuts, onOpen: (place: BrowsePlace) => dispatch({ type: 'open', place }),
+    onOpenShortcut: (quickFilter: QuickFilter) => dispatch({ type: 'openShortcut', quickFilter, baseline }) };
+  const rootLabel = viewState.browseBy === 'shortcuts' ? SHORTCUTS_LABEL : field === 'tags' ? TAGS_LABEL : CATEGORIES_LABEL;
   const syncing = status === 'syncing' || status === 'starting';
   // The term set shows at the root, until a search, a chip or a quick filter displaces it with the products they match.
   const atRoot = browsing && level === null && !conditionsOn;
@@ -411,7 +443,7 @@ export function CatalogueView({
   // root it is v2's root tally (browse-root-footer.tsx); in a level, the level's products are the total.
   const shown = items.length, total = levelProducts.length;
   const countLabel = status === 'error' ? 'Sync failed' : notice ? notice.message ?? notice.code
-    : syncing ? 'Syncing products…' : drilled ? optionsLabel(drillEntries.length) ?? '0 options' : atRoot ? `${(field === 'tags' ? tagsLabel : categoriesLabel)(terms.length)} · ${productsLabel(baselineProducts.length)}`
+    : syncing ? 'Syncing products…' : drilled ? optionsLabel(drillEntries.length) ?? '0 options' : atRoot ? `${field === null ? '' : `${(field === 'tags' ? tagsLabel : categoriesLabel)(terms.length)} · `}${productsLabel(baselineProducts.length)}`
     : shown < total ? `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}`
     : total === 1 ? '1 product' : `${total.toLocaleString()} products`;
   // One level back from a level: the crumb's previous step and the parent tile's. The browse is flat, so that is the root.
@@ -419,9 +451,9 @@ export function CatalogueView({
   // v2 mounts a crumb per pane with autoFocus (drill-in.tsx:64, term-grid.tsx:303): the key makes each step a new crumb.
   // It stands outside the level wrappers here, so its own LevelBack goes back one step, as v2's pane wrapper does.
   const crumbOf = (className?: string) => drilled || level !== null ? <LevelBack testID="catalogue-crumb-back" onBack={drilled ? () => setDrill(null) : backToRoot}>
-    {drilled ? <BrowseCrumb rootLabel={field === 'tags' ? TAGS_LABEL : CATEGORIES_LABEL} key={`drill-${traits.getId(drilled)}`} autoFocus place={level} onRoot={() => { setDrill(null); dispatch({ type: 'open', place: null }); }}
+    {drilled ? <BrowseCrumb rootLabel={rootLabel} key={`drill-${traits.getId(drilled)}`} autoFocus place={level} onRoot={() => { setDrill(null); dispatch({ type: 'open', place: null }); }}
       product={{ name: traits.getName(drilled), onBack: () => setDrill(null) }} className={className} />
-    : <BrowseCrumb rootLabel={field === 'tags' ? TAGS_LABEL : CATEGORIES_LABEL} key={level?.kind === 'term' ? `term-${level.id}` : 'all'} autoFocus place={level} onRoot={backToRoot} className={className} />}
+    : <BrowseCrumb rootLabel={rootLabel} key={level?.kind === 'term' ? `term-${level.id}` : shortcut ? `shortcut-${shortcut.quickFilter.id}` : 'all'} autoFocus place={level} onRoot={backToRoot} className={className} />}
   </LevelBack> : undefined;
   const crumb = crumbOf();
   // v2's LevelBack (level-back.tsx) round the variations (drill-in.tsx:70) and a browse level (term-grid.tsx:295-296):
@@ -482,6 +514,10 @@ export function CatalogueView({
         <View testID="pos-products-column" className="flex-1">
         <CatalogueDisplayOptions state={viewState} onChange={changeViewState} products={products} quickFilterCount={quickFilters.length}
           open={settingsOpen} onOpenChange={setSettingsOpen} onCustomiseFilterBar={() => setFilterBarOpen(true)} />
+        {/* Outside searchSlot, which remounts when a level opens or closes: a remounted dialog would read `start` again and reopen. */}
+        <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
+          quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
+          baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
         {message ? <Text>{message}</Text> : null}
         {/* TallyUI's slot spacing (`py-2` over the search, `pb-2` under the crumb) at v2's phone gutter. */}
         {wide ? ownHead ? windowHead : null : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}
@@ -501,8 +537,8 @@ export function CatalogueView({
             : <VariationTile entry={item.entry} fields={viewState.tileFields} inCart={inCartCounts?.get(item.entry.variant.id) ?? 0} onPress={() => onAddEntry?.(item.entry)} />}
         />
         : atRoot ? viewState.view === 'grid'
-          ? <BrowseRootGrid terms={terms} numColumns={numColumns} {...slots()} onOpen={place => dispatch({ type: 'open', place })} />
-          : <BrowseRootTable terms={terms} {...slots()} onOpen={place => dispatch({ type: 'open', place })} />
+          ? <BrowseRootGrid {...rootEntries} numColumns={numColumns} {...slots()} />
+          : <BrowseRootTable {...rootEntries} {...slots()} />
         : viewState.view === 'grid' ? level === null ? <ProductGrid
           testID="catalogue-grid"
           className={gridGutter}
@@ -520,7 +556,8 @@ export function CatalogueView({
             items={[{ id: PARENT_SLOT_ID }, ...items]}
             numColumns={numColumns}
             renderItem={(doc, index) => index === 0
-              ? <ParentTermTile place={level} count={level.kind === 'term' ? terms.find(term => term.id === level.id)?.count : undefined} onBack={backToRoot} />
+              ? <ParentTermTile place={level} count={level.kind === 'term' ? terms.find(term => term.id === level.id)?.count : undefined}
+                description={shortcut ? describe(shortcut.quickFilter) : undefined} onBack={backToRoot} />
               : productTile(doc)}
           />
           {levelEmpty && <View testID="browse-level-empty" className="items-center justify-center p-4">{emptyState}</View>}

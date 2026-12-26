@@ -101,8 +101,8 @@ export function CatalogueDisplayOptions({ state, onChange, products, quickFilter
           </View>}
           <View className="gap-1.5">
             <FieldLabel>Browse by</FieldLabel>
-            {/* v2's BrowseByField. All products, Categories and Tags work (the browse stage in catalogue-view.tsx);
-                Brands and Shortcuts wait for their own slices. */}
+            {/* v2's BrowseByField. All but Brands work (the browse stage in catalogue-view.tsx);
+                Brands waits for the connector to store them. */}
             <View role="radiogroup" aria-label="Browse by" className="overflow-hidden rounded-lg border border-border">
               {browseRows.map((row, index) => {
                 const live = BROWSE_BY.find(value => value === row.value);

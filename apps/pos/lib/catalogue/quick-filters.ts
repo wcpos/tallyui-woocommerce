@@ -93,7 +93,7 @@ export function normalizeQuickFilters(raw: unknown): QuickFilter[] {
       switch (field) {
         case 'categories': case 'tags':
           if (!Array.isArray(value) || !value.every(id => typeof id === 'number')) continue entries;
-          conditions.push({ field, value: [...value] });
+          conditions.push({ field, value: [...new Set<number>(value)] });
           break;
         case 'price':
           if (typeof value !== 'object' || value === null || Array.isArray(value)
@@ -227,7 +227,7 @@ export function isQuickFilterActive(
   const patch = quickFilterToQueryPatch(quickFilter);
   const expectedFilters: CatalogueFilters = { ...baselineFilters, ...patch.filters };
   const expectedSort = quickFilter.sort ?? baselineSort;
-  if (state.search !== patch.search) return false;
+  if (state.search.trim() !== patch.search.trim()) return false;
   if (state.sort === null || expectedSort === null) {
     if (state.sort !== expectedSort) return false;
   } else if (state.sort.field !== expectedSort.field || state.sort.dir !== expectedSort.dir) return false;

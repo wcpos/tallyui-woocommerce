@@ -85,6 +85,13 @@ test('normalise keeps the first of a duplicate id', () => {
   expect(normalizeQuickFilters([qf({ label: '' }), first, qf({ label: 'Later' })])).toEqual([first]);
 });
 
+test.each(['categories', 'tags'] as const)('normalise keeps each of the %s once, in the first order', field => {
+  const [saved] = normalizeQuickFilters([qf({ conditions: [{ field, value: [25, 25, 27] }] })]);
+  expect(saved.conditions).toEqual([{ field, value: [25, 27] }]);
+  expect(isQuickFilterActive(saved, { filters: { [field]: [25, 27] }, search: '', sort: null }, null)).toBe(true);
+  expect(normalizeQuickFilters([qf({ conditions: [{ field, value: [27, 25, 27] }] })])[0].conditions).toEqual([{ field, value: [27, 25] }]);
+});
+
 test('normalise strips unknown keys', () => {
   const raw = {
     id: 'a', type: 'quick', label: 'A', extra: true,
@@ -210,6 +217,16 @@ test('a quick filter is active only with its complete state', () => {
   expect(isQuickFilterActive(priceFilter, { ...priceState, filters: { price: { min: 5 }, on_sale: false } }, null)).toBe(false);
   expect(isQuickFilterActive(priceFilter, { ...priceState, filters: { price: { min: 6, max: 10 }, on_sale: false } }, null)).toBe(false);
   expect(isQuickFilterActive(priceFilter, { ...priceState, filters: { ...priceState.filters, on_sale: true } }, null)).toBe(false);
+});
+
+test('a space round either search keeps a quick filter active', () => {
+  const searchFor = (value: string) => qf({ conditions: [{ field: 'search', value }] });
+  const active = (saved: string, search: string) => isQuickFilterActive(searchFor(saved), { filters: {}, search, sort: null }, null);
+  expect(active('red', 'red ')).toBe(true);
+  expect(active('red', ' red')).toBe(true);
+  expect(active(' red ', 'red')).toBe(true);
+  expect(active('red', 'red hat')).toBe(false);
+  expect(active('red', '')).toBe(false);
 });
 
 test('a quick filter without a sort expects the baseline sort', () => {

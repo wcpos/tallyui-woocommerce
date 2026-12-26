@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { catalogueQuery, initialCatalogueQuery } from './catalogue-query';
+import { catalogueQuery, initialCatalogueQuery, takeOutShortcut } from './catalogue-query';
 import type { CatalogueQuery, CatalogueQueryAction } from './catalogue-query';
-import { quickFilterToQueryPatch } from './quick-filters';
+import { isQuickFilterActive, quickFilterToQueryPatch } from './quick-filters';
 import type { CatalogueFilters, QuickFilter } from './quick-filters';
 
 const state: CatalogueQuery = {
@@ -117,4 +117,139 @@ test('every action returns a new object without mutating the state or its filter
     expect(catalogueQuery(state, action)).not.toBe(state);
     expect(state).toEqual(before);
   }
+});
+
+// Browse by Shortcuts: a level over the In Stock baseline, with two filters, a search and a sort of its own.
+const lunch: QuickFilter = {
+  id: 'lunch', type: 'quick', label: 'Lunch', sort: { field: 'price', dir: 'desc' },
+  conditions: [{ field: 'categories', value: [7, 8] }, { field: 'price', value: { max: 9 } }, { field: 'search', value: 'soup' }],
+};
+const inLunch: CatalogueQuery = {
+  draft: 'soup', term: 'soup', filters: { stock_status: 'instock', categories: [7, 8], price: { max: 9 } },
+  sortOverride: { field: 'price', dir: 'desc' }, place: { kind: 'shortcut', quickFilter: lunch, baseline },
+};
+const root: CatalogueQuery = { draft: '', term: '', filters: { stock_status: 'instock' }, sortOverride: null, place: null };
+
+test('openShortcut applies the quick filter over the baseline and opens its place', () => {
+  expect(catalogueQuery(state, { type: 'openShortcut', quickFilter: lunch, baseline })).toEqual(inLunch);
+});
+
+test('takeOutShortcut leaves nothing of an untouched shortcut, and returns any other state as it is', () => {
+  expect(takeOutShortcut(inLunch)).toEqual(root);
+  expect(catalogueQuery(inLunch, { type: 'open', place: null })).toEqual(root);
+  expect(catalogueQuery(inLunch, { type: 'browseByChanged' })).toEqual(root);
+  expect(takeOutShortcut(state)).toBe(state);
+});
+
+test("takeOutShortcut keeps a changed filter, an added filter, another search and another sort", () => {
+  expect(takeOutShortcut({ ...inLunch, draft: 'pie', term: 'pie', sortOverride: { field: 'name', dir: 'asc' },
+    filters: { stock_status: 'instock', categories: [7], price: { max: 9 }, on_sale: true } })).toEqual({
+    draft: 'pie', term: 'pie', sortOverride: { field: 'name', dir: 'asc' }, place: null,
+    filters: { stock_status: 'instock', categories: [7], on_sale: true },
+  });
+});
+
+test("takeOutShortcut puts the baseline's own value back", () => {
+  const soldOut: QuickFilter = { id: 'out', type: 'quick', label: 'Out', conditions: [{ field: 'stock_status', value: 'outofstock' }] };
+  const opened = catalogueQuery(root, { type: 'openShortcut', quickFilter: soldOut, baseline });
+  expect(opened.filters).toEqual({ stock_status: 'outofstock' });
+  expect(takeOutShortcut(opened)).toEqual(root);
+});
+
+test.each<[string, CatalogueQueryAction, Partial<CatalogueQuery>]>([
+  ['an added filter', { type: 'filter', filters: { ...inLunch.filters, on_sale: true } }, { filters: { ...inLunch.filters, on_sale: true } }],
+  ['its ids in another order', { type: 'filter', filters: { ...inLunch.filters, categories: [8, 7] } }, { filters: { ...inLunch.filters, categories: [8, 7] } }],
+  ['another stock status', { type: 'filter', filters: { ...inLunch.filters, stock_status: 'outofstock' } }, { filters: { ...inLunch.filters, stock_status: 'outofstock' } }],
+  ['a space after its search', { type: 'search', term: 'soup ' }, { draft: 'soup ', term: 'soup ' }],
+  ['a draft alone', { type: 'draft', draft: 'pie' }, { draft: 'pie' }],
+  ['the settings sort', { type: 'sortSettingChanged' }, { sortOverride: null }],
+])('the shortcut level holds through %s', (_name, action, asked) => {
+  expect(catalogueQuery(inLunch, action).place).toEqual({ kind: 'shortcut', quickFilter: lunch, baseline });
+  expect(catalogueQuery(inLunch, action)).toEqual({ ...inLunch, ...asked });
+});
+
+test('another quick filter with equal filters and another search applies in full and closes the place', () => {
+  const stew: QuickFilter = { ...lunch, id: 'stew', conditions: [...lunch.conditions.slice(0, 2), { field: 'search', value: 'stew' }] };
+  expect(catalogueQuery(inLunch, { type: 'applyQuickFilter', quickFilter: stew, baseline })).toEqual({ ...inLunch, draft: 'stew', term: 'stew', place: null });
+});
+
+test("a shortcut's sort goes with it: another shortcut without one, and the settings sort, clear it", () => {
+  const plain: QuickFilter = { id: 'plain', type: 'quick', label: 'Plain', conditions: [{ field: 'on_sale', value: true }] };
+  const second = catalogueQuery(inLunch, { type: 'openShortcut', quickFilter: plain, baseline });
+  expect(second.sortOverride).toBeNull();
+  expect(second.place).toEqual({ kind: 'shortcut', quickFilter: plain, baseline });
+  const dearest: QuickFilter = { id: 'dear', type: 'quick', label: 'Dearest', conditions: [], sort: { field: 'price', dir: 'desc' } };
+  const inDearest = catalogueQuery(root, { type: 'openShortcut', quickFilter: dearest, baseline });
+  expect(inDearest.sortOverride).toEqual({ field: 'price', dir: 'desc' });
+  expect(catalogueQuery(inDearest, { type: 'sortSettingChanged' })).toEqual({ ...inDearest, sortOverride: null });
+});
+
+test.each(['pie', ''])('the search "%s" alone takes the shortcut out and spans the catalogue', term => {
+  expect(catalogueQuery(inLunch, { type: 'search', term })).toEqual({ ...root, draft: term, term });
+});
+
+test("changing or removing the shortcut's own filter closes only the place", () => {
+  for (const filters of [{ ...inLunch.filters, categories: [7] }, { ...inLunch.filters, price: { min: 1, max: 9 } }, { stock_status: 'instock' as const }]) {
+    expect(catalogueQuery(inLunch, { type: 'filter', filters })).toEqual({ ...inLunch, filters, place: null });
+  }
+  expect(catalogueQuery(inLunch, { type: 'applyQuickFilter', quickFilter, baseline })).toEqual({
+    draft: '', term: '', filters: { stock_status: 'instock', categories: [7] }, sortOverride: { field: 'name', dir: 'asc' }, place: null,
+  });
+});
+
+test('Clear all and Clear filters go back to the shortcut; without keep the level closes', () => {
+  const narrowed: CatalogueQuery = { ...inLunch, draft: 'soup b', filters: { ...inLunch.filters, stock_status: 'outofstock', on_sale: true }, sortOverride: { field: 'name', dir: 'asc' } };
+  expect(catalogueQuery(narrowed, { type: 'clearAll', baseline, keep: 'shortcut' })).toEqual({ ...inLunch, sortOverride: { field: 'name', dir: 'asc' } });
+  expect(catalogueQuery(narrowed, { type: 'appliedQuickFilterGone', baseline })).toEqual(inLunch);
+  expect(catalogueQuery(inLunch, { type: 'clearAll', baseline })).toEqual(root);
+});
+
+test("stockSettingChanged moves the shortcut's baseline with the filters, so leaving adds no stock status", () => {
+  const shown = catalogueQuery(inLunch, { type: 'stockSettingChanged', showOutOfStock: true });
+  expect(shown).toEqual({ ...inLunch, filters: { categories: [7, 8], price: { max: 9 } }, place: { kind: 'shortcut', quickFilter: lunch, baseline: {} } });
+  expect(catalogueQuery(shown, { type: 'open', place: null })).toEqual({ ...root, filters: {} });
+});
+
+test('after a quick filter goes, every limit has a pill, an open level or a saved active chip', () => {
+  const a: QuickFilter = { id: 'a', type: 'quick', label: 'Coffee', conditions: [{ field: 'categories', value: [25] }] };
+  const b: QuickFilter = { ...a, id: 'b', label: 'Cheap coffee', conditions: [...a.conditions, { field: 'price', value: { max: 5 } }] };
+  const c: QuickFilter = { ...a, id: 'c', label: 'Simple', conditions: [{ field: 'type', value: 'simple' }] };
+  const previous = [a, b, c];
+  let checked = 0;
+  for (const place of ['none', 'shortcut', 'categories']) {
+    let opened = initialCatalogueQuery(baseline);
+    if (place === 'shortcut') opened = catalogueQuery(opened, { type: 'openShortcut', quickFilter: a, baseline });
+    if (place === 'categories') opened = catalogueQuery(opened, { type: 'open', place: { kind: 'term', id: 25, name: 'Coffee' } });
+    for (const last of ['none', 'a', 'b', 'sale', 'changed category']) {
+      let before = last === 'none' ? opened : catalogueQuery(opened, { type: 'applyQuickFilter', quickFilter: last === 'a' ? a : b, baseline });
+      if (last === 'sale') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, on_sale: true } });
+      if (last === 'changed category') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, categories: [27] } });
+
+      for (const gone of previous) {
+        const saved = previous.filter(qf => qf !== gone);
+        for (const hiddenPills of [[], ['categories']] as const) {
+          const result = catalogueQuery(before, {
+            type: 'quickFilterGone', previous, saved, goneIds: [gone.id], baseline, baselineSort: null,
+            hiddenPills, placeField: place === 'categories' ? 'categories' : undefined,
+          });
+          const { filters, term, sortOverride } = result;
+          const active = saved.some(qf => isQuickFilterActive(qf, { filters, search: term, sort: sortOverride }, null, baseline));
+          const pills = ['stock_status', 'on_sale', 'categories', 'tags'].filter(key => !hiddenPills.some(id => id === key));
+          const own = result.place?.kind === 'shortcut' ? result.place.quickFilter.conditions : [];
+          const scenario = JSON.stringify([place, last, gone.id, hiddenPills]);
+          for (const key of Object.keys({ ...baseline, ...filters }) as (keyof CatalogueFilters)[]) {
+            if (filters[key] === baseline[key]) continue;
+            const held = own.some(condition => condition.field === key && JSON.stringify(condition.value) === JSON.stringify(filters[key]));
+            const level = result.place?.kind === 'term' && key === 'categories';
+            expect(active || pills.includes(key) || level || held, `${scenario} ${key}`).toBe(true);
+          }
+          if (last === 'sale' && (place === 'categories' || (place === 'shortcut' && gone !== a))) {
+            expect(filters.categories, scenario).toEqual([25]);
+          }
+          checked++;
+        }
+      }
+    }
+  }
+  expect(checked).toBe(90);
 });
