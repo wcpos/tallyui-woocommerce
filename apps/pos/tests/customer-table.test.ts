@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Customer } from '@tallyui/core';
-import { DEFAULT_CUSTOMER_SORT, billingLines, customerInitials, sortCustomers } from '../lib/customers/customer-table';
+import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
 import { nextSort } from '../lib/table-sort';
 
 test('initials take the first and last word, two letters of one word, and ? for none', () => {
@@ -13,12 +13,6 @@ test('initials take the first and last word, two letters of one word, and ? for 
 test('initials use the email local part when the name is the email', () => {
   expect(customerInitials({ name: 'z@example.invalid', email: 'z@example.invalid' })).toBe('Z');
   expect(customerInitials({ name: 'zed@example.invalid', email: 'zed@example.invalid' })).toBe('ZE');
-});
-
-test('billing lines are the name then the company', () => {
-  expect(billingLines({ firstName: 'Gee', lastName: 'Four', company: 'Four Co' })).toEqual(['Gee Four', 'Four Co']);
-  expect(billingLines({ lastName: ' Four ' })).toEqual(['Four']);
-  expect(billingLines({})).toEqual([]);
 });
 
 const byLastName: Customer[] = [

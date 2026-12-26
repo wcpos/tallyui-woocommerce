@@ -19,13 +19,6 @@ export function customerInitials(customer: Pick<Customer, 'name' | 'email'>): st
   return getInitials(email && customer.name === email ? email.split('@')[0] : customer.name);
 }
 
-// v2 packages/components/src/format/address.tsx (FormatAddress showName): the name, then the company.
-export function billingLines(customer: Pick<Customer, 'firstName' | 'lastName' | 'company'>): string[] {
-  const name = [customer.firstName, customer.lastName].map(part => (part ?? '').trim()).filter(Boolean).join(' ');
-  const company = customer.company ?? '';
-  return [...(name ? [name] : []), ...(company ? [company] : [])];
-}
-
 // v2 packages/core/src/screens/main/customers/index.tsx sorting, applied to the loaded results.
 // id sorts numerically; date_created_gmt by time (Customer.createdAt, ISO 8601), a customer with no date first.
 export function sortCustomers(customers: readonly Customer[], sort: CustomerSort): Customer[] {

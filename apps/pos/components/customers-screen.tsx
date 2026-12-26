@@ -4,11 +4,11 @@ import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'reac
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, CustomerPage } from '@tallyui/core';
-import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, createSvgIcon } from '@tallyui/components';
+import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, addressLines, createSvgIcon } from '@tallyui/components';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
-import { DEFAULT_CUSTOMER_SORT, billingLines, customerInitials, sortCustomers } from '../lib/customers/customer-table';
+import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
@@ -30,10 +30,10 @@ import { ListErrorBoundary } from './inline-error-boundary';
 // screen shows the store's default list, search(''), as the picker does and as v2's Customers screen opens.
 const MIN_QUERY_CHARS = 2;
 
-export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'billing' | 'date_created_gmt';
+export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'billing' | 'shipping' | 'date_created_gmt';
 // v2's customers columns (ui-settings/initial-settings.json `customers.columns`) that a store Customer carries, in
 // v2's order with its keys, `show` and labels (use-ui-label.ts); date_created_gmt reads Customer.createdAt
-// (connector-woocommerce sets it from the store's date_created_gmt). Not offered: role, username, shipping and
+// (connector-woocommerce sets it from the store's date_created_gmt). Not offered: role, username and
 // date_modified_gmt, which the connector's Customer does not carry, and Actions.
 export const CUSTOMERS_COLUMNS: readonly AreaColumn<CustomersColumnId>[] = [
   { id: 'avatar_url', label: 'Image', visible: true },
@@ -42,11 +42,12 @@ export const CUSTOMERS_COLUMNS: readonly AreaColumn<CustomersColumnId>[] = [
   { id: 'last_name', label: 'Last Name', visible: true },
   { id: 'email', label: 'Email', visible: true },
   { id: 'billing', label: 'Billing Address', visible: true },
+  { id: 'shipping', label: 'Shipping Address', visible: false },
   { id: 'date_created_gmt', label: 'Date Created', visible: true },
 ];
 // Each column's width in the row's flex layout.
 const COLUMN_CLASS: Partial<Record<CustomersColumnId, string>> = {
-  avatar_url: 'w-16 flex-none', email: 'flex-[2]', billing: 'flex-[2]',
+  avatar_url: 'w-16 flex-none', email: 'flex-[2]', billing: 'flex-[2]', shipping: 'flex-[2]',
 };
 // v2's cell (components/src/table/index.tsx:129 `justify-center px-3 py-1.5`) and head at ResizeHead's 44 px `min-h-row`
 // (core data-table/resize.tsx:40), as coupons-screen.tsx's CELL and HEAD.
@@ -59,9 +60,9 @@ const SKELETON_ROWS = Array.from({ length: 12 }, (_, i) => i);
 // v2's Skeleton shape="line" (`h-5`, `bg-muted rounded-lg`, skeleton/index.tsx:8,18) at w-3/4 (data-table/skeleton.tsx:59-62).
 export const BAR = 'h-5 w-3/4 rounded-lg bg-muted';
 // The columns the header sorts (customer-table.ts sorts the loaded rows on these): all but v2's `disableSort` ones
-// (initial-settings.json customers.columns: avatar_url, billing).
+// (initial-settings.json customers.columns: avatar_url, billing, shipping).
 function sortable(id: CustomersColumnId): id is CustomerSortField {
-  return id !== 'avatar_url' && id !== 'billing';
+  return id !== 'avatar_url' && id !== 'billing' && id !== 'shipping';
 }
 
 function customerCell(id: CustomersColumnId, c: Customer, now: Date): JSX.Element {
@@ -73,7 +74,11 @@ function customerCell(id: CustomersColumnId, c: Customer, now: Date): JSX.Elemen
     case 'first_name': return <TableCell key={id} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
     case 'last_name': return <TableCell key={id} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
     case 'email': return <TableCell key={id} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
-    case 'billing': return <TableCell key={id} className={cell(id, 'gap-0.5')}>{billingLines(c).map(line => <Text key={line}>{line}</Text>)}</TableCell>;
+    case 'billing':
+    case 'shipping':
+      return <TableCell key={id} className={cell(id, 'gap-0.5')}>
+        {addressLines(c[id] ?? {}, { showName: true }).map((line, i) => <Text key={i}>{line}</Text>)}
+      </TableCell>;
     // v2 customers/cells/date.tsx:18 leaves a missing date empty.
     case 'date_created_gmt': return <TableCell key={id} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now)) || ''}</Text></TableCell>;
   }

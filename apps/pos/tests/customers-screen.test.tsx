@@ -30,8 +30,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const gee: Customer = { id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid', phone: '123', company: 'Four Co' };
-const ada: Customer = { id: '9', name: 'Ada Lovelace', firstName: 'Ada', lastName: 'Lovelace' };
+const gee: Customer = {
+  id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid', phone: '123', company: 'Four Co',
+  billing: { firstName: 'Gee', lastName: 'Four', company: 'Four Co' },
+};
+const ada: Customer = {
+  id: '9', name: 'Ada Lovelace', firstName: 'Ada', lastName: 'Lovelace',
+  billing: { firstName: 'Ada', lastName: 'Lovelace' },
+};
 const bea: Customer = {
   id: '11', name: 'Bea Smith', firstName: 'Bea', lastName: 'Smith', email: 'bea@example.com', phone: '0400', company: 'Bea Co',
   billing: { firstName: 'Bea', lastName: 'Smith', company: 'Bea Co', phone: '0400', email: 'bea@example.com',
@@ -64,6 +70,43 @@ async function findRows(search = vi.fn<CustomerSource['search']>().mockResolvedV
 const searchBox = () => screen.getByPlaceholderText('Search Customers');
 // v2's EmptyState kind and glyph (empty-state/index.tsx:23-27): `empty` → info, `no-results` → search.
 const emptyKind = () => [screen.getByTestId('no-data-message').getAttribute('data-kind'), screen.getByTestId('no-data-message-glyph').getAttribute('data-glyph')];
+
+test('Billing Address shows the full Australian address in country order', async () => {
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([bea]));
+  const billing = within(screen.getByTestId('customers-row-11')).getAllByRole('cell')[4];
+  expect(Array.from(billing.children, line => line.textContent))
+    .toEqual(['Bea Co', 'Bea Smith', '1 High St', 'Sydney NSW 2000', 'AU']);
+});
+
+test('Billing Address stays empty when only the account has a name and company', async () => {
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([
+    { id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', company: 'Four Co' },
+  ]));
+  expect(within(screen.getByTestId('customers-row-7')).getAllByRole('cell')[4].textContent).toBe('');
+});
+
+test('equal billing name and company draw both lines without a duplicate key error', async () => {
+  const errors = vi.spyOn(console, 'error');
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([
+    { ...gee, company: 'Gee Four', billing: { ...gee.billing, company: 'Gee Four' } },
+  ]));
+  const billing = within(screen.getByTestId('customers-row-7')).getAllByRole('cell')[4];
+  expect(Array.from(billing.children, line => line.textContent)).toEqual(['Gee Four', 'Gee Four']);
+  expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/i);
+});
+
+test('saved Shipping Address follows Billing Address without a sort control and shows the shipping lines', async () => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'shipping', visible: true }]));
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([
+    { ...bea, shipping: { firstName: 'Ada', lastName: 'Lovelace', address1: '2 Low St', city: 'Melbourne',
+      state: 'VIC', postcode: '3000', country: 'AU' } },
+  ]));
+  expect(screen.getAllByRole('columnheader').map(node => node.textContent).filter(Boolean))
+    .toEqual(['First Name', 'Last Name', 'Email', 'Billing Address', 'Shipping Address', 'Date Created']);
+  expect(screen.queryByTestId('data-table-header-shipping')).toBeNull();
+  const shipping = within(screen.getByTestId('customers-row-11')).getAllByRole('cell')[5];
+  expect(Array.from(shipping.children, line => line.textContent)).toEqual(['Ada Lovelace', '2 Low St', 'Melbourne VIC 3000', 'AU']);
+});
 
 test('Date Created follows Billing Address and reads Today, a short date or empty text', async () => {
   await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([
@@ -895,7 +938,7 @@ test("a touch tablet at 1024 gets the touch rows; a mouse at 1024 keeps the tabl
 
 test('a customer row that throws while it is built shows the bar; a search that finds a healthy customer clears it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  const broken = { ...ada, billing: { city: 42 } } as unknown as Customer;
   renderScreen(vi.fn<CustomerSource['search']>(async q => q ? [gee] : [broken]));
   expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
   expect(screen.queryByTestId('customers-row-9')).toBeNull();
@@ -907,7 +950,7 @@ test('a customer row that throws while it is built shows the bar; a search that 
 
 test('a customer row that throws shows the bar; Sync, which returns a healthy customer for the same empty search, clears it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  const broken = { ...ada, billing: { city: 42 } } as unknown as Customer;
   const { search } = renderScreen(vi.fn<CustomerSource['search']>().mockResolvedValueOnce([broken]).mockResolvedValueOnce([gee]));
   expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
   fireEvent.click(screen.getByTestId('data-table-sync'));

@@ -59,7 +59,10 @@ const toggle = (area: AreaId, id: string) => fireEvent.click(screen.getByTestId(
 
 // --- Customers ---------------------------------------------------------------------------------------------------
 
-const gee: Customer = { id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid', company: 'Four Co' };
+const gee: Customer = {
+  id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid', company: 'Four Co',
+  billing: { firstName: 'Gee', lastName: 'Four', company: 'Four Co' },
+};
 const ada: Customer = { id: '9', name: 'Ada Lovelace', firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.invalid' };
 const cy: Customer = { id: '11', name: 'Cy Brown', firstName: 'Cy', lastName: 'Brown', email: 'cy@example.invalid' };
 
@@ -82,7 +85,7 @@ test("Customers: Customer Settings lists v2's columns in order, ID off by defaul
   await renderCustomers();
   expectSwitches('customers', openPanel('customers'), 'Customer Settings', [
     ['avatar_url', true], ['id', false], ['first_name', true], ['last_name', true], ['email', true], ['billing', true],
-    ['date_created_gmt', true],
+    ['shipping', false], ['date_created_gmt', true],
   ]);
   expect(headers()).toEqual(['First Name', 'Last Name', 'Email', 'Billing Address', 'Date Created']);
 });
