@@ -100,6 +100,20 @@ test('an unticked condition is left out of the saved chip', async () => {
   expect(stored()[0].conditions).toEqual([{ field: 'search', value: 'Cold' }]);
 });
 
+test('Save as button takes the search text still waiting for the pause', async () => {
+  renderView();
+  fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
+  const searchProducts = vi.spyOn(pos, 'searchProducts');
+  const input = screen.getByPlaceholderText('Search products');
+  fireEvent.change(input, { target: { value: 'Cold' } });
+  await waitFor(() => expect(searchProducts).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: 'Esp' } });
+  fireEvent.click(trigger()!);
+  const search = screen.getByTestId('quick-filter-capture-search');
+  expect(search.textContent).toContain('Search: Esp');
+  expect(search.textContent).not.toContain('Cold');
+});
+
 test('a sort that differs from the settings is offered unticked and kept when ticked', () => {
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'coffee', type: 'quick', label: 'Coffee cheapest first',
     conditions: [{ field: 'categories', value: [25] }], sort: { field: 'price', dir: 'asc' } }]));

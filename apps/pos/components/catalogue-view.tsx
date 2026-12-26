@@ -372,7 +372,7 @@ export function CatalogueView({
         }}
         menu={{ onHide: id => showPill(id, false), onCustomise: chipMenu.onCustomise }} />
       {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: level === null ? undefined : field! })} />}
-      {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter(queryState, baseline, viewState.sort))} />}
+      {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter({ ...queryState, search: draft }, baseline, viewState.sort))} />}
     </ScrollView>
     {/* v2 index.tsx:607-610: the panel mounts under the chips, above the products, and keeps scanning after a decode. */}
     {scannerOpen && onScan ? <CameraScannerPanel onClose={() => setScannerOpen(false)} onDetected={camera.onDetected}
