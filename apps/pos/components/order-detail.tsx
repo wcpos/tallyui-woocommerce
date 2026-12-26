@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Avatar, Button, Dialog, DialogContent, IconButton, Text, XIcon } from '@tallyui/components';
+import { Avatar, Button, Dialog, DialogContent, IconButton, RecordTabs, Text, XIcon } from '@tallyui/components';
 import { type StoreOrder } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { customerInitials } from '../lib/customers/customer-table';
@@ -98,9 +98,10 @@ function Chip({ text }: { text: string }) {
   );
 }
 
-/** v2's read-only order modal View tab (orders/edit/view.tsx) for a store order. */
-export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, known = {} }: {
+/** v2's order modal for a store order, with View, optional Edit and JSON tabs. */
+export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, known = {}, edit }: {
   order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
+  edit?: ReactNode;
 }) {
   const formatMoney = useFormatStoreMoney();
   const wide = useIsWide();
@@ -131,6 +132,10 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
         </Text>
         <IconButton testID="order-modal-close" accessibilityLabel="Close" variant="ghost" size="md" onPress={onClose}><XIcon size={18} /></IconButton>
       </View>
+      <RecordTabs testID="order-modal-tabs" json={order}
+        copyText={typeof navigator !== 'undefined' && navigator.clipboard?.writeText
+          ? text => navigator.clipboard.writeText(text) : undefined}
+        tabs={[{ value: 'view', label: 'View', content: (
       <ScrollView testID="order-modal-view" className="flex-1">
         <View className="gap-2 border-b border-border p-4">
           <View testID="order-modal-status" className="flex-row items-center gap-1.5 self-start">
@@ -282,6 +287,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
           </View>
         </Section>
       </ScrollView>
+        ) }, ...(edit != null ? [{ value: 'edit', label: 'Edit', content: edit }] : [])]} />
       {/* v2 dialog/index.tsx:343,381-411: `secondary` is the `other` slot; a phone stacks it above the dismiss, all w-full.
           The `record` slot (Sync) leads a wide footer apart from the rest, and a phone puts it under the dismiss. */}
       <View testID="order-modal-footer" className={wide ? `flex-row flex-wrap items-center ${sync ? 'justify-between' : 'justify-end'} gap-2 border-t border-border px-4 pt-4` : 'flex-col gap-2 border-t border-border px-4 pt-4'}>
@@ -293,15 +299,16 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
   );
 }
 
-/** v2's order record dialog (orders/edit/modal.tsx, record-dialog/index.tsx): a right side sheet, View only. */
-export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, known = {} }: {
+/** v2's order record dialog (orders/edit/modal.tsx, record-dialog/index.tsx) in a right side sheet. */
+export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, known = {}, edit }: {
   order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
+  edit?: ReactNode;
 }) {
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="order-modal" accessibilityLabel={`Order #${order.reference}`} className={ORDER_SHEET}>
         <ListErrorBoundary resetKey={order.id} onDismiss={onClose}>
-        <OrderDetailView order={order} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
+        <OrderDetailView order={order} edit={edit} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
         </ListErrorBoundary>
       </DialogContent>
     </Dialog>

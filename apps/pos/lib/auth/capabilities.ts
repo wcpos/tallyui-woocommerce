@@ -19,6 +19,7 @@ export interface UserCapabilities {
   canEditCustomers: boolean;
   canCreateCustomers: boolean;
   canDeleteCustomers: boolean;
+  canReopenSales: boolean;
 }
 
 /** What the cashier may do to a cart, from WCPOS 2.1.0's permission registry. */
@@ -115,6 +116,8 @@ export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabi
     canEditCustomers: has('edit_users'),
     canCreateCustomers: has('create_customers') || has('promote_users'),
     canDeleteCustomers: has('delete_users'),
+    // v2's rule (user-capabilities.ts): a plugin before 2.1.0 has no such permission to grant, so it does not gate.
+    canReopenSales: cashier.registry !== true || has('reopen_woocommerce_pos_sales'),
   };
 }
 
