@@ -17,10 +17,18 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { OutboxProvider } from '../lib/sale/outbox-context';
 import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { pressChord } from '../lib/sale/till-chords';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { openRegisterPanel, sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
+
+// The library's own bindRegister, wrapped so N7 can make one write fail.
+vi.mock('@tallyui/pos', async importOriginal => {
+  const pos = await importOriginal<typeof import('@tallyui/pos')>();
+  return { ...pos, bindRegister: vi.fn(pos.bindRegister) };
+});
 
 const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
 const BACK = { id: '22222222-2222-4222-8222-222222222222', name: 'Back Counter' };
@@ -44,7 +52,7 @@ beforeEach(() => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type ListRegisters = () => Promise<RegisterInfo[]>;
 const lists = (...registers: RegisterInfo[]) => vi.fn<ListRegisters>(async () => registers);
@@ -320,4 +328,101 @@ test('T13: a list that answers after the store changed writes no binding', async
   for (const session of [first, second]) {
     expect(await atRest((collections, storeKey) => readBoundRegister(collections.register_sessions, storeKey), session)).toBeNull();
   }
+});
+
+// v2 core.json pos_products.no_register_bound, and its toast id (use-add-product.ts:36-50).
+const NO_REGISTER = 'This device has no register yet. Choose a register to sell.';
+const noRegisterToast = expect.objectContaining({ id: 'pos-price-check-refused', type: 'info', title: NO_REGISTER });
+const espressoInCart = () => screen.queryByTestId('in-cart-tile-80')?.textContent ?? null;
+
+test.each([
+  ['N1: a product tap', () => fireEvent.click(screen.getByText('Espresso'))],
+  ['N2: a scan', () => {
+    const input = screen.getByPlaceholderText('Search products');
+    fireEvent.change(input, { target: { value: '2000000000015' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  }],
+])('%s at a till with no register adds nothing and says why', async (_name, add) => {
+  const app = start(lists(FRONT, BACK));
+  await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  add();
+  expect(espressoInCart()).toBeNull();
+  expect(getToasts()).toEqual([noRegisterToast]);
+  expect(screen.getByTestId('products-locked-notice-title').textContent).toBe('Price check only until the register is open.');
+  expect(screen.getByTestId('products-locked-notice-lock')).not.toBeNull();
+  fireEvent.click(screen.getByTestId(`register-picker-row-${FRONT.id}`));
+  await openWithFloat(app);
+  expect(screen.getByTestId('cart-empty')).not.toBeNull();
+  expect(espressoInCart()).toBeNull();
+});
+
+test('N3: Alt+P on a sale with lines opens no checkout while the till has no register', async () => {
+  sessionsOff();
+  const app = start(lists(FRONT, BACK));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  fireEvent.click(screen.getByText('Espresso'));
+  await waitFor(() => expect(espressoInCart()).toBe('1'));
+  act(() => app.register.setSetting(true));
+  await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  await act(async () => pressChord('KeyP'));
+  expect(screen.queryByTestId('checkout-method-pos_cash')).toBeNull();
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(screen.getByText(NO_REGISTER)).not.toBeNull();
+  expect(espressoInCart()).toBe('1');
+});
+
+/** A till bound to GONE whose first list request fails; `reconnect` has it asked for again, answering FRONT. */
+async function listFailsAtGone() {
+  await bindTo(GONE);
+  const app = start(lists(FRONT).mockRejectedValueOnce(new Error('offline')));
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  const reconnect = async () => {
+    app.setOnline('offline');
+    app.setOnline('online-website-available');
+    await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  };
+  return { app, reconnect };
+}
+
+test('N5: a list that answers after the session closed keeps the till; the next start moves it', async () => {
+  const { app, reconnect } = await listFailsAtGone();
+  await openWithFloat(app);
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  await screen.findByTestId('closure-number');
+  await waitFor(() => expect(app.register.session).toBeNull());
+  await reconnect();
+  expect(app.register.registers).toEqual([FRONT]);
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  expect(screen.getByTestId('closure-number').textContent).toBe('Closure #1');
+  app.stop();
+  expect(await storedBinding()).toEqual(GONE);
+
+  const next = start(lists(FRONT));
+  await boundTo(next, FRONT.id);
+}, 30_000);
+
+test('N6: with no session since the start, a later answer moves the till as at a start', async () => {
+  const { app, reconnect } = await listFailsAtGone();
+  await reconnect();
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+});
+
+test('N7: a pick that cannot be saved says so and leaves the picker; a second pick works', async () => {
+  const app = start(lists(FRONT, BACK));
+  const row = await screen.findByTestId(`register-picker-row-${BACK.id}`);
+  vi.mocked(bindRegister).mockRejectedValueOnce(new Error('disk full'));
+  fireEvent.click(row);
+  await waitFor(() => expect(getToasts()).toEqual([
+    expect.objectContaining({ type: 'error', title: 'Could not save the register. Try again.' })]));
+  expect(app.register.unbound).toBe(true);
+  fireEvent.click(screen.getByTestId(`register-picker-row-${BACK.id}`));
+  await boundTo(app, BACK.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
 });

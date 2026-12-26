@@ -11,6 +11,7 @@ import { useReportContext } from '../reports/store-read';
 import { useOutbox } from '../sale/outbox-context';
 import { ordersDatabaseName } from '../sale/order-store';
 import { SOFTWARE_VERSION } from '../software';
+import { toast } from '../toast/toast';
 import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
 import { useRegisterSessionsSetting } from './register-setting';
@@ -86,6 +87,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const registerList = list?.state ?? 'loading';
   const [attempt, setAttempt] = useState(0);
   const requesting = useRef(false);
+  // The databases a session was seen in since the start: there the till keeps its register until the next start, as the
+  // cashier may still be looking at the closure of the one they just closed.
+  const sessionSeen = useRef(new WeakSet<Host>());
   useEffect(() => {
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
@@ -97,7 +101,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
         const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, registers.map(register => register.id));
         const bound = await readBoundRegister(host, storeKey);
         const outsideName = outside === bound?.id ? bound?.name : outside === own.id ? own.name : 'This till';
-        const choice = chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
+        const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
         // Keeping nothing leaves the till without a register, so it takes its own.
         const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
         if (!live) return;
@@ -133,7 +137,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     if (!host || !unbound || !picked || picking.current) return;
     picking.current = true;
     void bindRegister(host, storeKey, { id: picked.id, name: picked.name })
-      .then(() => { if (latestHost.current === host) setBinding({ storeKey, id: picked.id, name: picked.name }); })
+      .then(() => { if (latestHost.current === host) setBinding({ storeKey, id: picked.id, name: picked.name }); },
+        () => { toast({ type: 'error', title: 'Could not save the register. Try again.' }); })
       .finally(() => { picking.current = false; });
   };
 
@@ -153,6 +158,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     },
     timezone: 'device', softwareVersion: SOFTWARE_VERSION, tenderInProgress,
   });
+  if (host && hookResult.session) sessionSeen.current.add(host);
   return <RegisterContext.Provider value={{
     ...hookResult, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
     registers, registerList, unbound, pickRegister, retryRegisters, deviceRegisterId: own?.id ?? null,

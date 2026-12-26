@@ -76,3 +76,20 @@ test('a tender refused for want of an open register logs nothing', async () => {
   expect(say).toHaveBeenCalledWith('Open the register to take payment.');
   expect(info).not.toHaveBeenCalled();
 });
+
+test('N4: a till with no register starts no tender, says to choose one and logs nothing', async () => {
+  const info = vi.spyOn(cartLogger, 'info');
+  const register = { enabled: false, unbound: true, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
+  const say = vi.fn();
+  const { result } = renderHook(() => useTenderStart(
+    sale as never, { register: register as never, multiPayment: false, say },
+  ));
+
+  await act(async () => { await result.current('cash'); });
+
+  expect(say.mock.calls).toEqual([['This device has no register yet. Choose a register to sell.']]);
+  expect(sale.startTender).not.toHaveBeenCalled();
+  expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
+  expect(info).not.toHaveBeenCalled();
+});
