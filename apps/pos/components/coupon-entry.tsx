@@ -29,7 +29,8 @@ function couponAmount(coupon: CouponDoc, currency: string, formatMoney: FormatMo
 
 // WCPOS v2's applied coupons (cart/totals.tsx:120-150): one row per coupon under the cart's Subtotal, a sm Chip
 // (discount icon, code, a close clear at its right edge; chip/index.tsx:152-166) and the negative discount.
-export function CouponRows({ sale }: { sale: ReturnType<typeof useSale> }): JSX.Element | null {
+// Not `removable` (no coupon permission), the row and its amount stay without the clear.
+export function CouponRows({ sale, removable = true }: { sale: ReturnType<typeof useSale>; removable?: boolean }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   const applied = sale.order.display.coupons ?? [];
   if (!applied.length) return null;
@@ -38,14 +39,14 @@ export function CouponRows({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
     <>
       {applied.map(coupon => (
         <View key={coupon.code} testID={`coupon-chip-${coupon.code}`} className="flex-row items-center justify-between">
-          <View className={`h-8 flex-row items-center gap-1.5 self-start rounded-full border pl-2.5 ${chipToneClassName(false)}`}>
+          <View className={`h-8 flex-row items-center gap-1.5 self-start rounded-full border pl-2.5 ${removable ? '' : 'pr-2.5 '}${chipToneClassName(false)}`}>
             <DiscountIcon testID={`coupon-chip-icon-${coupon.code}`} size={16} strokeWidth={1.5} className="text-muted-foreground" />
             <Text className="text-sm text-foreground">{coupon.code}</Text>
-            <Pressable testID={`remove-coupon-${coupon.code}`} role="button" accessibilityLabel={`Remove coupon ${coupon.code}`}
+            {removable && <Pressable testID={`remove-coupon-${coupon.code}`} role="button" accessibilityLabel={`Remove coupon ${coupon.code}`}
               className="-my-px min-w-8 items-center justify-center self-stretch" onPress={() => {
                 const refusal = sale.removeCoupon(coupon.code);
                 toast(refusal === null ? { type: 'info', title: 'Coupon removed' } : { type: 'warning', title: refusal });
-              }}><XIcon size={14} className="text-muted-foreground" /></Pressable>
+              }}><XIcon size={14} className="text-muted-foreground" /></Pressable>}
           </View>
           <Text className="text-sm">{minus(coupon.amountMinor)}</Text>
         </View>

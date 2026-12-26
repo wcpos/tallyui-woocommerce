@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { Button, SearchInput, Text } from '@tallyui/components';
 import type { SyncCadenceRunner } from '@tallyui/database';
 import { useCheckStatusLabel } from '../lib/health/use-check-status';
@@ -9,6 +9,7 @@ import type { LogCollection, LogRecord } from '../lib/logs/log-store';
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter,
   outboxSyncStats, type LevelKind, type LogPreset, type OutboxSyncStats } from '../lib/logs/log-view';
 import { useVerboseDiagnostics } from '../lib/logs/verbose';
+import { useOnlineStatus } from '../lib/online/online-status';
 import { useSearchTerm } from '../lib/search-term';
 import { toast } from '../lib/toast/toast';
 import { chipInkClassName, chipToneClassName } from './catalogue-filter-chips';
@@ -139,6 +140,7 @@ export function LogsScreen({ collection, storeName, siteUrl,
   const [preset, setPreset] = useState<LogPreset>('all');
   const [kind, setKind] = useState<LevelKind>();
   const { verbose, setVerbose } = useVerboseDiagnostics(now);
+  const connectivity = useOnlineStatus().status;
   useEffect(() => {
     const subscription = collection.find({ sort: [{ id: 'desc' }] }).$.subscribe(
       docs => setRows(docs.map(doc => doc.toJSON())));
@@ -149,7 +151,7 @@ export function LogsScreen({ collection, storeName, siteUrl,
   const toggle = (id: string) => setExpanded(previous => ({ ...previous, [id]: !previous[id] }));
   // v2 ANDs the search with the preset, the level and verbose (logs/index.tsx:188, one query of filters and search).
   const filtered = rows.filter(row => matchesSearch(row, search) && matchesLogFilter(row, preset, kind, verbose));
-  // The strip counts what All shows: debug rows only while verbose is on.
+  // All includes debug rows while verbose is on. The strip always excludes them.
   const counted = verbose ? rows : rows.filter(row => row.level !== 'debug');
   // The footer's total is what All shows for the search, as v2's count follows its search.
   const searched = counted.filter(row => matchesSearch(row, search));
@@ -159,6 +161,7 @@ export function LogsScreen({ collection, storeName, siteUrl,
     if (!copyText) return;
     try {
       await copyText(buildDebugInfo({ now: now(), storeName, siteUrl, rows: counted, verbose,
+        platform: Platform.OS, connectivity,
         sync: sync ?? outboxSyncStats(IDLE_OUTBOX_STATE) }));
       // v2 logs/index.tsx:308-316.
       toast({ type: 'success', title: 'Debug info copied' });
