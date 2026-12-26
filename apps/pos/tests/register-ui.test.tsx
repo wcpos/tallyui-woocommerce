@@ -147,10 +147,57 @@ test("the register panel is v2's right-hand sheet, names the store and opener, a
   expect(screen.getByTestId('register-panel-description').textContent).toContain('Paul');
   expect(screen.getByTestId('register-panel-opened-by')).not.toBeNull();
   fireEvent.click(screen.getByTestId('register-panel-print'));
+  expect(await screen.findByTestId('register-panel-print-sheet')).not.toBeNull();
+  expect(print).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  const preview = screen.getByTestId('closure-preview-document');
+  expect(preview.textContent).toContain('X report');
+  expect(preview.textContent).toContain('Paul');
+  expect(getComputedStyle(preview).display).not.toBe('none');
+  expect(preview.hasAttribute('data-print')).toBe(false);
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printed).toContain('X report');
   expect(printed).toContain('Paul');
   await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  expect(screen.getByTestId('register-panel-print-sheet')).not.toBeNull();
+  expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again');
+}, 20_000);
+
+test('the X-report preview and printed document agree apart from the Printed line', async () => {
+  let printed: (string | null)[] = [];
+  vi.stubGlobal('print', () => {
+    printed = Array.from(screen.getByTestId('closure-print-document').children, line => line.textContent);
+  });
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  const preview = Array.from((await screen.findByTestId('closure-preview-document')).children, line => line.textContent);
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  await waitFor(() => expect(printed.length).toBeGreaterThan(0));
+  expect(preview.filter(line => !line?.startsWith('Printed:'))).toEqual(printed.filter(line => !line?.startsWith('Printed:')));
+}, 20_000);
+
+test('closing the X-report leaves the register panel open and reopening resets the print button', async () => {
+  vi.stubGlobal('print', vi.fn());
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull());
+  expect(screen.getByTestId('register-panel')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('register-panel-print'));
+  expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print X-report');
 }, 20_000);
 
 test('open, pay out, sell, count and close, then reuse the counted float', async () => {
@@ -173,7 +220,7 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   fireEvent.click(screen.getByTestId('register-panel-dismiss'));
   await payCash();
   await openRegisterPanel();
-  await waitFor(() => expect(screen.getByTestId('register-panel-sales-count').textContent).toBe('1 sale this session'));
+  await waitFor(() => expect(screen.getByTestId('register-panel-session-sales').textContent).toContain('1 sale'));
   expect(within(screen.getByTestId('register-panel-expected')).getByText('$83.00')).not.toBeNull();
   fireEvent.click(screen.getByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '83.00' } });

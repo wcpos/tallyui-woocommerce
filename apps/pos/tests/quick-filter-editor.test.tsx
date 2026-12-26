@@ -341,6 +341,20 @@ test('the preview follows the draft sort', () => {
   expect(screen.getByTestId('quick-filter-preview-item-1').textContent).toBe('Cold Brew');
 });
 
+test('Order by, Type changes the first product in the preview', () => {
+  // First by name: Cold Brew. First by type: Espresso, the only simple one. First unsorted: T-Shirt.
+  const mixed = [products[2], products[0], { ...products[1], type: 'variable' }];
+  render(<><QuickFilterEditor initial={{ id: 'in', type: 'quick', label: 'In stock', conditions: [{ field: 'stock_status', value: 'instock' }] }}
+    products={mixed} connector={createWooCommerceConnector()} currency={stores[0].currency}
+    baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
+  act(() => vi.advanceTimersByTime(250));
+  expect(screen.getByTestId('quick-filter-preview-item-0').textContent).toBe('Cold Brew');
+  fireEvent.click(screen.getByTestId('quick-filter-sort-field'));
+  fireEvent.click(screen.getByTestId('quick-filter-sort-option-type'));
+  act(() => vi.advanceTimersByTime(250));
+  expect(screen.getByTestId('quick-filter-preview-item-0').textContent).toBe('Espresso');
+});
+
 test('a selected category missing from the products can be removed', () => {
   const { onSave } = renderEditor({ id: 'missing', type: 'quick', label: 'Coffee', conditions: [{ field: 'categories', value: [99] }] });
   const missing = screen.getByTestId('quick-filter-term-categories-99');

@@ -101,7 +101,7 @@ async function addEspresso() {
 function addCharge(item: 'misc-product' | 'fee' | 'shipping', name: string, amount: string) {
   openAddMenuItem(item);
   const form = within(within(screen.getByTestId(`add-${item}-dialog`)).getByTestId('charge-form'));
-  fireEvent.change(form.getByLabelText('Name'), { target: { value: name } });
+  fireEvent.change(form.getByLabelText(item === 'fee' ? 'Fee Name' : item === 'shipping' ? 'Shipping Method Title' : 'Name'), { target: { value: name } });
   fireEvent.change(form.getByLabelText('Amount'), { target: { value: amount } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
 }

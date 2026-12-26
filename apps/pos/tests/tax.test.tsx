@@ -118,19 +118,19 @@ test('taxes a reduced-rate fee, leaves a No-tax fee and inherited shipping untax
   await addToCart('Croissant');
   openAddMenuItem('fee');
   const bag = within(screen.getByTestId('charge-form'));
-  fireEvent.change(bag.getByLabelText('Name'), { target: { value: 'Bag' } });
+  fireEvent.change(bag.getByLabelText('Fee Name'), { target: { value: 'Bag' } });
   fireEvent.change(bag.getByLabelText('Amount'), { target: { value: '2.00' } });
   fireEvent.click(within(bag.getByRole('group', { name: 'Tax class' })).getByRole('button', { name: 'Reduced rate' }));
   fireEvent.click(bag.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('fee');
   const service = within(screen.getByTestId('charge-form'));
-  fireEvent.change(service.getByLabelText('Name'), { target: { value: 'Service' } });
+  fireEvent.change(service.getByLabelText('Fee Name'), { target: { value: 'Service' } });
   fireEvent.change(service.getByLabelText('Amount'), { target: { value: '1.00' } });
   fireEvent.click(service.getByRole('switch', { name: 'No tax' }));
   fireEvent.click(service.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('shipping');
   const shipping = within(screen.getByTestId('charge-form'));
-  fireEvent.change(shipping.getByLabelText('Name'), { target: { value: 'Delivery' } });
+  fireEvent.change(shipping.getByLabelText('Shipping Method Title'), { target: { value: 'Delivery' } });
   fireEvent.change(shipping.getByLabelText('Amount'), { target: { value: '5.00' } });
   fireEvent.click(shipping.getByRole('button', { name: 'Add to Cart' }));
   // WooCommerce: Croissant 3.50 × 5.5% = 0.1925 → 0.19; Bag 2.00 × 5.5% = 0.11.
