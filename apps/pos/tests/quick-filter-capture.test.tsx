@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
+import * as pos from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
 import type { CatalogueViewProps } from '../components/catalogue-view';
@@ -40,10 +41,11 @@ function nameAndAdd(label: string): void {
   fireEvent.click(screen.getByTestId('quick-filter-add'));
 }
 
-test('the save-as button appears only while a filter is on', () => {
+test('the save-as button appears only while a filter is on', async () => {
   renderView();
   expect(trigger()).toBeNull();
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'Cold' } });
+  await screen.findByText('Showing 1 of 3');
   expect(trigger()).toBeNull();
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
   expect(trigger()?.getAttribute('aria-label')).toBe('Save as button');
@@ -80,10 +82,12 @@ test('saving the capture adds a chip that applies the condition', () => {
   expect(visible('Espresso')).toBe(false);
 });
 
-test('an unticked condition is left out of the saved chip', () => {
+test('an unticked condition is left out of the saved chip', async () => {
   renderView();
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
+  const searchProducts = vi.spyOn(pos, 'searchProducts');
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: '  Cold ' } });
+  await waitFor(() => expect(searchProducts).toHaveBeenCalled());
   fireEvent.click(trigger()!);
   const search = () => screen.getByTestId('quick-filter-capture-search');
   expect(search().getAttribute('aria-checked')).toBe('false');
