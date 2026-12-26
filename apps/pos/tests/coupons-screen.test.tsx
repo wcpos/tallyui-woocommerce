@@ -12,6 +12,7 @@ import { areaColumnsKey } from '../lib/area-columns';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import { CARD_CLASSES } from './classes-of';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
+import { memoryStorage } from './memory-storage';
 
 const connector = createWooCommerceConnector();
 const base = { used_by: [], status: 'publish' };
@@ -27,6 +28,7 @@ const couponDocs = [
 let db: Awaited<ReturnType<typeof createTallyDatabase>>;
 
 beforeEach(async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
   db = await createTallyDatabase({ connector, name: `coupons_screen_${crypto.randomUUID()}`, storage: getRxStorageMemory() });
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
 });
@@ -557,6 +559,16 @@ test("tapping Code sorts A→Z, a second tap Z→A, with v2's chevron", async ()
   await waitFor(() => expect(rowCodes()).toEqual(['Zeta', 'old', 'alpha', '5dollars', '10off'].map(code => `coupons-row-${code}`)));
   expect(screen.getByTestId('data-table-sort-code-desc').contains(screen.getByTestId('coupons-sort-chevron'))).toBe(true);
   expect(screen.queryByTestId('data-table-sort-code-asc')).toBeNull();
+});
+
+test('reopening after two taps on Code keeps Z to A', async () => {
+  const { unmount } = await withCoupons();
+  fireEvent.click(screen.getByTestId('data-table-header-code'));
+  fireEvent.click(screen.getByTestId('data-table-header-code'));
+  unmount();
+  renderScreen();
+  await screen.findByTestId('coupons-row-10off');
+  expect(rowCodes()).toEqual(['coupons-row-old', 'coupons-row-5dollars', 'coupons-row-10off']);
 });
 
 test('with Date Modified shown, tapping its head orders by date_modified_gmt ascending', async () => {

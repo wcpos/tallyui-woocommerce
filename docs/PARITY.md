@@ -136,7 +136,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 |---|---|---|---|---|---|---|---|
 | 48 | Grid and table views, tile size 2 to 8 | core/pos/products | W/components/catalogue-display-options.tsx | MATCH | – | – | |
 | 49 | Tile fields | products/tiles | L catalogue tile fields | PARTIAL | look | S | No cost-of-goods field; tile visuals not checkable from code |
-| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | PARTIAL | behaviour | S | Five fields; no date, popularity, stock status, menu order, type |
+| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | PARTIAL | behaviour | S | No date created, popularity or menu order: the connector does not store them |
 | 51 | Large catalogues | products/index.tsx (paged DB query) | W catalogue-context.tsx | PARTIAL | behaviour | M | Whole collection loaded into memory and sorted; fine small, a risk at tens of thousands |
 | 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys, no debounce |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
@@ -252,7 +252,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 134 | Register picker | core/pos/cart/register-picker.tsx | W/components/register-controls.tsx (`registers={[]}`) | MISSING | behaviour | M | One local register |
 | 135 | Open register with float | open-register-card.tsx | L RegisterColumn | MATCH | – | – | |
 | 136 | Paid in, paid out, no sale | movement-sheet.tsx | L/components/src/register/movement-sheet.tsx | MATCH | – | – | "Open the drawer" has nothing behind it (row 129) |
-| 137 | Register panel, X-report | cart/register-panel.tsx | W/components/register-controls.tsx | PARTIAL | look | S | Since wiring pass 5 the panel is v2's right-hand sheet (`presentation="side"`, 4.2.0) with the store and opener in its header and Print X-report in its footer. The X-report goes straight to the browser's print dialog; v2 first opens its PrintSheet preview with a print error line (cart/register-panel.tsx:612-660). The sheet also has an "opened by" line that v2's panel lacks (v2 names the opener in its description only), and an unknown opener reads "Cashier #id" where v2 reads "Cashier" |
+| 137 | Register panel, X-report | cart/register-panel.tsx | W/components/register-controls.tsx | PARTIAL | look | S | Since wiring pass 5 the panel is v2's right-hand sheet (`presentation="side"`, 4.2.0) with the store and opener in its header and Print X-report in its footer. Print X-report opens the report in v2's right-hand sheet, printed from there; the print error line is missing, since the browser's print call reports no failure. The sheet also has an "opened by" line that v2's panel lacks (v2 names the opener in its description only), and an unknown opener reads "Cashier #id" where v2 reads "Cashier" |
 | 138 | Count at close with denominations, over and short | core/components/register-count | L RegisterCount | MATCH | – | – | |
 | 139 | Manager approval over the variance threshold | register-count approval fields | register-controls (no `approve`) | MISSING | money | M | The close is refused with nowhere to approve |
 | 140 | Sessions synced to the store | register sync | C/commands/register-transport.ts | MISSING | money | M | The connector has the transport, but the till never mounts it: `W/lib/register/register-context.tsx:58` calls `useRegisterSession` with no `commands` or `capabilities`, so sessions, movements and closures stay on the device |
@@ -268,7 +268,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |
 | 147 | Search and scan | orders/index.tsx | orders-screen.tsx | MATCH | – | – | |
-| 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No payment-method or register pill; cashier pill offers only the signed-in cashier |
+| 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No register pill; cashier pill offers only the signed-in cashier |
 | 149 | Tap status or customer to filter | cells | orders-table.tsx | MATCH | – | – | |
 | 150 | Open an order | cells/actions.tsx | orders-table.tsx | MATCH | – | – | |
 | 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx:295 | PARTIAL | look | M | View only |
