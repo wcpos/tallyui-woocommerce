@@ -2049,6 +2049,24 @@ test("closing the summary's sheet right after Print cancels that print; the next
   expect(print).toHaveBeenCalledTimes(1);
 }, 20_000);
 
+test("closing a sales table right after Print report cancels that print; the next one prints once", async () => {
+  await setup();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const pressPrint = async () => {
+    fireEvent.click(screen.getByTestId('card-payments-open'));
+    fireEvent.click(within(await screen.findByTestId('sales-table')).getByTestId('detail-panel-print'));
+  };
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  await pressPrint();
+  fireEvent.click(screen.getByTestId('sales-table-close'));
+  await settle();
+  expect(screen.queryByTestId('sales-table')).toBeNull();
+  expect(print).not.toHaveBeenCalled();
+  await pressPrint();
+  await settle();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
 test.each([
   ['throws', () => { throw new Error('blocked'); }, 'The report did not print: blocked'],
   ['is missing', undefined, 'This browser cannot open the print dialog.'],

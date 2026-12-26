@@ -121,7 +121,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = () => setPrintRequest(value => value + 1);
   const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };
-  // A print that has not run yet goes with its sheet: later it would print the page without the document.
+  // A print that has not run yet goes with its sheet (closeTable too): later it would print the page without the document.
   const closeSheet = () => { setSheet(null); setPrintRequest(0); };
   const printXReport = () => openSheet('x');
   const reportCashierRows = reportCashiers([...(user ? [user] : []), ...cashiers.map(entry => entry.tokens.user)]);
@@ -172,7 +172,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const categoryLabel = openTable === 'products' && productCategory !== 'all'
     ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
   const panelScope = categoryLabel ? `${tableScope} · ${categoryLabel}` : tableScope;
-  const closeTable = () => { setOpenTable(null); setProductCategory('all'); };
+  const closeTable = () => { setOpenTable(null); setProductCategory('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
     : openTable === 'products' ? productsTable(tillPeriod, categoryLabel
       ? productsInCategory(products, catalogueProducts, productCategory) : products, money, !!categoryLabel)
