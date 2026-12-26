@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Switch, Text } from '@tallyui/components';
+import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
 import { Portal } from '@tallyui/primitives';
 import { useSession } from '../lib/auth/session-context';
 import { cashierNameFor, deviceCashiers } from '../lib/auth/cashier-name';
@@ -83,7 +83,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       hadCounting.current = false;
     }
   }, [register?.enabled, register?.session?.status, register?.lastClosure]);
-  if (!register?.enabled) return <>{children}</>;
+  // An unbound till never draws the cart: with no register there is no session to sell in.
+  if (!register?.enabled && !register?.unbound) return <>{children}</>;
   // The X-report's sheet and its print document are mounted together, so the browser's own print command prints it too.
   const xReport = showXReport && !showClosure && register.session && {
     kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
@@ -101,14 +102,20 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     <View className="flex-1" dataSet={showClosure || xReport ? { print: 'hide' } : undefined}>
       {/* No row of its own over the column: v2 draws one bar over the cart (cart/index.tsx RegisterBar), so the
           register's pill is RegisterBarShell's and the way into the panel is the cashier sheet's drawer door.
-          No registerName: a Tally till has one register, so RegisterPanel titles itself "Register", as v2
-          register-panel.tsx does for a single register. Its side sheet and print footer follow v2
+          registerName only when the store has more than one register: with a single one RegisterPanel titles
+          itself "Register", as v2 register-panel.tsx does. Its side sheet and print footer follow v2
           register-panel.tsx:280-317, 615-660. */}
-      <RegisterColumn register={withOpenToast} registerId={register.boundRegisterId} registers={[]} onPick={() => {}}
+      {register.unbound && register.registerList === 'loading' ? <View testID="register-list-loading" className="gap-2 p-2">
+        <Skeleton shape="row" /><Skeleton shape="row" /><Skeleton shape="row" />
+      </View> : <RegisterColumn register={withOpenToast} registerId={register.boundRegisterId}
+        registers={(register.registers ?? []).map(({ id, name }) => ({ id, name }))} onPick={register.pickRegister}
+        pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
+        configuredFloatMinor={register.configuredFloatMinor}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency} />}>
         {children}
-      </RegisterColumn>
+      </RegisterColumn>}
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
+        registerName={register.registers?.length > 1 ? register.registerName ?? undefined : undefined}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
         openedBy={opener ? { name: opener } : undefined} />
       {xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"

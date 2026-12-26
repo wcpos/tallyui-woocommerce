@@ -6,6 +6,7 @@ import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
+import type { CashierName } from '../lib/auth/cashier-name';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
@@ -35,9 +36,12 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
+  storeId?: string;
   cashierId?: string;
+  /** The cashiers signed in on this device, for the order sheet's identity line. */
+  cashiers?: readonly CashierName[];
   paymentMethods?: readonly PaymentMethodDescriptor[];
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
   onReview?(): void;
@@ -227,7 +231,8 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} />}
+        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
+        known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
     </View>
   );
 }
