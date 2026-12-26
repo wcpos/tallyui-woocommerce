@@ -90,7 +90,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
-| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no progress bar. Only the loader is to be built until the app has a mark of its own (ruled 26 Dec 2026) |
+| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | v2's progress bar shows above "Connecting to…" and moves as each step of the start ends. Left: the mark above it, once the app has one of its own (ruled 26 Dec 2026) |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
 | 20 | Themes, fonts, Scale, icon set | theme settings | theme-settings.tsx, W/themes.css | PARTIAL | look | S | Ten themes, fonts and Scale are there; no icon-set choice |
 | 21 | Translations | i18n throughout | none in W; L/components/src/i18n is en only | MISSING | behaviour | L | The app hard-codes English and does not use the library's `useT` |
