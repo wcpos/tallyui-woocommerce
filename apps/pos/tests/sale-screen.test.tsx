@@ -441,7 +441,7 @@ test('invalid prices leave the form open and Cancel preserves the original price
   for (const [value, message] of [
     ['', 'Enter a price.'], ['abc', 'Enter a number.'], ['-1', 'Enter a price of 0 or more.'],
     ['1.2.3', 'Enter a number.'], ['2.501', 'Use at most 2 decimal places.'],
-    ['1e2', 'Enter a number.'], ['9007199254740992', 'Enter a number.'],
+    ['1e2', 'Enter a number.'], ['9007199254740992', 'That number is too large. Nothing was changed.'],
   ]) {
     fireEvent.change(screen.getByRole('textbox', { name: 'Price value' }), { target: { value } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
@@ -559,7 +559,7 @@ test('wide: each line offers a price popover instead of the Price action, and ke
     fireEvent.click(screen.getByTestId('price-popover-cancel'));
   }
   fireEvent.click(screen.getByLabelText('Edit price of Cold Brew'));
-  expect(within(screen.getByTestId('price-popover')).getByText('Price for Cold Brew')).not.toBeNull();
+  expect(screen.getByTestId('price-popover').getAttribute('aria-label')).toBe('Price for Cold Brew');
   fireEvent.click(screen.getByTestId('price-popover-cancel'));
   removeLine('Cold Brew');
   expect(screen.getAllByTestId('price-popover-trigger')).toHaveLength(1);
@@ -589,7 +589,7 @@ test('wide: the quantity popover sets the quantity typed on its keypad and the l
   render(<SaleScreen {...props} />);
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByLabelText('Edit quantity of Espresso'));
-  expect(within(screen.getByTestId('quantity-popover')).getByText('Quantity for Espresso')).not.toBeNull();
+  expect(screen.getByTestId('quantity-popover').getAttribute('aria-label')).toBe('Quantity for Espresso');
   typeOnKeypad('quantity', '3');
   expect(popoverValue('quantity')).toBe('3');
   fireEvent.click(screen.getByTestId('quantity-popover-apply'));
@@ -618,7 +618,7 @@ test('wide: a price the library refuses stays in the open popover and changes no
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   typeOnKeypad('price', '9007199254740992');
   fireEvent.click(screen.getByTestId('price-popover-apply'));
-  expect(within(screen.getByTestId('price-popover')).getByRole('alert').textContent).toBe('Enter a number.');
+  expect(within(screen.getByTestId('price-popover')).getByRole('alert').textContent).toBe('That number is too large. Nothing was changed.');
   expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: '$3.00', total: '$3.00' });
   expect(within(summaryRow('Total')).getByText('$3.00')).not.toBeNull();
 });
@@ -674,11 +674,11 @@ test('the cart shows the Qty, Item, Price and Total column heads wide, and a pho
   expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: undefined, total: '$3.00' });
 });
 
-// The popover keypad cannot type past the currency's decimal places: JPY has no decimal key and ignores a typed ".",
-// and KWD drops a fourth decimal.
+// JPY has no decimal key and ignores a typed ".".
+// KWD keeps a fourth decimal in the field and leaves the line unchanged.
 test.each([
   ['JPY', '350', '¥350', '¥700', '350', '350'],
-  ['KWD', '2.501', 'KWD 2.501', 'KWD 5.002', '2.5011', '2.501'],
+  ['KWD', '2.501', 'KWD 2.501', 'KWD 5.002', '2.5011', '2.5011'],
 ])(
   'price edits respect the library decimal limit for %s', (currency, value, unit, total, invalid, typed) => {
     vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { ConnectorUnauthorizedError, CustomerServiceError, type Customer } from '@tallyui/core';
+import { ConnectorUnauthorizedError, CustomerServiceError, type Customer, type CustomerPage } from '@tallyui/core';
 import { PortalHost } from '@tallyui/primitives';
 import { CustomersScreen } from '../components/customers-screen';
 import { CatalogueView } from '../components/catalogue-view';
@@ -702,6 +702,181 @@ test('a page without a total keeps Showing N', async () => {
   render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
   expect(await screen.findByTestId('customers-row-7')).not.toBeNull();
   expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 2');
+});
+
+// v2's list pages near its end (data-table/index.tsx:388, onEndReachedThreshold 0.1). RNW attaches onLayout to the
+// node and jsdom has no ResizeObserver, so the test reports the list's viewport and its content's height.
+type Measured = Element & { __reactLayoutHandler: (event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void };
+const report = (node: Element | null, height: number) =>
+  (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width: 900, height } } });
+function measure(viewport: number, content: number) {
+  const scroll = screen.getByTestId('customers-body');
+  act(() => { report(scroll.firstElementChild, content); report(scroll, viewport); });
+}
+function scrollTo(offset: number, content: number, viewport = 600) {
+  const scroll = screen.getByTestId('customers-body');
+  Object.defineProperties(scroll, { scrollTop: { value: offset, configurable: true },
+    scrollHeight: { value: content, configurable: true }, offsetHeight: { value: viewport, configurable: true } });
+  fireEvent.scroll(scroll);
+}
+
+test('near the end Customers asks once, replaces repeated ids and shows the latest total', async () => {
+  let resolveNext!: (page: CustomerPage) => void;
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: [gee, ada], total: 57 })
+    .mockReturnValueOnce(new Promise<CustomerPage>(resolve => { resolveNext = resolve; }));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 2000);
+  expect(searchPage.mock.calls).toEqual([['']]);
+  scrollTo(1350, 2000);
+  expect(await screen.findByTestId('customers-page-spinner')).not.toBeNull();
+  expect(screen.getByTestId('data-table-sync-active')).not.toBeNull();
+  scrollTo(1400, 2000);
+  measure(600, 300);
+  await act(async () => { resolveNext({ customers: [{ ...gee, firstName: 'Updated' }, bea], total: 58 }); });
+  expect(screen.getAllByTestId('customers-row-7')).toHaveLength(1);
+  expect(within(screen.getByTestId('customers-row-7')).getByText('Updated')).not.toBeNull();
+  expect(screen.getByTestId('customers-row-9')).not.toBeNull();
+  expect(screen.getByTestId('customers-row-11')).not.toBeNull();
+  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 3 of 58');
+  expect(screen.queryByTestId('customers-page-spinner')).toBeNull();
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
+test('rows shorter than the list load by themselves and stop at the store total', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: [gee], total: 40 })
+    .mockResolvedValueOnce({ customers: [ada], total: 40 });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 300);
+  await screen.findByTestId('customers-row-9');
+  measure(600, 360);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
+test('an empty page ends the list even when the store count suggests more', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: [gee], total: 57 })
+    .mockResolvedValueOnce({ customers: [], total: 57 });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  await act(async () => { measure(600, 300); });
+  measure(600, 360);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
+const fullPage = Array.from({ length: 20 }, (_, i) => ({ ...gee, id: String(100 + i) }));
+
+test('without a total a full page asks for more and a short page stops', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: fullPage })
+    .mockResolvedValueOnce({ customers: [ada] });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-body');
+  scrollTo(1400, 2000);
+  await screen.findByTestId('customers-row-9');
+  measure(600, 360);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
+test("a page without a total keeps the store's, so a full last page ends the list", async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: fullPage, total: 40 })
+    .mockResolvedValueOnce({ customers: fullPage.map(c => ({ ...c, id: `p2-${c.id}` })) })
+    .mockReturnValue(new Promise<CustomerPage>(() => {}));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 300);
+  await screen.findByTestId('customers-row-p2-100');
+  measure(600, 360);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+});
+
+test('a failed page keeps the customers and only Try again asks for that page again', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: [gee], total: 57 })
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ customers: [ada] });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 300);
+  expect(await screen.findByText("More customers couldn't be loaded.")).not.toBeNull();
+  expect(screen.getByTestId('customers-row-7')).not.toBeNull();
+  scrollTo(0, 380);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2]]);
+  fireEvent.click(screen.getByTestId('customers-more-retry'));
+  await screen.findByTestId('customers-row-9');
+  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 2 of 57');
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2], ['', 2]]);
+});
+
+test.each(['success', 'failure'])('a new search drops a late page %s and pages with its own text', async outcome => {
+  let finish!: () => void;
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: [gee], total: 57 })
+    .mockReturnValueOnce(new Promise<CustomerPage>((resolve, reject) => {
+      finish = () => outcome === 'success' ? resolve({ customers: [ada] }) : reject(new Error('Offline'));
+    }))
+    .mockResolvedValueOnce({ customers: [bea], total: 21 })
+    .mockResolvedValueOnce({ customers: [{ ...bea, id: '12' }], total: 21 });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 300);
+  await screen.findByTestId('customers-page-spinner');
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  await screen.findByTestId('customers-row-11');
+  expect(screen.queryByTestId('customers-page-spinner')).toBeNull();
+  await act(async () => { finish(); });
+  expect(screen.queryByTestId('customers-row-9')).toBeNull();
+  expect(screen.queryByTestId('customers-more-retry')).toBeNull();
+  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 1 of 21');
+  scrollTo(1400, 2000);
+  await screen.findByTestId('customers-row-12');
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2], ['smith'], ['smith', 2]]);
+});
+
+test('a new search whose rows are exactly as tall still asks for its own page 2', async () => {
+  const pending = new Promise<CustomerPage>(() => {});
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>((query, page) => page ? pending
+    : Promise.resolve({ customers: query ? fullPage.map(c => ({ ...c, id: `s${c.id}` })) : fullPage, total: 57 }));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  await screen.findByTestId('customers-page-spinner');
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  await screen.findByTestId('customers-row-s100');
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  expect(searchPage.mock.calls).toEqual([[''], ['', 2], ['smith'], ['smith', 2]]);
+});
+
+// RNW's ScrollView drops a scroll within 16 ms of the last and sends it 100 ms later (ScrollViewBase.js
+// handleScrollEnd), to the props the list last had even once it has unmounted.
+test('a trailing scroll that fires after the search changed asks for no page of the old search', async () => {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>()
+    .mockResolvedValueOnce({ customers: fullPage, total: 57 })
+    .mockReturnValue(new Promise<CustomerPage>(() => {}));
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 1200);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  act(() => { vi.advanceTimersByTime(200); });
+  scrollTo(0, 1200);
+  scrollTo(600, 1200);
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(searchPage.mock.calls).toEqual([[''], ['smith']]);
+  act(() => { vi.advanceTimersByTime(100); });
+  expect(searchPage.mock.calls).toEqual([[''], ['smith']]);
+});
+
+test('without searchPage a scroll asks for nothing', async () => {
+  const { search } = await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue(fullPage));
+  scrollTo(1400, 2000);
+  expect(search.mock.calls).toEqual([['']]);
 });
 
 // v2 list-frame/index.tsx:158: the row follows the pointer, not the width.

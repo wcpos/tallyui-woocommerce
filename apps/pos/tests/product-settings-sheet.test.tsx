@@ -241,6 +241,19 @@ test('a tile field label toggles its field, and the name column label does nothi
   expect(stored().columns.find((column: { id: string }) => column.id === 'name').visible).toBe(true);
 });
 
+test('table view: Move up on Price puts it before Product Name and saves the order; Tile Fields has no move buttons', () => {
+  openSheet();
+  expect(screen.queryAllByRole('button', { name: /^Move / })).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('view-mode-segment-table'));
+  const order = () => Array.from(screen.getByTestId('catalogue-settings').querySelectorAll('[role="switch"][data-testid^="column-toggle-"]'))
+    .map(node => node.getAttribute('data-testid'));
+  expect(order().slice(0, 2)).toEqual(['column-toggle-name', 'column-toggle-price']);
+  fireEvent.click(screen.getByRole('button', { name: 'Move Price up' }));
+  expect(order()).toEqual(['column-toggle-price', 'column-toggle-name', 'column-toggle-stock', 'column-toggle-category', 'column-toggle-sku', 'column-toggle-barcode']);
+  expect(stored().columns.map((column: { id: string }) => column.id)).toEqual(['price', 'name', 'stock', 'category', 'sku', 'barcode']);
+  expect(screen.getAllByRole('columnheader').map(node => node.textContent?.replace(/ [▲▼]$/, '')).slice(0, 2)).toEqual(['Price', 'Name']);
+});
+
 // react-native-web drops a ScrollView's contentContainerClassName from the DOM, so read it off the component that took the testID.
 function contentClassesOf(testID: string): string[] {
   const node = screen.getByTestId(testID) as unknown as Record<string, unknown>;

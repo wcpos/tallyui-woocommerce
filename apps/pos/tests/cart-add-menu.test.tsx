@@ -109,7 +109,7 @@ function total() {
 function addCharge(item: 'misc-product' | 'fee' | 'shipping', name: string, amount: string) {
   openAddMenuItem(item);
   const form = within(within(screen.getByTestId(`add-${item}-dialog`)).getByTestId('charge-form'));
-  fireEvent.change(form.getByLabelText('Name'), { target: { value: name } });
+  fireEvent.change(form.getByLabelText(item === 'fee' ? 'Fee Name' : item === 'shipping' ? 'Shipping Method Title' : 'Name'), { target: { value: name } });
   fireEvent.change(form.getByLabelText('Amount'), { target: { value: amount } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
 }
@@ -161,7 +161,7 @@ test('a negative fee is refused in % and $ mode', async () => {
   const form = within(screen.getByRole('group', { name: 'Add fee' }));
   const unit = within(form.getByRole('group', { name: 'Amount unit' }));
   fireEvent.click(unit.getByRole('button', { name: '%' }));
-  fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Bag' } });
+  fireEvent.change(form.getByLabelText('Fee Name'), { target: { value: 'Bag' } });
   fireEvent.change(form.getByLabelText('Amount'), { target: { value: '-10' } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
   expect(form.getByText('A fee cannot be negative. Use Add Discount instead.')).not.toBeNull();

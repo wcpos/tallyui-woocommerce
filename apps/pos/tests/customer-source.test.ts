@@ -47,6 +47,8 @@ test('searchPage forwards the page call with limit 20 and a fresh context, keepi
   const source = customerSource({ ...createWooCommerceConnector(), searchCustomers, createCustomer, searchCustomersPage }, () => context)!;
   await expect(source.searchPage!('gee')).resolves.toEqual({ customers: [customer], total: 57 });
   expect(searchCustomersPage).toHaveBeenCalledWith(context, 'gee', { limit: 20 });
+  await source.searchPage!('gee', 2);
+  expect(searchCustomersPage).toHaveBeenNthCalledWith(2, context, 'gee', { limit: 20, page: 2 });
   expect(searchCustomers).not.toHaveBeenCalled();
 });
 
