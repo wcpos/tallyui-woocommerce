@@ -46,7 +46,7 @@ test('initialOrderFilters scopes only supported fields and a given cashier', () 
 });
 
 test('matchesOrderFilters judges local sales from the fields the till knows', () => {
-  const local = { createdAt: '2026-10-15T00:00:00Z', customer: null };
+  const local = { createdAt: '2026-10-15T00:00:00Z', customer: null, payments: [{ id: '1', method: 'cash' as const, amountMinor: 300 }] };
   expect(matchesOrderFilters(local, {}, undefined, 'UTC')).toBe(true);
   expect(matchesOrderFilters(local, { cashierId: '3' }, '2', 'UTC')).toBe(false);
   expect(matchesOrderFilters(local, { cashierId: '2', createdVia: 'woocommerce-pos', status: 'completed' }, '2', 'UTC')).toBe(true);
@@ -63,6 +63,21 @@ test('matchesOrderFilters judges local sales from the fields the till knows', ()
   expect(matchesOrderFilters(local, { dateRange: { from: '2026-10-15', to: '2026-10-15' } }, '2', 'UTC')).toBe(true);
   expect(matchesOrderFilters(local, { dateRange: { from: '2026-10-16', to: '2026-10-16' } }, '2', 'UTC')).toBe(false);
   expect(matchesOrderFilters(local, { dateRange: { from: '2026-10-14', to: '2026-10-14' } }, '2', 'UTC')).toBe(false);
+});
+
+test('matchesOrderFilters matches any payment on a local sale by its store method id', () => {
+  const local = { createdAt: '2026-10-15T00:00:00Z', customer: null };
+  const cash = { id: '1', method: 'cash' as const, amountMinor: 300 };
+  const card = { id: '2', method: 'external' as const, amountMinor: 200 };
+  const terminal = { ...card, methodId: 'stripe_terminal' };
+  expect(matchesOrderFilters({ ...local, payments: [cash] }, { paymentMethod: 'pos_cash' }, '2', 'UTC')).toBe(true);
+  expect(matchesOrderFilters({ ...local, payments: [cash] }, { paymentMethod: 'pos_card' }, '2', 'UTC')).toBe(false);
+  expect(matchesOrderFilters({ ...local, payments: [card] }, { paymentMethod: 'pos_card' }, '2', 'UTC')).toBe(true);
+  expect(matchesOrderFilters({ ...local, payments: [terminal] }, { paymentMethod: 'stripe_terminal' }, '2', 'UTC')).toBe(true);
+  expect(matchesOrderFilters({ ...local, payments: [terminal] }, { paymentMethod: 'pos_card' }, '2', 'UTC')).toBe(false);
+  expect(matchesOrderFilters({ ...local, payments: [cash, card] }, { paymentMethod: 'pos_cash' }, '2', 'UTC')).toBe(true);
+  expect(matchesOrderFilters({ ...local, payments: [cash, card] }, { paymentMethod: 'pos_card' }, '2', 'UTC')).toBe(true);
+  expect(matchesOrderFilters({ ...local, payments: [] }, { paymentMethod: 'pos_cash' }, '2', 'UTC')).toBe(false);
 });
 
 test("wooStatusLabel names WCPOS's two statuses as v2", () => {

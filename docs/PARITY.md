@@ -268,7 +268,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |
 | 147 | Search and scan | orders/index.tsx | orders-screen.tsx | MATCH | – | – | |
-| 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No payment-method or register pill; cashier pill offers only the signed-in cashier |
+| 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No register pill; cashier pill offers only the signed-in cashier |
 | 149 | Tap status or customer to filter | cells | orders-table.tsx | MATCH | – | – | |
 | 150 | Open an order | cells/actions.tsx | orders-table.tsx | MATCH | – | – | |
 | 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx:295 | PARTIAL | look | M | View only |
