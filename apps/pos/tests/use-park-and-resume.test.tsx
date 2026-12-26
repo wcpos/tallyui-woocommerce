@@ -263,6 +263,9 @@ test('P10: a payment taken on the open sale while its copy is stored keeps it op
   expect(asked).toHaveBeenCalledTimes(1);
   payCash(100);
   expect(result.current.sale.order.payments).toHaveLength(1);
+  // The sale coming back is not drawn, though its record is still stored.
+  expect(result.current.parked).toEqual([]);
+  expect(await stored()).toEqual([parkedSale]);
   resolve();
   expect(await answer()).toBe(CHANGED_RESUME);
   expect(result.current.sale.order.id).toBe(id);
@@ -306,16 +309,20 @@ test('P10b: a sale that was partly paid before the press stays open, and once', 
 });
 
 test.each([
-  ['P12: a resume', 'resume', [parkedSale], CHANGED_RESUME],
-  ['P15: a park', 'park', [], CHANGED],
-] as const)('%s keeps the receipt of a sale finished while its copy is stored, and no copy', async (_name, action, carts, sentence) => {
+  ['P12: a resume', 'resume', [parkedSale], CHANGED_RESUME, 'after'],
+  ['P15: a park', 'park', [], CHANGED, 'after'],
+  // Finishing a sale that is already paid makes no new order object: only the receipt stage tells that the copy is out of date.
+  ['P12b: a resume, pressed once the sale is paid,', 'resume', [parkedSale], CHANGED_RESUME, 'before'],
+  ['P15b: a park, pressed once the sale is paid,', 'park', [], CHANGED, 'before'],
+] as const)('%s keeps the receipt of a sale finished while its copy is stored, and no copy', async (_name, action, carts, sentence, paid) => {
   const { result, openLine, payCash, lines } = await setup([...carts]);
   openLine();
+  if (paid === 'before') payCash(300);
   const { id } = result.current.sale.order;
   const { asked, resolve } = holdInsert();
   const answer = press(() => action === 'park' ? result.current.park() : result.current.resume('parked'));
   expect(asked).toHaveBeenCalledTimes(1);
-  payCash(300);
+  if (paid === 'after') payCash(300);
   await act(() => result.current.sale.complete());
   expect(result.current.sale.stage.kind).toBe('receipt');
   resolve();
