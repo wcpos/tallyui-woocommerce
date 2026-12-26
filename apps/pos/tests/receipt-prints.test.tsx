@@ -63,6 +63,21 @@ test('one print counts once, however many receipts of the order listen', () => {
   for (const id of ['one', 'two', 'three']) expect(screen.getByTestId(id).textContent).toBe('2');
 });
 
+test("a report document's print is no receipt's", () => {
+  render(<Probe orderId="under-report" testID="count" />);
+  const report = document.body.appendChild(document.createElement('div'));
+  try {
+    for (const kind of ['closure', 'summary', 'table']) {
+      report.setAttribute('data-print', kind);
+      printed();
+      expect(screen.getByTestId('count').textContent, kind).toBe('0');
+      expect(readReceiptPrints('under-report'), kind).toBe(0);
+    }
+  } finally { report.remove(); }
+  printed();
+  expect(screen.getByTestId('count').textContent).toBe('1');
+});
+
 test('stored data that is not a count reads as 0, and the next print writes 1', () => {
   for (const raw of ['not json', '[1,2]', '{"a":-1}', '{"a":1.5}', '{"a":"2"}', 'null', '3']) {
     localStorage.setItem(RECEIPT_PRINTS_KEY, raw);

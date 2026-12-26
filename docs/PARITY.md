@@ -257,7 +257,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 138 | Count at close with denominations, over and short | core/components/register-count | L RegisterCount | MATCH | – | – | |
 | 139 | Manager approval over the variance threshold | register-count approval fields | register-controls (no `approve`) | MISSING | money | M | The close is refused with nowhere to approve |
 | 140 | Sessions synced to the store | register sync | C/commands/register-transport.ts | MISSING | money | M | The connector has the transport, but the till never mounts it: `W/lib/register/register-context.tsx:58` calls `useRegisterSession` with no `commands` or `capabilities`, so sessions, movements and closures stay on the device |
-| 141 | Closures list, panel, print, CSV, recount | core/reports/closures | W closure-list.tsx, closure-panel.tsx, closure-print.tsx | PARTIAL | behaviour | S | No recount; browser print |
+| 141 | Closures list, panel, print, CSV, recount | core/reports/closures | W closure-list.tsx, closure-panel.tsx, closure-print.tsx | PARTIAL | behaviour | S | No recount. Print X-report, Print closure and Print summary on Reports open the document in a right-hand sheet (print-sheet.tsx) whose button calls the browser print; the sales tables' Print report still prints at once |
 
 ### Orders list and order view
 

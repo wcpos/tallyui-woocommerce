@@ -16,7 +16,7 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import type { OrderHistorySource } from '../lib/orders/order-history';
-import { installReceiptPrintStyle, printReceipt, receiptPrintCss, RECEIPT_PAGE_CSS, RECEIPT_PAPER_WIDTH } from '../lib/receipts/print-receipt';
+import { installReceiptPrintStyle, printReceipt, receiptPrintCss, RECEIPT_PAGE_CSS, RECEIPT_PAPER_WIDTH, REPORT_DOCUMENTS } from '../lib/receipts/print-receipt';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeCash } from './tender-helpers';
@@ -114,8 +114,18 @@ test("receiptPrintCss puts the page on the printer's own paper and the receipt a
   expect(RECEIPT_PAPER_WIDTH).toBe('80mm');
 });
 
-test('receiptPrintCss steps aside while a closure document is mounted', () => {
-  expect(receiptPrintCss('80mm', 'receipt-x')).toContain(':root:not(:has([data-print="closure"]))');
+test.each(['closure', 'summary', 'table'])('receiptPrintCss steps aside while a %s document is mounted', kind => {
+  expect(receiptPrintCss('80mm', 'receipt-x')).toContain(':root:not(:has([data-print="closure"], [data-print="summary"], [data-print="table"]))');
+  const report = document.createElement('div');
+  report.setAttribute('data-print', kind);
+  expect(report.matches(REPORT_DOCUMENTS)).toBe(true);
+});
+
+test.each(['receipt', 'hide'])('the report documents do not include data-print="%s"', kind => {
+  const other = document.createElement('div');
+  other.setAttribute('data-print', kind);
+  expect(REPORT_DOCUMENTS).toBeTypeOf('string');
+  expect(other.matches(REPORT_DOCUMENTS)).toBe(false);
 });
 
 test('installReceiptPrintStyle adds one print style and its cleanup removes it', () => {
@@ -149,22 +159,22 @@ test('the page rule is mounted only between beforeprint and afterprint', () => {
   expect(document.head.querySelector('style[data-receipt-page]')).toBeNull();
 });
 
-test('the page rule steps aside while a closure document is mounted', () => {
-  const closure = document.createElement('div');
-  closure.setAttribute('data-print', 'closure');
-  document.body.appendChild(closure);
+test.each(['closure', 'summary', 'table'])('the page rule steps aside while a %s document is mounted', kind => {
+  const report = document.createElement('div');
+  report.setAttribute('data-print', kind);
+  document.body.appendChild(report);
   const remove = installReceiptPrintStyle('receipt-x');
   try {
     window.dispatchEvent(new Event('beforeprint'));
     expect(document.head.querySelector('style[data-receipt-page]')).toBeNull();
-    closure.remove();
+    report.remove();
     window.dispatchEvent(new Event('afterprint'));
     window.dispatchEvent(new Event('beforeprint'));
     expect(document.head.querySelectorAll('style[data-receipt-page]')).toHaveLength(1);
   } finally {
     window.dispatchEvent(new Event('afterprint'));
     remove();
-    closure.remove();
+    report.remove();
   }
 });
 
@@ -239,6 +249,11 @@ test('printReceipt opens the print dialog once and reports no error', () => {
 test('printReceipt says why when the dialog cannot open', () => {
   vi.spyOn(window, 'print').mockImplementation(() => { throw new Error('blocked'); });
   expect(printReceipt()).toBe('The receipt did not print: blocked');
+});
+
+test('printReceipt names the document it was asked to print', () => {
+  vi.spyOn(window, 'print').mockImplementation(() => { throw new Error('blocked'); });
+  expect(printReceipt('report')).toBe('The report did not print: blocked');
 });
 
 test('the sale receipt prints from a receipt-only area at paper width', async () => {
