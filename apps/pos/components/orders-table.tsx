@@ -172,7 +172,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   placeholder?: boolean;
   /** The store's count of every order the query matches; null when it gives none. */
   total?: number | null;
-  /** The columns the Orders display options leave on; the table keeps its own order. The chevron always shows. */
+  /** The columns the Orders display options leave on, in the order they are drawn; an unknown id is ignored. The chevron always shows. */
   visible?: readonly OrdersColumnId[];
   /** The store's list is loading: the sync button turns. */
   active?: boolean;
@@ -209,7 +209,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const keyboard = useRowKeyboard(ids, id => { const row = rows.find(r => r.id === id); if (row) onOpen(row); }, () => {});
   const webProps: ViewProps & { onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void } = Platform.OS === 'web'
     ? { tabIndex: 0, onKeyDown: keyboard.onKeyDown } : {};
-  const columns = ORDERS_COLUMNS.filter(column => visible.includes(column.id));
+  const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
   const frame = (
     <>
       <TableSurface testID="orders-table-surface">

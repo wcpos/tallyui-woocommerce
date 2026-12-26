@@ -89,15 +89,15 @@ test('updates in-memory state even when saving fails', () => {
   expect(result.current[0]).toEqual(next);
 });
 
-test('normalizes stored columns in order, keeping name visible and appending missing defaults', () => {
+test('normalizes stored columns in order, keeping name visible and placing missing defaults after their neighbour', () => {
   const storage = memoryStorage();
   storage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ columns: [
     { id: 'sku', visible: true }, { id: 'bogus', visible: true }, { id: 'name', visible: false },
     { id: 'price', visible: 'yes' }, { id: 'sku', visible: false },
   ] }));
   expect(loadCatalogueView(storage).columns).toEqual([
-    { id: 'sku', visible: true }, { id: 'name', visible: true }, { id: 'price', visible: true },
-    { id: 'stock', visible: true }, { id: 'category', visible: true }, { id: 'barcode', visible: false },
+    { id: 'sku', visible: true }, { id: 'barcode', visible: false }, { id: 'name', visible: true },
+    { id: 'price', visible: true }, { id: 'stock', visible: true }, { id: 'category', visible: true },
   ]);
 });
 

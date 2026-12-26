@@ -1,6 +1,6 @@
 // An area's column switches (v2's DisplayOptions, WCPOS monorepo `screens/main/components/display-options.tsx`):
 // which of the area's columns show, kept per area in localStorage as `{ id, visible }` rows, like the catalogue's
-// columns in `catalogue/catalogue-view-state.ts`. Reordering is not offered, so the rows keep the area's order.
+// columns in `catalogue/catalogue-view-state.ts`. The rows are in the order the cashier chose.
 import { useCallback, useState } from 'react';
 
 /** v2's DisplayOptions ids: the areas whose bar carries the settings icon. */
@@ -31,11 +31,26 @@ const storedRow = (rows: unknown, id: string): { visible?: unknown; display?: un
 const storedVisible = (row: { visible?: unknown } | undefined, fallback: boolean): boolean =>
   typeof row?.visible === 'boolean' ? row.visible : fallback;
 
-/** Reads stored rows against the area's defaults: an id the area does not know is dropped, a missing or
- *  malformed one takes its default, and the rows come back in the defaults' order; display lines likewise. */
+/** A copy with the item at `at` and its neighbour swapped; unchanged when the move would leave the list. */
+export function moveItem<T>(items: readonly T[], at: number, by: -1 | 1): T[] {
+  if (!(at in items && at + by in items)) return [...items];
+  return items.map((item, i) => i === at ? items[at + by] : i === at + by ? items[at] : item);
+}
+
+/** `rows` with each missing default put right after the one that precedes it in `defaults`, the first at the front. */
+export function placeMissing<T extends { id: string }>(rows: readonly T[], defaults: readonly T[]): T[] {
+  const placed = [...rows];
+  defaults.forEach((row, i) => {
+    if (!placed.some(({ id }) => id === row.id)) placed.splice(placed.findIndex(({ id }) => id === defaults[i - 1]?.id) + 1, 0, row);
+  });
+  return placed;
+}
+
+/** Reads stored rows against the area's defaults, in the stored order: an unknown or repeated id is dropped, a missing
+ *  or malformed one takes its default, a missing one placed by `placeMissing`; display lines keep the defaults' order. */
 export function normalizeAreaColumns<Id extends string>(raw: unknown, defaults: readonly AreaColumnSetting<Id>[]): AreaColumnSetting<Id>[] {
   if (!Array.isArray(raw)) return areaColumnRows(defaults);
-  return defaults.map(({ id, visible, display }) => {
+  return placeMissing([...new Set(raw.map(item => item?.id))].flatMap(id => defaults.filter(column => column.id === id)), defaults).map(({ id, visible, display }) => {
     const entry = storedRow(raw, id);
     const row = { id, visible: storedVisible(entry, visible) };
     return !display ? row
@@ -49,9 +64,9 @@ export function areaDisplayShown(settings: readonly AreaColumnSetting[], columnI
   return setting?.visible === true && setting.display?.some(line => line.id === key && line.visible) === true;
 }
 
-/** The columns whose setting is visible, in the columns' own order; a column with no setting is hidden. */
+/** The columns whose setting is visible, in the settings' order; a column with no setting is hidden. */
 export function visibleAreaColumns<C extends { id: string }>(columns: readonly C[], settings: readonly AreaColumnSetting[]): C[] {
-  return columns.filter(column => settings.some(setting => setting.id === column.id && setting.visible));
+  return settings.flatMap(setting => setting.visible ? columns.filter(column => column.id === setting.id) : []);
 }
 
 export function loadAreaColumns<Id extends string>(area: AreaId, defaults: readonly AreaColumnSetting<Id>[], storage?: Storage): AreaColumnSetting<Id>[] {

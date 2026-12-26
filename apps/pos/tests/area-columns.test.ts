@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest';
 import { visibleAreaColumns } from '../lib/area-columns';
 
-test('keeps visible columns in the columns\' order when settings have a different order', () => {
+test('returns the visible columns in the settings\' order', () => {
   const columns = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
   const settings = [
     { id: 'c', visible: true },
     { id: 'a', visible: true },
     { id: 'b', visible: false },
   ];
-  expect(visibleAreaColumns(columns, settings)).toEqual([{ id: 'a' }, { id: 'c' }]);
+  expect(visibleAreaColumns(columns, settings)).toEqual([{ id: 'c' }, { id: 'a' }]);
 });
 
 test('hides a column with no setting', () => {
