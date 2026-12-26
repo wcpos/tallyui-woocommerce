@@ -24,7 +24,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 
-// The library's own binding writes and first read, wrapped so N7, R5, R8 and S5 can make one fail.
+// The library's own binding writes and first read, wrapped so N7, R5, R8, S5, U1 and U2 can make one fail.
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
   return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister) };
@@ -769,6 +769,51 @@ test('S5: a register document that cannot be read at the start draws the unreach
   expectNoCart();
   expect(list).not.toHaveBeenCalled();
   fireEvent.click(retry);
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
+test('U1: a first read that fails on the return draws no binding from the last time; Try again draws the picker', async () => {
+  await bindTo(GONE);
+  const { site } = loadSession()!;
+  const unbind = holdAnswer(unbindRegister);
+  const app = start(lists(FRONT, BACK));
+  await waitFor(() => expect(unbind.stored).toHaveBeenCalled());
+  expect(app.register.boundRegisterId).toBe(GONE.id);
+  act(() => app.auth.signOut());
+  await act(async () => unbind.release());
+  await settle();
+  // The first call is the order store's own, as it opens.
+  const ensure = vi.mocked(ensureRegister).getMockImplementation()!;
+  vi.mocked(ensureRegister).mockImplementationOnce(ensure).mockRejectedValueOnce(new Error('disk error'));
+  signInAs(app, 2, site);
+  await waitFor(() => expect(app.register.registerList).toBe('unreachable'));
+  expect(app.register.boundRegisterId).toBeNull();
+  fireEvent.click(screen.getByTestId('register-picker-unreachable-retry'));
+  expect(await screen.findByTestId(`register-picker-row-${FRONT.id}`)).not.toBeNull();
+  expect(screen.getByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('U2: a first read that succeeds is used, though Try again was pressed once more and that read failed', async () => {
+  const ensure = vi.mocked(ensureRegister).getMockImplementation()!;
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const held = vi.fn();
+  const failed = vi.fn();
+  // The first call is the order store's own, as it opens.
+  vi.mocked(ensureRegister).mockImplementationOnce(ensure).mockRejectedValueOnce(new Error('disk error'))
+    .mockImplementationOnce(async (...args) => { held(); await released; return ensure(...args); })
+    .mockImplementationOnce(async () => { failed(); throw new Error('disk error'); });
+  const list = lists(FRONT);
+  const app = start(list);
+  fireEvent.click(await screen.findByTestId('register-picker-unreachable-retry'));
+  await waitFor(() => expect(held).toHaveBeenCalled());
+  fireEvent.click(screen.getByTestId('register-picker-unreachable-retry'));
+  await act(async () => release());
+  await waitFor(() => expect(failed).toHaveBeenCalled());
   await boundTo(app, FRONT.id);
   await waitFor(() => expect(app.register.registerList).toBe('ready'));
   expect(list).toHaveBeenCalledTimes(1);

@@ -47,12 +47,12 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const collections = orders?.database.collections;
   const host = collections?.register_sessions ?? null;
   const storeKey = session ? ordersDatabaseName(session) : '';
-  const [binding, setBinding] = useState<{ storeKey: string; id: string; name: string } | null>(null);
+  const [binding, setBinding] = useState<{ host: Host; id: string; name: string } | null>(null);
   const [device, setDevice] = useState<{ host: Host; id: string; name: string } | null>(null);
   // Kept with the database and catalogue it was read for, so after a store switch it reads as loading.
   const [listed, setListed] = useState<{ host: Host; catalogue: Catalogue | null; registers: RegisterInfo[]; state: 'ready' | 'unreachable' } | null>(null);
-  const boundRegisterId = host && binding?.storeKey === storeKey ? binding.id : null;
-  const registerName = host && binding?.storeKey === storeKey ? binding.name : null;
+  const boundRegisterId = host && binding?.host === host ? binding.id : null;
+  const registerName = host && binding?.host === host ? binding.name : null;
   const [setting, setSetting] = useRegisterSessionsSetting();
   const [tenderInProgress, setTenderInProgress] = useState(false);
   const liveSale = useRef<LiveSaleView | null>(null);
@@ -73,20 +73,18 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     turns.current.set(host, turn);
     return turn;
   };
+  const latestHost = useRef(host);
+  latestHost.current = host;
   useEffect(() => {
     if (!host || !storeKey) return;
-    let mounted = true;
     void inTurn(host, async () => {
       const doc = await ensureRegister(host, REGISTER_ID);
       const stored = await readBoundRegister(host, storeKey);
-      if (!mounted) return;
+      if (latestHost.current !== host) return;
       // The same object on a retry: a new one would ask for the list a second time.
       setDevice(current => current?.host === host ? current : { host, id: doc.id, name: doc.name });
-      // With nothing stored, a binding still drawn from this cashier's last time here is gone.
-      setBinding(current => stored ? { storeKey, ...stored } : current?.storeKey === storeKey ? null : current);
-      setFailedHost(null);
-    }).catch(() => { if (mounted) setFailedHost(host); });
-    return () => { mounted = false; };
+      setBinding(stored && { host, ...stored });
+    }).catch(() => { if (latestHost.current === host) setFailedHost(host); });
   }, [host, storeKey, attempt]);
 
   const catalogueValue = useCatalogue();
@@ -99,13 +97,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     || (!!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register)));
   const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
   const registers = list?.registers ?? NO_REGISTERS;
-  const registerList = list?.state ?? (host && failedHost === host ? 'unreachable' : 'loading');
+  const registerList = list?.state ?? (host && !own && failedHost === host ? 'unreachable' : 'loading');
   const requesting = useRef(false);
   // The databases a session was seen in since the start: there the till keeps its register until the next start, as the
   // cashier may still be looking at the closure of the one they just closed.
   const sessionSeen = useRef(new WeakSet<Host>());
-  const latestHost = useRef(host);
-  latestHost.current = host;
   useEffect(() => {
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
@@ -126,7 +122,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           if (bind) await bindRegister(host, storeKey, bind);
           else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
           const stored = bind ?? (choice === 'choose' ? null : bound);
-          if (latestHost.current === host) setBinding(stored && { storeKey, ...stored });
+          if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
         if (!live) return;
         setListed({ host, catalogue, registers, state: 'ready' });
@@ -157,7 +153,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
       await bindRegister(host, storeKey, { id: picked.id, name: picked.name });
-      if (latestHost.current === host) setBinding({ storeKey, id: picked.id, name: picked.name });
+      if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(() => { toast({ type: 'error', title: 'Could not save the register. Try again.' }); })
       .finally(() => { picking.current.delete(host); });
   };
