@@ -7,7 +7,7 @@ import type { ComponentType, JSX, ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import {
-  Combobox, ComboboxItem, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select, SelectContent, SelectGroup,
+  Combobox, ComboboxItem, ComboboxList, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select, SelectContent, SelectGroup,
   SelectItem, SelectTrigger, Text, Tooltip, TooltipContent, TooltipTrigger, XIcon,
 } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
@@ -170,12 +170,14 @@ export function TermSearchMenu({ testID, options, selected, emptyText, search, o
               primitive: TallyUI's styled one adds `flex-1`, which folds the field's height in this column. */}
           <ComboboxPrimitive.Input asChild placeholder={search}>
             <TextInput testID={`${testID}-search`} autoFocus placeholderTextColorClassName="accent-muted-foreground"
-              className="mb-2 h-11 rounded-md border border-border px-3 text-base text-foreground web:outline-none" />
+              className="mb-2 h-11 shrink-0 rounded-md border border-border px-3 text-base text-foreground web:outline-none" />
           </ComboboxPrimitive.Input>
-          {shown.length ? shown.map(option => <ComboboxItem key={option.value} value={option.value} label={option.label}
-            testID={option.testID}><Text>{option.label}</Text></ComboboxItem>)
-            /* v2's ComboboxEmpty row (combobox.tsx:312-317); TallyUI's prints fixed copy. */
-            : <Text testID={`${testID}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
+          <ComboboxList testID={`${testID}-list`}>
+            {shown.length ? shown.map(option => <ComboboxItem key={option.value} value={option.value} label={option.label}
+              testID={option.testID}><Text>{option.label}</Text></ComboboxItem>)
+              /* v2's ComboboxEmpty row (combobox.tsx:312-317); TallyUI's prints fixed copy. */
+              : <Text testID={`${testID}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
+          </ComboboxList>
         </Combobox>
       </Popover.Content>
     </Popover.Portal>

@@ -34,6 +34,9 @@ test('eleven options open a searchable menu that narrows, shows a miss and choos
   const search = screen.getByTestId('variation-filter-Size-search');
   expect(search.getAttribute('placeholder')).toBe('Search variations');
   expect(screen.getAllByTestId(/^variation-filter-Size-option-/)).toHaveLength(11);
+  const list = screen.getByTestId('variation-filter-Size-list');
+  expect(screen.getAllByTestId(/^variation-filter-Size-option-/).every(el => list.contains(el))).toBe(true);
+  expect(list.contains(search)).toBe(false);
   fireEvent.change(search, { target: { value: '1' } });
   expect(screen.getAllByTestId(/^variation-filter-Size-option-/).map(el => el.textContent)).toEqual(['1', '10', '11']);
   fireEvent.change(search, { target: { value: '12' } });
