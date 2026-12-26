@@ -146,7 +146,7 @@ test('a parked sale whose customer is refused is resumed and leaves the parked l
   const { result, lines } = await setup([{
     ...parkedSale, customer: { id: '7', name: 'Gee Four', email: `${'a'.repeat(243)}@example.com` },
   }]);
-  expect(await press(() => result.current.resume('parked'))()).toBeNull();
+  expect(await press(() => result.current.resume('parked'))()).toEqual(expect.stringMatching(/^Gee Four was refused:/));
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
   expect(result.current.sale.order.totalMinor).toBe(parkedSale.totalMinor);
   expect(await stored()).toEqual([]);
