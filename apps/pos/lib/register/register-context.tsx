@@ -38,6 +38,8 @@ type Register = ReturnType<typeof useRegisterSession> & {
 };
 type Host = RegisterSessionCollection;
 const NO_REGISTERS: RegisterInfo[] = [];
+/** How long the store may take to send its register list before the till offers Try again; v2 waits as long (use-api-discovery.ts:230). */
+export const REGISTER_LIST_WAIT_MS = 15_000;
 const RegisterContext = createContext<Register | null>(null);
 
 export function RegisterProvider({ children }: { children: ReactNode }) {
@@ -105,10 +107,17 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const unreachable = () => setListed({ host, catalogue, registers: [], state: 'unreachable' });
     requesting.current = true;
     void (async () => {
       try {
-        const registers = deviceOnly ? [] : await catalogue!.connector.listRegisters!(listContext!);
+        let registers = NO_REGISTERS;
+        if (!deviceOnly) {
+          // The request itself goes on: a later answer is still used, unless a newer request took over.
+          wait = setTimeout(() => { unreachable(); requesting.current = false; }, REGISTER_LIST_WAIT_MS);
+          try { registers = await catalogue!.connector.listRegisters!(listContext!); } finally { clearTimeout(wait); }
+        }
         if (!live) return;
         await inTurn(host, async () => {
           if (!live) return;
@@ -127,12 +136,12 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
         if (!live) return;
         setListed({ host, catalogue, registers, state: 'ready' });
       } catch {
-        if (live) setListed({ host, catalogue, registers: [], state: 'unreachable' });
+        if (live) unreachable();
       } finally {
         if (live) requesting.current = false;
       }
     })();
-    return () => { live = false; requesting.current = false; };
+    return () => { live = false; requesting.current = false; clearTimeout(wait); };
   }, [host, storeKey, own, collections, deviceOnly, catalogue, listContext, attempt]);
 
   const retryRegisters = () => { if (registerList === 'unreachable' && !requesting.current) setAttempt(n => n + 1); };

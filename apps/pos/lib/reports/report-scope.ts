@@ -32,15 +32,13 @@ export function periodNow(range: DayRange, multiDay: boolean, now: Date): { live
   return { live, nowKey };
 }
 
-/** The Closures room's rows (the bound register's, and the device's own from before the till moved to a store register), and the open register session that counts beside them. */
+/** The Closures room's rows (every register this till was at: the closures were all made on this device), and the open register session that counts beside them. */
 export function closuresScope(rows: Closure[], scope: {
-  range: DayRange; registerId: string; deviceRegisterId: string | null; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null;
+  range: DayRange; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null;
 }): { closures: Closure[]; openSession: RegisterSession | null } {
-  const { range: closuresRange, registerId, deviceRegisterId, storeKey, cashier: closuresCashier, today, active } = scope;
+  const { range: closuresRange, storeKey, cashier: closuresCashier, today, active } = scope;
   // `selectClosureRows` matches `cashier` against a closure's `closed_by`, the user id as a string; All passes none.
-  // An empty `registerId` leaves every register in, so the rows are picked by register first.
-  const own = rows.filter(row => row.register_id === registerId || row.register_id === deviceRegisterId);
-  const closures = selectClosureRows(own, clampClosureScope({
+  const closures = selectClosureRows(rows, clampClosureScope({
     from: closuresRange.from, to: closuresRange.to, registerId: '', storeKey,
     cashier: closuresCashier ?? undefined,
   }, today), 'device');

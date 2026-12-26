@@ -16,7 +16,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
-import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { REGISTER_LIST_WAIT_MS, RegisterProvider, useRegister } from '../lib/register/register-context';
 import { pressChord } from '../lib/sale/till-chords';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { openRegisterPanel, sessionsOff } from './cart-head-helpers';
@@ -24,10 +24,10 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 
-// The library's own binding writes and first read, wrapped so N7, R5, R8, S5, U1 and U2 can make one fail.
+// The library's own binding writes and reads, wrapped so N7, R5, R8, S5, U1 and U2 can make one fail, and S8 and S9 can hold one.
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
-  return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister) };
+  return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister), readBoundRegister: vi.fn(pos.readBoundRegister) };
 });
 
 const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
@@ -69,7 +69,12 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   let outbox!: ReturnType<typeof useOutbox>;
-  function Probe() { snapshot = useRegister(); auth = useSession(); outbox = useOutbox(); return null; }
+  const renders: { bound: string | null; enabled: boolean }[] = [];
+  function Probe() {
+    snapshot = useRegister(); auth = useSession(); outbox = useOutbox();
+    renders.push({ bound: snapshot.boundRegisterId, enabled: snapshot.enabled });
+    return null;
+  }
   const connector = { ...createWooCommerceConnector(), listRegisters };
   const value = { catalogue: { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
   const send: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({
@@ -97,6 +102,7 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
   return {
     get register() { return snapshot; },
     get auth() { return auth; },
+    renders,
     get collections() { return (outbox as Extract<typeof outbox, { enabled: true }>).orders!.database.collections as Collections; },
     setOnline: (status: OnlineStatus) => view.rerender(tree(status)),
     stop: () => view.unmount(),
@@ -683,14 +689,14 @@ const seedClose = async ({ applied }: { applied: boolean }) => {
     if (applied) await advancePerpetual(register_sessions, storeKey, GONE.id, { salesMinor: 0, refundsMinor: 0, closureId: 'reserved' });
   });
 };
-/** Has the next call of `write` store at once and answer after `release`. */
-function holdAnswer(write: typeof bindRegister | typeof unbindRegister) {
-  const mock = vi.mocked(write as typeof bindRegister);
+/** Has the next call of `call` store, or read, at once and answer after `release`. */
+function holdAnswer(call: typeof bindRegister | typeof unbindRegister | typeof readBoundRegister) {
+  const mock = vi.mocked(call as (...args: unknown[]) => Promise<unknown>);
   const store = mock.getMockImplementation()!;
   const stored = vi.fn();
   let release!: () => void;
   const released = new Promise<void>(resolve => { release = resolve; });
-  mock.mockImplementationOnce(async (...args) => { await store(...args); stored(); await released; });
+  mock.mockImplementationOnce(async (...args) => { const answer = await store(...args); stored(); await released; return answer; });
   return { stored, release };
 }
 /** Signs in cashier `id` of the first cashier's store. */
@@ -834,4 +840,189 @@ test('S6: a list request that never settles is asked again when the till comes b
   await settle();
   expect(app.register.registers).toEqual([FRONT]);
   expect(app.register.boundRegisterId).toBe(FRONT.id);
+});
+
+/** The connection drops and comes back, which asks for a list that is not there yet once more. */
+function reconnect(app: ReturnType<typeof start>) {
+  app.setOnline('offline');
+  app.setOnline('online-website-available');
+}
+
+test('S7: a decision still reading as a newer request takes over binds nothing', async () => {
+  await bindTo(GONE);
+  const slow = pending();
+  const list = lists(FRONT, BACK).mockImplementationOnce(slow.list);
+  const app = start(list);
+  await screen.findByTestId('open-register-card');
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  await settle();
+  const decision = holdReads(app.collections.register_sessions, selector => !selector.includes('register_id'));
+  slow.answer(FRONT);
+  await waitFor(() => expect(decision.held).toHaveBeenCalledTimes(1));
+  reconnect(app);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await act(async () => decision.release());
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.registers).toEqual([FRONT, BACK]);
+  expect(app.register.boundRegisterId).toBeNull();
+  expect(await screen.findByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('S8: the first read of a reconnect waits for a move being written, so the till is not drawn at the register it left', async () => {
+  await bindTo(GONE);
+  // The first two reads are the start's and the decision's; the third is the reconnect's.
+  const read = vi.mocked(readBoundRegister).getMockImplementation()!;
+  vi.mocked(readBoundRegister).mockImplementationOnce(read).mockImplementationOnce(read);
+  const third = holdAnswer(readBoundRegister);
+  const write = vi.mocked(bindRegister).getMockImplementation()!;
+  const writing = vi.fn();
+  let store!: () => void;
+  const stored = new Promise<void>(resolve => { store = resolve; });
+  vi.mocked(bindRegister).mockImplementationOnce(async (...binding) => { writing(); await stored; return write(...binding); });
+  const list = vi.fn<ListRegisters>(pending().list).mockResolvedValueOnce([FRONT]);
+  const app = start(list);
+  await waitFor(() => expect(writing).toHaveBeenCalled());
+  reconnect(app);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await settle();
+  await act(async () => store());
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(third.stored).toHaveBeenCalled());
+  await act(async () => third.release());
+  await settle();
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app, { list: 'loading' });
+});
+
+test('S9: a first read that answers after the next cashier signed in changes nothing at their till', async () => {
+  await bindTo(GONE);
+  const { site } = loadSession()!;
+  const first = holdAnswer(readBoundRegister);
+  const app = start(lists(FRONT));
+  await waitFor(() => expect(first.stored).toHaveBeenCalled());
+  signInAs(app, 3, site);
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  // From the render that stands as the read answers.
+  const standing = app.renders.length - 1;
+  await act(async () => first.release());
+  await settle();
+  expect(app.renders.slice(standing).filter(({ bound, enabled }) => bound !== FRONT.id || !enabled)).toEqual([]);
+  expect(app.register.deviceRegisterId).not.toBeNull();
+  await expectOpenAt(FRONT, app);
+});
+
+/** Takes the wait for the register list into the test's hand: `pass` ends each one that was not cleared. */
+function holdWaits() {
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  const waits = new Map<unknown, () => void>();
+  const started = vi.fn();
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, delay?: number, ...args: []) => {
+    if (delay !== REGISTER_LIST_WAIT_MS) return set(run, delay, ...args);
+    const id = {};
+    waits.set(id, run);
+    started();
+    return id;
+  }) as typeof setTimeout);
+  vi.spyOn(globalThis, 'clearTimeout').mockImplementation(id => { if (!waits.delete(id)) clear(id); });
+  const pass = () => act(async () => {
+    const due = [...waits.values()];
+    waits.clear();
+    due.forEach(run => run());
+  });
+  return { started, pass };
+}
+
+test('W1: a list that never answers draws the unreachable card after the wait; Try again asks again each time', async () => {
+  const { pass } = holdWaits();
+  const [first, second, third] = [pending(), pending(), pending()];
+  const list = vi.fn<ListRegisters>(third.list).mockImplementationOnce(first.list).mockImplementationOnce(second.list);
+  const app = start(list);
+  expect(await screen.findByTestId('register-list-loading')).not.toBeNull();
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  for (const asked of [2, 3]) {
+    await pass();
+    expect(screen.getByTestId('register-picker-unreachable')).not.toBeNull();
+    expectNoCart();
+    fireEvent.click(screen.getByTestId('register-picker-unreachable-retry'));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(asked));
+  }
+  await act(async () => third.answer(FRONT));
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  await act(async () => first.answer(BACK));
+  await settle();
+  expect(app.register.registers).toEqual([FRONT]);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
+test('W2: an answer that comes after the wait is used without a press', async () => {
+  const { pass } = holdWaits();
+  const slow = pending();
+  const app = start(slow.list);
+  await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
+  await pass();
+  expect(screen.getByTestId('register-picker-unreachable')).not.toBeNull();
+  await act(async () => slow.answer(FRONT));
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(slow.list).toHaveBeenCalledTimes(1);
+});
+
+test('W3: the wait covers the store\'s answer only, not the decision after it', async () => {
+  const { started, pass } = holdWaits();
+  const slow = pending();
+  const app = start(slow.list);
+  await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
+  expect(started).toHaveBeenCalledTimes(1);
+  const decision = holdReads(app.collections.register_sessions, selector => !selector.includes('register_id'));
+  slow.answer(FRONT);
+  await waitFor(() => expect(decision.held).toHaveBeenCalled());
+  await pass();
+  expect(app.register.registerList).toBe('loading');
+  await act(async () => decision.release());
+  await waitFor(() => expect(app.register.registerList).not.toBe('loading'));
+  expect(app.register.registerList).toBe('ready');
+  await pass();
+  expect(app.register.registerList).toBe('ready');
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+});
+
+test('W4: a till with its register stored keeps it through the wait, and opens there', async () => {
+  const { pass } = holdWaits();
+  const { app } = await waitingAt(BACK);
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  await pass();
+  expect(app.register.registerList).toBe('unreachable');
+  expect(screen.getByTestId('open-register-card')).not.toBeNull();
+  await openWithFloat(app);
+  await expectOpenAt(BACK, app, { list: 'unreachable' });
+});
+
+test.each([
+  ['without registers', lists(FRONT), false],
+  ['whose connector cannot list', undefined, true],
+])('W5: at a store %s no wait is started', async (_store, list, capable) => {
+  const { started } = holdWaits();
+  const app = start(list, { capable });
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(started).not.toHaveBeenCalled();
+});
+
+test('W6: the wait of a request that was replaced never ends', async () => {
+  const { started, pass } = holdWaits();
+  const list = lists(FRONT).mockImplementationOnce(pending().list);
+  const app = start(list);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  reconnect(app);
+  await boundTo(app, FRONT.id);
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(started).toHaveBeenCalledTimes(2);
+  await pass();
+  expect(app.register.registerList).toBe('ready');
+  expect(app.register.registers).toEqual([FRONT]);
 });
