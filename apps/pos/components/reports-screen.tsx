@@ -37,6 +37,7 @@ import { ReportCards, type ReportTable } from './report-cards';
 import { CompareChip, LeftOutChip, PrintSummaryButton, ReportChips, reportCashiers } from './report-chips';
 import { ReportsHero } from './reports-hero';
 import { periodLabel, ReportsPeriod } from './reports-period';
+import { PrintSheet } from './print-sheet';
 import { SalesSummaryPrint } from './sales-summary-print';
 import { SalesTable } from './sales-table';
 import { SalesTablePrint } from './sales-table-print';
@@ -77,6 +78,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const [sales, setSales] = useState<PosOrder[]>([]);
   const [successors, setSuccessors] = useState<PosOrder[]>([]);
   const [rows, setRows] = useState<Closure[]>([]);
+  // The document the print sheet shows; `reprint` is the one mounted for the browser's print.
+  const [sheet, setSheet] = useState<Closure | 'x' | 'summary' | null>(null);
   const [reprint, setReprint] = useState<Closure | 'x' | 'summary' | 'table' | null>(null);
   const [openClosureId, setOpenClosureId] = useState<string | null>(null);
   const [openTable, setOpenTable] = useState<ReportTable | null>(null);
@@ -111,10 +114,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const { closures, openSession } = closuresScope(rows, { range: closuresRange, registerId: register.boundRegisterId ?? '',
     storeKey, cashier: closuresCashier, today, active });
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
-  const reprintClosure = (closure: Closure) => { setReprint(closure); setPrintRequest(value => value + 1); };
-  const printXReport = () => { setReprint('x'); setPrintRequest(value => value + 1); };
-  const printSummary = () => { setReprint('summary'); setPrintRequest(value => value + 1); };
-  const printTable = () => { setReprint('table'); setPrintRequest(value => value + 1); };
+  const print = (shown: typeof reprint) => { setReprint(shown); setPrintRequest(value => value + 1); };
+  // The last print's document goes as a sheet opens, so the sheet's button starts from its own label.
+  const openSheet = (shown: typeof sheet) => { setReprint(null); setSheet(shown); };
+  const printXReport = () => openSheet('x');
   const reportCashierRows = reportCashiers([...(user ? [user] : []), ...cashiers.map(entry => entry.tokens.user)]);
   // The register's resolver too (register-context.tsx), so a closure's names match the ones it was stamped with.
   const resolveCashierName = (id: string) => cashierNameFor(deviceCashiers(session, cashiers), id);
@@ -150,7 +153,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       onChange={next => setScope(next as ReportScope)} />
     {leftOutNow.size > 0 && <LeftOutChip count={leftOutNow.size} onOpen={() => setOpenTable('orders')} onClear={clearLeftOut} />}
   </ReportChips>;
-  const printButton = <PrintSummaryButton wide={wide} onPress={printSummary} />;
+  const printButton = <PrintSummaryButton wide={wide} onPress={() => openSheet('summary')} />;
   // The donut centres read whole currency units: the amount rounded to whole units, shown with no decimals.
   const moneyWhole = (minor: number) => wholeMoney(minor, currency, locale, storeMoney);
   // One set of figures feeds each card and its table, so the two never disagree. A refused order is no sale
@@ -172,6 +175,18 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'taxes' ? taxesTable(room.today, money)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
     : openTable === 'orders' ? ordersView : null;
+  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}`;
+  // The sheet and the print both take their document from here, so they cannot differ.
+  const documentOf = (shown: Closure | 'x' | 'summary', preview = false) => {
+    if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
+      date={range.from === range.to ? printDate(range.from) : `${printDate(range.from)} – ${printDate(range.to)}`} money={minor => money(minor) ?? ''} locale={locale} cashierName={resolveCashierName} />;
+    const common = { storeName, currency, locale, registerName, resolveCashierName, preview };
+    if (shown !== 'x') return <ClosurePrint {...common} closure={shown} copy />;
+    return register.session && <ClosurePrint {...common} kind="x" closure={register.session} expected={register.expected} />;
+  };
+  const sheetText = sheet === 'summary' ? { title: 'Sales summary', printLabel: 'Print summary', description: summaryScope }
+    : sheet === 'x' ? { title: 'X-report', printLabel: 'Print X-report', description: registerName }
+    : { title: 'Closure', printLabel: 'Print closure', description: String(sheet?.breakdowns.register_name || registerName) };
   const downloadCsv = (csv: string, filename: string) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -200,6 +215,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     const subscription = orders.find({ selector: { saleId: { $in: refusedIds.split(',') } } }).$.subscribe(docs => setSuccessors(docs.map(doc => doc.toMutableJSON())));
     return () => subscription.unsubscribe();
   }, [orders, refusedIds]);
+  // An X-report's sheet closes when the session it shows ends.
+  useEffect(() => setSheet(shown => shown === 'x' ? null : shown), [register.session?.id]);
   useEffect(() => {
     if (!reprint) return;
     // Portal publishes to its host in an effect; print after that DOM update.
@@ -256,7 +273,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         </ScrollView>
       </> : <ScrollView testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
         <TillStrip orders={orders} currency={currency} locale={locale} resolveCashierName={resolveCashierName}
-          onPrintXReport={printXReport} onReprint={reprintClosure} onOpenClosure={closure => setOpenClosureId(closure.id)}
+          onPrintXReport={printXReport} onReprint={openSheet} onOpenClosure={closure => setOpenClosureId(closure.id)}
           onOpenClosures={() => setReportsRoom('closures')} />
         {/* v2 `SalesScope` in its `ScopeRow`: wide, the date, the chips, then Print summary; a phone puts the date and
             Print summary on one row above the chips. */}
@@ -292,23 +309,20 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         </ReportsHero>
         <ReportCards period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
           categories={categories} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} />
-        {openTable && table && <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={printTable}
+        {openTable && table && <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => print('table')}
           filters={openTable === 'products' && categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
             icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
           onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}
       </ScrollView>}
-      {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={reprintClosure} onClose={() => setOpenClosureId(null)} />}
+      {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
+      {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={reprint === sheet}
+        onPrint={() => print(sheet)} onClose={() => setSheet(null)}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
         {reprint === 'table'
           ? table && <SalesTablePrint table={table} storeName={storeName} scope={panelScope} locale={locale} />
-          : reprint === 'summary'
-          ? <SalesSummaryPrint storeName={storeName} scope={`${periodName} · ${figuresName} · ${cashierName}`} period={room.today}
-              date={range.from === range.to ? printDate(range.from) : `${printDate(range.from)} – ${printDate(range.to)}`} money={minor => money(minor) ?? ''} locale={locale} cashierName={resolveCashierName} />
-          : reprint === 'x'
-          ? register.session && <ClosurePrint kind="x" closure={register.session} expected={register.expected} storeName={storeName} currency={currency} locale={locale} registerName={registerName} resolveCashierName={resolveCashierName} />
-          : <ClosurePrint closure={reprint} storeName={storeName} currency={currency} locale={locale} registerName={registerName} resolveCashierName={resolveCashierName} copy />}
+          : documentOf(reprint)}
       </Portal>}
     </View>
   );

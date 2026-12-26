@@ -25,7 +25,7 @@ export function salesSummary(period: Period, fmt: { money(minor: number): string
     subtotal: { key: 'total', cells: ['Tax collected', '', money(period.taxRates.reduce((sum, row) => sum + row.taxMinor, 0))] },
   });
   if (period.byCashier.length > 1) groups.push({ key: 'cashiers', label: 'Sales by cashier',
-    rows: period.byCashier.map(row => ({ key: row.cashierRef || 'none', cells: [cashierName(row.cashierRef) || 'Unknown', number(row.count), money(row.totalMinor)] })),
+    rows: period.byCashier.map(row => ({ key: row.cashierRef || 'none', cells: [(row.cashierRef && cashierName(row.cashierRef)) || 'Unknown', number(row.count), money(row.totalMinor)] })),
     subtotal: { key: 'total', cells: ['Total', number(period.byCashier.reduce((sum, row) => sum + row.count, 0)), money(period.byCashier.reduce((sum, row) => sum + row.totalMinor, 0))] },
   });
   groups.push({ key: 'orders', label: 'Orders', rows: [

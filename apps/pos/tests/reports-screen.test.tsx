@@ -583,6 +583,7 @@ test('Print closure in the panel prints the mounted Copy document without changi
   fireEvent.click(await screen.findByTestId(`closure-open-${closure.id}`));
   await screen.findByTestId('closure-panel');
   fireEvent.click(screen.getByTestId('closure-reprint'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printedDocuments[0].dataPrint).toBe('closure');
   expect(printedDocuments[0].todayHidden).toBe(true);
@@ -590,7 +591,7 @@ test('Print closure in the panel prints the mounted Copy document without changi
   expect(printedDocuments[0].text).toContain('Copy');
   expect(printedDocuments[0].text).toContain('Counted: $100.00');
   expect(screen.getByTestId('closure-print-document').textContent).toContain('Copy');
-  fireEvent.click(screen.getByTestId('closure-reprint'));
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(2));
   expect(printedDocuments[1].dataPrint).toBe('closure');
   expect(printedDocuments[1].todayHidden).toBe(true);
@@ -618,6 +619,7 @@ test('tapping a closure opens its panel, Print closure prints the Copy and Close
     printedDocuments.push(screen.queryByTestId('closure-print-document')?.textContent);
   });
   fireEvent.click(screen.getByTestId('closure-reprint'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printedDocuments[0]).toContain('Closure #1');
   expect(printedDocuments[0]).toContain('Copy');
@@ -650,6 +652,7 @@ test('Print X report prints the mounted open session with its expected cash', as
   const button = within(screen.getByTestId('reports-session-card')).getByTestId('x-report-print');
   expect(button.textContent).toBe('Print X-report');
   fireEvent.click(button);
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printedDocuments[0].opened).toBe(true);
   expect(printedDocuments[0].text).not.toContain('Closed:');
@@ -679,6 +682,7 @@ test("the till strip's Print X-report prints the mounted open session, as the se
   const button = within(screen.getByTestId('till-actions')).getByTestId('till-xreport');
   expect(button.textContent).toBe('Print X-report');
   fireEvent.click(button);
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printedDocuments[0].opened).toBe(true);
   expect(printedDocuments[0].text).not.toContain('Closed:');
@@ -702,6 +706,7 @@ test("the till strip's last closure opens its panel, and its Print closure print
     printed.push(screen.queryByTestId('closure-print-document')?.textContent);
   });
   fireEvent.click(await screen.findByTestId('till-reprint'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printed[0]).toContain('Closure #1');
   expect(printed[0]).toContain('Copy');
@@ -934,6 +939,7 @@ test('a closure by a roster cashier names them, and an unknown closer reads Cash
     printed.push(screen.queryByTestId('closure-print-document')?.textContent);
   });
   fireEvent.click(screen.getByTestId('closure-reprint'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   expect(printed[0]).toContain('Ann');
   fireEvent.click(screen.getByTestId('closure-panel-close'));
@@ -1539,7 +1545,10 @@ async function printSummary() {
       todayHidden: screen.getByTestId('reports-hero').closest('[data-print="hide"]') !== null });
   });
   fireEvent.click(screen.getByTestId('reports-print-summary'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
   return printed[0];
 }
 
@@ -1893,4 +1902,96 @@ test("under Store, a chosen cashier's figures include orders from other tills", 
   await choose('cashier', '2');
   await waitFor(() => expect(text('hero-total')).toBe('$25.00'));
   expect(text('hero-orders')).toBe('1');
+}, 20_000);
+
+/** Presses `button` and checks its sheet: the document is shown and nothing prints, until the sheet's button prints that
+ *  same document once. Returns the shown document's lines, less its Printed line. */
+async function checkSheet(button: HTMLElement, kind: 'closure' | 'sales-summary', want: { title: string; description: string; label: string }) {
+  const [previewId, printId] = kind === 'closure' ? ['closure-preview-document', 'closure-print-document'] : ['sales-summary-preview-print', 'sales-summary-print'];
+  const lines = (id: string) => Array.from(screen.getByTestId(id).children, line => line.textContent ?? '').filter(line => !line.startsWith('Printed:'));
+  const printed: string[][] = [];
+  const print = vi.spyOn(window, 'print').mockImplementation(() => { printed.push(lines(printId)); });
+  fireEvent.click(button);
+  const sheet = within(await screen.findByTestId('reports-print-sheet'));
+  // A print on opening would come from a timer: let it run.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(print).not.toHaveBeenCalled();
+  expect(screen.queryByTestId(printId)).toBeNull();
+  expect(sheet.getAllByRole('heading')[0].textContent).toBe(want.title);
+  expect(sheet.getByTestId('print-sheet-description').textContent).toBe(want.description);
+  expect(sheet.getByTestId('print-sheet-print').textContent).toBe(want.label);
+  const preview = sheet.getByTestId(previewId);
+  expect(preview.hasAttribute('data-print')).toBe(false);
+  expect(getComputedStyle(preview).display).not.toBe('none');
+  const shown = lines(previewId);
+  fireEvent.click(sheet.getByTestId('print-sheet-print'));
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  expect(printed).toEqual([shown]);
+  await waitFor(() => expect(text('print-sheet-print')).toBe('Print again'));
+  expect(print).toHaveBeenCalledTimes(1);
+  return shown;
+}
+
+test("the session card's Print X-report opens the X-report in a sheet before it prints", async () => {
+  const app = await setup();
+  await openRegister();
+  await payCash();
+  await waitFor(() => expect(app.register.expected.cash).toBe(10300));
+  await enterClosures();
+  const shown = await checkSheet(screen.getByTestId('x-report-print'), 'closure', { title: 'X-report', description: app.register.registerName!, label: 'Print X-report' });
+  // The cash expected in the drawer: the float and the sale.
+  expect(shown.join()).toContain('Expected: $103.00');
+}, 20_000);
+
+test("the till strip's Print X-report opens the same sheet, which closes with the session", async () => {
+  const app = await setup();
+  await openRegister();
+  const want = { title: 'X-report', description: app.register.registerName!, label: 'Print X-report' };
+  expect((await checkSheet(screen.getByTestId('till-xreport'), 'closure', want))[0]).toContain('X report');
+  await closeRegister('100.00');
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  await openRegister(false);
+  await screen.findByTestId('till-xreport');
+  expect(screen.queryByTestId('reports-print-sheet')).toBeNull();
+}, 20_000);
+
+test("the till strip's Print closure opens the Copy in a sheet before it prints", async () => {
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  const shown = await checkSheet(await screen.findByTestId('till-reprint'), 'closure', { title: 'Closure', description: app.register.registerName!, label: 'Print closure' });
+  expect(shown[0]).toContain('Closure #1');
+  expect(shown).toContain('Copy');
+}, 20_000);
+
+test("the closure panel's Print closure opens the sheet over the panel, and Escape or Close leaves the panel open", async () => {
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId(`closure-open-${app.register.lastClosure!.id}`));
+  await screen.findByTestId('closure-panel');
+  const want = { title: 'Closure', description: app.register.registerName!, label: 'Print closure' };
+  expect(await checkSheet(screen.getByTestId('closure-reprint'), 'closure', want)).toContain('Copy');
+  fireEvent.keyDown(screen.getByTestId('reports-print-sheet'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  expect(screen.getByTestId('closure-panel')).not.toBeNull();
+  // Opened again, the button has its first label back.
+  fireEvent.click(screen.getByTestId('closure-reprint'));
+  expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print closure');
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  expect(screen.getByTestId('closure-panel')).not.toBeNull();
+}, 20_000);
+
+test('Print summary opens the summary in a sheet under its own test ids before it prints', async () => {
+  const app = await setup();
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
+  await checkSheet(screen.getByTestId('reports-print-summary'), 'sales-summary',
+    { title: 'Sales summary', description: `Today · ${app.register.registerName} · Everyone`, label: 'Print summary' });
+  expect(text('sales-summary-preview-total')).toBe('Total sales — 1 — $3.00');
+  // With the print mounted beside the preview, no id is on screen twice.
+  const ids = screen.getAllByTestId(/^sales-summary/).map(node => node.getAttribute('data-testid'));
+  expect(new Set(ids).size).toBe(ids.length);
 }, 20_000);

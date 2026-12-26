@@ -68,6 +68,14 @@ test('cashiers appear only when more than one sold, with names, counts and summe
   ], subtotal: { key: 'total', cells: ['Total', '3', '$7.00'] } });
 });
 
+test('an order with no cashier reads Unknown even when the resolver answers "Cashier #" for it', () => {
+  const summary = salesSummary({ ...period, byCashier: [
+    { cashierRef: '7', count: 1, totalMinor: 300 },
+    { cashierRef: '', count: 1, totalMinor: 300 },
+  ] }, { ...fmt, cashierName: ref => `Cashier #${ref}` });
+  expect(summary.groups[2].rows.map(row => row.cells[0])).toEqual(['Cashier #7', 'Unknown']);
+});
+
 test('orders show items sold as a count and average order as an amount without a subtotal', () => {
   expect(salesSummary(period, fmt).groups[2]).toEqual({ key: 'orders', label: 'Orders', rows: [
     { key: 'items', cells: ['Items sold', '3', ''] },

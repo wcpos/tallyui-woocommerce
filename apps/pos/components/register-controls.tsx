@@ -9,7 +9,7 @@ import { useRegister } from '../lib/register/register-context';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
-import { XReportSheet } from './x-report-sheet';
+import { PrintSheet } from './print-sheet';
 
 /** `inset` false drops the p-4 a settings group wants (the cart settings sheet's plain rows have none). */
 export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
@@ -106,10 +106,11 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
         openedBy={opener ? { name: opener } : undefined} />
-      {showXReport && xReport && <XReportSheet description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
+      {showXReport && xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
+        description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
         printed={printed} onPrint={printXReport} onClose={() => setShowXReport(false)}>
         <ClosurePrint {...xReport} preview />
-      </XReportSheet>}
+      </PrintSheet>}
       {xPrint > 0 && xReport && <Portal name="x-report-print">
         <ClosurePrint {...xReport} />
       </Portal>}
