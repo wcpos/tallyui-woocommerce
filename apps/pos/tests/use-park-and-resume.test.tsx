@@ -59,14 +59,14 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
   const parkedRenders: ParkedCart[][] = [];
-  const onDone = vi.fn();
+  const say = vi.fn();
   const { result, unmount } = renderHook(() => {
     const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } });
     const sale = { ...real, ...(applyCoupon ? { applyCoupon } : {}), ...(newSale ? { newSale } : {}) };
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
-    const cartRestore = useCartRestore(sale, products, productTraits, 'USD', onDone);
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, catalogueReady: true, say: () => {} });
+    const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, catalogueReady: true, say });
     parkedRenders.push(till.parked);
     return { sale, store, ...till };
   }, {
@@ -86,7 +86,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     act(() => { result.current.sale.addTender({ method: 'cash', amountMinor }); });
   };
   const lines = () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]);
-  return { result, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, onDone, unmount };
+  return { result, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount };
 }
 /** Takes the till off the screen, as a sign-out does. */
 let leaveTill: () => void;
@@ -420,7 +420,7 @@ test('P18: resuming another sale over the receipt leaves neither sale in Parked 
 test('P19: the coupon is checked during deletion but completion and the answer wait for it', async () => {
   const cart = { ...parkedSale, coupons: ['ten'] };
   const applyCoupon = vi.fn(async () => null);
-  const { result, onDone } = await setup([cart], { applyCoupon });
+  const { result, say } = await setup([cart], { applyCoupon });
   const deletion = holdDelete();
   const answered = vi.fn();
   const answer = press(() => result.current.resume('parked').then(value => { answered(value); return value; }));
@@ -428,11 +428,11 @@ test('P19: the coupon is checked during deletion but completion and the answer w
   await waitFor(() => expect(applyCoupon).toHaveBeenCalledExactlyOnceWith('ten'));
   expect(await stored()).toEqual([cart]);
   expect(result.current.parked).toEqual([]);
-  expect(onDone).not.toHaveBeenCalled();
+  expect(say).not.toHaveBeenCalled();
   expect(answered).not.toHaveBeenCalled();
   deletion.resolve();
   expect(await answer()).toBeNull();
-  expect(onDone).toHaveBeenCalledTimes(1);
+  expect(say).toHaveBeenCalledExactlyOnceWith(undefined);
   expect(await stored()).toEqual([]);
 });
 
@@ -467,4 +467,55 @@ test('P21: a changed open sale stays open and its undeleted copy is hidden', asy
   expect(lines()).toEqual([['80', 1], ['84', 1]]);
   expect(await stored()).toHaveLength(2);
   expect(result.current.parked).toEqual([parkedSale]);
+});
+
+const TEN_REMOVED = 'Coupon ten was removed: it has expired.';
+const GONE = 'Flat White is no longer in the catalogue.';
+const goneLine = { ...parkedSale.lines[0], productId: '9999', variantId: '9999', name: 'Flat White' };
+const refuseCoupon = async () => 'it has expired';
+
+test.each([
+  ['P22: a refused coupon', parkedSale.lines, `${TEN_REMOVED} ${NOT_REMOVED}`],
+  ['P23: a product that is gone, a refused coupon', [goneLine, ...parkedSale.lines], `${GONE} ${TEN_REMOVED} ${NOT_REMOVED}`],
+])('%s and a failed deletion are one answer, after the older message is cleared', async (_name, cartLines, sentences) => {
+  const cart = { ...parkedSale, lines: cartLines, coupons: ['ten'] };
+  const { result, openLine, lines, parkedRenders, say } = await setup([cart], { applyCoupon: refuseCoupon });
+  openLine();
+  const deletion = holdDelete();
+  const saidAtAnswer = vi.fn();
+  const before = parkedRenders.length;
+  const answer = press(() => result.current.resume('parked').then(value => { saidAtAnswer(say.mock.calls.slice()); return value; }));
+  await waitFor(() => expect(deletion.asked).toHaveBeenCalledExactlyOnceWith('parked'));
+  expect(say).not.toHaveBeenCalled();
+  deletion.reject(new Error('disk full'));
+  expect(await answer()).toBe(sentences);
+  expect(saidAtAnswer).toHaveBeenCalledExactlyOnceWith([[undefined]]);
+  expect(say).toHaveBeenCalledTimes(1);
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  // The sale that was open is still parked, and the one that came back was not drawn for even one render.
+  expect(await stored()).toHaveLength(2);
+  expect(result.current.parked).toMatchObject([{ totalMinor: 300, lines: [{ productId: '80', quantity: 1 }] }]);
+  expect(parkedRenders.slice(before).flat().filter(({ id }) => id === 'parked')).toEqual([]);
+});
+
+test('P24: a held sale that comes back by itself says both troubles in one message', async () => {
+  localStorage.setItem('held', 'parked');
+  holdDelete().reject(new Error('disk full'));
+  const { say, lines } = await setup([{ ...parkedSale, coupons: ['ten'] }], { applyCoupon: refuseCoupon, heldCartKey: 'held' });
+  await waitFor(() => expect(say).toHaveBeenCalledTimes(2));
+  expect(say.mock.calls).toEqual([[undefined], [`${TEN_REMOVED} ${NOT_REMOVED}`]]);
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+});
+
+test('P25: a new sale started while a coupon is checked hears of the product and the copy, not of the coupon', async () => {
+  const coupon = byHand<string | null>();
+  const applyCoupon = vi.fn(() => coupon.promise);
+  const { result } = await setup([{ ...parkedSale, lines: [goneLine, ...parkedSale.lines], coupons: ['ten'] }], { applyCoupon });
+  const deletion = holdDelete();
+  const answer = press(() => result.current.resume('parked'));
+  await waitFor(() => expect(applyCoupon).toHaveBeenCalledTimes(1));
+  deletion.reject(new Error('disk full'));
+  act(() => result.current.sale.newSale());
+  coupon.resolve('the sale has changed');
+  expect(await answer()).toBe(`${GONE} ${NOT_REMOVED}`);
 });
