@@ -16,30 +16,30 @@ export function useTillStoreSettings(session: Session | null, hold?: (accessToke
   latest.current = session;
   const url = session?.site.wcposApiUrl;
   const connector = useMemo(() => createWooCommerceConnector(), [url]);
+  // The Authorization header of the last request the store refused: one read can outlive a renewal or a cashier switch,
+  // so only the request itself knows which token was refused.
+  const refusedHeader = useRef<string | null>(null);
   const context = useMemo<SyncContext>(() => ({
     connectorId: connector.id,
     baseUrl: url ?? '',
-    fetch: fetchWithDeadline,
+    fetch: async (input, init) => {
+      const response = await fetchWithDeadline(input, init);
+      if (response.status === 401) refusedHeader.current = new Headers(init?.headers).get('Authorization');
+      return response;
+    },
     get headers() {
       return { ...connector.auth.getHeaders({ token: latest.current?.tokens.accessToken ?? '' }) };
     },
   }), [connector, url]);
   const store = useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {} });
   const token = session?.tokens.accessToken;
-  // The token the running attempt began with; kept while that attempt stands refused.
-  const askedWith = useRef<string | undefined>(undefined);
+  // `session` is a dependency because every new session object clears the hold, one with the same token string too.
   useEffect(() => {
-    if (!token) return;
-    if (store.state === 'loading') {
-      askedWith.current ??= token;
-    } else if (store.state !== 'error' || !isRefusedSignIn(store.error)) {
-      askedWith.current = undefined;
-    } else if (askedWith.current === token) {
-      hold?.(token);
-    } else {
-      askedWith.current = undefined;
-      store.retry();
-    }
-  }, [store, token, hold]);
+    if (!token || store.state !== 'error' || !isRefusedSignIn(store.error)) return;
+    const refused = refusedHeader.current;
+    // With nothing recorded it holds: asking again could go on for ever.
+    if (refused === null || refused === connector.auth.getHeaders({ token }).Authorization) hold?.(token);
+    else store.retry();
+  }, [store, session, token, hold, connector]);
   return store;
 }

@@ -16,8 +16,9 @@ interface Held { url: string; store: StoreSettingsState }
 
 // Hosts the one useTillStoreSettings call. It is keyed by the site, so a store switch starts it afresh, and it renders
 // nothing: the app's tree is the provider's sibling, so signing in or out never remounts the catalogue or the stack.
-// Memoised on what useTillStoreSettings reads (the site and the access token), so handing its state up doesn't render it
-// again: only a new token or its own state does. `hold` is one stable function, so it is not compared.
+// Memoised on the session object, so handing its state up doesn't render it again: only a new session or its own state
+// does. Not on the token: a renewal can answer with the same one, and it clears the hold, so the hook must see it.
+// `hold` is one stable function, so it is not compared.
 const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, hold, onState }: {
   session: Session; hold: (accessToken: string) => void; onState: (held: Held | undefined) => void;
 }) {
@@ -26,9 +27,7 @@ const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, hold, onS
   useEffect(() => { onState({ url, store }); }, [url, store, onState]);
   useEffect(() => () => { onState(undefined); }, [onState]);
   return null;
-}, (before, after) => before.onState === after.onState
-  && before.session.site.wcposApiUrl === after.session.site.wcposApiUrl
-  && before.session.tokens.accessToken === after.session.tokens.accessToken);
+}, (before, after) => before.onState === after.onState && before.session === after.session);
 
 /**
  * The store's settings, fetched once per signed-in site for every screen, and its money format for every
