@@ -36,6 +36,8 @@ const email = 'gee@example.invalid';
 const queuedText = 'Receipt email queued';
 const toastTitles = () => getToasts().map(item => item.title);
 let db: RxDatabase;
+// The orders are in a database of their own, as in the app.
+let ordersDb: RxDatabase;
 let collection: ReceiptEmailCollection;
 let orders: RxCollection<PosOrder>;
 let send: ReturnType<typeof vi.fn<ReceiptMailer['send']>>;
@@ -56,7 +58,9 @@ beforeEach(async () => {
   ({ receipt_emails: collection } = await db.addCollections<{ receipt_emails: ReceiptEmailCollection }>({
     receipt_emails: { schema: receiptEmailSchema, migrationStrategies: receiptEmailMigrationStrategies },
   }));
-  orders = await addPosOrderCollection(db);
+  ordersDb = await createRxDatabase({ name: `orders_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  orders = await addPosOrderCollection(ordersDb);
   send = vi.fn<ReceiptMailer['send']>(async () => {});
   mailer = { send };
 });
@@ -71,6 +75,7 @@ afterEach(async () => {
   act(() => dismissToast());
   cleanup();
   await db.close();
+  await ordersDb.close();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -289,6 +294,29 @@ test('a connectivity failure stops the pass', async () => {
   expect((await collection.findOne('other').exec())?.toJSON()).toMatchObject({ status: 'queued', attempts: 1 });
 });
 
+test.each([
+  ['two ticks', async () => { await tick(); await tick(); }],
+  ['the online event', async () => { act(() => window.dispatchEvent(new Event('online'))); await settle(); }],
+] as const)('a connectivity failure after %s during the send still stops the pass', async (_name, duringSend) => {
+  await order('other', true);
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'other', 'older@example.invalid', new Date('2026-01-01'));
+  await queueReceiptEmail(collection, 'sale', email, new Date('2026-02-01'));
+  let fail!: (cause: Error) => void;
+  const delivered = new Promise<void>((_resolve, reject) => { fail = reject; });
+  send.mockImplementationOnce(() => delivered);
+  start();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await duringSend();
+  await act(async () => { fail(new CustomerServiceError('network', 'Failed to fetch')); });
+  await settle();
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'older@example.invalid', undefined);
+  expect((await collection.findOne('other').exec())?.toJSON()).toMatchObject({ status: 'queued', attempts: 1 });
+  expect((await request())?.toJSON()).toMatchObject({ status: 'queued', attempts: 0 });
+  await tick();
+  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+});
+
 test('a remounted sender leaves a send still in flight alone', async () => {
   let finish!: () => void;
   const delivered = new Promise<void>(resolve => { finish = resolve; });
@@ -460,7 +488,7 @@ test.each(['recovery', 'queued rows', 'order', 'claim', 'send'] as const)('a dat
     await queueReceiptEmail(collection, 'sale', email);
     if (step === 'recovery') await (await request())!.incrementalPatch({ status: 'sending' });
     let reached = false;
-    const close = async () => { reached = true; await db.close(); };
+    const close = async () => { reached = true; await db.close(); await ordersDb.close(); };
     if (step === 'claim') await beforeClaim(close);
     else if (step === 'send') send.mockImplementationOnce(close);
     else {
@@ -481,6 +509,44 @@ test.each(['recovery', 'queued rows', 'order', 'claim', 'send'] as const)('a dat
     expect(unhandled).not.toHaveBeenCalled();
     for (const log of logged) expect(log).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(step === 'send' ? 1 : 0);
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});
+
+test('a recovery that fails is logged when only the orders database is closed', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const cause = new Error('disk');
+  vi.spyOn(collection, 'find').mockImplementationOnce((() => ({ exec: async () => { await ordersDb.close(); throw cause; } })) as any);
+  start();
+  await vi.waitFor(() => expect(error).toHaveBeenCalledWith(cause));
+  expect(db.closed).toBe(false);
+});
+
+test.each([
+  ['its own database is closed ends the pass quietly', () => ordersDb, false],
+  ['only the queue database is closed stays an unhandled rejection', () => db, true],
+] as const)('a read of the order that rejects when %s', async (_name, closing, visible) => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    await order('sale', true);
+    await order('other', true);
+    await queueReceiptEmail(collection, 'sale', email, new Date('2026-01-01'));
+    await queueReceiptEmail(collection, 'other', email, new Date('2026-02-01'));
+    let fail!: (cause: Error) => void;
+    const held = new Promise<never>((_resolve, reject) => { fail = reject; });
+    const read = vi.spyOn(orders, 'findOne').mockImplementationOnce((() => ({ exec: () => held })) as any);
+    start();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await closing().close();
+    expect([db.closed, ordersDb.closed]).toEqual([visible, !visible]);
+    const cause = new Error('disk');
+    fail(cause);
+    await settle();
+    expect(unhandled.mock.calls.map(([reason]) => reason)).toEqual(visible ? [cause] : []);
+    expect(read).toHaveBeenCalledExactlyOnceWith('sale');
+    expect(send).not.toHaveBeenCalled();
   } finally {
     process.off('unhandledRejection', unhandled);
   }
