@@ -116,8 +116,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const today = formatClosureDate(new Date().toISOString(), { timezone: 'device', locale }).date_ymd;
   const storeKey = session ? ordersDatabaseName(session) : '';
   const active = register.enabled && (register.session?.status === 'open' || register.session?.status === 'counting') ? register.session : null;
-  const { closures, openSession } = closuresScope(rows, { range: closuresRange, registerId: register.boundRegisterId ?? '',
-    storeKey, cashier: closuresCashier, today, active });
+  const { closures, openSession } = closuresScope(rows, { range: closuresRange, storeKey, cashier: closuresCashier, today, active });
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = () => setPrintRequest(value => value + 1);
   const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };

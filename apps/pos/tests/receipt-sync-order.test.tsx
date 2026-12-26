@@ -9,7 +9,7 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
-import { canSyncOrder, ReceiptSyncOrder } from '../components/receipt-sync-order';
+import { canSyncOrder, isNeverStored, ReceiptSyncOrder } from '../components/receipt-sync-order';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -128,6 +128,14 @@ test('canSyncOrder: only a refused, unsaved, requeueable order', () => {
   expect(canSyncOrder({ syncStatus: 'pending' })).toBe(false);
   expect(canSyncOrder({ syncStatus: 'applied', serverRefs: { orderId: '305', totalMinor: 300 } })).toBe(false);
   expect(canSyncOrder(undefined)).toBe(false);
+});
+
+test('isNeverStored: only a sale refused for good, with no order on the store', () => {
+  expect(isNeverStored(refused('total_mismatch'))).toBe(true);
+  expect(isNeverStored(refused('store_configuration'))).toBe(false);
+  expect(isNeverStored(refused('total_mismatch', { serverRefs: { orderId: '305', totalMinor: 300 } }))).toBe(false);
+  expect(isNeverStored({ syncStatus: 'pending' })).toBe(false);
+  expect(isNeverStored(undefined)).toBe(false);
 });
 
 test('a refused sale\'s receipt offers Save to store; pressing it resends the sale under the same command id and toasts Order #305 synced', async () => {

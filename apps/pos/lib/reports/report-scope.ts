@@ -32,14 +32,14 @@ export function periodNow(range: DayRange, multiDay: boolean, now: Date): { live
   return { live, nowKey };
 }
 
-/** The Closures room's rows, and the open register session that counts beside them. */
+/** The Closures room's rows (every register this till was at: the closures were all made on this device), and the open register session that counts beside them. */
 export function closuresScope(rows: Closure[], scope: {
-  range: DayRange; registerId: string; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null;
+  range: DayRange; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null;
 }): { closures: Closure[]; openSession: RegisterSession | null } {
-  const { range: closuresRange, registerId, storeKey, cashier: closuresCashier, today, active } = scope;
+  const { range: closuresRange, storeKey, cashier: closuresCashier, today, active } = scope;
   // `selectClosureRows` matches `cashier` against a closure's `closed_by`, the user id as a string; All passes none.
   const closures = selectClosureRows(rows, clampClosureScope({
-    from: closuresRange.from, to: closuresRange.to, registerId, storeKey,
+    from: closuresRange.from, to: closuresRange.to, registerId: '', storeKey,
     cashier: closuresCashier ?? undefined,
   }, today), 'device');
   // v2 closures/index.tsx: an open session has no closer yet, so its opener stands in for the cashier;

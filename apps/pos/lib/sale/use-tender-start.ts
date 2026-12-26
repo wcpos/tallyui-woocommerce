@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { RegisterSessionRequiredError, type useSale } from '@tallyui/pos';
 import type { useRegister } from '../register/register-context';
 import { cartLogger } from './cart-log';
+import { LOCKED_COPY } from './till-lock';
 
 export interface TenderStartContext {
   register: ReturnType<typeof useRegister> | undefined;
@@ -27,6 +28,8 @@ export function useTenderStart(sale: ReturnType<typeof useSale>, context: Tender
   }
 
   async function gatedStartTender(method: 'cash' | 'external') {
+    // With no register the sale would belong to no session, and its cash would miss every closure.
+    if (register?.unbound) { context.say(LOCKED_COPY.unbound); return; }
     if (!register?.enabled) { register?.setTenderInProgress(true); return beginTender(method); }
     try {
       const session = await register.requireSaleSession();

@@ -6,7 +6,7 @@ import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { customerInitials } from '../lib/customers/customer-table';
 import { orderCustomerName } from '../lib/orders/customer-name';
 import { wooStatusLabel } from '../lib/orders/order-history';
-import { dateTimeLabel } from '../lib/orders/order-days';
+import { orderIdentity, type KnownIdentity } from '../lib/orders/order-identity';
 import { useIsWide } from '../lib/layout/wide';
 import { SheetCloseButton } from './sheet';
 
@@ -98,8 +98,8 @@ function Chip({ text }: { text: string }) {
 }
 
 /** v2's read-only order modal View tab (orders/edit/view.tsx) for a store order. */
-export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing }: {
-  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean;
+export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, known = {} }: {
+  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
 }) {
   const formatMoney = useFormatStoreMoney();
   const wide = useIsWide();
@@ -136,8 +136,8 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing }: 
             <View aria-hidden className={statusDotClass(order.status, partial)} />
             <Text className="shrink text-sm text-foreground">{statusLabel}</Text>
           </View>
-          {/* v2's OrderIdentity `dateTime` (orders/edit/view.tsx:33-70) at the key rank (text/ladder.ts:14). */}
-          <Text testID="order-modal-identity" className="text-sm text-muted-foreground">{dateTimeLabel(order.placedAt, new Date())}</Text>
+          {/* v2's OrderIdentity (orders/edit/view.tsx:33-70) at the key rank (text/ladder.ts:14). */}
+          <Text testID="order-modal-identity" className="text-sm text-muted-foreground">{orderIdentity(order, known, new Date())}</Text>
         </View>
 
         <Section title="Items" testID="order-modal-items">
@@ -293,13 +293,13 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing }: 
 }
 
 /** v2's order record dialog (orders/edit/modal.tsx, record-dialog/index.tsx): a right side sheet, View only. */
-export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing }: {
-  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean;
+export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, known = {} }: {
+  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
 }) {
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="order-modal" accessibilityLabel={`Order #${order.reference}`} className={ORDER_SHEET}>
-        <OrderDetailView order={order} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} />
+        <OrderDetailView order={order} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
       </DialogContent>
     </Dialog>
   );

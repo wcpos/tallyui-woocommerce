@@ -22,6 +22,7 @@ export default defineConfig({
     // The shared agent host caps test workers at 2.
     maxWorkers: 2,
     environment: 'jsdom',
+    setupFiles: ['apps/pos/tests/setup.ts'],
     server: { deps: { inline: [/@tallyui\//] } },
   },
 });

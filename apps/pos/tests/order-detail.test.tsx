@@ -62,16 +62,16 @@ function placedOn(placed: Date) {
 }
 
 test('the identity line reads Today · HH:MM for an order placed today', () => {
-  expect(placedOn(new Date(2026, 9, 15, 10, 51))).toBe('Today · 10:51');
+  expect(placedOn(new Date(2026, 9, 15, 10, 51))).toBe('Today · 10:51 · Unknown');
   expect(classesOf('order-modal-identity')).toEqual(expect.arrayContaining(['text-sm', 'text-muted-foreground'])); // v2's key rank
 });
 
 test('the identity line reads Yesterday · HH:MM for an order placed yesterday', () => {
-  expect(placedOn(new Date(2026, 9, 14, 9, 5))).toBe('Yesterday · 09:05');
+  expect(placedOn(new Date(2026, 9, 14, 9, 5))).toBe('Yesterday · 09:05 · Unknown');
 });
 
 test("an older order's identity line shows its weekday, date and time", () => {
-  expect(placedOn(new Date(2026, 9, 12, 8, 0))).toBe('Mon 12 Oct · 08:00');
+  expect(placedOn(new Date(2026, 9, 12, 8, 0))).toBe('Mon 12 Oct · 08:00 · Unknown');
 });
 
 test("the item heads are v2's caption rank: QTY ITEM PRICE TOTAL", () => {

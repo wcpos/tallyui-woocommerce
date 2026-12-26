@@ -45,7 +45,7 @@ test('a live multi-day period uses today’s index', () => {
 });
 
 const active = { opened_by: '7' } as RegisterSession;
-const scope = { range: { from: '2026-11-15', to: '2026-11-16' }, registerId: 'till', storeKey: 'store',
+const scope = { range: { from: '2026-11-15', to: '2026-11-16' }, storeKey: 'store',
   cashier: null, today: '2026-11-16', active };
 
 test('closures match the cashier against closed_by', () => {
@@ -57,6 +57,12 @@ test('closures match the cashier against closed_by', () => {
   ] as Closure[];
   expect(closuresScope(rows, { ...scope, cashier: '7' }).closures).toEqual([rows[0]]);
   expect(closuresScope(rows, scope).closures).toEqual(rows);
+});
+
+test('C1: closures of every register the till was at are listed, also one it has left, and none of another store', () => {
+  const rows = [['bound', 'store'], ['left', 'store'], ['device', 'store'], ['elsewhere', 'other-store']].map(([register_id, store_key]) => ({
+    id: register_id, business_day: '2026-11-16', opened_at: now.toISOString(), closed_at: now.toISOString(), register_id, store_key, closed_by: '7' })) as Closure[];
+  expect(closuresScope(rows, scope).closures.map(row => row.id).sort()).toEqual(['bound', 'device', 'left']);
 });
 
 test.each([null, '7'])('the open session counts in today’s scope for cashier %s', cashier => {
