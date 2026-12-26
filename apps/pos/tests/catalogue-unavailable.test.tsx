@@ -3,8 +3,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
 import { CASHIERS_KEY, saveSession, SESSION_KEY } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { CatalogueContext, CatalogueProvider, useCatalogue } from '../lib/catalogue/catalogue-context';
 import { StoreAccessDeniedError } from '../lib/catalogue/store-info';
 import { memoryStorage } from './memory-storage';
+
+const mocks = vi.hoisted(() => ({ startCatalogue: vi.fn() }));
+vi.mock('../lib/catalogue/start-catalogue', () => ({ startCatalogue: mocks.startCatalogue }));
 
 const message = new StoreAccessDeniedError().message;
 let home: string;
@@ -52,4 +56,31 @@ test('without onSignOut there is no Sign out button', async () => {
   render(<SessionProvider><Probe withSignOut={false} /></SessionProvider>);
   await screen.findByText(message);
   expect(screen.queryByTestId('catalogue-error-sign-out')).toBeNull();
+});
+
+const bar = () => screen.queryByTestId('catalogue-progress');
+
+test('the progress bar shows above the message only while the till starts', () => {
+  const draw = (state: { status: 'starting' | 'error'; progress?: number; error?: string }) => (
+    <CatalogueContext.Provider value={{ catalogue: null, products: [], ...state }}><CatalogueUnavailable message={message} /></CatalogueContext.Provider>
+  );
+  const { rerender } = render(draw({ status: 'starting', progress: 50 }));
+  expect(bar()!.getAttribute('aria-valuenow')).toBe('50');
+  expect(bar()!.compareDocumentPosition(screen.getByText(message))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  rerender(draw({ status: 'error', progress: 50, error: message }));
+  expect(bar()).toBeNull();
+  expect(screen.getByText(message)).not.toBeNull();
+});
+
+test('the provider starts at 5, follows the steps, and ignores a start that was disposed', async () => {
+  mocks.startCatalogue.mockReturnValue(new Promise(() => {}));
+  function Value() { return <span data-testid="progress">{String(useCatalogue().progress)}</span>; }
+  render(<SessionProvider><CatalogueProvider><Probe withSignOut /><Value /></CatalogueProvider></SessionProvider>);
+  await vi.waitFor(() => expect(bar()?.getAttribute('aria-valuenow')).toBe('5'));
+  const { onProgress } = mocks.startCatalogue.mock.calls[0][1];
+  act(() => onProgress(75));
+  expect(bar()!.getAttribute('aria-valuenow')).toBe('75');
+  act(() => fireEvent.click(screen.getByTestId('catalogue-error-sign-out')));
+  act(() => onProgress(90));
+  expect(screen.getByTestId('progress').textContent).toBe('undefined');
 });

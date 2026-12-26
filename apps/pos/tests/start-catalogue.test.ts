@@ -83,6 +83,19 @@ test('reads cashier capabilities with the connector authorization headers', asyn
   }
 });
 
+test('a start reports each step it finishes, and a refused store info reports nothing', async () => {
+  const fetchImpl = fakeStore({});
+  vi.stubGlobal('fetch', fetchImpl);
+  const onProgress = vi.fn();
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), onProgress });
+  await catalogue.stop();
+  expect(onProgress.mock.calls).toEqual([[25], [50], [75], [90]]);
+  onProgress.mockClear();
+  const refused: typeof fetch = async () => new Response(null, { status: 403 });
+  await expect(startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: refused, onProgress })).rejects.toThrow();
+  expect(onProgress).not.toHaveBeenCalled();
+});
+
 test('a store below WCPOS 2.1.0 has no permission registry', async () => {
   const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '2.0.9' }) });
   vi.stubGlobal('fetch', fetchImpl);
