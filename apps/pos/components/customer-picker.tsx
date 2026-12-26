@@ -154,7 +154,8 @@ export function CustomerPicker({ source, customer, onChange, face = 'chip', labe
           </Pressable>
           )}
         </PopoverTrigger>
-        <PopoverContent ref={panel} testID="customer-select-panel" align="start" className="w-80 gap-2">
+        {/* Keep the search field anchored because the phone keyboard would cover a bottom sheet. */}
+        <PopoverContent ref={panel} testID="customer-select-panel" sheet={false} align="start" className="w-80 gap-2">
           {/* v2 lists Guest first in the customer search, even when the order already is a guest. */}
           <Pressable accessibilityRole="button" testID="customer-option-guest" className="flex-row items-center gap-2"
             onPress={() => { onChange(null); close(); }}>
