@@ -24,10 +24,20 @@ export interface BarRegister {
   session: { status: RegisterSession['status']; approval_required?: boolean } | null;
   overdue: boolean;
   closing: boolean;
+  /** Sessions are on and no register is bound yet. */
+  unbound?: boolean;
+  registerList?: 'loading' | 'ready' | 'unreachable';
 }
 
 /** The pill's words: sessions off, only Offline; sessions on, TallyUI's register pill. */
 export function registerBarPill(register: BarRegister | null | undefined, online: boolean): RegisterBarPill | null {
+  if (register?.unbound) {
+    if (online && register.registerList === 'loading') return null;
+    return describeRegisterBarPill({
+      registerId: null, online, sessionStatus: null, overdue: false, sessionsOn: true,
+      registerList: register.registerList === 'unreachable' ? 'unreachable' : undefined,
+    });
+  }
   if (!register?.enabled) return online ? null : 'Offline';
   return describeRegisterBarPill({
     registerId: register.boundRegisterId,
@@ -62,14 +72,15 @@ export function RegisterBarShell({ storeName, onOpenMenu, avatar }: RegisterBarS
   const railShown = useContext(AppRailShown);
   // The window's one pill: the register's state with sessions on, Offline alone with them off.
   const pill = registerBarPill(register, online);
+  const place = register?.registers?.length > 1 && register.registerName ? `${storeName} · ${register.registerName}` : storeName;
   // The pill is drawn as v2's StatusBadge and offline-badge.tsx draw a status: the dot carries the tone,
   // the word keeps the foreground colour.
   return (
     <View testID="register-bar-shell" className="h-12 flex-row items-center gap-2 border-b border-border px-2">
-      {/* v2 register-bar.helpers.ts `place` adds " · Register" only when the store has more than one register; a Tally till has one. */}
+      {/* v2 register-bar.helpers.ts `place` adds " · Register" only when the store has more than one register and one is bound. */}
       {!railShown && <IconButton testID="pos-drawer-open-button" accessibilityLabel="Menu" onPress={onOpenMenu}><MenuIcon size={20} /></IconButton>}
-      <View className="min-w-0 shrink"><Text testID="register-bar-place" className="text-base font-semibold" numberOfLines={1}>{storeName}</Text></View>
-      {pill && <BarStatusPill testID="register-bar-pill" label={pill} />}
+      <View className="min-w-0 shrink"><Text testID="register-bar-place" className="text-base font-semibold" numberOfLines={1}>{place}</Text></View>
+      {pill && <BarStatusPill testID="register-bar-pill" label={pill === 'Choose a register' ? 'Choose register' : pill} />}
       <View className="flex-1" />
       <NotificationBell />
       {avatar}

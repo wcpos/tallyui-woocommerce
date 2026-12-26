@@ -250,7 +250,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 134 | Register picker | core/pos/cart/register-picker.tsx | W/components/register-controls.tsx (`registers={[]}`) | MISSING | behaviour | M | One local register |
+| 134 | Register picker | core/pos/cart/register-picker.tsx | W/components/register-controls.tsx, W/lib/register/register-binding.ts | PARTIAL | behaviour | M | The picker, the automatic bind and the unreachable card are in; the live state of each register and Switch register are not |
 | 135 | Open register with float | open-register-card.tsx | L RegisterColumn | MATCH | – | – | |
 | 136 | Paid in, paid out, no sale | movement-sheet.tsx | L/components/src/register/movement-sheet.tsx | MATCH | – | – | "Open the drawer" has nothing behind it (row 129) |
 | 137 | Register panel, X-report | cart/register-panel.tsx | W/components/register-controls.tsx | PARTIAL | look | S | Since wiring pass 5 the panel is v2's right-hand sheet (`presentation="side"`, 4.2.0) with the store and opener in its header and Print X-report in its footer. Print X-report opens the report in v2's right-hand sheet, printed from there; the print error line is missing, since the browser's print call reports no failure. The sheet also has an "opened by" line that v2's panel lacks (v2 names the opener in its description only), and an unknown opener reads "Cashier #id" where v2 reads "Cashier" |
