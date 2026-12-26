@@ -100,19 +100,22 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
   useEffect(() => {
     if (!collection || !mailer || !orders) return;
     let stopped = false, ready = false, running = false, pending = false;
-    // Sign-out closes the database under a read or a write; what that rejects is no error.
-    const closed = () => collection.closed || orders.closed;
+    const writers = new Set<string>();
     async function tick() {
       if (stopped || !ready) return;
       if (running) { pending = true; return; }
       running = true;
       let transportDown = false;
       let posted = 0;
+      // Sign-out closes the databases separately. Only a rejection from the one that closed is expected.
+      let source: ReceiptEmailCollection | RxCollection<PosOrder> = collection!;
       try {
         const docs = await collection!.find({ selector: { status: 'queued' }, sort: [{ queuedAt: 'asc' }] }).exec();
         for (const doc of docs) {
           if (stopped) return;
+          source = orders!;
           const order = await orders!.findOne(doc.id).exec();
+          source = collection!;
           const orderId = doc.storeOrderId ?? order?.serverRefs?.orderId;
           if (!orderId || stopped || navigator.onLine === false) continue;
           const next = doc.getLatest().nextAttemptAt;
@@ -142,19 +145,22 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
               nextAttemptAt: new Date(now() + backoffMs(attempts)).toISOString(), error: failure.reason };
           })();
           inFlight.set(key, send);
+          writers.add(key);
           let result: SendResult | undefined;
-          try { result = await send; } catch (cause) {
+          try {
+            result = await send;
+            if (result) await writeResult(collection!, current.id, send, result);
+          } finally {
+            writers.delete(key);
             // The row never became `sending`, so nothing was posted.
-            inFlight.delete(key);
-            throw cause;
+            if (!result) inFlight.delete(key);
           }
-          if (!result) { inFlight.delete(key); continue; }
+          if (!result) continue;
           posted += 1;
-          await writeResult(collection!, current.id, send, result);
           if (result.status === 'queued') { transportDown = true; break; }
         }
       } catch (cause) {
-        if (!closed()) throw cause;
+        if (!source.closed) throw cause;
       } finally {
         running = false;
         if (pending) { pending = false; if (!transportDown) void tick(); }
@@ -169,7 +175,10 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
     const prefix = flightPrefix(collection);
     const followSends = () => {
       for (const [key, send] of inFlight) {
-        if (key.startsWith(prefix)) void send.then(result => result && writeResult(collection, key.slice(prefix.length), send, result), () => {});
+        if (!key.startsWith(prefix) || writers.has(key)) continue;
+        writers.add(key);
+        void send.then(result => result && writeResult(collection, key.slice(prefix.length), send, result), () => {})
+          .finally(() => writers.delete(key));
       }
     };
     followSends();
@@ -183,7 +192,7 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
         await doc.incrementalModify(latest =>
           latest.status === 'sending' && !inFlight.has(prefix + latest.id) ? { ...latest, status: 'queued' } : latest);
       }
-    })().catch(cause => { if (!closed()) console.error(cause); }).then(() => { ready = true; return tick(); });
+    })().catch(cause => { if (!collection.closed) console.error(cause); }).then(() => { ready = true; return tick(); });
     return () => {
       stopped = true;
       queueChanges.unsubscribe();
