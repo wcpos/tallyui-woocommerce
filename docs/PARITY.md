@@ -128,7 +128,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 44 | Products display options | core/pos/products/ui-settings-form.tsx | W/components/catalogue-display-options.tsx | PARTIAL | look | S | No meta-data keys field |
 | 45 | Cart display options | core/pos/cart ui-settings-form | W/components/cart-settings.tsx | PARTIAL | behaviour | S | Auto-show and auto-print receipt are there. Missing: "Open the cash drawer for Paid in and Paid out" with its drawer line, which needs a printer that can kick a drawer |
 | 46 | Column switches with "Restore default settings" | core/components/ui-settings | W/components/area-display-options.tsx | MATCH | – | – | |
-| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | MISSING | look | S | "Reordering is not offered"; no resize in any table |
+| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | PARTIAL | look | S | Order moves by buttons, not by drag; no resize in any table |
 
 ### Catalogue, search, barcode, variations
 

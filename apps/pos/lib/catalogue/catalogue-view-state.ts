@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { normalizeCatalogueViewState } from '@tallyui/pos';
 import type { CatalogueViewState } from '@tallyui/pos';
+import { placeMissing } from '../area-columns';
 
 export const CATALOGUE_VIEW_KEY = 'tallywoo.catalogue_view.v1';
 export type CatalogueColumnId = 'name' | 'price' | 'stock' | 'category' | 'sku' | 'barcode';
@@ -102,10 +103,7 @@ export function normalizeCatalogueColumns(raw: unknown): CatalogueColumnSetting[
     if (!column || columns.some(kept => kept.id === column.id)) continue;
     columns.push({ id: column.id, visible: column.id === 'name' ? true : entry.visible });
   }
-  for (const { id, visible } of CATALOGUE_COLUMNS) {
-    if (!columns.some(column => column.id === id)) columns.push({ id, visible });
-  }
-  return columns;
+  return placeMissing(columns, CATALOGUE_COLUMNS.map(({ id, visible }) => ({ id, visible })));
 }
 
 export function normalizeCatalogueTileFields(raw: unknown): CatalogueTileFields {

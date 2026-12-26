@@ -114,9 +114,9 @@ test('switching Payment Method off hides its header and cells, survives a remoun
   expect(loadAreaColumns('orders', ORDERS_COLUMNS)).toEqual(defaults);
 });
 
-test('the table draws only the visible columns, in its own order, and keeps the chevron', () => {
+test('the table draws only the visible columns, in the order given, and keeps the chevron', () => {
   render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} visible={['total', 'status']} now={() => new Date(2026, 10, 10, 15, 0)} />);
-  expect(headers()).toEqual(['Status', 'Total']);
+  expect(headers()).toEqual(['Total', 'Status']);
   expect(row().queryByText('901')).toBeNull();
   expect(row().getByText('On hold')).not.toBeNull();
   expect(screen.getByTestId('history-open-901')).not.toBeNull();
@@ -133,7 +133,11 @@ test('an unknown id, a missing id, a malformed row or invalid JSON falls back to
   const storage = memoryStorage();
   const key = areaColumnsKey('orders');
   storage.setItem(key, JSON.stringify([{ id: 'billing', visible: false }, { id: 'total', visible: false }, { id: 'status', visible: 'no' }]));
-  expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual(rows('total'));
+  expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual([
+    { id: 'total', visible: false, display: [{ id: 'payment_method', visible: false }] }, { id: 'status', visible: true },
+    { id: 'number', visible: true }, { id: 'customer_id', visible: true }, { id: 'date_created_gmt', visible: true },
+    { id: 'payment_method', visible: true },
+  ]);
   storage.setItem(key, '{not json');
   expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual(defaults);
   storage.setItem(key, JSON.stringify({ columns: [] }));
