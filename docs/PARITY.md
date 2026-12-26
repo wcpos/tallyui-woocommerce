@@ -273,7 +273,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 149 | Tap status or customer to filter | cells | orders-table.tsx | MATCH | – | – | |
 | 150 | Open an order | cells/actions.tsx | orders-table.tsx | MATCH | – | – | |
 | 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx:295 | PARTIAL | look | M | View only |
-| 152 | Identity line and status badge | orders/edit/view.tsx | order-detail.tsx | PARTIAL | look | S | Date only; no store, cashier, created via |
+| 152 | Identity line and status badge | orders/edit/view.tsx | order-detail.tsx; order-identity.ts | MATCH | look | S | When, store, cashier and created via. Created via is written as its word, where v2 draws an icon with the word in a tooltip |
 | 153 | View: items, totals, payments, refunds, customer | view.tsx | order-detail.tsx | MATCH | – | – | |
 | 154 | Re-open an order into the cart | orders/use-reopen-order.ts | none (refused-order reopen only) | MISSING | behaviour | M | |
 | 155 | Delete an order | view.tsx | none | MISSING | behaviour | S | |
