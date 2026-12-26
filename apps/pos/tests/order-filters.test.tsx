@@ -2,13 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { StoreOrder } from '@tallyui/core';
+import type { PaymentMethodDescriptor, StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import type { OrderHistorySource } from '../lib/orders/order-history';
 
 beforeEach(() => {
@@ -41,12 +42,14 @@ const order: StoreOrder = {
   discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 300,
 };
 const scope = { cashierId: '2', createdVia: 'woocommerce-pos' };
-async function setup(fields: OrderHistorySource['fields'] = ['status', 'customerId', 'cashierId', 'storeId', 'createdVia', 'dateRange'], row: StoreOrder = order) {
+async function setup(fields: OrderHistorySource['fields'] = ['status', 'customerId', 'cashierId', 'storeId', 'createdVia', 'dateRange'],
+  row: StoreOrder = order, paymentMethods?: readonly PaymentMethodDescriptor[]) {
   const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
   const onCustomerSearch = vi.fn().mockResolvedValue([{ id: '7', name: 'Ada Lovelace' }]);
   render(<SessionProvider><OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
     <OrderStoreReady />
-    <OrdersScreen onBack={() => {}} history={{ fields, list }} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch} />
+    <OrdersScreen onBack={() => {}} history={{ fields, list }} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch}
+      paymentMethods={paymentMethods} />
     <PortalHost />
   </OutboxProvider></SessionProvider>);
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
@@ -61,6 +64,30 @@ test('resting scope shows only supported pills and does not count as a filter', 
     expect(screen.getByTestId(id)).not.toBeNull();
   }
   for (const id of ['order-filter-payment-method', 'order-filter-register', 'orders-filter-clear-all']) expect(screen.queryByTestId(id)).toBeNull();
+});
+
+test('the Payment Method pill lists both till methods and filters within the resting scope', async () => {
+  const { list } = await setup(['cashierId', 'createdVia', 'paymentMethod'], order, APP_PAYMENT_METHODS);
+  fireEvent.click(screen.getByTestId('order-filter-payment-method'));
+  expect((await screen.findByTestId('order-filter-payment-method-pos_cash')).textContent).toContain('Cash');
+  const card = screen.getByTestId('order-filter-payment-method-pos_card');
+  expect(card.textContent).toContain('Card');
+  fireEvent.click(card);
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, paymentMethod: 'pos_card' }));
+});
+
+test('a method found only on an order keeps its pill label after an empty reload', async () => {
+  const { list } = await setup(['cashierId', 'createdVia', 'paymentMethod'], {
+    ...order, payments: [{ method: 'legacy', title: 'Gift voucher', amountMinor: 300 }],
+  }, APP_PAYMENT_METHODS);
+  list.mockResolvedValue({ orders: [], hasMore: false });
+  fireEvent.click(screen.getByTestId('order-filter-payment-method'));
+  const voucher = await screen.findByTestId('order-filter-payment-method-legacy');
+  expect(voucher.textContent).toContain('Gift voucher');
+  fireEvent.click(voucher);
+  await screen.findByText('No orders match these filters');
+  expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, paymentMethod: 'legacy' });
+  expect(screen.getByTestId('order-filter-payment-method').textContent).toContain('Gift voucher');
 });
 
 test('status reloads page one with the resting scope', async () => {

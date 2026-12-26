@@ -1862,7 +1862,7 @@ test('under Store, an order left out in the Orders table leaves the store figure
   expect(text('hero-orders')).toBe('1');
 }, 20_000);
 
-test("under Store, products and categories keep this till's totals and name, and a chosen cashier's print names this till", async () => {
+test("under Store, products and categories keep this till's totals and name, and a chosen cashier's print names the store", async () => {
   const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [storeOrder({
     id: '900', totalMinor: 2500, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 2500 }],
     refunds: [{ id: 'r1', amountMinor: 500 }],
@@ -1880,5 +1880,17 @@ test("under Store, products and categories keep this till's totals and name, and
   await choose('cashier', '2');
   await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
   await printSummary();
-  expect(text('sales-summary-scope')).toBe(`Today · ${app.register.registerName} · Paul`);
+  expect(text('sales-summary-scope')).toBe(`Today · ${stores[0].name} · Paul`);
+}, 20_000);
+
+test("under Store, a chosen cashier's figures include orders from other tills", async () => {
+  const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [
+    storeOrder({ id: '900', cashierId: '2', totalMinor: 2500, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 2500 }] }),
+    storeOrder({ id: '901', cashierId: '9', totalMinor: 1000, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 1000 }] }),
+  ], hasMore: false, total: 2 }));
+  await setup({ connector: storeConnector(listOrders) });
+  await waitFor(() => expect(text('hero-total')).toBe('$35.00'));
+  await choose('cashier', '2');
+  await waitFor(() => expect(text('hero-total')).toBe('$25.00'));
+  expect(text('hero-orders')).toBe('1');
 }, 20_000);

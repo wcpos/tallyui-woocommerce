@@ -57,7 +57,7 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
   return {
     key: order.clientOrderId ?? `store:${order.id}`, at: new Date(local ? local.createdAt : order.placedAt),
     currency: order.currency, totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
-    items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? null,
+    items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? order.cashierId ?? null,
     state: 'store', counted, payments,
     taxRates: order.taxLines.map(({ ratePpm, label, amountMinor }) => ({
       ratePpm, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
