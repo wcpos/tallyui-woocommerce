@@ -139,6 +139,38 @@ test('a refused note and a failed save both say so', async () => {
   expect(update.mock.calls).toEqual([[context, '901', change], [context, '901', change]]);
 });
 
+test('a save that fails while the store is down keeps the note', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected'));
+  const redraw = await openOrder();
+  await typeNote();
+  read.mockRejectedValueOnce(new Error('Disconnected'));
+  await pressSave();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByTestId('order-edit-form-note-error').textContent)
+    .toBe('Could not save. Check the connection and try again.');
+  expect(note().value).toBe('Side door');
+  expect(screen.queryByTestId('order-edit-read-failed')).toBeNull();
+  redraw('offline');
+  expect(screen.getByTestId('order-edit-form-locked').textContent).toContain('Editing needs a connection to the store.');
+  expect(note().value).toBe('Side door');
+  redraw();
+  expect(screen.queryByTestId('order-edit-form-locked')).toBeNull();
+  await pressSave();
+  expect(update.mock.calls).toEqual([[context, '901', change], [context, '901', change]]);
+  expect(screen.queryByTestId('order-edit-form-note-error')).toBeNull();
+  expect(note().value).toBe('Side door');
+});
+
+test('an order that is gone after a failed save says so', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected'));
+  await openOrder();
+  await typeNote();
+  read.mockResolvedValueOnce(null);
+  await pressSave();
+  expect(screen.getByTestId('order-edit-not-found').textContent).toBe('The store no longer has this order.');
+  expect(screen.queryByTestId('order-edit-form-note-input')).toBeNull();
+});
+
 test('offline and failing storage lock the form', async () => {
   const redraw = await openOrder();
   await typeNote();

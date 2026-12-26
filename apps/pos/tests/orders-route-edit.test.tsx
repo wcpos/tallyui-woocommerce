@@ -28,7 +28,7 @@ const connector = {
   id: 'woocommerce', orderEdit: {},
   auth: { getHeaders: ({ token }: { token: string }) => ({ Authorization: `Bearer ${token}` }) },
 };
-const mayReopen = { known: true, granted: ['reopen_woocommerce_pos_sales'] };
+const mayReopen = { known: true, granted: ['reopen_woocommerce_pos_sales'], registry: true };
 
 const signIn = (accessToken: string, id = 2) => {
   mocks.session = {
@@ -69,12 +69,16 @@ test('only a cashier who may reopen sales gets the edit', () => {
   const { rerender } = render(<Orders />);
   expect(mocks.orderEdit).toBeDefined();
   for (const [cashier, withConnector] of [
-    [{ known: true, granted: [] }, connector],
-    [{ known: false, reason: 'Unavailable' }, connector],
+    [{ known: true, granted: [], registry: true }, connector],
+    [{ known: false, reason: 'Unavailable', registry: true }, connector],
     [mayReopen, { ...connector, orderEdit: undefined }],
   ]) {
     open(cashier, withConnector);
     rerender(<Orders />);
     expect(mocks.orderEdit).toBeUndefined();
   }
+  // A plugin before 2.1.0 has no such permission.
+  open({ known: true, granted: [], registry: false });
+  rerender(<Orders />);
+  expect(mocks.orderEdit).toBeDefined();
 });

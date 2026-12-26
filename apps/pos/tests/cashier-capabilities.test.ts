@@ -41,8 +41,8 @@ test.each([
 });
 
 test.each<CashierCapabilities>([
-  { known: false, reason: 'Unavailable' },
-  { known: true, granted: [] },
+  { known: false, reason: 'Unavailable', registry: true },
+  { known: true, granted: [], registry: true },
 ])('closes every gate for $known with no grants', cashier => {
   expect(deriveUserCapabilities(cashier)).toEqual({
     canEditProducts: false,
@@ -61,8 +61,14 @@ test.each<CashierCapabilities>([
 });
 
 test('only reopen_woocommerce_pos_sales permits editing a store order', () => {
-  expect(deriveUserCapabilities({ known: true, granted: ['edit_shop_orders'] }).canReopenSales).toBe(false);
-  expect(deriveUserCapabilities({ known: true, granted: ['reopen_woocommerce_pos_sales'] }).canReopenSales).toBe(true);
+  expect(deriveUserCapabilities({ known: true, granted: ['edit_shop_orders'], registry: true }).canReopenSales).toBe(false);
+  expect(deriveUserCapabilities({ known: true, granted: ['reopen_woocommerce_pos_sales'], registry: true }).canReopenSales).toBe(true);
+  // A plugin before 2.1.0 has no such permission to grant.
+  for (const registry of [{ registry: false }, {}]) {
+    for (const cashier of [{ known: true, granted: [], ...registry }, { known: false, reason: 'Unavailable', ...registry }] as const) {
+      expect(deriveUserCapabilities(cashier)).toMatchObject({ canReopenSales: true, canEditProducts: false });
+    }
+  }
 });
 
 test.each(['create_customers', 'promote_users'])('%s permits creating customers', capability => {
