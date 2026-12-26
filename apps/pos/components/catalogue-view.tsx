@@ -350,7 +350,7 @@ export function CatalogueView({
     : status === 'starting' || status === 'syncing' ? 'Sync is still starting — some products may not be found yet.' : undefined;
   const searchSlot = <View testID="catalogue-search-slot" className={wide ? 'gap-3 pt-1 pb-1' : 'gap-2'}>
     <View className="flex-row items-center gap-2">
-      {/* h-11: v2's control height `h-ctl`, 44 px (monorepo apps/main/global.css:40), over TallyUI's 40. */}
+      {/* h-11 matches both v2's control height `h-ctl`, 44 px (monorepo apps/main/global.css:40), and TallyUI's default. */}
       <SearchInput testID="catalogue-search" className="h-11 flex-1" value={draft} onChangeText={text => dispatch({ type: 'draft', draft: text })} placeholder="Search products"
         onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code); }} />
       {/* v2 index.tsx:578-581: the camera button sits after the search, before the view toggle. */}
