@@ -1,4 +1,4 @@
-import { useRef, type JSX, type KeyboardEvent, type ReactNode } from 'react';
+import type { JSX, KeyboardEvent, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Path, Polyline } from 'react-native-svg';
 import { createSvgIcon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@tallyui/components';
@@ -8,6 +8,7 @@ import type { PosOrder } from '@tallyui/pos';
 import type { AreaColumn } from '../lib/area-columns';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
+import { useNearEnd } from '../lib/near-end';
 import { orderRowCells, orderTableItems, type OrderRowCells, type OrderTableItem, type OrderTableRow, type OrderTone } from '../lib/orders/order-days';
 import { useRowKeyboard } from '../lib/orders/use-row-keyboard';
 import { BAR } from './customers-screen';
@@ -186,15 +187,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   footer?: ReactNode;
   now?: () => Date;
 }) {
-  // v2's list (data-table/index.tsx:388, FlatList `onEndReachedThreshold={0.1}`): it asks for more within a tenth
-  // of a viewport of its end, which also covers rows that do not fill it; the screen guards the rest.
-  const size = useRef({ viewport: 0, content: 0, fired: 0 });
-  function nearEnd(offset = 0) {
-    const { viewport, content, fired } = size.current;
-    if (!onEndReached || !viewport || !content || content === fired || content - viewport - offset > viewport * 0.1) return;
-    size.current.fired = content;
-    onEndReached();
-  }
+  const scroll = useNearEnd(onEndReached);
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158): a touch tablet gets the touch rows; a narrow mouse window keeps them too.
   const pointer = usePointer();
@@ -213,13 +206,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const frame = (
     <>
       <TableSurface testID="orders-table-surface">
-        <ScrollView testID="orders-scroll" className="flex-1" scrollEventThrottle={16}
-          onLayout={event => { size.current.viewport = event.nativeEvent.layout.height; nearEnd(); }}
-          onContentSizeChange={(_, height) => { size.current.content = height; nearEnd(); }}
-          onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-            Object.assign(size.current, { viewport: layoutMeasurement.height, content: contentSize.height });
-            nearEnd(contentOffset.y);
-          }}>
+        <ScrollView testID="orders-scroll" className="flex-1" {...scroll}>
           <View testID="orders-keyboard" {...webProps as ViewProps}>
           {touchRows ? <View testID="orders-rows">
             {placeholder && SKELETON_ROWS.map(i => (
