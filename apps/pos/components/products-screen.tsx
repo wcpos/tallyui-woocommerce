@@ -55,6 +55,7 @@ import { StatusDot } from './status-dot';
 import { Segmented } from './segmented';
 import { FieldLabel } from './select-chevron';
 import { CaptionRowInset, TableCount, TableSurface, useCatalogueSync } from './table-surface';
+import { ListErrorBoundary } from './inline-error-boundary';
 import type { StatusTone } from './status-dot';
 
 // The image cell's square, about v2's thumbnail.
@@ -503,7 +504,8 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           </Button>
         ) : null}
       </View>
-      <TableSurface testID="products-variations-surface">
+      {/* Only the list: a broken row leaves the crumb and Escape, the way back. */}
+      <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-variations-surface">
         {variations.length === 0 ? noVariations : touchRows ? (
           <ScrollView testID="products-variations-body">
             {variations.map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={drilled} currency={currency} locale={locale} />)}
@@ -512,13 +514,13 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           // In the doc's order, as v2's pane lists them (menu_order); its head row has no sort.
           <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} showUnsellable />
         )}
-      </TableSurface>
+      </TableSurface>}</ListErrorBoundary>
     </LevelBack>
   ) : null;
 
   // v2's ListEmptyComponent (data-table/index.tsx:392-414) and DataTableSkeletonRows (skeleton.tsx:34-69): mid-sync an
   // empty list is rows in flight, not "No products yet". ProductTable drops its header with no rows, so bars only.
-  const body = total === 0 && sync.active ? (
+  const body = (): ReactNode => total === 0 && sync.active ? (
     <View testID="products-syncing-rows" accessibilityLabel="Loading products…" aria-busy className="flex-1 overflow-hidden">
       {touchRows ? SYNCING_ROWS.map(i => (
         <View key={i} testID={`products-syncing-row-${i}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2">
@@ -576,14 +578,14 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
         </AreaToolbar>
         <View testID="products-filter-row" className={`pb-2 ${gutter}`}>
           {/* v2's ChipRow (chip-row/index.tsx:29-37): the chips stay on one row that scrolls sideways at every width. */}
-          <ScrollView testID="products-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+          <ListErrorBoundary><ScrollView testID="products-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             contentContainerClassName="items-center gap-2">
             {/* v2's `changed >= 2` Clear all (components/product/filter-bar/index.tsx:25-31,61-65): the filters only; the search stays. */}
             <CatalogueFilterChips products={products} filters={filters} onChange={setFilters} trailing={filtersOn >= 2
               ? <Button testID="products-filter-clear-all" variant="ghost" onPress={() => setFilters({})}><Text>Clear all</Text></Button> : undefined} />
-          </ScrollView>
+          </ScrollView></ListErrorBoundary>
         </View>
-        {drilled ? pane : <TableSurface testID="products-table-surface">{body}</TableSurface>}
+        {drilled ? pane : <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-table-surface">{body()}</TableSurface>}</ListErrorBoundary>}
         {drilled ? (
           // v2's VariationTableFooter: the parent's own variation list is the total, never fewer than are drawn.
           variations.length > 0 && <CaptionRowInset>

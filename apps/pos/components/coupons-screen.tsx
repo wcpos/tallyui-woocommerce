@@ -9,7 +9,7 @@
 // API; the coupons collection is replicated from the server, so this screen never writes to it. The expiry date shows in the device's time zone, not the store's (v2's date-picker-input.tsx), and the
 // Expires chip opens v2's range calendar with its presets, using device days rather than the store's.
 import { useEffect, useState } from 'react';
-import type { ComponentType, JSX } from 'react';
+import type { ComponentType, JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
@@ -44,6 +44,7 @@ import { SortHead } from './sort-head';
 import { StatusDot } from './status-dot';
 import type { StatusTone } from './status-dot';
 import { CaptionRowInset, TableCount, TableSurface, useCatalogueSync } from './table-surface';
+import { ListErrorBoundary } from './inline-error-boundary';
 
 // v2 coupons/discount-type-label.ts with the English strings of core.json; an unknown type reads as itself.
 const TYPE_LABELS: Record<string, string> = { percent: 'Percentage', fixed_cart: 'Fixed Cart', fixed_product: 'Fixed Product' };
@@ -402,7 +403,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
 
   // v2's syncing rows (data-table/index.tsx:198-200, :402-407), in products-screen's pattern: mid-sync an empty list is
   // rows in flight, not "No coupons yet". No header with no rows, so bars only.
-  const body = total === 0 && sync.active ? (
+  const body = (): ReactNode => total === 0 && sync.active ? (
     <View testID="coupons-syncing-rows" accessibilityLabel="Loading coupons…" aria-busy className="flex-1 overflow-hidden">
       {touchRows ? SYNCING_ROWS.map(i => (
         <View key={i} testID={`coupons-syncing-row-${i}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2">
@@ -463,7 +464,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
       </AreaToolbar>
       <View testID="coupons-filter-row" className={`pb-2 ${gutter}`}>
         {/* v2's ChipRow (chip-row/index.tsx:29-37, coupons/filter-bar/index.tsx:17): one row that scrolls sideways. */}
-        <ScrollView testID="coupons-filter-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        <ListErrorBoundary><ScrollView testID="coupons-filter-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
           {pill('status', InfoIcon, 'Status', STATUS_CHOICES)}
           {pill('discount_type', PercentIcon, 'Discount Type', TYPE_CHOICES)}
@@ -471,9 +472,9 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
           {Object.keys(filters).length >= 2 && (
             <Button testID="coupons-filter-clear-all" variant="ghost" size="sm" onPress={() => setFilters({})}><Text>Clear all</Text></Button>
           )}
-        </ScrollView>
+        </ScrollView></ListErrorBoundary>
       </View>
-      <TableSurface testID="coupons-table-surface">{body}</TableSurface>
+      <TableSurface testID="coupons-table-surface"><ListErrorBoundary resetKey={query}>{body}</ListErrorBoundary></TableSurface>
       {shown.length > 0 && (
         <CaptionRowInset><TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} onClearAndSync={sync.clearAndSync ? () => { clear(); sync.clearAndSync!(); } : undefined} /></CaptionRowInset>
       )}
