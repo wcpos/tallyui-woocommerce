@@ -637,3 +637,21 @@ test('an order whose record does not draw shows the bar in its sheet, and Dismis
   expect(screen.getByTestId('history-row-901')).not.toBeNull();
   expect(screen.getByTestId('search-orders')).not.toBeNull();
 });
+
+test('the next order opened from the keyboard draws in the same sheet, without the bar of the one before', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const damaged = { ...storeOrder, lines: [{ ...storeOrder.lines[0], name: { en: 'Espresso' } }] } as unknown as StoreOrder;
+  const next = { ...healthyOrder, placedAt: '2026-10-15T09:00:00Z', lines: [{ ...storeOrder.lines[0], name: 'Flat white' }] };
+  await setup(async () => ({ kind: 'results', results: [] }), { list: async () => ({ orders: [damaged, next], hasMore: false }) }, false);
+  await screen.findByTestId('history-row-902');
+  fireEvent.keyDown(screen.getByTestId('orders-keyboard'), { key: 'ArrowDown' });
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-901'), { key: 'Enter' });
+  const sheet = await screen.findByTestId('order-modal');
+  expect(within(sheet).getByTestId('error-boundary-fallback')).not.toBeNull();
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-901'), { key: 'ArrowDown' });
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-902'), { key: 'Enter' });
+  await vi.waitFor(() => expect(within(sheet).getByTestId('order-modal-title').textContent).toBe('Order #902'));
+  expect(within(sheet).getByText('Flat white')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(screen.getByTestId('order-modal')).toBe(sheet);
+});

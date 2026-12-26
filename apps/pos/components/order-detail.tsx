@@ -300,7 +300,7 @@ export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, k
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="order-modal" accessibilityLabel={`Order #${order.reference}`} className={ORDER_SHEET}>
-        <ListErrorBoundary onDismiss={onClose}>
+        <ListErrorBoundary resetKey={order.id} onDismiss={onClose}>
         <OrderDetailView order={order} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
         </ListErrorBoundary>
       </DialogContent>
