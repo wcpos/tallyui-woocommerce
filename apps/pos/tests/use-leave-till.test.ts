@@ -49,3 +49,22 @@ test('a failed switch with an empty cart is said and nothing is unheld', async (
   expect(context.say).toHaveBeenCalledWith('Sign-in failed');
   expect(context.unhold).not.toHaveBeenCalled();
 });
+
+test.each([
+  ['has something to say ends with both sentences', 'Coupon ten was removed: it has expired.', 'Sign-in failed. Coupon ten was removed: it has expired.'],
+  ['is fine ends with its own sentence', null, 'Sign-in failed.'],
+])('a failed switch whose resume %s', async (_name, resumed, last) => {
+  const sale = { stage: { kind: 'cart' }, saving: false };
+  const context = { hold: vi.fn(), unhold: vi.fn(), onSwitchCashier: vi.fn(), onAddCashier: vi.fn(), say: vi.fn() };
+  const held = { id: 'held' };
+  context.hold.mockResolvedValue(held);
+  context.onSwitchCashier.mockResolvedValue('Sign-in failed.');
+  // A finished resume clears the message line before it answers.
+  context.unhold.mockImplementation(async () => { context.say(undefined); return resumed; });
+  const { result } = renderHook(() => useLeaveTill(sale as never, context as never));
+
+  await act(async () => { await result.current('u2'); });
+
+  expect(context.unhold).toHaveBeenCalledExactlyOnceWith(held);
+  expect(context.say).toHaveBeenLastCalledWith(last);
+});

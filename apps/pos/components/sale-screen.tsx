@@ -210,7 +210,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   useCheckoutBack(() => { if (outbox.enabled && props.multiplePayments === true) requestCancel(); else sale.cancelTender(); },
     { enabled: sale.stage.kind === 'tender' && !cancelling });
   const [message, setMessage] = useState<string>();
-  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setMessage);
+  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency);
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, unhold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
