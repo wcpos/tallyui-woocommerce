@@ -1,5 +1,6 @@
 import { SessionExpiredError } from '../auth/session';
 import type { Session } from '../auth/session';
+import { fetchWithDeadline } from '../online/fetch-with-deadline';
 
 export interface StoreAddress {
   address1?: string; address2?: string; city?: string; state?: string; postcode?: string; country?: string;
@@ -86,7 +87,7 @@ export function toBcp47Locale(value: unknown): string | undefined {
 }
 
 export async function fetchStoreInfo(
-  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetch,
+  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetchWithDeadline,
 ): Promise<StoreInfo> {
   const response = await fetchImpl(`${session.site.wcposApiUrl}/stores`, { headers });
   // The store answers 401 for a missing, expired or revoked token: the session must be held for a fresh sign-in.

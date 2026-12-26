@@ -1,3 +1,4 @@
+import { fetchWithDeadline } from '../online/fetch-with-deadline';
 import type { Session } from './session';
 
 // `registry`: true on WCPOS 2.1.0 or later, whose plugin grants the selling permissions; absent or false on an older
@@ -37,7 +38,7 @@ export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
 export const CREATE_CUSTOMERS_DENIED_DEMO: string = 'Creating customers is turned off on this demo store.';
 
 export async function fetchCashierCapabilities(
-  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetch,
+  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetchWithDeadline,
 ): Promise<CashierCapabilities> {
   let response: Response;
   try {
@@ -64,7 +65,7 @@ export async function fetchCashierCapabilities(
 /** Whether the store's plugin has the permission registry (2.1.0 or later). An answer that cannot be read counts as a
  *  plugin that has it, so it never opens the gates (ADR 0006). */
 export async function fetchPermissionRegistry(
-  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetch,
+  session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetchWithDeadline,
 ): Promise<boolean> {
   try {
     const response = await fetchImpl(`${session.site.wcposApiUrl}/site`, { headers });

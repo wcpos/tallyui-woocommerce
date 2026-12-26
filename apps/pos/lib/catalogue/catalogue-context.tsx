@@ -15,6 +15,8 @@ interface CatalogueContextValue {
   progress?: number;
   notice?: { code: string; message?: string; fixedBy?: 'till' | 'store' };
   error?: string;
+  // Starts again from the beginning; only with status 'error', when nothing local was opened yet.
+  retry?: () => void;
 }
 
 /** The value outside a CatalogueProvider: compare with it to know that none is mounted. */
@@ -24,6 +26,7 @@ export const CatalogueContext = createContext<CatalogueContextValue>(NO_CATALOGU
 export function CatalogueProvider({ children }: { children: ReactNode }): JSX.Element {
   const { session, hold, ready } = useSession();
   const [value, setValue] = useState<CatalogueContextValue>({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
+  const [attempt, setAttempt] = useState(0);
   const latestSession = useRef(session);
   const latestHold = useRef(hold);
   const active = useRef<{ catalogue: Catalogue; token: string } | null>(null);
@@ -42,12 +45,16 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
     }
     let disposed = false;
     let catalogue: Catalogue | undefined;
+    let reached = 0;
     const subscriptions: { unsubscribe(): void }[] = [];
     setValue({ catalogue: null, products: [], productsLoaded: false, status: 'starting', progress: 5 });
     void (async () => {
       try {
         const started = await startCatalogue(initialSession, {
-          onProgress: progress => { if (!disposed) setValue(previous => ({ ...previous, progress })); },
+          onProgress: progress => {
+            reached = progress;
+            if (!disposed) setValue(previous => ({ ...previous, progress }));
+          },
         });
         if (disposed) { await started.stop(); return; }
         catalogue = started;
@@ -74,6 +81,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         }
         if (!disposed) setValue(previous => ({
           ...previous, status: 'error', progress: undefined, error: storageStartMessage(error) ?? (error instanceof Error ? error.message : String(error)),
+          // From 50 percent on the database may be half made, so only a page reload is a safe way to start again.
+          retry: reached < 50 ? () => setAttempt(count => count + 1) : undefined,
         }));
       }
     })();
@@ -83,7 +92,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
       active.current = null;
       if (catalogue) void catalogue.stop();
     };
-  }, [home, userId, ready]);
+  }, [home, userId, ready, attempt]);
 
   useEffect(() => {
     if (active.current && active.current.catalogue === value.catalogue && token && active.current.token !== token) {

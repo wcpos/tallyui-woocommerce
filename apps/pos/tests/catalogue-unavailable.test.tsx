@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { of } from 'rxjs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
-import { CASHIERS_KEY, saveSession, SESSION_KEY } from '../lib/auth/session';
+import { CASHIERS_KEY, saveSession, SESSION_KEY, SessionExpiredError } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { CatalogueContext, CatalogueProvider, useCatalogue } from '../lib/catalogue/catalogue-context';
 import { StoreAccessDeniedError } from '../lib/catalogue/store-info';
@@ -83,4 +84,69 @@ test('the provider starts at 5, follows the steps, and ignores a start that was 
   act(() => fireEvent.click(screen.getByTestId('catalogue-error-sign-out')));
   act(() => onProgress(90));
   expect(screen.getByTestId('progress').textContent).toBe('undefined');
+});
+
+const TOO_LATE = 'The store did not answer in 30 seconds.';
+const retryButton = () => screen.queryByTestId('catalogue-error-retry');
+
+/** The till's notice over the real provider; returns the provider's current `retry`. */
+function drawStart() {
+  let retry: (() => void) | undefined;
+  function Notice() {
+    const value = useCatalogue();
+    retry = value.retry;
+    return <CatalogueUnavailable message={value.error ?? value.status} />;
+  }
+  render(<SessionProvider><CatalogueProvider><Notice /></CatalogueProvider></SessionProvider>);
+  return () => retry;
+}
+
+test('R1: a start that failed before the database offers Try again, which starts from the beginning', async () => {
+  mocks.startCatalogue.mockReset().mockRejectedValueOnce(new Error(TOO_LATE)).mockReturnValue(new Promise(() => {}));
+  const retry = drawStart();
+  await screen.findByText(TOO_LATE);
+  expect(bar()).toBeNull();
+  await act(async () => { fireEvent.click(retryButton()!); });
+  expect(bar()!.getAttribute('aria-valuenow')).toBe('5');
+  expect(screen.queryByText(TOO_LATE)).toBeNull();
+  expect(retryButton()).toBeNull();
+  expect(retry()).toBeUndefined();
+  expect(mocks.startCatalogue).toHaveBeenCalledTimes(2);
+});
+
+test.each([[25, true], [50, false]])('R2: a start that fails after %i percent offers Try again: %s', async (percent, offered) => {
+  mocks.startCatalogue.mockReset().mockImplementation(async (_session, { onProgress }) => {
+    onProgress(percent);
+    throw new Error(TOO_LATE);
+  });
+  drawStart();
+  await screen.findByText(TOO_LATE);
+  expect(retryButton() !== null).toBe(offered);
+});
+
+test('R3: a refused sign-in offers no Try again', async () => {
+  mocks.startCatalogue.mockReset().mockRejectedValue(new SessionExpiredError());
+  drawStart();
+  await screen.findByText('The store did not accept this sign-in. Log in again to load the catalogue.');
+  expect(retryButton()).toBeNull();
+});
+
+test('R4: quick presses leave exactly one running catalogue', async () => {
+  const starts: { stop: ReturnType<typeof vi.fn>; resolve: () => void }[] = [];
+  mocks.startCatalogue.mockReset().mockRejectedValueOnce(new Error(TOO_LATE)).mockImplementation(() => new Promise(resolve => {
+    const stop = vi.fn(async () => {});
+    starts.push({ stop, resolve: () => resolve({
+      stop, db: { products: { find: () => ({ $: of([]) }) } }, notice$: of(undefined), productsReady$: of(true),
+    }) });
+  }));
+  const retry = drawStart();
+  await screen.findByText(TOO_LATE);
+  const pressed = retry()!;
+  await act(async () => { fireEvent.click(retryButton()!); fireEvent.click(retryButton()!); });
+  // A press that comes after the button went replaces the start that is running.
+  await act(async () => { pressed(); });
+  expect(starts.length).toBeGreaterThan(1);
+  await act(async () => { starts.forEach(({ resolve }) => resolve()); });
+  await screen.findByText('ready');
+  expect(starts.map(({ stop }) => stop.mock.calls.length)).toEqual(starts.map((_, index) => (index < starts.length - 1 ? 1 : 0)));
 });
