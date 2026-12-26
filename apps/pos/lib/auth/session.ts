@@ -1,3 +1,4 @@
+import { fetchWithDeadline } from '../online/fetch-with-deadline';
 import type { AuthTokens } from './login';
 import type { StoreSite } from './site';
 
@@ -46,7 +47,7 @@ export function saveCashiers(cashiers: Record<string, Session[]>, storage?: Stor
 export class SessionExpiredError extends Error {}
 
 export async function refreshSession(
-  session: Session, fetchImpl: typeof fetch = fetch, nowSeconds = Math.floor(Date.now() / 1000),
+  session: Session, fetchImpl: typeof fetch = fetchWithDeadline, nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<Session> {
   if (session.tokens.expiresAt - REFRESH_WINDOW_SECONDS > nowSeconds) return session;
   const response = await fetchImpl(`${session.site.wcposApiUrl}/auth/refresh`, {
