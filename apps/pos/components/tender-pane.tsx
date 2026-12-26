@@ -26,6 +26,23 @@ export function physicalKey(key: string): TenderKey | undefined { return /^[0-9]
 export function editable(node: unknown): boolean {
   return typeof Element !== 'undefined' && node instanceof Element && node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 }
+// Keys that neither end a scanned code nor are part of it (the library pane's list).
+const MODIFIER_KEYS = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|Dead|Process|Unidentified)$/;
+/** Swallows a scanned code's Enter, which would press the focused tile and lift a refused amount. In capture: Pressable stops Enter. */
+export function useScanEnterGuard(refused: boolean | undefined): (event: KeyboardEvent<HTMLElement>) => void {
+  // A digit was typed, and since then only characters other than Space: a code may end in a letter or a sign.
+  const digitLast = useRef(false);
+  return event => {
+    const { key, metaKey, ctrlKey, altKey, target } = event;
+    if (key === 'Enter') {
+      if (!refused || !digitLast.current || editable(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (metaKey || ctrlKey || altKey || MODIFIER_KEYS.test(key)) return;
+    else if (key.length > 1 || key === ' ') digitLast.current = false;
+    else if (/^[0-9]$/.test(key) && !editable(target)) digitLast.current = true;
+  };
+}
 // WCPOS v2: tender-figures.ts:25.
 const QUICK_TENDER_STEPS = [5, 10, 50] as const;
 /** order.create's bound on `payments[].reference`, in UTF-16 units: a typed reference never goes past what finalize keeps. */
@@ -71,6 +88,7 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
     const active = document.activeElement;
     if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
   }, [tender]);
+  const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
@@ -85,7 +103,8 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
   const noChange = !method.givesChange && entry > balance;
   const fmt = (amount: number) => formatMoney({ amount, currency: sale.order.currency }) ?? '';
   // WCPOS v2: tender-pane.tsx:302-306, 334.
-  const hint = noChange ? `Only ${fmt(balance)} is due — ${method.title} can't give change`
+  const hint = state.entryRefused ? 'That number is too large. Clear it to type an amount.'
+    : noChange ? `Only ${fmt(balance)} is due — ${method.title} can't give change`
     : entry > 0 && applied < balance ? `Part payment · ${fmt(balance - applied)} left after this` : '';
 
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
@@ -107,8 +126,8 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
   }
 
   // WCPOS v2: tender-pane.tsx:363-374.
-  const keys: ViewProps & { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void } = {
-    tabIndex: -1, onKeyDown: event => {
+  const keys: ViewProps & Record<'onKeyDown' | 'onKeyDownCapture', (event: KeyboardEvent<HTMLElement>) => void> = {
+    tabIndex: -1, onKeyDownCapture, onKeyDown: event => {
       const { key, metaKey, ctrlKey, altKey, target } = event;
       const name = physicalKey(key);
       if (sale.saving || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;

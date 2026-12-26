@@ -154,7 +154,7 @@ function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: 
 }
 
 // v2 dialog/index.tsx:76 `side="right" size="2xl"` (w-200), on the app's right sheet (sheet.tsx RIGHT_SHEET).
-const SHEET = 'left-auto right-0 top-0 h-full w-full max-w-200 translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
+const SHEET = 'fixed left-auto right-0 top-0 h-full w-full max-w-200 translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
 
 // lucide `refresh-cw`, v2's `refresh` icon, as table-surface.tsx's TableCount draws it (not exported there).
 const SyncIcon = createSvgIcon('SyncIcon', () => <><Path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><Path d="M21 3v5h-5" />

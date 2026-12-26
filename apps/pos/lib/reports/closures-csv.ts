@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   'reports.csv_closed': 'Closed',
   'reports.csv_closer': 'Closer',
   'reports.csv_status': 'Status',
+  'reports.csv_note': 'Note',
   'reports.document.expected': 'Expected',
   'register.counted': 'Counted',
   'register.variance': 'Variance',

@@ -12,7 +12,7 @@ test.each([
   { name: 'finds a synced coupon by code', code: 'save10', expected: {
     found: expect.objectContaining({ code: 'save10', discount_type: 'percent', amount: '10' }),
   } },
-  { name: 'refuses an unknown code', code: 'nope', expected: { refusal: 'Coupon nope does not exist' } },
+  { name: 'refuses an unknown code', code: 'nope', expected: { refusal: 'Coupon nope does not exist', code: 'not_found', params: { code: 'nope' } } },
 ])('$name', async ({ code, expected }) => {
   const db = await createTallyDatabase({
     connector: createWooCommerceConnector(), name: `discount_codes_${crypto.randomUUID()}`, storage: getRxStorageMemory(),
