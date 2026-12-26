@@ -17,6 +17,7 @@ import products from './fixtures/products.json';
 import variations from './fixtures/variations.json';
 
 const traits = createWooCommerceConnector().traits.product;
+const [espressoEntry, coldBrewEntry] = catalogueEntries(products.slice(0, 2), traits, { currency: 'USD' });
 const lineDiscount = { type: 'fixed' as const, value: 50, label: 'Staff', couponCode: 'STAFF' };
 const orderDiscount = { type: 'percentage' as const, value: 10, label: 'Ten percent' };
 const gee = { id: '7', name: 'Gee Four', email: 'gee@example.invalid' };
@@ -33,35 +34,39 @@ function orderFixture(withOrderDiscount = false) {
     currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false },
   });
   const espresso = builder.addLine({
-    productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 300, currency: 'USD' },
+    productId: '80', variantId: '80', name: 'Espresso', sku: 'COF-ESP', quantity: 2, unitPrice: { amount: 300, currency: 'USD' },
   });
   builder.addLine({
-    productId: '84', variantId: '84', name: 'Cold Brew', quantity: 1, unitPrice: { amount: 400, currency: 'USD' },
+    productId: '84', variantId: '84', name: 'Cold Brew', sku: 'COF-CLD', quantity: 1, unitPrice: { amount: 400, currency: 'USD' },
   });
   builder.applyLineDiscount(espresso, lineDiscount);
   if (withOrderDiscount) builder.applyOrderDiscount(orderDiscount);
   return builder.getSnapshot();
 }
 
-function restore(parked: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>) {
-  const { result } = renderHook(() => useSale({ currency: 'USD' }, {
+function restore(parked?: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>,
+  { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD' } = {}) {
+  const { result } = renderHook(() => useSale({ currency, preventOverselling }, {
     registerId: 'web', cashierRef: '2', capabilities: { orderCreate }, taxContextFor,
+    stockFor: preventOverselling ? id => traits.getStock(catalogue.find(product => String(product.id) === id)!) : undefined,
   }), {
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, {
-      ratesPpm: {}, pricesIncludeTax: false, children,
+      ratesPpm: { default: rate }, pricesIncludeTax, children,
     }),
   });
   if (customer) act(() => result.current.setCustomer(customer));
-  const steps = restoreCart(result.current, parked, catalogue, traits, 'USD');
+  const steps = parked && restoreCart(result.current, parked, catalogue, traits, currency);
   let done = false;
   let problems: string[] = [];
-  while (!done) {
+  while (steps && !done) {
+    const previous = result.current.order;
     act(() => {
       const step = steps.next(result.current);
       if (step.done) { done = true; problems = step.value; }
     });
+    if (!done) expect(result.current.order).not.toBe(previous);
   }
-  return { order: result.current.order, problems, taxLocation: result.current.taxLocation };
+  return { order: result.current.order, problems, taxLocation: result.current.taxLocation, result };
 }
 
 test('parkCart keeps openedAt as parkedAt; without it parkedAt is now', () => {
@@ -81,8 +86,10 @@ test('parks a real order with quantities, totals and only Discount fields', () =
   expect(parked.totalMinor).toBe(order.totalMinor);
   expect(parked.totalMinor).toBe(950);
   expect(parked.lines).toEqual([
-    { productId: '80', variantId: '80', name: 'Espresso', quantity: 2, discounts: [lineDiscount] },
-    { productId: '84', variantId: '84', name: 'Cold Brew', quantity: 1, discounts: [] },
+    { productId: '80', variantId: '80', name: 'Espresso', sku: 'COF-ESP', quantity: 2, discounts: [lineDiscount],
+      price: { unitMinor: 300, taxInclusive: false } },
+    { productId: '84', variantId: '84', name: 'Cold Brew', sku: 'COF-CLD', quantity: 1, discounts: [],
+      price: { unitMinor: 400, taxInclusive: false } },
   ]);
   expect(parked.orderDiscounts).toEqual([]);
   expect(parkCart(orderFixture(true)).orderDiscounts).toEqual([orderDiscount]);
@@ -104,17 +111,17 @@ test("parkCart keeps the customer's billing and shipping whole, and neither key 
 
 // #626, parked by the front desk (23 Nov): nothing puts tax ids on a sale's customer yet (the connector does not read
 // `tax_ids`, nothing calls `useSale().setTaxIds`, and no customer passed to setCustomer carries them). The first PR that
-// adds such a path also adds parked-cart schema v5 with an optional `taxIds` array and turns this todo into a test, or a
+// adds such a path also adds parked-cart schema v6 with an optional `taxIds` array and turns this todo into a test, or a
 // parked sale loses its tax ids.
-test.todo('#626: a parked sale resumes with its customer\'s taxIds; schema v5 stores them and migrates v4 unchanged');
+test.todo('#626: a parked sale resumes with its customer\'s taxIds; schema v6 stores them and migrates v5 unchanged');
 
-test.each([undefined, gee, { ...gee, billing, shipping }])('the v4 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }])('the v5 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(4);
+    expect(parkedCartSchema.version).toBe(5);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -136,7 +143,30 @@ test.each([undefined, gee, { ...gee, billing, shipping }])('the v4 schema stores
     expect(parked.lines[0].discounts).toEqual([{ type: 'fixed', value: 50 }]);
     expect(parked.orderDiscounts).toEqual([{ type: 'percentage', value: 10 }]);
     await parked_carts.insert(parked);
-    expect((await parked_carts.findOne(parked.id).exec())!.toJSON()).toEqual(parked);
+    const stored = (await parked_carts.findOne(parked.id).exec())!.toJSON();
+    expect(stored).toEqual(parked);
+    expect(stored.currency).toBe('USD');
+  } finally {
+    await db.remove();
+  }
+});
+
+test('a plain sale has no note or undefined values and passes validating storage', async () => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const parked = parkCart(result.current.order);
+  expect(parked).not.toHaveProperty('note');
+  expect(parked).toStrictEqual(JSON.parse(JSON.stringify(parked)));
+  const db = await createRxDatabase({
+    name: 'parked_plain', multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    await parked_carts.insert(parked);
+    expect((await parked_carts.findOne(parked.id).exec())!.toJSON()).toStrictEqual(parked);
+    await parked_carts.insert({ ...parked, id: crypto.randomUUID(), itemCount: 0.5, lines: [{ ...parked.lines[0], quantity: 0.5 }] });
   } finally {
     await db.remove();
   }
@@ -156,10 +186,12 @@ test("parkCart keeps the order's coupon codes in order", () => {
 test('a v2 parked cart migrates to v3 unchanged', async () => {
   const v2Properties: Record<string, unknown> = { ...parkedCartSchema.properties };
   delete v2Properties.coupons;
+  delete v2Properties.currency;
   const v2Schema = { ...parkedCartSchema, version: 2, properties: v2Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_coupons_migration', multiInstance: false, storage };
   const parked = parkCart(orderFixture(true));
+  delete parked.currency;
   const oldDb = await createRxDatabase(options);
   try {
     const { parked_carts } = await oldDb.addCollections({
@@ -183,12 +215,15 @@ test('a v2 parked cart migrates to v3 unchanged', async () => {
   }
 });
 
-test('a v3 parked cart with a customer and no addresses migrates to v4 unchanged and resumes taxed on the base', async () => {
+test('a v3 parked cart with a customer and no addresses migrates to v5 unchanged and resumes taxed on the base', async () => {
   const v3Customer = { ...parkedCartSchema.properties.customer, properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' } } };
-  const v3Schema = { ...parkedCartSchema, version: 3, properties: { ...parkedCartSchema.properties, customer: v3Customer } } as RxJsonSchema<ParkedCart>;
+  const v3Properties: Record<string, unknown> = { ...parkedCartSchema.properties, customer: v3Customer };
+  delete v3Properties.currency;
+  const v3Schema = { ...parkedCartSchema, version: 3, properties: v3Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_addresses_migration', multiInstance: false, storage };
   const parked = { ...parkCart(orderFixture()), customer: gee };
+  delete parked.currency;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({
     parked_carts: { schema: v3Schema, migrationStrategies: { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc } },
@@ -217,8 +252,55 @@ test('a v3 parked cart with a customer and no addresses migrates to v4 unchanged
   }
 });
 
+test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue price', async () => {
+  const v4Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v4Schema.version = 4;
+  const fields = v4Schema.properties;
+  fields.itemCount.type = 'integer';
+  delete fields.note;
+  delete fields.currency;
+  delete fields.lines.items.properties.price;
+  delete fields.lines.items.properties.sku;
+  delete fields.lines.items.properties.picks;
+  delete fields.fees.items.properties.percent;
+  delete fields.fees.items.properties.amountIncludesTax;
+  delete fields.shipping.items.properties.amountIncludesTax;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_prices_migration', multiInstance: false, storage };
+  const parked = parkCart(orderFixture());
+  delete parked.currency;
+  for (const line of parked.lines) {
+    delete line.price;
+    delete line.sku;
+    delete line.picks;
+  }
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({
+    parked_carts: { schema: v4Schema, migrationStrategies: { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc } },
+  });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    const carts = await parked_carts.find().exec();
+    expect(carts).toHaveLength(1);
+    expect(carts[0].toJSON()).toEqual(parked);
+    expect(carts[0].toJSON()).not.toHaveProperty('currency');
+    const { order, problems } = restore(carts[0].toJSON(), [{ ...products[0], price: '6.00', regular_price: '6.00' }, products[1]]);
+    expect(problems).toEqual([]);
+    expect(order.lineItems[0].unitPriceMinor).toBe(600);
+    expect(order.totalMinor).toBe(1550);
+    expect(restore(carts[0].toJSON(), products, 2, undefined, undefined, { currency: 'EUR' }).problems).toEqual([]);
+  } finally {
+    await db.remove();
+  }
+});
+
 test('migrates a v0 cart unchanged, without a customer, after reopening the database', async () => {
-  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons'>> = {
+  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons' | 'note' | 'currency'>> = {
     version: 0, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -249,6 +331,7 @@ test('migrates a v0 cart unchanged, without a customer, after reopening the data
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_customer_migration', multiInstance: false, storage };
   const parked = parkCart(orderFixture(true));
+  delete parked.currency;
   const oldDb = await createRxDatabase(options);
   try {
     const { parked_carts } = await oldDb.addCollections({ parked_carts: { schema: v0Schema } });
@@ -310,7 +393,7 @@ test('parks and restores a fee, shipping and a custom line with an equal total',
 });
 
 test('migrates a v1 cart unchanged and restores it', async () => {
-  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons'>> = {
+  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons' | 'note' | 'currency'>> = {
     version: 1, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -346,6 +429,7 @@ test('migrates a v1 cart unchanged and restores it', async () => {
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_charges_migration', multiInstance: false, storage };
   const parked = parkCart(orderFixture(true));
+  delete parked.currency;
   const oldDb = await createRxDatabase(options);
   try {
     const { parked_carts } = await oldDb.addCollections({
@@ -394,6 +478,224 @@ test.each([false, true])('restores quantities and discounts through real useSale
   expect(parkCart(order).orderDiscounts).toEqual(parkCart(original).orderDiscounts);
 });
 
+test('keeps the original sale and regular prices when the catalogue changes', () => {
+  const { result } = restore();
+  act(() => result.current.add(coldBrewEntry, traits));
+  const parked = parkCart(result.current.order);
+  const { order, problems } = restore(parked, [{ ...products[1], price: '7.00', regular_price: '8.00', sale_price: '7.00' }]);
+  expect(problems).toEqual([]);
+  expect(order.lineItems[0]).toMatchObject({ unitPriceMinor: 400, regularUnitPriceMinor: 500 });
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test.each([650, null])('keeps an edited price with regular price %s', regularUnitPriceMinor => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const { id } = result.current.order.lineItems[0];
+  act(() => {
+    result.current.setUnitPrice(id, 225);
+    result.current.updateLine(id, { regularUnitPriceMinor });
+  });
+  const parked = parkCart(result.current.order);
+  expect(parked.currency).toBe('USD');
+  const { order, problems } = restore(parked);
+  expect(problems).toEqual([]);
+  expect(order.lineItems[0].unitPriceMinor).toBe(225);
+  expect(order.lineItems[0].regularUnitPriceMinor).toBe(regularUnitPriceMinor ?? undefined);
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test('keeps a split of three as three single lines with their exact names', () => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const { id } = result.current.order.lineItems[0];
+  act(() => {
+    result.current.setQuantity(id, 3);
+    result.current.splitLine(id);
+  });
+  const parked = parkCart(result.current.order);
+  const { order, problems } = restore(parked);
+  expect(problems).toEqual([]);
+  expect(order.lineItems.map(line => [line.name, line.quantity])).toEqual([['Espresso', 1], ['Espresso', 1], ['Espresso', 1]]);
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test('keeps separate prices, quantities and discounts for the same product', () => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const { id } = result.current.order.lineItems[0];
+  act(() => {
+    result.current.setQuantity(id, 2);
+    result.current.splitLine(id);
+  });
+  const second = result.current.order.lineItems[1].id;
+  act(() => {
+    result.current.setUnitPrice(id, 200);
+    result.current.setQuantity(id, 3);
+    result.current.applyDiscount(id, lineDiscount);
+    result.current.setUnitPrice(second, 250);
+    result.current.applyDiscount(second, orderDiscount);
+  });
+  const parked = parkCart(result.current.order);
+  const { order, problems } = restore(parked);
+  expect(problems).toEqual([]);
+  expect(order.lineItems.map(line => [line.unitPriceMinor, line.quantity, line.discountMinor])).toEqual([[200, 3, 50], [250, 1, 25]]);
+  expect(parkCart(order).lines).toEqual(parked.lines);
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test.each([lineDiscount, orderDiscount])('applies $type discount to the edited price', discount => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const { id } = result.current.order.lineItems[0];
+  act(() => {
+    result.current.setUnitPrice(id, 450);
+    result.current.applyDiscount(id, discount);
+  });
+  const parked = parkCart(result.current.order);
+  const { order, problems } = restore(parked);
+  expect(problems).toEqual([]);
+  expect(order.lineItems[0].discounts).toMatchObject([{ ...discount, amountMinor: discount.type === 'fixed' ? 50 : 45 }]);
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test('restores edited name, SKU, chosen options and order note', () => {
+  const variant = variations.documents.find(doc => doc.payload.id === 106)!.payload;
+  const shirt = { ...products[2], attributes: [{ id: 0, name: 'Size', variation: true, options: ['S', 'M'] }],
+    variation_docs: [{ ...variant, attributes: variant.attributes.filter(attribute => attribute.name !== 'Size') }] };
+  const [entry] = catalogueEntries([shirt], traits, { currency: 'USD' });
+  const { result } = restore(undefined, [shirt], 6);
+  act(() => result.current.add({ ...entry, picks: { Size: 'S' } }, traits));
+  act(() => {
+    result.current.updateLine(result.current.order.lineItems[0].id, { name: 'Sample', sku: 'SAMPLE-S' });
+    result.current.setNote('Collect Friday');
+  });
+  const parked = parkCart(result.current.order);
+  expect(parked.lines[0].picks).toEqual({ Size: 'S' });
+  const { order, problems } = restore(parked, [shirt], 6);
+  expect(problems).toEqual([]);
+  expect(order.lineItems[0]).toMatchObject({ name: 'Sample', sku: 'SAMPLE-S', anyAttributes: ['Size'], attributes: { Size: 'S', Colour: 'Black' } });
+  expect(order.note).toBe('Collect Friday');
+  expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test('a restored percentage fee follows the cart when another product is added', () => {
+  const { result } = restore(undefined, products, 5);
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.addFee({ name: 'Service', amountMinor: 0, percent: 10 });
+  });
+  const parked = parkCart(result.current.order);
+  const resumed = restore(parked, products, 5);
+  expect(resumed.problems).toEqual([]);
+  expect(resumed.order.totalMinor).toBe(parked.totalMinor);
+  expect(resumed.order.fees![0]).toMatchObject({ percent: 10, amountMinor: 30 });
+  act(() => resumed.result.current.add(coldBrewEntry, traits));
+  expect(resumed.result.current.order.fees![0].amountMinor).toBe(70);
+});
+
+test.each([true, false])('fixed charges entered with amountIncludesTax %s on a tax-exclusive order', amountIncludesTax => {
+  const { result } = restore(undefined, products, 5, undefined, undefined, { rate: 100000 });
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.addFee({ name: 'Bag', amountMinor: 110, amountIncludesTax });
+    result.current.addShipping({ name: 'Courier', amountMinor: 220, amountIncludesTax });
+  });
+  const parked = parkCart(result.current.order);
+  const { order, problems } = restore(parked, products, 5, undefined, undefined, { rate: 100000 });
+  expect(problems).toEqual([]);
+  expect(order.totalMinor).toBe(parked.totalMinor);
+  expect(order.totalMinor).toBe(amountIncludesTax ? 660 : 693);
+  expect(order.fees![0].amountMinor).toBe(110);
+  expect(order.shipping![0].amountMinor).toBe(220);
+  for (const charge of [parked.fees![0], parked.shipping![0], order.fees![0], order.shipping![0]]) {
+    if (amountIncludesTax) expect(charge.amountIncludesTax).toBe(true);
+    else expect(charge).not.toHaveProperty('amountIncludesTax');
+  }
+});
+
+test('uses current catalogue prices and reports a changed store tax setting', () => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const parked = parkCart(result.current.order);
+  const catalogue = [{ ...products[0], price: '6.00', regular_price: '6.00' }];
+  const { order, problems } = restore(parked, catalogue, 2, undefined, undefined, { pricesIncludeTax: true });
+  expect(problems).toEqual(["Espresso is at today's price: the store's tax setting has changed."]);
+  expect(order.lineItems[0]).toMatchObject({ unitPriceMinor: 600, regularUnitPriceMinor: 600, taxInclusive: true });
+  expect(order.totalMinor).toBe(600);
+});
+
+const currencyChanged = "The store's currency has changed since this sale was parked: products are at today's prices.";
+
+test('another store currency brings every line back at catalogue prices with one message', () => {
+  const { result } = restore();
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.add(coldBrewEntry, traits);
+  });
+  const [espresso, coldBrew] = result.current.order.lineItems;
+  act(() => {
+    result.current.setUnitPrice(espresso.id, 225);
+    result.current.setQuantity(espresso.id, 2);
+    result.current.setQuantity(coldBrew.id, 3);
+  });
+  const parked = parkCart(result.current.order);
+  expect(parked.lines.map(line => line.price)).toMatchObject([{ unitMinor: 225 }, { unitMinor: 400, regularMinor: 500 }]);
+  const catalogue = [{ ...products[0], price: '6.00', regular_price: '6.00' },
+    { ...products[1], price: '7.00', regular_price: '8.00', sale_price: '7.00' }];
+  const { order, problems } = restore(parked, catalogue, 2, undefined, undefined, { currency: 'EUR' });
+  expect(problems).toEqual([currencyChanged]);
+  expect(order.lineItems.map(line => [line.name, line.quantity, line.unitPriceMinor, line.regularUnitPriceMinor])).toEqual([
+    ['Espresso', 2, 600, 600], ['Cold Brew', 3, 700, 800],
+  ]);
+  expect(order.totalMinor).toBe(3300); // 2 x 6.00 + 3 x 7.00
+});
+
+test('another store currency and tax setting give the currency message only', () => {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  const parked = parkCart(result.current.order);
+  const catalogue = [{ ...products[0], price: '6.00', regular_price: '6.00' }];
+  const { order, problems } = restore(parked, catalogue, 2, undefined, undefined, { pricesIncludeTax: true, currency: 'EUR' });
+  expect(problems).toEqual([currencyChanged]);
+  expect(order.lineItems[0]).toMatchObject({ unitPriceMinor: 600, regularUnitPriceMinor: 600, taxInclusive: true });
+  expect(order.totalMinor).toBe(600);
+});
+
+test('a sale with only a custom line keeps its number in another store currency, without a message', () => {
+  const { result } = restore(undefined, products, 5);
+  act(() => { result.current.addCustomLine({ name: 'Gift wrap', priceMinor: 300, taxStatus: 'none' }); });
+  const { order, problems } = restore(parkCart(result.current.order), products, 5, undefined, undefined, { currency: 'EUR' });
+  expect(problems).toEqual([]);
+  expect(order.lineItems).toMatchObject([{ custom: true, name: 'Gift wrap', unitPriceMinor: 300 }]);
+});
+
+test.each([0, 1])('reports a refused add or quantity with stock %i and restores the following line', stock_quantity => {
+  const catalogue = [{ ...products[0] }, products[1]];
+  catalogue[0].stock_quantity = stock_quantity;
+  const { order, problems } = restore(parkCart(orderFixture()), catalogue, 2, undefined, undefined, { preventOverselling: true });
+  expect(problems).toEqual([stock_quantity === 0 ? 'Espresso was refused: Only 0 available for Espresso.'
+    : 'Quantity for Espresso was refused: Only 1 available for Espresso.']);
+  expect(order.lineItems.map(line => [line.name, line.quantity])).toEqual(stock_quantity === 0
+    ? [['Cold Brew', 1]] : [['Espresso', 1], ['Cold Brew', 1]]);
+});
+
+test('restores the following line without yielding after a refused add between two catalogue lines', () => {
+  const shirt = { ...products[2], type: 'simple' };
+  const [shirtEntry] = catalogueEntries([shirt], traits, { currency: 'USD' });
+  const { result } = restore();
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.add(coldBrewEntry, traits);
+    result.current.add(shirtEntry, traits);
+  });
+  const catalogue = [products[0], { ...products[1] }, shirt];
+  catalogue[1].stock_quantity = 0;
+  const { order, problems } = restore(parkCart(result.current.order), catalogue, 2, undefined, undefined, { preventOverselling: true });
+  expect(problems).toEqual(['Cold Brew was refused: Only 0 available for Cold Brew.']);
+  expect(order.lineItems.map(line => [line.name, line.quantity])).toEqual([['Espresso', 1], ['T-Shirt', 1]]);
+});
+
 test('reports and skips a product missing from the catalogue', () => {
   const { order, problems } = restore(parkCart(orderFixture()), [products[1]]);
   expect(problems).toEqual(['Espresso is no longer in the catalogue.']);
@@ -411,7 +713,7 @@ test('restores the matching synced variation with its quantity, price and discou
   const shirt = { ...products[2], variation_docs: variations.documents.filter(doc => doc.parent_id === products[2].id).map(doc => doc.payload) };
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
   const lineId = builder.addLine({
-    productId: '102', variantId: '106', name: 'T-Shirt · M / Black', quantity: 2, unitPrice: { amount: 2500, currency: 'USD' },
+    productId: '102', variantId: '106', name: 'T-Shirt · M / Black', sku: 'MER-TEE-M-BLK', quantity: 2, unitPrice: { amount: 2500, currency: 'USD' },
   });
   builder.applyLineDiscount(lineId, lineDiscount);
   const parked = parkCart(builder.getSnapshot());
