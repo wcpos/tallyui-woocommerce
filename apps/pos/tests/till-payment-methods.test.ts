@@ -152,10 +152,13 @@ test.each([true, false])('L5: a silent store times out at 30 seconds (stored lis
   expect(stored()).toEqual(saved ? { [baseUrl]: cashOnly } : {});
 });
 
-test.each([{ methods: [] }, { methods: readers }])('L7: an unusable list is stored and can be retried ($methods)', async ({ methods }) => {
+test.each([
+  { methods: [], hold: false }, { methods: readers, hold: false },
+  { methods: [], hold: true }, { methods: readers, hold: true },
+])('L7: an unusable list is stored and can be retried ($methods, hold $hold)', async ({ methods, hold }) => {
   seed();
   const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(methods).mockResolvedValue(cashOnly) };
-  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  const { result } = renderHook(() => useTillPaymentMethods(connector, context, hold));
   await advance(60_000);
   expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
   expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
@@ -165,6 +168,7 @@ test.each([{ methods: [] }, { methods: readers }])('L7: an unusable list is stor
   await advance();
   expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
   expect(result.current.methods).toEqual(cashOnly);
+  expect(result.current.problem).toBeUndefined();
 });
 
 test.each([
@@ -190,6 +194,8 @@ test.each([
   expect(result.current.methods).toEqual(next);
   await advance(60_000);
   expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  rerender(true);
+  expect(result.current.methods).toEqual(next);
 });
 
 test.each([
