@@ -461,6 +461,12 @@ function OrderStoreReady() {
   const outbox = useOutbox();
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
+/** The app's sender sits above the screens (components/receipt-email-sender.tsx); this one posts with the test's mailer. */
+function Sender({ mailer }: { mailer: ReceiptMailer | null }) {
+  const outbox = useOutbox();
+  useReceiptEmailSender({ collection, mailer, orders: outbox.enabled ? outbox.orders : null });
+  return null;
+}
 
 test.each([true, false])('completed sale receipt UI, mailer available: %s', async available => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
@@ -488,6 +494,7 @@ test.each([true, false])('completed sale receipt UI, mailer available: %s', asyn
     <SessionProvider>
       <OutboxProvider transportFor={() => transport} storage={getRxStorageMemory()}>
         <OrderStoreReady />
+        <Sender mailer={available ? mailer : null} />
         <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
           storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
           customers={customers} mailer={available ? mailer : null} receiptEmails={collection} />

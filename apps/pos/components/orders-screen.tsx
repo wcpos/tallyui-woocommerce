@@ -20,7 +20,7 @@ import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
-import { ReceiptSyncOrder } from './receipt-sync-order';
+import { canSyncOrder, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
@@ -42,7 +42,7 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
   onReview?(): void;
   receiptEmails?: ReceiptEmailCollection;
-  /** The store's email route; without it a receipt offers no email. The till's own sender posts the queued rows. */
+  /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
   mailer?: ReceiptMailer | null;
 }) {
   const outbox = useOutbox();
@@ -99,7 +99,9 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
     })();
     return () => { active = false; };
   }, [opened, localOrders]);
-  const emailId = liveOpened ? liveOpened.id : emailRow && emailRow.opened === opened ? emailRow.id : null;
+  // Refused for good with no order on the store: its email could never go out, so none is offered.
+  const neverStored = liveOpened?.syncStatus === 'rejected' && !liveOpened.serverRefs?.orderId && !canSyncOrder(liveOpened);
+  const emailId = neverStored ? null : liveOpened ? liveOpened.id : emailRow && emailRow.opened === opened ? emailRow.id : null;
 
   async function loadPage(nextPage: number, query: string) {
     const mine = ++request.current;

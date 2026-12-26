@@ -19,7 +19,7 @@ import stores from './fixtures/stores.json';
 
 addRxPlugin(RxDBMigrationSchemaPlugin);
 
-const email = 'gee@example.invalid';
+const emailOf = (id: string) => `order-${id}@example.invalid`; // one each, so an address kept from the last order shows
 let db: RxDatabase;
 let collection: ReceiptEmailCollection;
 let sales: RxCollection<PosOrder> | null;
@@ -55,7 +55,7 @@ afterEach(async () => {
 // The reference is not the id, as on a store with an order-number plugin: a row must carry the id.
 const storeOrder: StoreOrder = {
   id: '901', reference: 'A-17', status: 'completed', placedAt: '2026-10-15T10:00:00Z',
-  currency: 'USD', pricesIncludeTax: false, customer: { id: '7', name: 'Gee Four', email },
+  currency: 'USD', pricesIncludeTax: false, customer: { id: '7', name: 'Gee Four', email: emailOf('901') },
   lines: [{ id: '1', name: 'Espresso', quantity: 2, subtotalMinor: 600, subtotalTaxMinor: 0, totalMinor: 600, taxMinor: 0 }],
   fees: [], shipping: [], coupons: [], taxLines: [], refunds: [],
   payments: [{ method: 'pos_cash', title: 'Cash', kind: 'cash', amountMinor: 600 }],
@@ -84,13 +84,14 @@ async function setup(orders: StoreOrder[] = [], mailer: ReceiptMailer | null = {
   await vi.waitFor(() => expect(sales).not.toBeNull());
 }
 
-async function addSale(id: string, orderId?: string) {
+async function addSale(id: string, orderId?: string, refusal?: string) {
   const now = new Date().toISOString();
   await act(async () => {
     await sales!.insert({ id, createdAt: now, updatedAt: now, currency: 'USD', pricesIncludeTax: false,
-      lines: [], payments: [], customer: { id: '7', name: 'Gee Four', email }, subtotalMinor: 300, discountMinor: 0, taxMinor: 0,
+      lines: [], payments: [], customer: { id: '7', name: 'Gee Four', email: emailOf(id) }, subtotalMinor: 300, discountMinor: 0, taxMinor: 0,
       totalMinor: 300, taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: crypto.randomUUID(),
-      syncStatus: orderId ? 'applied' : 'pending', ...(orderId ? { serverRefs: { orderId, totalMinor: 300 } } : {}) });
+      syncStatus: refusal ? 'rejected' : orderId ? 'applied' : 'pending', ...(refusal ? { error: { code: refusal, message: 'Refused' } } : {}),
+      ...(orderId ? { serverRefs: { orderId, totalMinor: 300 } } : {}) });
   });
 }
 
@@ -103,7 +104,7 @@ function closeReceipt() {
 }
 
 /** Opens the dialog, checks its address and send label, and sends. */
-async function sendEmail(label = 'Send') {
+async function sendEmail(email: string, label = 'Send') {
   fireEvent.click(await screen.findByTestId('receipt-email-button'));
   expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(email);
   expect(screen.getByTestId('receipt-email-send').textContent).toBe(label);
@@ -118,42 +119,43 @@ const rows = async () => (await collection.find().exec()).map(doc => {
 test('a receipt emailed from a store order goes to that order', async () => {
   await setup([storeOrder]);
   await openStoreReceipt('901');
-  await sendEmail();
-  expect(await rows()).toEqual([{ id: '901', email, status: 'queued', storeOrderId: '901' }]);
+  await sendEmail(emailOf('901'));
+  expect(await rows()).toEqual([{ id: '901', email: emailOf('901'), status: 'queued', storeOrderId: '901' }]);
 });
 
 test("a store order rung on this till shares the sale's row", async () => {
   await setup([{ ...storeOrder, clientOrderId: 'sale' }]);
   await addSale('sale', '901');
   await openStoreReceipt('901');
-  await sendEmail();
-  expect(await rows()).toEqual([{ id: 'sale', email, status: 'queued', storeOrderId: '901' }]);
+  await sendEmail(emailOf('901'));
+  expect(await rows()).toEqual([{ id: 'sale', email: emailOf('901'), status: 'queued', storeOrderId: '901' }]);
 });
 
 test("a store order rung on another till keeps the store's id", async () => {
   await setup([{ ...storeOrder, clientOrderId: 'elsewhere' }]);
   await addSale('sale', '115');
   await openStoreReceipt('901');
-  await sendEmail();
-  expect(await rows()).toEqual([{ id: '901', email, status: 'queued', storeOrderId: '901' }]);
+  await sendEmail(emailOf('901'));
+  expect(await rows()).toEqual([{ id: '901', email: emailOf('901'), status: 'queued', storeOrderId: '901' }]);
 });
 
 test('a till sale can be emailed from Orders', async () => {
   await setup();
   await addSale('sent', '115');
   fireEvent.click(await screen.findByTestId('order-open-sent'));
-  await sendEmail();
-  expect(await rows()).toEqual([{ id: 'sent', email, status: 'queued', storeOrderId: undefined }]);
+  await sendEmail(emailOf('sent'));
+  expect(await rows()).toEqual([{ id: 'sent', email: emailOf('sent'), status: 'queued', storeOrderId: undefined }]);
   closeReceipt();
   // Not on the store yet: the dialog reads as offline and the row waits for the sale.
   await addSale('unsent');
   fireEvent.click(await screen.findByTestId('order-open-unsent'));
-  await sendEmail('Send when online');
-  expect((await rows()).find(row => row.id === 'unsent')).toEqual({ id: 'unsent', email, status: 'queued', storeOrderId: undefined });
+  await sendEmail(emailOf('unsent'), 'Send when online');
+  expect((await rows()).find(row => row.id === 'unsent')).toEqual({ id: 'unsent', email: emailOf('unsent'), status: 'queued', storeOrderId: undefined });
 });
 
 test('no button until the local sale is looked up, and a late answer for a closed order is ignored', async () => {
-  await setup([{ ...storeOrder, clientOrderId: 'sale' }, { ...storeOrder, id: '902', reference: 'A-18' }]);
+  await setup([{ ...storeOrder, clientOrderId: 'sale' }, { ...storeOrder, id: '902', reference: 'A-18',
+    customer: { id: '8', name: 'Ann Five', email: emailOf('902') } }]);
   await addSale('sale', '901');
   let answer!: (sale: unknown) => void;
   const findOne = vi.spyOn(sales!, 'findOne').mockReturnValueOnce({ exec: () => new Promise(resolve => { answer = resolve; }) } as never);
@@ -165,8 +167,8 @@ test('no button until the local sale is looked up, and a late answer for a close
   await openStoreReceipt('902');
   await screen.findByTestId('receipt-email-button');
   await act(async () => { answer({ id: 'sale' }); });
-  await sendEmail();
-  expect(await rows()).toEqual([{ id: '902', email, status: 'queued', storeOrderId: '902' }]);
+  await sendEmail(emailOf('902'));
+  expect(await rows()).toEqual([{ id: '902', email: emailOf('902'), status: 'queued', storeOrderId: '902' }]);
 });
 
 test('without a mailer Orders offers no email', async () => {
@@ -180,5 +182,20 @@ test('without a mailer Orders offers no email', async () => {
   fireEvent.click(screen.getByTestId('order-modal-close'));
   fireEvent.click(await screen.findByTestId('order-open-sent'));
   expect(screen.getByTestId('receipt-order')).not.toBeNull();
+  expect(screen.queryByTestId('receipt-email-button')).toBeNull();
+});
+
+test('a refused sale that cannot be sent again offers no email; one that can keeps the button and waits', async () => {
+  await setup();
+  await addSale('stuck', undefined, 'total_mismatch');
+  await addSale('again', undefined, 'store_configuration');
+  fireEvent.click(await screen.findByTestId('order-open-again'));
+  expect(screen.getByTestId('receipt-sync-order-button')).not.toBeNull();
+  await sendEmail(emailOf('again'), 'Send when online');
+  expect(await rows()).toEqual([{ id: 'again', email: emailOf('again'), status: 'queued', storeOrderId: undefined }]);
+  closeReceipt();
+  fireEvent.click(await screen.findByTestId('order-open-stuck'));
+  expect(screen.getByTestId('receipt-order')).not.toBeNull();
+  expect(screen.queryByTestId('receipt-sync-order-button')).toBeNull();
   expect(screen.queryByTestId('receipt-email-button')).toBeNull();
 });
