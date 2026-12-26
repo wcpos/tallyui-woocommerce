@@ -27,6 +27,7 @@ import { takeCash, takeLeg } from './tender-helpers';
 import { openRegisterPanel, sessionsOff, toggleRegisterSessions } from './cart-head-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { classesOf } from './classes-of';
 
 beforeEach(() => {
@@ -48,7 +49,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const text = (testID: string) => screen.getByTestId(testID).textContent;
 
@@ -1994,4 +1995,25 @@ test('Print summary opens the summary in a sheet under its own test ids before i
   // With the print mounted beside the preview, no id is on screen twice.
   const ids = screen.getAllByTestId(/^sales-summary/).map(node => node.getAttribute('data-testid'));
   expect(new Set(ids).size).toBe(ids.length);
+}, 20_000);
+
+test.each([
+  ['throws', () => { throw new Error('blocked'); }, 'The report did not print: blocked'],
+  ['is missing', undefined, 'This browser cannot open the print dialog.'],
+])('the Sales summary sheet: a window.print that %s leaves the first label and says why; a print that ran says Print again', async (_, broken, title) => {
+  await setup();
+  fireEvent.click(screen.getByTestId('reports-print-summary'));
+  dismissToast();
+  vi.stubGlobal('print', broken);
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ title, type: 'error' })]));
+  await act(async () => {});
+  expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print summary');
+  dismissToast();
+  const print = vi.fn();
+  vi.stubGlobal('print', print);
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(getToasts()).toEqual([]);
 }, 20_000);

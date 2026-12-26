@@ -13,6 +13,7 @@ import { cashierNameFor, deviceCashiers } from '../lib/auth/cashier-name';
 import { useSession } from '../lib/auth/session-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useRegister } from '../lib/register/register-context';
+import { printReceipt } from '../lib/receipts/print-receipt';
 import { closuresCsv } from '../lib/reports/closures-csv';
 import { categoryFigures, productCategoryChoices, productsInCategory } from '../lib/reports/category-figures';
 import { productFigures } from '../lib/reports/product-figures';
@@ -26,6 +27,7 @@ import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { ordersDatabaseName } from '../lib/sale/order-store';
+import { toast } from '../lib/toast/toast';
 import { ClosureList, ClosuresExportButton, type ClosureFilter } from './closure-list';
 import { ClosurePanel } from './closure-panel';
 import { ClosurePrint } from './closure-print';
@@ -81,6 +83,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // The document the print sheet shows; `reprint` is the one mounted for the browser's print.
   const [sheet, setSheet] = useState<Closure | 'x' | 'summary' | null>(null);
   const [reprint, setReprint] = useState<Closure | 'x' | 'summary' | 'table' | null>(null);
+  // The open sheet's document printed, so its button says Print again.
+  const [printed, setPrinted] = useState(false);
   const [openClosureId, setOpenClosureId] = useState<string | null>(null);
   const [openTable, setOpenTable] = useState<ReportTable | null>(null);
   const [productCategory, setProductCategory] = useState('all');
@@ -116,7 +120,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = (shown: typeof reprint) => { setReprint(shown); setPrintRequest(value => value + 1); };
   // The last print's document goes as a sheet opens, so the sheet's button starts from its own label.
-  const openSheet = (shown: typeof sheet) => { setReprint(null); setSheet(shown); };
+  const openSheet = (shown: typeof sheet) => { setReprint(null); setPrinted(false); setSheet(shown); };
   const printXReport = () => openSheet('x');
   const reportCashierRows = reportCashiers([...(user ? [user] : []), ...cashiers.map(entry => entry.tokens.user)]);
   // The register's resolver too (register-context.tsx), so a closure's names match the ones it was stamped with.
@@ -221,7 +225,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     if (!reprint) return;
     // Portal publishes to its host in an effect; print after that DOM update.
     const timer = setTimeout(() => {
-      if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
+      const failure = printReceipt('report');
+      if (failure) toast({ type: 'error', title: failure });
+      else setPrinted(true);
     }, 0);
     return () => clearTimeout(timer);
   }, [reprint, printRequest]);
@@ -317,7 +323,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}
       </ScrollView>}
       {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
-      {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={reprint === sheet}
+      {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
         onPrint={() => print(sheet)} onClose={() => setSheet(null)}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
         {reprint === 'table'

@@ -6,6 +6,7 @@ import { useSession } from '../lib/auth/session-context';
 import { cashierNameFor, deviceCashiers } from '../lib/auth/cashier-name';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useRegister } from '../lib/register/register-context';
+import { printReceipt } from '../lib/receipts/print-receipt';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
@@ -62,9 +63,10 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     if (!xPrint) return;
     // Portal publishes to its host in an effect; print after that DOM update.
     const timer = setTimeout(() => {
-      if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
+      const failure = printReceipt('report');
       setXPrint(0);
-      setPrinted(true);
+      if (failure) toast({ type: 'error', title: failure });
+      else setPrinted(true);
     }, 0);
     return () => clearTimeout(timer);
   }, [xPrint]);
