@@ -10,7 +10,9 @@ import type {
   TallyReplicationState,
 } from '@tallyui/database';
 import type { RxCollection } from 'rxdb';
-import { BehaviorSubject, concat, filter, firstValueFrom, NEVER, switchMap, type Observable } from 'rxjs';
+import {
+  BehaviorSubject, concat, filter, firstValueFrom, map, merge, NEVER, switchMap, type Observable, type ObservableInput,
+} from 'rxjs';
 import {
   addPrinterProfileCollection, addScannerProfileCollection, type PrinterProfileCollection, type ScannerProfileCollection,
 } from '@tallyui/pos';
@@ -167,17 +169,24 @@ export async function startCatalogue(
   // pull only drains what their check queues, and a refused sign-in ends it on an empty page.
   async function downloaded(name: 'products' | 'coupons', state: TallyReplicationState<any>) {
     const { state$ } = couponReconcile;
-    await state.awaitInitialReplication();
+    // The till can sell without its coupons, so records the store refuses end each wait, the initial replication
+    // included: the pull keeps retrying them. Products have nothing to sell, so they wait. After stop() nothing ends.
+    const refused$ = name === 'products' ? NEVER : state.notice$.pipe(
+      filter(notice => notice?.fixedBy === 'store' && !stopped),
+      map((notice): never => { throw Object.assign(new Error('The store refused the coupons'), { code: notice!.code }); }),
+    );
+    const until = <T>(wait: ObservableInput<T>) => firstValueFrom(merge(wait, refused$));
+    await until(state.awaitInitialReplication());
     if (name === 'coupons') {
       // NEVER: a stopped check leaves this pending.
-      const { lastResult, lastError } = await firstValueFrom(concat(state$, NEVER)
+      const { lastResult, lastError } = await until(concat(state$, NEVER)
         .pipe(filter(check => check.lastResult !== undefined || errorKind(check.lastError) === 'store')));
       if (!lastResult) throw lastError;
     }
     const heldBySignIn = (notice?: SyncNotice) => notice?.fixedBy === 'till';
     do {
-      await firstValueFrom(state.notice$.pipe(filter(notice => !heldBySignIn(notice))));
-      await state.awaitInSync();
+      await until(state.notice$.pipe(filter(notice => !heldBySignIn(notice))));
+      await until(state.awaitInSync());
     } while (heldBySignIn(await firstValueFrom(state.notice$)));
   }
   // Makes the replication a reset left the current one. The wait is wrapped, so awaiting the swap does not await it.

@@ -774,3 +774,60 @@ test.each(['products', 'coupons'] as const)('R15: stop() while clearAndSync(%s) 
   await settle();
   expect(ended).not.toHaveBeenCalled();
 });
+
+// The list leads to the records. Held back, it comes after the initial replication's first, empty pull.
+test.each(['at once', 'after the initial replication'])('R16: coupon records the store refuses (403), listed %s, reject and give productsReady$ back', async listed => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  try {
+    // The pull's own retry, after 100 ms instead of 5 minutes: resume() does not cut the wait RxDB is already in.
+    const original = vi.mocked(resetCollection).getMockImplementation()!;
+    vi.mocked(resetCollection).mockImplementationOnce(options => original({ ...options, maxRetryTimeMs: 100 }));
+    const list = Promise.withResolvers<void>();
+    if (listed === 'at once') list.resolve();
+    till.answer = url => isCoupons(url) ? url.searchParams.has('include') ? refused(403) : list.promise : undefined;
+    const ended = clearAndRead(catalogue, 'coupons');
+    if (listed !== 'at once') {
+      await settle();
+      await catalogue.couponReplication.awaitInitialReplication();
+      expect(ended).not.toHaveBeenCalled();
+      list.resolve();
+    }
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(expect.objectContaining({ code: 'forbidden' })));
+    expect(ended.mock.lastCall?.[0]).toBeInstanceOf(Error);
+    expect(seen).toEqual([true, false, true]);
+    // The store accepts them.
+    till.answer = () => {};
+    await vi.waitFor(async () => expect(await couponCodes(catalogue)).toEqual(['save10']));
+    expect(seen).toEqual([true, false, true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R17: a products reset the store refuses (403) stays pending and not ready', async () => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  try {
+    till.answer = url => url.pathname.endsWith('/products') ? refused(403) : undefined;
+    const ended = clearAndRead(catalogue, 'products');
+    await vi.waitFor(async () => expect(await firstValueFrom(catalogue.notice$)).toMatchObject({ fixedBy: 'store' }));
+    await settle();
+    expect(ended).not.toHaveBeenCalled();
+    expect(seen).toEqual([true, false]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R15 (refused records): a 403 that comes after stop() leaves the call pending', async () => {
+  const { catalogue, till } = await answeredCatalogue();
+  const asked = vi.fn();
+  const answer = Promise.withResolvers<Response>();
+  till.answer = url => isCoupons(url) && url.searchParams.has('include') ? (asked(), answer.promise) : undefined;
+  const ended = clearAndRead(catalogue, 'coupons');
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+  const stopped = catalogue.stop();
+  answer.resolve(refused(403));
+  await stopped;
+  await settle();
+  expect(ended).not.toHaveBeenCalled();
+});
