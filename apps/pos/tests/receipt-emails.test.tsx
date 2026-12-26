@@ -353,6 +353,139 @@ test('an email queued again during its send keeps the new request, which goes ou
   expect(send).toHaveBeenNthCalledWith(2, '115', 'new@example.invalid', undefined);
 });
 
+/** Runs `change` between the sender's read of the row and the write that claims it. */
+async function beforeClaim(change: () => Promise<unknown>) {
+  const row = (await request())!;
+  const modify = row.incrementalModify.bind(row);
+  return vi.spyOn(row, 'incrementalModify').mockImplementation(modify).mockImplementationOnce(async claim => { await change(); return modify(claim); });
+}
+
+test('an address changed just before the claim is the one the email goes to', async () => {
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  const claim = await beforeClaim(() => queueReceiptEmail(collection, 'sale', 'new@example.invalid'));
+  start();
+  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+  await tick();
+  expect(claim).toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'new@example.invalid', undefined);
+  expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid', attempts: 1 });
+});
+
+test.each([[false, true], [true, false]])('Save to Billing changed from %s to %s just before the claim is the one sent', async (before, after) => {
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email, undefined, { saveToBilling: before });
+  await beforeClaim(() => queueReceiptEmail(collection, 'sale', email, undefined, { saveToBilling: after }));
+  start();
+  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', email, after ? { saveToBilling: true } : undefined);
+});
+
+test('a new request written together with the claim goes out once', async () => {
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  const row = (await request())!;
+  const modify = row.incrementalModify.bind(row);
+  vi.spyOn(row, 'incrementalModify').mockImplementation(modify).mockImplementationOnce(claim => {
+    // RxDB is busy with one write of the row, so the claim and the new request share the next one.
+    void modify(latest => latest);
+    const claimed = modify(claim);
+    void modify(latest => ({ ...latest, email: 'new@example.invalid', status: 'queued' }));
+    return claimed;
+  });
+  start();
+  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'new@example.invalid', undefined);
+});
+
+test.each(['deleted', 'failed', 'sending'] as const)('a row that is %s by the time of the claim is not posted, and the next one goes out', async state => {
+  await order('sale', true);
+  await order('other', true);
+  await queueReceiptEmail(collection, 'sale', email, new Date('2026-01-01'));
+  await queueReceiptEmail(collection, 'other', 'other@example.invalid', new Date('2026-02-01'));
+  await beforeClaim(async () => {
+    const row = (await request())!;
+    await (state === 'deleted' ? row.incrementalRemove() : row.incrementalPatch({ status: state }));
+  });
+  start();
+  await vi.waitFor(async () => expect((await collection.findOne('other').exec())?.status).toBe('sent'));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'other@example.invalid', undefined);
+  expect((await request())?.status).toBe(state === 'deleted' ? undefined : state);
+  expect(sleep).not.toHaveBeenCalled();
+});
+
+test.each(['after', 'before'] as const)('a result whose write failed once is written by the next tick; a new request %s it goes out', async when => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  send.mockImplementationOnce(async () => {
+    vi.spyOn(collection, 'findOne').mockImplementationOnce((() => ({ exec: async () => { throw new Error('disk'); } })) as any);
+  });
+  start();
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+  expect((await request())?.status).toBe('sending');
+  if (when === 'after') {
+    await tick();
+    await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', attempts: 1 }));
+    expect(send).toHaveBeenCalledTimes(1);
+  }
+  await queueReceiptEmail(collection, 'sale', 'new@example.invalid');
+  if (when === 'before') await tick();
+  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid' }));
+  await tick();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenNthCalledWith(2, '115', 'new@example.invalid', undefined);
+  expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test('a recovery that fails with the database open is logged, and queued emails still go out', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  const cause = new Error('disk');
+  vi.spyOn(collection, 'find').mockImplementationOnce((() => ({ exec: async () => { throw cause; } })) as any);
+  start();
+  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+  expect(error).toHaveBeenCalledWith(cause);
+});
+
+test.each(['recovery', 'queued rows', 'order', 'claim', 'send'] as const)('a database closed during the %s ends quietly, with no email after it', async step => {
+  const unhandled = vi.fn();
+  const logged = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')];
+  process.on('unhandledRejection', unhandled);
+  try {
+    await order('sale', true);
+    await queueReceiptEmail(collection, 'sale', email);
+    if (step === 'recovery') await (await request())!.incrementalPatch({ status: 'sending' });
+    let reached = false;
+    const close = async () => { reached = true; await db.close(); };
+    if (step === 'claim') await beforeClaim(close);
+    else if (step === 'send') send.mockImplementationOnce(close);
+    else {
+      const target: RxCollection<any> = step === 'order' ? orders : collection;
+      const method = step === 'order' ? 'findOne' : 'find';
+      const real = target[method].bind(target) as (query: any) => any;
+      vi.spyOn(target, method).mockImplementation(((query: any) => {
+        const q = real(query);
+        if (step === 'queued rows' && query.selector.status !== 'queued') return q;
+        const exec = q.exec.bind(q);
+        return Object.assign(q, { exec: async () => { await close(); return exec(); } });
+      }) as any);
+    }
+    start();
+    await vi.waitFor(() => expect(reached && db.closed).toBe(true));
+    await settle();
+    await tick();
+    expect(unhandled).not.toHaveBeenCalled();
+    for (const log of logged) expect(log).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(step === 'send' ? 1 : 0);
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});
+
 test('a v0 receipt email migrates with no attempts', async () => {
   const v0Schema: RxJsonSchema<Omit<ReceiptEmailRow, 'attempts' | 'nextAttemptAt' | 'lastAttemptAt' | 'saveToBilling' | 'storeOrderId'>> = {
     version: 0, primaryKey: 'id', type: 'object',

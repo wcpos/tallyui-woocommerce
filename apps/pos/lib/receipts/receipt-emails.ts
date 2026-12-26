@@ -23,11 +23,12 @@ const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(res
 type SendResult = Partial<ReceiptEmail>;
 // The sends of this page whose result is not on their row yet, by database name and row id: no mount may requeue or
 // re-post them (v2 queue.ts `claimedRows`). By name, since the next sign-in opens the database as a new collection.
-const inFlight = new Map<string, Promise<SendResult>>();
+// A send ends with no result when its row was not there to claim any more: nothing was posted.
+const inFlight = new Map<string, Promise<SendResult | undefined>>();
 const flightPrefix = (collection: ReceiptEmailCollection) => `${collection.database.name}|`;
 
-/** Writes the result to the row if it still waits for it, then ends the entry; a closed database leaves both to the next mount. */
-async function writeResult(collection: ReceiptEmailCollection, id: string, send: Promise<SendResult>, result: SendResult) {
+/** Writes the result to the row if it still waits for it, then ends the entry; a closed database leaves both to the next mount, a failed write to the next `followSends`. */
+async function writeResult(collection: ReceiptEmailCollection, id: string, send: Promise<SendResult | undefined>, result: SendResult) {
   const key = flightPrefix(collection) + id;
   try {
     const doc = await collection.findOne(id).exec();
@@ -35,7 +36,7 @@ async function writeResult(collection: ReceiptEmailCollection, id: string, send:
     await doc?.incrementalModify(latest => latest.status === 'sending' && inFlight.get(key) === send ? { ...latest, ...result } : latest);
     if (inFlight.get(key) === send) inFlight.delete(key);
   } catch (cause) {
-    if (!collection.closed) throw cause;
+    if (!collection.closed) console.warn('The result of a receipt email was not written; it is tried again', cause);
   }
 }
 
@@ -99,6 +100,8 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
   useEffect(() => {
     if (!collection || !mailer || !orders) return;
     let stopped = false, ready = false, running = false, pending = false;
+    // Sign-out closes the database under a read or a write; what that rejects is no error.
+    const closed = () => collection.closed || orders.closed;
     async function tick() {
       if (stopped || !ready) return;
       if (running) { pending = true; return; }
@@ -120,13 +123,18 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
           if (current.deleted || current.status !== 'queued') continue;
           const key = flightPrefix(collection!) + current.id;
           if (inFlight.has(key)) continue;
-          posted += 1;
-          const send = (async (): Promise<SendResult> => {
-            await current.incrementalPatch({ status: 'sending' });
-            const attempts = current.attempts + 1;
+          const send = (async (): Promise<SendResult | undefined> => {
+            let claimed = false;
+            const row = await current.incrementalModify(latest => {
+              claimed = !latest._deleted && latest.status === 'queued';
+              return claimed ? { ...latest, status: 'sending' } : latest;
+            });
+            // RxDB may write a new request together with the claim: the row is then queued again.
+            if (!claimed || row.deleted || row.status !== 'sending') return undefined;
+            const attempts = row.attempts + 1;
             const attemptedAt = new Date(now()).toISOString();
             let failure: EmailSendFailure | undefined;
-            try { await mailer!.send(orderId, current.email, current.saveToBilling ? { saveToBilling: true } : undefined); } catch (cause) { failure = classifyEmailSendError(cause); }
+            try { await mailer!.send(orderId, row.email, row.saveToBilling ? { saveToBilling: true } : undefined); } catch (cause) { failure = classifyEmailSendError(cause); }
             if (!failure) return { status: 'sent', attempts, lastAttemptAt: attemptedAt, sentAt: attemptedAt, error: '' };
             if (failure.kind === 'permanent' || attempts >= MAX_SEND_ATTEMPTS) return { status: 'failed', attempts, lastAttemptAt: attemptedAt,
               error: failure.kind === 'permanent' ? failure.reason : `${failure.reason} (gave up after ${attempts} tries)` };
@@ -134,16 +142,19 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
               nextAttemptAt: new Date(now() + backoffMs(attempts)).toISOString(), error: failure.reason };
           })();
           inFlight.set(key, send);
-          let result: SendResult;
+          let result: SendResult | undefined;
           try { result = await send; } catch (cause) {
             // The row never became `sending`, so nothing was posted.
             inFlight.delete(key);
-            if (collection!.closed) return;
             throw cause;
           }
+          if (!result) { inFlight.delete(key); continue; }
+          posted += 1;
           await writeResult(collection!, current.id, send, result);
           if (result.status === 'queued') { transportDown = true; break; }
         }
+      } catch (cause) {
+        if (!closed()) throw cause;
       } finally {
         running = false;
         if (pending) { pending = false; if (!transportDown) void tick(); }
@@ -151,14 +162,17 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
     }
     const queueChanges = collection.$.subscribe(() => { void tick(); });
     const orderChanges = orders.$.subscribe(() => { void tick(); });
-    const online = () => { void tick(); };
+    const online = () => { followSends(); void tick(); };
     window.addEventListener('online', online);
     const interval = setInterval(online, 30_000);
-    // Sends an earlier mount left under way: their results go to this collection. One that never started writes nothing.
+    // Sends an earlier mount left under way, and results whose write failed: they go to this collection. One that never started writes nothing.
     const prefix = flightPrefix(collection);
-    for (const [key, send] of inFlight) {
-      if (key.startsWith(prefix)) void send.then(result => writeResult(collection, key.slice(prefix.length), send, result), () => {});
-    }
+    const followSends = () => {
+      for (const [key, send] of inFlight) {
+        if (key.startsWith(prefix)) void send.then(result => result && writeResult(collection, key.slice(prefix.length), send, result), () => {});
+      }
+    };
+    followSends();
     void (async () => {
       const interrupted = await collection.find({ selector: { status: 'sending' } }).exec();
       for (const doc of interrupted) {
@@ -169,9 +183,7 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
         await doc.incrementalModify(latest =>
           latest.status === 'sending' && !inFlight.has(prefix + latest.id) ? { ...latest, status: 'queued' } : latest);
       }
-      ready = true;
-      await tick();
-    })();
+    })().catch(cause => { if (!closed()) console.error(cause); }).then(() => { ready = true; return tick(); });
     return () => {
       stopped = true;
       queueChanges.unsubscribe();
