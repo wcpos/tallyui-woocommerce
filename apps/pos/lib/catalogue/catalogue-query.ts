@@ -1,7 +1,7 @@
 import type { ProductSort } from '@tallyui/pos';
 import type { BrowsePlace } from '../../components/browse-terms-view';
-import { quickFilterToQueryPatch, rebaseStockStatus } from './quick-filters';
-import type { CatalogueFilters, QuickFilter } from './quick-filters';
+import { catalogueFilterBaseline, isQuickFilterActive, quickFilterToQueryPatch, rebaseStockStatus } from './quick-filters';
+import type { CatalogueFilters, QuickFilter, QuickFilterCondition } from './quick-filters';
 
 /** What the catalogue shows: the search, the filters, a sort that overrides the settings' sort, and the open browse place. */
 export interface CatalogueQuery {
@@ -17,6 +17,8 @@ export type CatalogueQueryAction =
   | { type: 'search'; term: string }
   | { type: 'filter'; filters: CatalogueFilters }
   | { type: 'open'; place: BrowsePlace | null }
+  /** Browse by Shortcuts: applies the quick filter as its chip does, and opens its level. */
+  | { type: 'openShortcut'; quickFilter: QuickFilter; baseline: CatalogueFilters }
   | { type: 'stockSettingChanged'; showOutOfStock: boolean }
   | { type: 'sortSettingChanged' }
   | { type: 'browseByChanged' }
@@ -24,34 +26,88 @@ export type CatalogueQueryAction =
   /** Pressing the active quick filter restores the baseline and returns to the browse root, as v2. */
   | { type: 'clearQuickFilter'; baseline: CatalogueFilters }
   /** The applied quick filter was deleted or changed in the filter bar, or the empty state's Clear filters was pressed,
-   *  so the catalogue resets to the baseline but stays in its browse place. */
+   *  so the catalogue resets to the baseline but stays in its browse place. An open shortcut goes back to how it opened. */
   | { type: 'appliedQuickFilterGone'; baseline: CatalogueFilters }
   /** v2's clearConditions (browse/level-place.ts:86-104), the chip row's Clear all: the filters go back to the baseline
-   *  and the search clears; the open level's own field (`keep`) stays, and so do the sort and the place. */
-  | { type: 'clearAll'; baseline: CatalogueFilters; keep?: 'categories' | 'tags' };
+   *  and the search clears; the open level's own field (`keep`), or its shortcut's own conditions, stays, and so do the sort and the place.
+   *  Without `keep` a shortcut's level closes. */
+  | { type: 'clearAll'; baseline: CatalogueFilters; keep?: 'categories' | 'tags' | 'shortcut' };
 
 export function initialCatalogueQuery(baseline: CatalogueFilters): CatalogueQuery {
   return { draft: '', term: '', filters: baseline, sortOverride: null, place: null };
 }
 
+type ShortcutPlace = Extract<BrowsePlace, { kind: 'shortcut' }>;
+
+/** The shortcut's own filter keys that still hold its value, by isQuickFilterActive's comparison of one condition. */
+function heldKeys(filters: CatalogueFilters, quickFilter: QuickFilter): (keyof CatalogueFilters)[] {
+  const own = quickFilterToQueryPatch(quickFilter).filters;
+  return (Object.keys(own) as (keyof CatalogueFilters)[]).filter(field => isQuickFilterActive(
+    { ...quickFilter, conditions: [{ field, value: own[field] } as QuickFilterCondition], sort: undefined },
+    { filters: { [field]: filters[field] }, search: '', sort: null }, null));
+}
+
+/** The filters without what the shortcut put in: each value it still holds goes back to the baseline it was applied over. */
+export function filtersBeyondShortcut(filters: CatalogueFilters, { quickFilter, baseline }: ShortcutPlace): CatalogueFilters {
+  const next = { ...filters };
+  for (const key of heldKeys(filters, quickFilter)) {
+    delete next[key];
+    if (baseline[key] !== undefined) Object.assign(next, { [key]: baseline[key] });
+  }
+  return next;
+}
+
+/** v2's takeOutProjection (browse/use-browse-path.ts): leaving a shortcut takes out exactly what it put in, and closes its place. */
+export function takeOutShortcut(state: CatalogueQuery): CatalogueQuery {
+  if (state.place?.kind !== 'shortcut') return state;
+  const { search } = quickFilterToQueryPatch(state.place.quickFilter);
+  const { sort } = state.place.quickFilter;
+  const ownSearch = search.trim() !== '' && state.term.trim() === search.trim();
+  const ownSort = sort !== undefined && state.sortOverride?.field === sort.field && state.sortOverride.dir === sort.dir;
+  return {
+    draft: ownSearch ? '' : state.draft, term: ownSearch ? '' : state.term,
+    filters: filtersBeyondShortcut(state.filters, state.place), sortOverride: ownSort ? null : state.sortOverride, place: null,
+  };
+}
+
+function applied(state: CatalogueQuery, quickFilter: QuickFilter, baseline: CatalogueFilters): CatalogueQuery {
+  const { search, filters } = quickFilterToQueryPatch(quickFilter);
+  return { ...state, draft: search, term: search, filters: { ...baseline, ...filters }, sortOverride: quickFilter.sort ?? null };
+}
+
+/** v2's liveness: a shortcut's level holds while its own filters and search do. Another search spans the whole catalogue,
+ *  so it takes the shortcut out; anything else leaves the query as the cashier set it and only closes the place. */
 export function catalogueQuery(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQuery {
+  const next = reduce(state, action);
+  if (state.place?.kind !== 'shortcut' || next.place?.kind !== 'shortcut') return next;
+  const { quickFilter } = next.place;
+  const own = quickFilterToQueryPatch(quickFilter);
+  if (next.term.trim() === own.search.trim() && heldKeys(next.filters, quickFilter).length === Object.keys(own.filters).length) return next;
+  const onlySearch = next.filters === state.filters && next.sortOverride === state.sortOverride;
+  return onlySearch ? takeOutShortcut(next) : { ...next, place: null };
+}
+
+function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQuery {
   switch (action.type) {
     case 'draft': return { ...state, draft: action.draft };
     case 'search': return { ...state, draft: action.term, term: action.term };
     case 'filter': return { ...state, filters: action.filters };
-    case 'open': return { ...state, place: action.place };
-    case 'stockSettingChanged': return { ...state, filters: rebaseStockStatus(state.filters, action.showOutOfStock) };
+    case 'open': return { ...takeOutShortcut(state), place: action.place };
+    case 'openShortcut': return { ...applied(state, action.quickFilter, action.baseline), place: { kind: 'shortcut', quickFilter: action.quickFilter, baseline: action.baseline } };
+    case 'stockSettingChanged': return {
+      ...state, filters: rebaseStockStatus(state.filters, action.showOutOfStock),
+      place: state.place?.kind === 'shortcut' ? { ...state.place, baseline: catalogueFilterBaseline(action.showOutOfStock) } : state.place,
+    };
     case 'sortSettingChanged': return { ...state, sortOverride: null };
-    case 'browseByChanged': return { ...state, place: null };
-    case 'applyQuickFilter': {
-      const patch = quickFilterToQueryPatch(action.quickFilter);
-      return { ...state, draft: patch.search, term: patch.search, filters: { ...action.baseline, ...patch.filters }, sortOverride: action.quickFilter.sort ?? null };
-    }
+    case 'browseByChanged': return { ...takeOutShortcut(state), place: null };
+    case 'applyQuickFilter': return applied(state, action.quickFilter, action.baseline);
     case 'clearQuickFilter': return initialCatalogueQuery(action.baseline);
-    case 'appliedQuickFilterGone': return { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null };
+    case 'appliedQuickFilterGone': return state.place?.kind === 'shortcut' ? applied(state, state.place.quickFilter, action.baseline) : { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null };
     case 'clearAll': {
+      if (action.keep === 'shortcut') return state.place?.kind === 'shortcut'
+        ? { ...applied(state, state.place.quickFilter, action.baseline), sortOverride: state.sortOverride } : state;
       const kept = action.keep ? state.filters[action.keep] : undefined;
-      return { ...state, draft: '', term: '', filters: kept?.length ? { ...action.baseline, [action.keep!]: kept } : action.baseline };
+      return { ...takeOutShortcut(state), draft: '', term: '', filters: kept?.length ? { ...action.baseline, [action.keep!]: kept } : action.baseline };
     }
   }
 }

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AppCatalogueViewState } from '../lib/catalogue/catalogue-view-state';
-import { CATALOGUE_VIEW_DEFAULTS, CATALOGUE_VIEW_KEY, dragProductsWidth, loadCatalogueView, moveProductsWidth, saveCatalogueView, useCatalogueView } from '../lib/catalogue/catalogue-view-state';
+import { CATALOGUE_VIEW_DEFAULTS, CATALOGUE_VIEW_KEY, dragProductsWidth, loadCatalogueView, moveProductsWidth, readBrowseBy, saveCatalogueView, useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import { memoryStorage } from './memory-storage';
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
@@ -211,4 +211,9 @@ test('continues updating after another hook unmounts', () => {
   b.unmount();
   expect(() => act(() => a.result.current[1]({ ...CATALOGUE_VIEW_DEFAULTS, variationsStyle: 'inline' }))).not.toThrow();
   expect(a.result.current[0].variationsStyle).toBe('inline');
+});
+
+test('readBrowseBy knows shortcuts, and brands still reads as the default', () => {
+  expect(readBrowseBy('shortcuts')).toBe('shortcuts');
+  expect(readBrowseBy('brands')).toBe('categories');
 });

@@ -142,7 +142,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
-| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MISSING | behaviour | M | Listed but disabled |
+| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | PARTIAL | behaviour | M | Browse by Brands is listed but disabled: the connector stores no brands |
 | 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | PARTIAL | behaviour | S | No Featured or Brands |
 | 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | PARTIAL | behaviour | S | No brand or featured conditions |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
