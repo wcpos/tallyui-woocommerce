@@ -1,17 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, CustomerPage } from '@tallyui/core';
-import { Avatar, Button, IconButton, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, createSvgIcon } from '@tallyui/components';
+import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, createSvgIcon } from '@tallyui/components';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
-import type { CustomerSource } from '../lib/customers/customer-source';
+import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
 import { DEFAULT_CUSTOMER_SORT, billingLines, customerInitials, sortCustomers } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
+import { useNearEnd } from '../lib/near-end';
 import { dayLabel } from '../lib/orders/order-days';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
@@ -100,10 +101,16 @@ function searchErrorMessage(cause: unknown): string {
     : `Could not reach the store's customers: ${(cause as Error).message}`;
 }
 
+function CustomersList({ onEndReached, children }: { onEndReached(): void; children: ReactNode }) {
+  return <ScrollView testID="customers-body" {...useNearEnd(onEndReached)}>{children}</ScrollView>; // The near-end memory leaves with the list.
+}
+
 export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, defaultCountry }: CustomersScreenProps): JSX.Element {
   const { term, query, type, set } = useSearchTerm();
   const [results, setResults] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [last, setLast] = useState<{ page: number; count: number; total?: number }>();
+  const [more, setMore] = useState<'loading' | 'failed'>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -123,10 +130,12 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   // '' is the default list; one typed character keeps it rather than loading it again.
   const asked = query.length < MIN_QUERY_CHARS ? '' : query;
 
-  useEffect(() => {
+  useLayoutEffect(() => { // Before a scroll can reach loadMore with the new search and the old page.
     const mine = ++request.current;
     setResults([]);
     setTotal(null);
+    setLast(undefined);
+    setMore(undefined);
     setError(undefined);
     if (!source) {
       setSearching(false);
@@ -134,7 +143,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     }
     setSearching(true);
     (source.searchPage ? source.searchPage(asked) : source.search(asked).then((customers): CustomerPage => ({ customers }))).then(page => {
-      if (mine === request.current) { setResults(page.customers); setTotal(page.total ?? null); }
+      if (mine !== request.current) return;
+      setResults(page.customers); setTotal(page.total ?? null);
+      setLast({ page: 1, count: page.customers.length, total: page.total });
     }, cause => {
       if (mine === request.current) setError(searchErrorMessage(cause));
     }).finally(() => {
@@ -142,6 +153,20 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     });
   }, [source, asked, attempt]);
 
+  function loadMore(retrying = false) {
+    if (!source?.searchPage || !last || searching || more === 'loading' || (more === 'failed' && !retrying)) return;
+    const { page, count, total } = last;
+    if (!count || (total === undefined ? count !== CUSTOMERS_PAGE_SIZE : page * CUSTOMERS_PAGE_SIZE >= total)) return;
+    const mine = request.current;
+    setMore('loading');
+    source.searchPage(asked, page + 1).then(result => {
+      if (mine !== request.current) return;
+      setResults(rows => [...new Map([...rows, ...result.customers].map(c => [c.id, c])).values()]);
+      setTotal(previous => result.total ?? previous);
+      setLast({ page: page + 1, count: result.customers.length, total: result.total ?? total });
+      setMore(undefined);
+    }, () => { if (mine === request.current) setMore('failed'); });
+  }
   function clear() { set(''); }
   function retry() { setAttempt(n => n + 1); }
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
@@ -197,7 +222,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     <EmptyState kind={asked ? 'no-results' : 'empty'} title={asked ? 'No customers match your search' : 'No customers yet'} description={asked ? undefined : 'Customers you add, and anyone who buys from you, will appear here.'} action={asked ? { label: 'Clear search', onPress: clear } : undefined} />
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
-      <ScrollView testID="customers-body">
+      <CustomersList onEndReached={loadMore}>
         {touchRows ? shown.map(c => (
           <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
@@ -220,7 +245,12 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             </TableRow>)}
           </TableBody>
         </Table>}
-      </ScrollView>
+        {more === 'loading' && <View testID="customers-page-spinner" className="items-center justify-center bg-card p-2"><Loader /></View>}
+        {more === 'failed' && <>
+          <Text>More customers couldn't be loaded.</Text>
+          <Button testID="customers-more-retry" disabled={searching} onPress={() => loadMore(true)}><Text>Try again</Text></Button>
+        </>}
+      </CustomersList>
   );
   const listing = !error && !searching && results.length > 0;
   const addButton = <IconButton testID="customers-add-button" accessibilityLabel="Add new customer" variant="ghost" accessibilityHint={createBlockedReason}
@@ -247,7 +277,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       {source ? <>
         <TableSurface testID="customers-table-surface"><ListErrorBoundary resetKey={`${query}:${searching}`}>{body}</ListErrorBoundary></TableSurface>
         {/* The store's count of every match, when it gives one (v2 data-table/footer.tsx:58-63). */}
-        {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching} onSync={retry} /></CaptionRowInset> : null}
+        {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching || more === 'loading'} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}
         {editing && source?.update ? <EditCustomerDialog customer={editing} update={source.update} defaultCountry={defaultCountry}
           onClose={() => setEditing(null)} onSaved={saved => setResults(rows => rows.map(row => row.id === saved.id ? saved : row))} /> : null}
