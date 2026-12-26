@@ -43,7 +43,7 @@ function fakeStore({ status = 200, advertised = [], site, coupons = [], productL
     if (url.pathname.endsWith('/stores')) return Response.json(stores);
     if (url.pathname.endsWith('/cashier/2')) return Response.json({ id: 2, capabilities: ['create_customers'] });
     if (url.pathname.endsWith('/status')) return Response.json({ capabilities: advertised }, { status });
-    if (url.pathname.endsWith('/site') && site) return typeof site === 'function' ? site() : site;
+    if (url.pathname.endsWith('/site') && site) return typeof site === 'function' ? site() : site.clone(); // read twice at start
     if (url.pathname.endsWith('/coupons')) {
       const include = url.searchParams.get('include');
       if (include !== null) {
@@ -74,10 +74,21 @@ test('reads cashier capabilities with the connector authorization headers', asyn
   vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
   try {
-    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'] });
+    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: true });
     const cashierRequests = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
     expect(cashierRequests).toHaveLength(1);
     expect(new Headers(cashierRequests[0][1]?.headers).get('Authorization')).toBe('Bearer t1');
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a store below WCPOS 2.1.0 has no permission registry', async () => {
+  const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '2.0.9' }) });
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
+  try {
+    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: false });
   } finally {
     await catalogue.stop();
   }

@@ -73,7 +73,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
 | 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:199 | MISSING | behaviour | M | "One store, no Switch"; the library sheet has the rows, the app does not mount it |
-| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | v2 has some thirty gates (`core/hooks/user-capabilities.ts:91-142`); eleven are derived here (`W/lib/auth/capabilities.ts:52-70`) and two mounted, creating and editing a customer. The cart's own are missing: discounts, coupons, prices, custom lines, taxes, voids and the drawer are open to every cashier |
+| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
 | 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No server versions, licence status or release-notes link |
 
 ### Shell and layouts

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, createCustomersBlockedReason, deriveUserCapabilities, fetchCashierCapabilities } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -85,4 +85,45 @@ test("the demo store says its cashier can't create customers; every other store 
   expect(createCustomersBlockedReason({ known: true, granted: ['create_customers'] }, DEMO_STORE_HOME)).toBeUndefined();
   expect(createCustomersBlockedReason({ known: false, reason: 'x' }, DEMO_STORE_HOME)).toBe('x');
   expect(CREATE_CUSTOMERS_DENIED_DEMO).toBe('Creating customers is turned off on this demo store.');
+});
+
+const SELLING = {
+  canApplyDiscounts: 'apply_woocommerce_pos_discounts',
+  canEditPrices: 'edit_woocommerce_pos_prices',
+  canApplyCoupons: 'apply_woocommerce_pos_coupons',
+  canAddCustomLines: 'add_woocommerce_pos_custom_lines',
+  canVoidSales: 'void_woocommerce_pos_sales',
+};
+/** Every selling gate, open where `open` says so. */
+const gates = (open: (gate: string) => boolean) => Object.fromEntries(Object.keys(SELLING).map(gate => [gate, open(gate)]));
+
+test.each<{ name: string; cashier: CashierCapabilities; open: boolean }>([
+  { name: 'no registry, nothing granted', cashier: { known: true, granted: [] }, open: true },
+  { name: 'registry false, nothing granted', cashier: { known: true, granted: [], registry: false }, open: true },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable' }, open: true },
+  { name: 'registry, nothing granted', cashier: { known: true, granted: [], registry: true }, open: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, open: false },
+])('selling gates: $name gives $open', ({ cashier, open }) => {
+  expect(deriveSellingCapabilities(cashier)).toEqual(gates(() => open));
+});
+
+test.each(Object.entries(SELLING))('%s opens on %s alone', (gate, capability) => {
+  expect(deriveSellingCapabilities({ known: true, granted: [capability], registry: true })).toEqual(gates(g => g === gate));
+});
+
+test.each<{ name: string; reply: () => Response; registry: boolean }>([
+  ...['2.1.0', '2.1.0-beta.1', '3.0.0', '10.0.0'].map(version => ({ name: version, reply: () => Response.json({ wcpos_version: version }), registry: true })),
+  ...['2.0.9', '1.9.0', 'nonsense'].map(version => ({ name: version, reply: () => Response.json({ wcpos_version: version }), registry: false })),
+  { name: 'a missing field', reply: () => Response.json({ name: 'Store' }), registry: false },
+  { name: 'HTTP 404', reply: () => Response.json({ wcpos_version: '2.1.0' }, { status: 404 }), registry: false },
+  { name: 'a thrown request', reply: () => { throw new Error('offline'); }, registry: true },
+  { name: 'HTTP 500', reply: () => Response.json({ wcpos_version: '2.0.9' }, { status: 500 }), registry: true },
+  { name: 'invalid JSON', reply: () => new Response('<html>'), registry: true },
+  { name: 'a null body', reply: () => Response.json(null), registry: true },
+  { name: 'an array body', reply: () => Response.json([]), registry: true },
+  { name: 'a string body', reply: () => Response.json('2.0.9'), registry: true },
+])('the permission registry on $name is $registry', async ({ reply, registry }) => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => reply());
+  expect(await fetchPermissionRegistry(session, headers, fetchImpl as unknown as typeof fetch)).toBe(registry);
+  expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${session.site.wcposApiUrl}/site`, { headers });
 });
