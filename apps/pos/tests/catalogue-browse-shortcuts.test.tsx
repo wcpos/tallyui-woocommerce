@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
@@ -10,6 +11,7 @@ import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
 import type { QuickFilter, QuickFilterCondition, QuickFilterSort } from '../lib/catalogue/quick-filters';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import variations from './fixtures/variations.json';
 import { memoryStorage } from './memory-storage';
 
 // The fixture, in stock: Espresso 80 (3.00) and Cold Brew 84 (4.00, on sale) in Coffee 25, T-Shirt 102 (25.00) in Merch 27.
@@ -35,16 +37,17 @@ const props: CatalogueViewProps = {
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-function open(quickFilters: QuickFilter[], view: 'grid' | 'table' = 'grid') {
+function open(quickFilters: QuickFilter[], view: 'grid' | 'table' = 'grid', extra: Partial<CatalogueViewProps> = {}) {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, view, browseBy: 'shortcuts' }));
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify(quickFilters));
-  render(<><CatalogueView {...props} /><PortalHost /></>);
+  render(<><CatalogueView {...props} {...extra} /><PortalHost /></>);
 }
 const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
 const ids = (pattern: RegExp) => screen.queryAllByTestId(pattern).map(node => node.getAttribute('data-testid'));
@@ -57,6 +60,17 @@ const pill = (field: string) => screen.getByTestId(`filter-pill-${field}`).textC
 const search = () => screen.getByPlaceholderText('Search products') as HTMLInputElement;
 function pick(field: string, option: string) { press(`filter-pill-${field}`); press(option); }
 function openFilterBar() { press('catalogue-settings-button'); press('customize-filter-bar'); }
+/** Holds the chip past react-native-web's 500 ms long-press delay, then lets go. */
+function longPress(testID: string) {
+  vi.useFakeTimers();
+  const chip = screen.getByTestId(testID);
+  fireEvent.mouseDown(chip, { button: 0, buttons: 1 });
+  act(() => { vi.advanceTimersByTime(800); });
+  fireEvent.mouseUp(chip, { button: 0 });
+  vi.useRealTimers();
+}
+// The search and the chips change place between the root and a level in a wide window.
+const wideWindow = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
 
 test.each(['grid', 'table'] as const)('the %s root lists All products, then the shortcuts in the bar order, and counts only products', view => {
   localStorage.setItem(FILTER_BAR_ORDER_KEY, JSON.stringify(['strong', 'stock_status', 'coffee']));
@@ -222,4 +236,70 @@ test('with no shortcut saved the root is All products alone', () => {
   press('browse-all-products');
   expect(within(screen.getByTestId('products-breadcrumb')).getByTestId('products-breadcrumb-back').textContent).toBe('Shortcuts');
   expect(tiles()).toEqual([84, 80, 92, 102]);
+});
+
+test('deleting another applied quick filter gives the open shortcut its products back', () => {
+  const cheap = quick('cheap', 'Under 5', [{ field: 'price', value: { max: 5 } }]);
+  open([dear, cheap]);
+  press('browse-shortcut-dear');
+  press('quick-filter-cheap');
+  expect(tiles()).toEqual([84, 80]);
+  expect(crumb()).toBe('ShortcutsDearest first');
+  openFilterBar();
+  press('filter-bar-delete-cheap');
+  press('filter-bar-delete-confirm');
+  expect(tiles()).toEqual([102, 92, 84, 80]);
+  expect(crumb()).toBe('ShortcutsDearest first');
+  press('products-breadcrumb-back');
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-dear']);
+});
+
+test("removing the open shortcut from its chip's menu shows the root, and the question does not come back", () => {
+  wideWindow();
+  open([breakfast, dear]);
+  press('browse-shortcut-coffee');
+  longPress('quick-filter-coffee');
+  press('filter-bar-menu-remove-coffee');
+  press('filter-bar-delete-confirm');
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-dear']);
+  expect(screen.queryByTestId('filter-bar-delete-confirm')).toBeNull();
+});
+
+test("editing the open shortcut from its chip's menu shows the root, and the old definition does not come back", () => {
+  wideWindow();
+  open([breakfast, dear]);
+  press('browse-shortcut-coffee');
+  longPress('quick-filter-coffee');
+  press('filter-bar-menu-edit-coffee');
+  press('quick-filter-term-categories-27');
+  press('quick-filter-save');
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-coffee', 'browse-shortcut-dear']);
+  expect(screen.getByTestId('browse-shortcut-coffee').textContent).toBe('BreakfastCategory: 2 selected');
+  expect(screen.queryByTestId('quick-filter-name')).toBeNull();
+});
+
+test("an empty level names only the cashier's own filter", () => {
+  open([out]);
+  press('browse-shortcut-out');
+  press('filter-pill-on_sale');
+  expect(screen.getByTestId('no-data-message-title').textContent).toBe('None of the 6 products match On Sale');
+});
+
+test('in the table a product opened inside a shortcut comes back to its level', () => {
+  const attributes = [
+    { id: 0, name: 'Size', position: 0, visible: true, variation: true, options: ['S', 'M'] },
+    { id: 0, name: 'Colour', position: 1, visible: true, variation: true, options: ['Black', 'White'] },
+  ];
+  const shirt = { ...products[2], attributes, variation_docs: variations.documents.map(doc => ({ ...doc.payload, barcode: doc.payload.global_unique_id })) };
+  const rows = () => ids(/^product-row-\d+$/);
+  open([merch], 'table', { products: [products[0], shirt], onAddEntry: () => {} });
+  press('browse-shortcut-merch');
+  expect(rows()).toEqual(['product-row-102']);
+  press('product-row-102');
+  expect(screen.getByTestId('catalogue-variations-table')).not.toBeNull();
+  expect(crumb()).toBe('ShortcutsShirtsT-Shirt');
+  press('products-breadcrumb-back');
+  expect(screen.queryByTestId('catalogue-variations-table')).toBeNull();
+  expect(crumb()).toBe('ShortcutsShirts');
+  expect(rows()).toEqual(['product-row-102']);
 });

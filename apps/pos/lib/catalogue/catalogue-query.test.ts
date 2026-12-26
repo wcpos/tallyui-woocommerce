@@ -156,15 +156,32 @@ test("takeOutShortcut puts the baseline's own value back", () => {
   expect(takeOutShortcut(opened)).toEqual(root);
 });
 
-test.each<[string, CatalogueQueryAction]>([
-  ['an added filter', { type: 'filter', filters: { ...inLunch.filters, on_sale: true } }],
-  ['its ids in another order', { type: 'filter', filters: { ...inLunch.filters, categories: [8, 7] } }],
-  ['another stock status', { type: 'filter', filters: { ...inLunch.filters, stock_status: 'outofstock' } }],
-  ['a space after its search', { type: 'search', term: 'soup ' }],
-  ['a draft alone', { type: 'draft', draft: 'pie' }],
-  ['the settings sort', { type: 'sortSettingChanged' }],
-])('the shortcut level holds through %s', (_name, action) => {
+test.each<[string, CatalogueQueryAction, Partial<CatalogueQuery>]>([
+  ['an added filter', { type: 'filter', filters: { ...inLunch.filters, on_sale: true } }, { filters: { ...inLunch.filters, on_sale: true } }],
+  ['its ids in another order', { type: 'filter', filters: { ...inLunch.filters, categories: [8, 7] } }, { filters: { ...inLunch.filters, categories: [8, 7] } }],
+  ['another stock status', { type: 'filter', filters: { ...inLunch.filters, stock_status: 'outofstock' } }, { filters: { ...inLunch.filters, stock_status: 'outofstock' } }],
+  ['a space after its search', { type: 'search', term: 'soup ' }, { draft: 'soup ', term: 'soup ' }],
+  ['a draft alone', { type: 'draft', draft: 'pie' }, { draft: 'pie' }],
+  ['the settings sort', { type: 'sortSettingChanged' }, { sortOverride: null }],
+])('the shortcut level holds through %s', (_name, action, asked) => {
   expect(catalogueQuery(inLunch, action).place).toEqual({ kind: 'shortcut', quickFilter: lunch, baseline });
+  expect(catalogueQuery(inLunch, action)).toEqual({ ...inLunch, ...asked });
+});
+
+test('another quick filter with equal filters and another search applies in full and closes the place', () => {
+  const stew: QuickFilter = { ...lunch, id: 'stew', conditions: [...lunch.conditions.slice(0, 2), { field: 'search', value: 'stew' }] };
+  expect(catalogueQuery(inLunch, { type: 'applyQuickFilter', quickFilter: stew, baseline })).toEqual({ ...inLunch, draft: 'stew', term: 'stew', place: null });
+});
+
+test("a shortcut's sort goes with it: another shortcut without one, and the settings sort, clear it", () => {
+  const plain: QuickFilter = { id: 'plain', type: 'quick', label: 'Plain', conditions: [{ field: 'on_sale', value: true }] };
+  const second = catalogueQuery(inLunch, { type: 'openShortcut', quickFilter: plain, baseline });
+  expect(second.sortOverride).toBeNull();
+  expect(second.place).toEqual({ kind: 'shortcut', quickFilter: plain, baseline });
+  const dearest: QuickFilter = { id: 'dear', type: 'quick', label: 'Dearest', conditions: [], sort: { field: 'price', dir: 'desc' } };
+  const inDearest = catalogueQuery(root, { type: 'openShortcut', quickFilter: dearest, baseline });
+  expect(inDearest.sortOverride).toEqual({ field: 'price', dir: 'desc' });
+  expect(catalogueQuery(inDearest, { type: 'sortSettingChanged' })).toEqual({ ...inDearest, sortOverride: null });
 });
 
 test.each(['pie', ''])('the search "%s" alone takes the shortcut out and spans the catalogue', term => {

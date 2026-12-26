@@ -338,12 +338,12 @@ export function CatalogueView({
     }
   }
   function changeQuickFilters(next: QuickFilter[]) {
-    // An applied quick filter that was deleted or changed resets the catalogue to the baseline; an open shortcut closes.
+    // An open shortcut that was deleted or changed closes. Any other applied quick filter that was resets the catalogue
+    // to the baseline, or to the open shortcut as it opened.
     const applied = quickFilters.find(isActive);
-    if (shortcut) {
-      const saved = next.find(qf => qf.id === shortcut.quickFilter.id), { conditions, sort } = shortcut.quickFilter;
-      if (JSON.stringify([saved?.conditions, saved?.sort]) !== JSON.stringify([conditions, sort])) dispatch({ type: 'open', place: null });
-    } else if (applied && !next.some(qf => qf.id === applied.id && isActive(qf))) { dispatch({ type: 'appliedQuickFilterGone', baseline }); }
+    const own = shortcut?.quickFilter, saved = next.find(qf => qf.id === own?.id);
+    if (own && JSON.stringify([saved?.conditions, saved?.sort]) !== JSON.stringify([own.conditions, own.sort])) dispatch({ type: 'open', place: null });
+    else if (applied && !next.some(qf => qf.id === applied.id && isActive(qf))) dispatch({ type: 'appliedQuickFilterGone', baseline });
     setQuickFilters(next);
   }
   // v2's showPill (use-filter-bar-commands.ts); a pill switched off also puts its filter back to the baseline, so
@@ -401,9 +401,6 @@ export function CatalogueView({
     <StorageOutageBanner degraded={storageDegraded} onViewStatus={onOpenDatabaseHealth} />
     {/* v2 index.tsx:615: the locked notice is the column's last row, after the scanner panel. */}
     <LockedNotice lock={locked} />
-    <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
-      quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
-      baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
   </View>;
   // v2's conditionsBeyond (browse/level-place.ts:53): what Clear filters can clear. The open level is the place, not a condition.
   // Nor is an open shortcut's search; and among the shortcuts, one that changes nothing here (In Stock alone) is not on.
@@ -515,6 +512,10 @@ export function CatalogueView({
         <View testID="pos-products-column" className="flex-1">
         <CatalogueDisplayOptions state={viewState} onChange={changeViewState} products={products} quickFilterCount={quickFilters.length}
           open={settingsOpen} onOpenChange={setSettingsOpen} onCustomiseFilterBar={() => setFilterBarOpen(true)} />
+        {/* Outside searchSlot, which remounts when a level opens or closes: a remounted dialog would read `start` again and reopen. */}
+        <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
+          quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
+          baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
         {message ? <Text>{message}</Text> : null}
         {/* TallyUI's slot spacing (`py-2` over the search, `pb-2` under the crumb) at v2's phone gutter. */}
         {wide ? ownHead ? windowHead : null : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}

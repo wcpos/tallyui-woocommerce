@@ -83,8 +83,7 @@ export function catalogueQuery(state: CatalogueQuery, action: CatalogueQueryActi
   const { quickFilter } = next.place;
   const own = quickFilterToQueryPatch(quickFilter);
   if (next.term.trim() === own.search.trim() && heldKeys(next.filters, quickFilter).length === Object.keys(own.filters).length) return next;
-  const onlySearch = next.filters === state.filters && next.sortOverride === state.sortOverride;
-  return onlySearch ? takeOutShortcut(next) : { ...next, place: null };
+  return action.type === 'search' ? takeOutShortcut(next) : { ...next, place: null };
 }
 
 function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQuery {
