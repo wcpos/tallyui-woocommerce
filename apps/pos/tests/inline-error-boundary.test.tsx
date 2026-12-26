@@ -89,4 +89,21 @@ describe('ListErrorBoundary', () => {
     render(<ListErrorBoundary><Row /></ListErrorBoundary>);
     expect(screen.getByTestId('error-boundary-fallback-message').textContent).toBe('undefined');
   });
+
+  test('a function child that throws shows the bar and leaves the toolbar visible', () => {
+    render(<><span>Toolbar</span><ListErrorBoundary>{() => { throw new Error('broken build'); }}</ListErrorBoundary></>);
+    expect(screen.getByTestId('error-boundary-fallback-message').textContent).toBe('broken build');
+    expect(screen.getByText('Toolbar')).not.toBeNull();
+  });
+
+  test('a new function child on rerender preserves the state of what it draws', () => {
+    function StatefulRow({ name }: { name: string }) {
+      const [selected, setSelected] = useState(false);
+      return <button onClick={() => setSelected(true)}>{`${name} ${selected ? 'selected' : 'idle'}`}</button>;
+    }
+    const { rerender } = render(<ListErrorBoundary>{() => <StatefulRow name="one" />}</ListErrorBoundary>);
+    fireEvent.click(screen.getByText('one idle'));
+    rerender(<ListErrorBoundary>{() => <StatefulRow name="two" />}</ListErrorBoundary>);
+    expect(screen.getByText('two selected')).not.toBeNull();
+  });
 });

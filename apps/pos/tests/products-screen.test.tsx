@@ -597,3 +597,13 @@ test("at 390 the filter chips sit on v2's ChipRow: one horizontal scroller, no w
   expect(String(props.contentContainerClassName).split(/\s+/)).toEqual(['items-center', 'gap-2']);
   expect(classesOf('filter-chips')).not.toContain('flex-wrap');
 });
+
+test('a touch row that throws while it is built shows the bar in place of the list; the search stays', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  setWidth(390);
+  renderScreen([product(1, 'Hoodie', { type: 'variable', variations: [11], variation_docs: [variation(11, { price: 25 })] })]);
+  expect(screen.getByTestId('error-boundary-fallback')).not.toBeNull();
+  expect(screen.queryByTestId('products-row-1')).toBeNull();
+  expect(screen.getByTestId('search-products')).not.toBeNull();
+  expect(screen.getByTestId('products-filter-row')).not.toBeNull();
+});

@@ -30,7 +30,10 @@ export function AreaErrorBar({ error, retry }: ErrorBoundaryProps): JSX.Element 
 
 type ListErrorState = { caught: { error: unknown } | null };
 
-export class ListErrorBoundary extends Component<{ resetKey?: string; children: ReactNode }, ListErrorState> {
+// Calls a function child below the boundary, which cannot catch its own render; module-level, so a new function keeps the state inside.
+function Drawn({ draw }: { draw(): ReactNode }): JSX.Element { return <>{draw()}</>; }
+
+export class ListErrorBoundary extends Component<{ resetKey?: string; children: ReactNode | (() => ReactNode) }, ListErrorState> {
   state: ListErrorState = { caught: null };
   static getDerivedStateFromError(error: unknown) { return { caught: { error } }; }
   dismiss = () => { this.setState({ caught: null }); };
@@ -38,8 +41,9 @@ export class ListErrorBoundary extends Component<{ resetKey?: string; children: 
     if (prevState.caught && prevProps.resetKey !== this.props.resetKey) this.dismiss();
   }
   render() {
+    const { children } = this.props;
     return this.state.caught
       ? <ErrorBar error={this.state.caught.error} onDismiss={this.dismiss} />
-      : this.props.children;
+      : typeof children === 'function' ? <Drawn draw={children} /> : children;
   }
 }

@@ -717,3 +717,15 @@ test("a touch tablet at 1024 gets the touch rows; a mouse at 1024 keeps the tabl
   expect(screen.getByTestId('customer-open-button')).not.toBeNull();
   expect(screen.queryByTestId('customers-row-chevron-7')).toBeNull();
 });
+
+test('a customer row that throws while it is built shows the bar; a search that finds a healthy customer clears it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  renderScreen(vi.fn<CustomerSource['search']>(async q => q ? [gee] : [broken]));
+  expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
+  expect(screen.queryByTestId('customers-row-9')).toBeNull();
+  expect(screen.getByTestId('search-customers')).not.toBeNull();
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  expect(await screen.findByTestId('customers-row-7')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+});

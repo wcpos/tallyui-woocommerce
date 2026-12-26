@@ -9,7 +9,7 @@
 // API; the coupons collection is replicated from the server, so this screen never writes to it. The expiry date shows in the device's time zone, not the store's (v2's date-picker-input.tsx), and the
 // Expires chip opens v2's range calendar with its presets, using device days rather than the store's.
 import { useEffect, useState } from 'react';
-import type { ComponentType, JSX } from 'react';
+import type { ComponentType, JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
@@ -396,7 +396,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
 
   // v2's syncing rows (data-table/index.tsx:198-200, :402-407), in products-screen's pattern: mid-sync an empty list is
   // rows in flight, not "No coupons yet". No header with no rows, so bars only.
-  const body = total === 0 && sync.active ? (
+  const body = (): ReactNode => total === 0 && sync.active ? (
     <View testID="coupons-syncing-rows" accessibilityLabel="Loading coupons…" aria-busy className="flex-1 overflow-hidden">
       {touchRows ? SYNCING_ROWS.map(i => (
         <View key={i} testID={`coupons-syncing-row-${i}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2">

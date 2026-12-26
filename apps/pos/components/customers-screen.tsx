@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
@@ -172,7 +172,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     </TableRow></TableHeader>
   );
 
-  const body = error ? (
+  const body = (): ReactNode => error ? (
     <View className="gap-2 p-4">
       <Text testID="customers-error" accessibilityRole="alert" className="text-destructive">{error}</Text>
       <Button testID="customers-retry" variant="outline" onPress={retry}><Text>Try again</Text></Button>
@@ -245,7 +245,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         <AreaDisplayOptions area="customers" columns={CUSTOMERS_COLUMNS} settings={settings} onChange={setSettings} />
       </AreaToolbar>
       {source ? <>
-        <TableSurface testID="customers-table-surface"><ListErrorBoundary resetKey={query}>{body}</ListErrorBoundary></TableSurface>
+        <TableSurface testID="customers-table-surface"><ListErrorBoundary resetKey={`${query}:${searching}`}>{body}</ListErrorBoundary></TableSurface>
         {/* The store's count of every match, when it gives one (v2 data-table/footer.tsx:58-63). */}
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}

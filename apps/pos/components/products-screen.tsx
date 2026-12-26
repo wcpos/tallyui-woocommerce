@@ -471,7 +471,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
     <EmptyState kind="no-results" title="No variations found" />
   );
   // v2's DrillIn: the crumb, then the pane on its own card, the variations under the table's labels.
-  const pane = drilled ? (
+  const pane = (): ReactNode => drilled ? (
     // v2's drill-in.tsx:58-70: the focused crumb and variations share Escape-to-back.
     <LevelBack testID="products-variations-pane" onBack={() => setDrill(null)}>
       <View testID="products-crumb-row" className={`flex-row flex-wrap items-center gap-2 pb-2 ${gutter}`}>
@@ -504,7 +504,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
 
   // v2's ListEmptyComponent (data-table/index.tsx:392-414) and DataTableSkeletonRows (skeleton.tsx:34-69): mid-sync an
   // empty list is rows in flight, not "No products yet". ProductTable drops its header with no rows, so bars only.
-  const body = total === 0 && sync.active ? (
+  const body = (): ReactNode => total === 0 && sync.active ? (
     <View testID="products-syncing-rows" accessibilityLabel="Loading products…" aria-busy className="flex-1 overflow-hidden">
       {touchRows ? SYNCING_ROWS.map(i => (
         <View key={i} testID={`products-syncing-row-${i}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2">
@@ -570,7 +570,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           </ScrollView></ListErrorBoundary>
         </View>
         <ListErrorBoundary resetKey={query}>
-          {drilled ? pane : <TableSurface testID="products-table-surface">{body}</TableSurface>}
+          {() => drilled ? pane() : <TableSurface testID="products-table-surface">{body()}</TableSurface>}
         </ListErrorBoundary>
         {drilled ? (
           // v2's VariationTableFooter: the parent's own variation list is the total, never fewer than are drawn.
