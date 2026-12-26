@@ -302,13 +302,15 @@ test("the store receipt's one print button reads Print again after a print, and 
 // The sale screen counts the sheet's afterprint for the order and hands it to the store receipt as printed.
 test("an auto print relabels the store receipt's button Print again without a press", async () => {
   saveReceiptSettings({ autoPrint: true, autoShow: true });
-  const print = vi.spyOn(window, 'print').mockImplementation(() => { window.dispatchEvent(new Event('afterprint')); });
+  // The test sends afterprint itself: jsdom loads the frame on its own, so the print can come before the first check.
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
   await sellEspresso(async () => [marked]);
-  const frame = await screen.findByTestId('store-receipt-frame');
-  expect(screen.getByTestId('store-receipt-print').textContent).toBe('Print receipt');
-  fireEvent.load(frame);
+  fireEvent.load(await screen.findByTestId('store-receipt-frame'));
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('store-receipt-print').textContent).toBe('Print receipt');
+  act(() => { window.dispatchEvent(new Event('afterprint')); });
   await waitFor(() => expect(screen.getByTestId('store-receipt-print').textContent).toBe('Print again'));
+  expect(print).toHaveBeenCalledTimes(1);
 }, 20_000);
 
 const storeReceipt = (printed?: boolean) => render(
