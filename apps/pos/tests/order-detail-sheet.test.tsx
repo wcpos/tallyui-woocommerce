@@ -60,14 +60,14 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function screenWith(order: StoreOrder, get?: NonNullable<OrderHistorySource['get']>) {
+async function screenWith(order: StoreOrder, get?: NonNullable<OrderHistorySource['get']>, ids: { storeId?: string; cashierId?: string } = {}) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>();
   const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [order], hasMore: false }));
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
         <OrderStoreReady />
-        <OrdersScreen onBack={() => {}} history={get ? { list, get } : { list }} storeName={stores[0].name} cashierName="Paul" />
+        <OrdersScreen onBack={() => {}} history={get ? { list, get } : { list }} storeName={stores[0].name} cashierName="Paul" {...ids} />
         <PortalHost />
       </OutboxProvider>
     </SessionProvider>,
@@ -220,6 +220,13 @@ test('opening a store order draws the sheet over the list, which stays behind', 
   expect(screen.queryByTestId('order-modal')).toBeNull();
   expect(screen.getByTestId('history-row-901')).not.toBeNull();
   expect(send).not.toHaveBeenCalled();
+});
+
+// v2's OrderIdentity (orders/edit/view.tsx): when · store · cashier · created via.
+test('an order rung here by the signed-in cashier names the store, the cashier and POS', async () => {
+  await screenWith(make({ storeId: '3', cashierId: '2', createdVia: 'woocommerce-pos' }), undefined, { storeId: '3', cashierId: '2' });
+  fireEvent.click(screen.getByTestId('history-open-901'));
+  expect(screen.getByTestId('order-modal-identity').textContent?.endsWith(` · ${stores[0].name} · Paul · POS`)).toBe(true);
 });
 
 test('Receipt hands the sheet over to the receipt', async () => {

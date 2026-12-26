@@ -35,8 +35,9 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
+  storeId?: string;
   cashierId?: string;
   paymentMethods?: readonly PaymentMethodDescriptor[];
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
@@ -229,7 +230,8 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} />}
+        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
+        known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashier: cashierId === undefined ? undefined : { id: cashierId, name: cashierName } }} />}
     </View>
   );
 }

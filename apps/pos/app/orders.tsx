@@ -33,6 +33,6 @@ export default function Orders() {
     onReview={() => router.push('/health/database')}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
-    history={history} storeName={catalogue.store.name} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
+    history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
     onCustomerSearch={customers ? text => customers.search(text).then(found => found.map(({ id, name }) => ({ id, name }))) : undefined} /></>;
 }
