@@ -16,14 +16,15 @@ const HANDOVER_MS = 170;
 const useNativeDriver = Platform.OS !== 'web';
 
 /** The last change drawn: `from` is the number that leaves, null when nothing moves. */
-type Change = { value: number; text: string; identity: string; from: string | null; swell: boolean };
+type Change = { value: number; text: string; identity: string | undefined; from: string | null; swell: boolean };
 
-export function BeatingCount({ value, text, identity = '', className, textClassName, textTestID, testID }: {
+export function BeatingCount({ value, text, identity, className, textClassName, textTestID, testID }: {
   /** The count: which way it moved decides whether the badge swells. */
   value: number;
   /** What the badge reads. */
   text: string;
-  /** What is being counted; another identity is not a change in the count. */
+  /** What is being counted; another identity is not a change in the count. Undefined means no cart is settled yet:
+   *  a change of the count under it moves nothing, and neither does going from it to an identity or back. */
   identity?: string;
   className?: string;
   textClassName?: string;
@@ -35,7 +36,7 @@ export function BeatingCount({ value, text, identity = '', className, textClassN
   const [finished, setFinished] = useState(change);
   // Adjusted during render, so the new number and the one it replaces are in the same first paint.
   if (change.value !== value || change.text !== text || change.identity !== identity) {
-    const counted = !reduced && change.identity === identity && change.value !== value;
+    const counted = !reduced && identity !== undefined && change.identity === identity && change.value !== value;
     setChange({ value, text, identity, from: counted ? change.text : null, swell: counted && value > change.value });
   }
 

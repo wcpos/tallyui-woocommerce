@@ -6,8 +6,9 @@ import { BeatingCount } from '../components/count-beat';
 vi.hoisted(() => { vi.stubEnv('NODE_ENV', 'development'); });
 vi.unstubAllEnvs();
 
-const beating = (value: number, identity = 'cart-1') => (
-  <BeatingCount value={value} text={value > 0 ? String(value) : 'New'} identity={identity} testID="badge" textTestID="count" />
+/** `null`: no cart is settled yet. */
+const beating = (value: number, identity: string | null = 'cart-1') => (
+  <BeatingCount value={value} text={value > 0 ? String(value) : 'New'} identity={identity ?? undefined} testID="badge" textTestID="count" />
 );
 
 type Look = { x: number; y: number; opacity: number; number: string | null; old: string[]; oldOpacity: number };
@@ -93,6 +94,17 @@ test('switching carts moves nothing', () => {
   view.rerender(beating(2, 'cart-5'));
   expect(look()).toMatchObject({ ...REST, number: '2' });
   expect(moved(play())).toBe(false);
+});
+
+test('a count that changes before a cart is settled moves nothing, and the first add after it beats', () => {
+  const view = render(beating(0, null));
+  for (const [count, cart] of [[1, null], [2, null], [2, 'cart-1'], [2, null], [2, 'cart-1']] as const) {
+    view.rerender(beating(count, cart));
+    expect(look()).toMatchObject({ ...REST, number: String(count) });
+    expect(moved(play())).toBe(false);
+  }
+  view.rerender(beating(3));
+  expect(peak(play())).toBeGreaterThan(1.25);
 });
 
 test('a re-render with the same count moves nothing', () => {

@@ -556,7 +556,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       {bar}
       <View testID="pos-pane-products" className="flex-1" style={active === 'products' ? undefined : { display: 'none' }}>{browse}</View>
       <View testID="pos-pane-cart" className="flex-1" style={active === 'cart' ? undefined : { display: 'none' }}>{cart}</View>
-      <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={sale.order.id}
+      {/* A restore adds its lines one render at a time: no cart is settled until the last is back. */}
+      <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={cartRestore.restoring ? undefined : sale.order.id}
         cartCount={sale.order.lineItems.reduce((sum, line) => sum + line.quantity, 0)} />
     </View>
   );
