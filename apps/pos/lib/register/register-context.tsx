@@ -91,6 +91,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   // The databases a session was seen in since the start: there the till keeps its register until the next start, as the
   // cashier may still be looking at the closure of the one they just closed.
   const sessionSeen = useRef(new WeakSet<Host>());
+  // How many openings have started, and a promise that settles when all of them have.
+  const openings = useRef<{ started: number; settled: Promise<unknown> }>({ started: 0, settled: Promise.resolve() });
   useEffect(() => {
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
@@ -99,18 +101,28 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       try {
         const registers = deviceOnly ? [] : await catalogue!.connector.listRegisters!(listContext!);
         if (!live) return;
-        const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, registers.map(register => register.id));
-        const bound = await readBoundRegister(host, storeKey);
-        const outsideName = outside === bound?.id ? bound?.name : outside === own.id ? own.name : 'This till';
-        const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
-        // Keeping nothing leaves the till without a register, so it takes its own.
-        const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
-        if (!live) return;
+        // An opening writes its session at the register it was pressed at, so none may run or start while the till decides.
+        // The binding is set before it is stored: an opening pressed during that write is at the new register.
+        let started: number;
+        let bind: { id: string; name: string } | null;
+        let choice: ReturnType<typeof chooseRegister>;
+        do {
+          await openings.current.settled;
+          if (!live) return;
+          started = openings.current.started;
+          const outside = deviceOnly ? null : await unfinishedOutside(host, collections.closures, registers.map(register => register.id));
+          const bound = await readBoundRegister(host, storeKey);
+          if (!live) return;
+          const outsideName = outside === bound?.id ? bound?.name : outside === own.id ? own.name : 'This till';
+          choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
+          // Keeping nothing leaves the till without a register, so it takes its own.
+          bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
+        } while (openings.current.started !== started);
+        if (bind) setBinding({ storeKey, ...bind });
+        else if (choice === 'choose') setBinding(null);
         if (bind) await bindRegister(host, storeKey, bind);
         else if (choice === 'choose') await unbindRegister(host, storeKey);
         if (!live) return;
-        if (bind) setBinding({ storeKey, ...bind });
-        else if (choice === 'choose') setBinding(null);
         setListed({ host, catalogue, registers, state: 'ready' });
       } catch {
         if (live) setListed({ host, catalogue, registers: [], state: 'unreachable' });
@@ -160,8 +172,14 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     timezone: 'device', softwareVersion: SOFTWARE_VERSION, tenderInProgress,
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
+  const openSession: typeof hookResult.actions.openSession = input => {
+    const opening = hookResult.actions.openSession(input);
+    const { started, settled } = openings.current;
+    openings.current = { started: started + 1, settled: Promise.allSettled([settled, opening]).then(() => {}) };
+    return opening;
+  };
   return <RegisterContext.Provider value={{
-    ...hookResult, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
+    ...hookResult, actions: { ...hookResult.actions, openSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
     registers, registerList, unbound, pickRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
     configuredFloatMinor: registers.find(register => register.id === boundRegisterId)?.defaultFloatMinor ?? null,
   }}>{children}</RegisterContext.Provider>;
