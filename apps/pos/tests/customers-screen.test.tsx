@@ -938,7 +938,7 @@ test("a touch tablet at 1024 gets the touch rows; a mouse at 1024 keeps the tabl
 
 test('a customer row that throws while it is built shows the bar; a search that finds a healthy customer clears it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  const broken = { ...ada, billing: { city: 42 } } as unknown as Customer;
   renderScreen(vi.fn<CustomerSource['search']>(async q => q ? [gee] : [broken]));
   expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
   expect(screen.queryByTestId('customers-row-9')).toBeNull();
@@ -950,7 +950,7 @@ test('a customer row that throws while it is built shows the bar; a search that 
 
 test('a customer row that throws shows the bar; Sync, which returns a healthy customer for the same empty search, clears it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const broken = { ...ada, firstName: 42 } as unknown as Customer;
+  const broken = { ...ada, billing: { city: 42 } } as unknown as Customer;
   const { search } = renderScreen(vi.fn<CustomerSource['search']>().mockResolvedValueOnce([broken]).mockResolvedValueOnce([gee]));
   expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
   fireEvent.click(screen.getByTestId('data-table-sync'));
