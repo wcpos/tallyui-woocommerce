@@ -145,6 +145,38 @@ test('the single-payment keypad explains an over-limit entry until C clears it a
   expect(text('checkout-entry')).toBe('$0.02');
 }, 20_000);
 
+test.each([
+  { multi: false, digits: '1000000000', after: 'Tab', blocked: false, amount: '$3.00' },
+  { multi: false, digits: '1000000000', after: '', blocked: true, amount: '$0.00' },
+  { multi: false, digits: '1000000000', after: 'A', blocked: true, amount: '$0.00' },
+  { multi: false, digits: '1000000000', after: 'C button', blocked: false, amount: '$0.00' },
+  { multi: false, digits: '25', after: '', blocked: false, amount: '$0.25' },
+  { multi: true, digits: '1000000000', after: '', blocked: true, amount: '$0.00' },
+  { multi: true, digits: '1000000000', after: 'C button', blocked: false, amount: '$0.00' },
+])('web: multi $multi, Cash tile after $digits $after, Enter blocked: $blocked', async ({ multi, digits, after, blocked, amount }) => {
+  await startTender('Cash', 'online-website-available', multi);
+  const prefix = multi ? 'tender' : 'checkout';
+  const tile = screen.getByTestId(`${prefix}-method-pos_cash`);
+  const entry = multi ? 'tender-entry-amount' : 'checkout-entry';
+  const take = multi ? 'tender-take' : 'checkout-commit';
+  const refused = () => multi ? screen.queryByTestId('tender-entry-refused') !== null : text('checkout-entry-hint')?.includes('too large');
+  tile.focus();
+  for (const key of digits) fireEvent.keyDown(tile, { key });
+  expect(refused()).toBe(digits !== '25');
+  if (after === 'C button') {
+    fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
+    tile.focus();
+  } else if (after) fireEvent.keyDown(tile, { key: after });
+  expect(document.activeElement).toBe(tile);
+  const allowed = fireEvent.keyDown(tile, { key: 'Enter' });
+  // A browser turns an unprevented Enter on a button into its click; jsdom does not.
+  if (allowed) { fireEvent.keyUp(tile, { key: 'Enter' }); fireEvent.click(tile); }
+  expect(allowed).toBe(!blocked);
+  expect(text(entry)).toBe(amount);
+  expect(refused()).toBe(blocked);
+  if (blocked) expect(screen.getByTestId(take).getAttribute('aria-disabled')).toBe('true');
+}, 20_000);
+
 test('web: the tender pane takes focus and typed digits, Backspace and Clear drive the keypad', async () => {
   await startTender('Cash');
   const pane = screen.getByTestId('checkout-tender');
