@@ -12,6 +12,7 @@ import { logRecordId, logRecordMigrationStrategies, logRecordSchema, type LogCol
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter, outboxSyncStats,
   type OutboxSyncStats } from '../lib/logs/log-view';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
+import { OnlineStatusContext } from '../lib/online/online-status';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { memoryStorage } from './memory-storage';
 import { SOFTWARE_NAME, SOFTWARE_VERSION } from '../lib/software';
@@ -432,7 +433,18 @@ test('Copy debug info copies the debug text and confirms', async () => {
   await waitFor(() => expect(getToasts().map(({ type, title }) => ({ type, title }))).toEqual([{ type: 'success', title: 'Debug info copied' }]));
   expect(screen.queryByTestId('logs-copy-status')).toBeNull();
   expect(copyText).toHaveBeenCalledTimes(1);
-  expect(copyText).toHaveBeenCalledWith(buildDebugInfo({ now: now(), storeName, siteUrl, rows, verbose: false, sync: idle }));
+  expect(copyText).toHaveBeenCalledWith(buildDebugInfo({ now: now(), storeName, siteUrl, rows, verbose: false, sync: idle,
+    platform: ReactNative.Platform.OS, connectivity: 'online-website-available' }));
+});
+
+test('Copy debug info includes the offline connectivity status', async () => {
+  const copyText = vi.fn().mockResolvedValue(undefined);
+  render(<OnlineStatusContext.Provider value={{ status: 'offline' }}>
+    <LogsScreen {...props} collection={collection} copyText={copyText} />
+  </OnlineStatusContext.Provider>);
+  await screen.findByTestId(`logs-row-${rows[0].id}`);
+  fireEvent.click(screen.getByTestId('logs-copy-debug'));
+  await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining('\nConnectivity: offline\n')));
 });
 
 test("Copy debug info's text agrees with the stuck and waiting stats", async () => {
@@ -463,6 +475,9 @@ test('hides Copy debug info when there is no clipboard', () => {
   expect(screen.queryByTestId('logs-copy-debug')).toBeNull();
 });
 
+const platform = 'ios';
+const connectivity = 'online-website-unavailable';
+
 test("buildDebugInfo lists the store, today's counts, verbose diagnostics and the recent errors", () => {
   const debugRows: LogRecord[] = [
     { ...rows[0], code: 'tax_failed' },
@@ -470,9 +485,10 @@ test("buildDebugInfo lists the store, today's counts, verbose diagnostics and th
     { ...rows[2], level: 'warn' },
     { id: logRecordId(yesterday, 4), timestamp: yesterday, level: 'error', scope: 'sale', message: 'Old error' },
   ];
-  expect(buildDebugInfo({ now: now(), storeName, siteUrl, rows: debugRows, verbose: false, sync: idle })).toBe([
+  expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: debugRows, verbose: false, sync: idle })).toBe([
     `${SOFTWARE_NAME} debug info — ${new Date(now()).toISOString()}`,
-    `App version: ${SOFTWARE_VERSION}`, `Store: ${storeName}`, `Site: ${siteUrl}`,
+    `App version: ${SOFTWARE_VERSION}`, 'Platform: ios', `Store: ${storeName}`, `Site: ${siteUrl}`,
+    'Connectivity: online-website-unavailable',
     'Events today: 3', 'Errors today: 2', 'Stuck records: 0', 'Changes waiting to send: 0', 'Verbose diagnostics: off',
     '', 'Recent errors (3):',
     `  - ${new Date(now()).toISOString()} | tax_failed | tax | Tax failed`,
@@ -480,9 +496,9 @@ test("buildDebugInfo lists the store, today's counts, verbose diagnostics and th
     `  - ${new Date(yesterday).toISOString()} | - | sale | Old error`,
     '', 'Stuck records (0):', '  none',
   ].join('\n'));
-  expect(buildDebugInfo({ now: now(), storeName, siteUrl, rows: [rows[1], rows[2]], verbose: false, sync: idle }))
+  expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [rows[1], rows[2]], verbose: false, sync: idle }))
     .toMatch(/Recent errors \(0\):\n  none\n\nStuck records \(0\):\n  none$/);
-  expect(buildDebugInfo({ now: now(), storeName, siteUrl, rows: [], verbose: true, sync: idle }))
+  expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: true, sync: idle }))
     .toContain('Errors today: 0\nStuck records: 0\nChanges waiting to send: 0\nVerbose diagnostics: on\n');
 });
 
@@ -491,26 +507,26 @@ test('buildDebugInfo prints the outbox stats it is given, with the refused line,
     { commandId: 'c2', since: now() - 1000, reason: 'HTTP 503' },
     { commandId: 'c1', since: now() - 2000, reason: 'HTTP 500' },
   ]));
-  const text = buildDebugInfo({ now: now(), storeName, siteUrl, rows: [], verbose: false, sync });
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: false, sync });
   expect(text).toContain('Errors today: 0\nStuck records: 5\nChanges waiting to send: 5\nVerbose diagnostics: off\n');
   expect(text.endsWith(['', '', 'Stuck records (5):',
     `  - ${new Date(now() - 2000).toISOString()} | failing | c1 | HTTP 500`,
     `  - ${new Date(now() - 1000).toISOString()} | failing | c2 | HTTP 503`,
     '  - 3 refused by the store: see Store health',
   ].join('\n'))).toBe(true);
-  expect(buildDebugInfo({ now: now(), storeName, siteUrl, rows: [], verbose: false,
+  expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: false,
     sync: outboxSyncStats({ pending: 0, rejected: 2, sending: false }) }))
     .toMatch(/\nStuck records \(2\):\n  - 2 refused by the store: see Store health$/);
   const failedRow: LogRecord = { id: 'f', timestamp: now(), level: 'warn', scope: 'outbox', message: 'Refused',
     syncRecord: { collection: 'pos_orders', recordId: 'o3', outcome: 'failed' } };
-  expect(buildDebugInfo({ now: now(), storeName, siteUrl, rows: [failedRow], verbose: false, sync: idle }))
+  expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [failedRow], verbose: false, sync: idle }))
     .toMatch(/\nStuck records: 0\nChanges waiting to send: 0\n[\s\S]*\nStuck records \(0\):\n  none$/);
 });
 
 test('buildDebugInfo lists at most 10 failing orders under the full count', () => {
   const orders = Array.from({ length: 11 }, (_, i) => ({ commandId: `c${i}`, since: now() - (11 - i) * 1000,
     reason: `Failing ${i}` })).reverse();
-  const text = buildDebugInfo({ now: now(), storeName, siteUrl, rows: [], verbose: false,
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: false,
     sync: outboxSyncStats(withStuck({ pending: 11 }, orders)) });
   expect(text).toContain('\nStuck records: 11\nChanges waiting to send: 11\n');
   const section = text.slice(text.indexOf('Stuck records (11):\n') + 'Stuck records (11):\n'.length).split('\n');
@@ -567,6 +583,7 @@ test("logStats counts today's events and errors only", () => {
   const midnight: LogRecord = { ...old, id: 'm', timestamp: new Date(2026, 10, 10, 0, 0, 0).getTime() };
   expect(logStats([...rows, old, midnight], now())).toEqual({ eventsToday: 4, errorsToday: 2 });
   expect(logStats([old], now())).toEqual({ eventsToday: 0, errorsToday: 0 });
+  expect(logStats([{ ...rows[0], timestamp: now(), level: 'debug' }], now())).toEqual({ eventsToday: 0, errorsToday: 0 });
 });
 
 test("the stat strip shows today's events and errors, and yesterday's rows are not counted", async () => {
@@ -613,7 +630,7 @@ test('the verbose chip toggles, and a stored debug row shows under All only whil
   expect(chip().textContent).toBe('Verbose diagnostics: on');
   expect(chip().getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByTestId(`logs-row-${debugRow.id}`)).not.toBeNull();
-  expect(screen.getByTestId('logs-stat-events').textContent).toBe('4events today');
+  expect(screen.getByTestId('logs-stat-events').textContent).toBe('3events today');
   fireEvent.click(screen.getByTestId('logs-chip-errors'));
   expect(screen.queryByTestId(`logs-row-${debugRow.id}`)).toBeNull();
   fireEvent.click(screen.getByTestId('logs-chip-all'));
