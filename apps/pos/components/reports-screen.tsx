@@ -121,6 +121,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = () => setPrintRequest(value => value + 1);
   const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };
+  // A print that has not run yet goes with its sheet: later it would print the page without the document.
+  const closeSheet = () => { setSheet(null); setPrintRequest(0); };
   const printXReport = () => openSheet('x');
   const reportCashierRows = reportCashiers([...(user ? [user] : []), ...cashiers.map(entry => entry.tokens.user)]);
   // The register's resolver too (register-context.tsx), so a closure's names match the ones it was stamped with.
@@ -220,7 +222,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     return () => subscription.unsubscribe();
   }, [orders, refusedIds]);
   // An X-report's sheet closes when the session it shows ends.
-  useEffect(() => setSheet(shown => shown === 'x' ? null : shown), [register.session?.id]);
+  useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
   useEffect(() => {
     if (!printRequest) return;
     // Portal publishes to its host in an effect; print after that DOM update.
@@ -324,7 +326,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       </ScrollView>}
       {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
       {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
-        onPrint={print} onClose={() => setSheet(null)}>{documentOf(sheet, true)}</PrintSheet>}
+        onPrint={print} onClose={closeSheet}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
         {reprint === 'table'
           ? table && <SalesTablePrint table={table} storeName={storeName} scope={panelScope} locale={locale} />

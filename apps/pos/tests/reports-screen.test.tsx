@@ -2024,6 +2024,31 @@ test("closing the summary's sheet, with Close or Escape, takes its print documen
   expect(print).toHaveBeenCalledTimes(1);
 }, 20_000);
 
+test("closing the summary's sheet right after Print cancels that print; the next one prints once", async () => {
+  await setup();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  // The print's timer cannot run between two synchronous events; then it gets its time.
+  const pressPrint = async () => {
+    fireEvent.click(screen.getByTestId('reports-print-summary'));
+    fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  };
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  for (const close of [
+    () => fireEvent.click(screen.getByTestId('print-sheet-close')),
+    () => fireEvent.click(screen.getByTestId('print-sheet-x')),
+    () => fireEvent.keyDown(screen.getByTestId('reports-print-sheet'), { key: 'Escape' }),
+  ]) {
+    await pressPrint();
+    close();
+    await settle();
+    expect(screen.queryByTestId('reports-print-sheet')).toBeNull();
+    expect(print).not.toHaveBeenCalled();
+  }
+  await pressPrint();
+  await settle();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
 test.each([
   ['throws', () => { throw new Error('blocked'); }, 'The report did not print: blocked'],
   ['is missing', undefined, 'This browser cannot open the print dialog.'],

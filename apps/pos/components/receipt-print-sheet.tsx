@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Button, Text } from '@tallyui/components';
-import { claimReceiptAutoPrint, installReceiptPrintStyle, nextReceiptArea, printReceipt, RECEIPT_PAPER_WIDTH, type ReceiptPaperWidth } from '../lib/receipts/print-receipt';
+import { claimReceiptAutoPrint, installReceiptPrintStyle, nextReceiptArea, printReceipt, RECEIPT_PAPER_WIDTH, REPORT_DOCUMENTS, type ReceiptPaperWidth } from '../lib/receipts/print-receipt';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
 
 // ready: false holds the auto print until the receipt that will print is on screen.
@@ -14,10 +14,23 @@ export function ReceiptPrintSheet({ orderId, paperWidth = RECEIPT_PAPER_WIDTH, a
   const [error, setError] = useState<string | null>(null);
   // Declared after the style effect, so the @page style is installed before the auto print.
   useEffect(() => {
-    if (!autoPrint || !ready || orderId === null || !claimReceiptAutoPrint(orderId)) return;
-    const failure = printReceipt();
-    setError(failure);
-    if (failure === null) onAutoPrinted?.();
+    if (!autoPrint || !ready || orderId === null) return;
+    const print = () => {
+      if (!claimReceiptAutoPrint(orderId)) return;
+      const failure = printReceipt();
+      setError(failure);
+      if (failure === null) onAutoPrinted?.();
+    };
+    // A mounted report document would print instead (print-receipt.ts), so the one attempt waits until none is left.
+    const reportMounted = () => typeof document !== 'undefined' && document.querySelector(REPORT_DOCUMENTS) !== null;
+    if (!reportMounted()) { print(); return; }
+    const observer = new MutationObserver(() => {
+      if (reportMounted()) return;
+      observer.disconnect();
+      print();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [autoPrint, ready, orderId]);
   // TallyUI's Receipt keeps its own "Print receipt" button; v2 relabels that button "Print again" (receipt/print-sheet.tsx).
   // A child that owns its print button (the store receipt) turns printAgain off. Outline: New sale alone is filled, as v2.

@@ -55,9 +55,11 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   const [printed, setPrinted] = useState(false);
   const [xPrint, setXPrint] = useState(0);
   const printXReport = () => setXPrint(n => n + 1);
+  // A print that has not run yet goes with its sheet: later it would print the page without the document.
+  const closeXReport = () => { setShowXReport(false); setXPrint(0); };
   const hadCounting = useRef(false);
   useEffect(() => {
-    if (!register?.session || showClosure) setShowXReport(false);
+    if (!register?.session || showClosure) closeXReport();
   }, [register?.session, showClosure]);
   useEffect(() => {
     if (!xPrint) return;
@@ -111,7 +113,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         openedBy={opener ? { name: opener } : undefined} />
       {xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
         description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
-        printed={printed} onPrint={printXReport} onClose={() => setShowXReport(false)}>
+        printed={printed} onPrint={printXReport} onClose={closeXReport}>
         <ClosurePrint {...xReport} preview />
       </PrintSheet>}
       {xReport && <Portal name="x-report-print">

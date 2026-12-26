@@ -214,6 +214,29 @@ test('closing the X-report leaves the register panel open and reopening resets t
   expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print X-report');
 }, 20_000);
 
+test("closing the X-report's sheet right after Print cancels that print; the next one prints once", async () => {
+  const print = vi.fn();
+  vi.stubGlobal('print', print);
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  await openRegisterPanel();
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  // The print's timer cannot run between two synchronous events.
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await settle();
+  expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull();
+  expect(print).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('register-panel-print'));
+  fireEvent.click(await screen.findByTestId('print-sheet-print'));
+  await settle();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
 test.each([
   ['throws', () => { throw new Error('blocked'); }, 'The report did not print: blocked'],
   ['is missing', undefined, 'This browser cannot open the print dialog.'],
