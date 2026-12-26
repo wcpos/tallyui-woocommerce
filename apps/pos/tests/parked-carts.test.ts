@@ -621,6 +621,22 @@ test.each([0, 1])('reports a refused add or quantity with stock %i and restores 
     ? [['Cold Brew', 1]] : [['Espresso', 1], ['Cold Brew', 1]]);
 });
 
+test('restores the following line without yielding after a refused add between two catalogue lines', () => {
+  const shirt = { ...products[2], type: 'simple' };
+  const [shirtEntry] = catalogueEntries([shirt], traits, { currency: 'USD' });
+  const { result } = restore();
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.add(coldBrewEntry, traits);
+    result.current.add(shirtEntry, traits);
+  });
+  const catalogue = [products[0], { ...products[1] }, shirt];
+  catalogue[1].stock_quantity = 0;
+  const { order, problems } = restore(parkCart(result.current.order), catalogue, 2, undefined, undefined, { preventOverselling: true });
+  expect(problems).toEqual(['Cold Brew was refused: Only 0 available for Cold Brew.']);
+  expect(order.lineItems.map(line => [line.name, line.quantity])).toEqual([['Espresso', 1], ['T-Shirt', 1]]);
+});
+
 test('reports and skips a product missing from the catalogue', () => {
   const { order, problems } = restore(parkCart(orderFixture()), [products[1]]);
   expect(problems).toEqual(['Espresso is no longer in the catalogue.']);
