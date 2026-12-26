@@ -3,6 +3,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { APP_PAYMENT_METHODS, tillPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { memoryStorage } from './memory-storage';
 
 const key = 'tallywoo.payment_methods.v1';
 const baseUrl = 'https://shop.example/wp-json/wcpos/v2';
@@ -13,7 +14,7 @@ const seed = () => localStorage.setItem(key, JSON.stringify({ [baseUrl]: cashOnl
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 beforeEach(() => {
-  localStorage.clear();
+  vi.stubGlobal('localStorage', memoryStorage());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
