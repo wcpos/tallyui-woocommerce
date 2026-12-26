@@ -21,6 +21,16 @@ import { takeCash } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 
+// The one part of the filter row a test can break; everything else in the package is the real thing.
+const broken = vi.hoisted(() => ({ chips: false }));
+vi.mock('@tallyui/components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@tallyui/components')>();
+  return { ...actual, OrderFilterBar: (bar: ComponentProps<typeof actual.OrderFilterBar>) => {
+    if (broken.chips) throw new Error('broken chips');
+    return <actual.OrderFilterBar {...bar} />;
+  } };
+});
+
 const props: ComponentProps<typeof SaleScreen> = {
   storeSettings: noTaxSettings,
   connector: createWooCommerceConnector(), currency: stores[0].currency, products,
@@ -48,6 +58,7 @@ beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ bro
 
 afterEach(() => {
   cleanup();
+  broken.chips = false;
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -573,4 +584,74 @@ test("with an order's detail open a wedge scan reaches neither the search nor th
   fireEvent.click(screen.getByTestId('order-modal-close'));
   expect((screen.getByPlaceholderText('Search Orders') as HTMLInputElement).value).toBe('');
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+// `refunds` is read only while the row is drawn (order-days.ts orderRowCells), never by the code above the markup.
+const brokenOrder = { ...storeOrder, refunds: {} } as unknown as StoreOrder;
+const healthyOrder: StoreOrder = { ...storeOrder, id: '902', reference: '902' };
+
+test('a broken row shows the bar under a working search, and another search with a healthy answer shows its row', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const list = vi.fn<OrderHistorySource['list']>(async (_, query) => ({ orders: [query ? healthyOrder : brokenOrder], hasMore: false }));
+  await setup(async () => ({ kind: 'results', results: [] }), { list }, false);
+  expect((await screen.findByTestId('error-boundary-fallback-message')).textContent).toContain('reduce');
+  expect(screen.queryByTestId('orders-table')).toBeNull();
+  fireEvent.change(screen.getByTestId('search-orders'), { target: { value: '902' } });
+  expect(await screen.findByTestId('history-row-902')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+});
+
+test('a healthy second answer for the same search clears the bar', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const list = vi.fn<OrderHistorySource['list']>(async (_, __, filters) => ({ orders: [filters?.status ? healthyOrder : brokenOrder], hasMore: false }));
+  await setup(async () => ({ kind: 'results', results: [] }), { fields: ['status'], list }, false);
+  expect(await screen.findByTestId('error-boundary-fallback')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('order-filter-status'));
+  fireEvent.click(await screen.findByTestId('order-filter-status-completed'));
+  expect(await screen.findByTestId('history-row-902')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+});
+
+test('a broken filter row shows the bar in its place, with the search and the list still there', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  broken.chips = true;
+  await setup(async () => ({ kind: 'results', results: [] }), { fields: ['status'], list: async () => ({ orders: [storeOrder], hasMore: false }) }, false);
+  expect(await screen.findByTestId('history-row-901')).not.toBeNull();
+  expect(screen.getByTestId('error-boundary-fallback-message').textContent).toBe('broken chips');
+  expect(screen.queryByTestId('orders-chip-row')).toBeNull();
+  expect(screen.getByTestId('search-orders')).not.toBeNull();
+});
+
+test('an order whose record does not draw shows the bar in its sheet, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The row draws no line names; the record does.
+  const order = { ...storeOrder, lines: [{ ...storeOrder.lines[0], name: { en: 'Espresso' } }] } as unknown as StoreOrder;
+  await setup(async () => ({ kind: 'results', results: [] }), { list: async () => ({ orders: [order], hasMore: false }) }, false);
+  fireEvent.click(await screen.findByTestId('history-open-901'));
+  const sheet = within(await screen.findByTestId('order-modal'));
+  expect(sheet.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(screen.getAllByTestId('error-boundary-fallback')).toHaveLength(1);
+  fireEvent.click(sheet.getByTestId('error-boundary-fallback-dismiss'));
+  await vi.waitFor(() => expect(screen.queryByTestId('order-modal')).toBeNull());
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(screen.getByTestId('history-row-901')).not.toBeNull();
+  expect(screen.getByTestId('search-orders')).not.toBeNull();
+});
+
+test('the next order opened from the keyboard draws in the same sheet, without the bar of the one before', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const damaged = { ...storeOrder, lines: [{ ...storeOrder.lines[0], name: { en: 'Espresso' } }] } as unknown as StoreOrder;
+  const next = { ...healthyOrder, placedAt: '2026-10-15T09:00:00Z', lines: [{ ...storeOrder.lines[0], name: 'Flat white' }] };
+  await setup(async () => ({ kind: 'results', results: [] }), { list: async () => ({ orders: [damaged, next], hasMore: false }) }, false);
+  await screen.findByTestId('history-row-902');
+  fireEvent.keyDown(screen.getByTestId('orders-keyboard'), { key: 'ArrowDown' });
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-901'), { key: 'Enter' });
+  const sheet = await screen.findByTestId('order-modal');
+  expect(within(sheet).getByTestId('error-boundary-fallback')).not.toBeNull();
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-901'), { key: 'ArrowDown' });
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-902'), { key: 'Enter' });
+  await vi.waitFor(() => expect(within(sheet).getByTestId('order-modal-title').textContent).toBe('Order #902'));
+  expect(within(sheet).getByText('Flat white')).not.toBeNull();
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(screen.getByTestId('order-modal')).toBe(sheet);
 });

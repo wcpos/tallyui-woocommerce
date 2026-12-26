@@ -1,6 +1,25 @@
 import { setLineQuantity, EMPTY_CART_TEXT } from './cart-line-helpers';
 // Uniwind's runtime does not load under Vitest; the report cards' donut reads fixed colours.
 vi.mock('uniwind', () => ({ Uniwind: { setTheme: vi.fn() }, useCSSVariable: (names: string[]) => names.map(() => '#000000') }));
+// Each part throws while a test names it here: the Cashiers card, the hero's chart, the Payments table, the closures strip.
+const broken = vi.hoisted(() => {
+  const parts = new Set<string>();
+  const breaks = <F extends (...args: any[]) => unknown>(part: string, real: F, when = (..._: any[]) => true) => ((...args: any[]) => {
+    if (parts.has(part) && when(...args)) throw new Error(`broken ${part}`);
+    return real(...args);
+  }) as F;
+  return { parts, breaks };
+});
+vi.mock('../lib/reports/sales-tables', async importOriginal => {
+  const actual = await importOriginal<typeof import('../lib/reports/sales-tables')>();
+  return { ...actual, cashierLabel: broken.breaks('card', actual.cashierLabel) };
+});
+vi.mock('../components/hourly-bars', async importOriginal => ({
+  HourlyBars: broken.breaks('hero', (await importOriginal<typeof import('../components/hourly-bars')>()).HourlyBars) }));
+vi.mock('../components/sales-table', async importOriginal => ({
+  SalesTable: broken.breaks('table', (await importOriginal<typeof import('../components/sales-table')>()).SalesTable, props => props.table.title === 'Sales by payment method') }));
+vi.mock('../components/closure-stats', async importOriginal => ({ ...await importOriginal<object>(),
+  ClosureStats: broken.breaks('closures', (await importOriginal<typeof import('../components/closure-stats')>()).ClosureStats) }));
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -13,6 +32,7 @@ import { formatClosureDate, presetRange, type Closure, type CommandTransport } f
 import { PortalHost } from '@tallyui/primitives';
 import { AppRailShown } from '../components/app-rail';
 import { CatalogueView } from '../components/catalogue-view';
+import { ReportCards } from '../components/report-cards';
 import { ReportsScreen } from '../components/reports-screen';
 import { SaleScreen } from '../components/sale-screen';
 import { drawerResultClass } from '../components/till-strip';
@@ -20,6 +40,7 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { salesRoom } from '../lib/reports/sales-room';
 import { dayRange } from '../lib/reports/today-sales';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -49,7 +70,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); broken.parts.clear(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const text = (testID: string) => screen.getByTestId(testID).textContent;
 
@@ -2086,4 +2107,160 @@ test.each([
   await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
   expect(print).toHaveBeenCalledTimes(1);
   expect(getToasts()).toEqual([]);
+}, 20_000);
+
+const CARDS = ['orders', 'payments', 'where-sold', 'products', 'categories', 'cashiers', 'taxes'];
+const cardsShown = () => CARDS.filter(id => screen.queryByTestId(`card-${id}`));
+const bars = () => screen.queryAllByTestId('error-boundary-fallback-message').map(bar => bar.textContent);
+
+test('a broken card shows one bar in its place, and another cashier or scope draws it again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await setup();
+  broken.parts.add('card');
+  await payCash();
+  await waitFor(() => expect(bars()).toEqual(['broken card']));
+  expect(text('hero-total')).toBe('$3.00');
+  expect(cardsShown()).toEqual(CARDS.filter(id => id !== 'cashiers'));
+  broken.parts.clear();
+  await choose('cashier', '2');
+  expect(bars()).toEqual([]);
+  expect(cardsShown()).toEqual(CARDS);
+  broken.parts.add('card');
+  await choose('scope', 'till');
+  expect(bars()).toEqual(['broken card']);
+  broken.parts.clear();
+  await choose('scope', 'store');
+  expect(bars()).toEqual([]);
+  expect(text('card-cashiers-donut-row-2-value')).toBe('$3.00');
+}, 20_000);
+
+test('a broken card keeps its own bar when the columns change', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const day = presetRange('today', new Date(), 'device');
+  const { today } = salesRoom([], { now: new Date(), currency: 'USD', range: day, preset: 'today', comparison: day });
+  // Only the Payments card reads `byMethod`.
+  render(<ReportCards period={{ ...today, byMethod: null as never }} money={String} moneyWhole={String} onOpenTable={() => {}} />);
+  const section = screen.getByTestId('reports-period-section') as HTMLElement & { __reactLayoutHandler(event: object): void };
+  for (const width of [1200, 700, 400]) {
+    act(() => section.__reactLayoutHandler({ nativeEvent: { layout: { width } } }));
+    expect(bars()).toHaveLength(1);
+    expect(cardsShown()).toEqual(CARDS.filter(id => id !== 'payments'));
+  }
+});
+
+test('a broken hero shows one bar above the seven cards, and another scope draws it again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  broken.parts.add('hero');
+  await setup();
+  expect(bars()).toEqual(['broken hero']);
+  expect(cardsShown()).toEqual(CARDS);
+  broken.parts.clear();
+  await choose('scope', 'till');
+  expect(bars()).toEqual([]);
+  expect(text('hero-total')).toBe('$0.00');
+}, 20_000);
+
+test('a broken table shows the bar above the room, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  broken.parts.add('table');
+  await setup();
+  fireEvent.click(screen.getByTestId('card-payments-open'));
+  expect(bars()).toEqual(['broken table']);
+  expect(screen.getByTestId('error-boundary-fallback').nextElementSibling).toBe(screen.getByTestId('reports-sales-room'));
+  expect(cardsShown()).toEqual(CARDS);
+  fireEvent.click(screen.getByTestId('error-boundary-fallback-dismiss'));
+  expect(bars()).toEqual([]);
+  fireEvent.click(screen.getByTestId('card-taxes-open'));
+  expect(await screen.findByTestId('sales-table')).not.toBeNull();
+  expect(bars()).toEqual([]);
+}, 20_000);
+
+test('a broken closures list shows the bar under its scope row, and another cashier draws it again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  broken.parts.add('closures');
+  await setup();
+  await enterClosures();
+  expect(bars()).toEqual(['broken closures']);
+  expect(screen.queryByTestId('reports-closures')).toBeNull();
+  expect(screen.getByTestId('reports-back-sales')).not.toBeNull();
+  broken.parts.clear();
+  await choose('cashier', '2');
+  expect(bars()).toEqual([]);
+  expect(screen.getByTestId('reports-closures')).not.toBeNull();
+}, 20_000);
+
+test('a table cell React cannot draw shows the bar in the sheet, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const app = await setup();
+  await payCash();
+  const [order] = await app.orders.find().exec();
+  const [line] = order.toMutableJSON().lines;
+  // The fifth product by amount: the card draws four, so only the table reads its name.
+  const lines = [500, 400, 300, 200, 100].map((netMinor, index) => ({ ...line, productId: `p${index}`, variantId: `v${index}`, netMinor,
+    name: (index === 4 ? { en: 'Tea' } : `Product ${index}`) as string }));
+  await act(async () => { await order.incrementalPatch({ lines }); });
+  await waitFor(() => expect(screen.getByTestId('card-products-row-3')).not.toBeNull());
+  fireEvent.click(screen.getByTestId('card-products-open'));
+  const sheet = within(await screen.findByTestId('sales-table'));
+  expect(sheet.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(bars()).toHaveLength(1);
+  expect(screen.getByTestId('reports-sales-room')).not.toBeNull();
+  expect(cardsShown()).toEqual(CARDS);
+  fireEvent.click(sheet.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('sales-table')).toBeNull());
+  expect(bars()).toEqual([]);
+  fireEvent.click(screen.getByTestId('card-taxes-open'));
+  expect(within(await screen.findByTestId('sales-table')).getByTestId('sales-table-total')).not.toBeNull();
+  expect(bars()).toEqual([]);
+}, 20_000);
+
+test('a closure panel React cannot draw shows the bar in the panel, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The list writes the closer's name into a string; only the panel draws it as it is.
+  const me = loadSession()!;
+  saveCashiers({ [me.site.home]: [{ ...me, tokens: { ...me.tokens, user: { id: 5, uuid: 'ann', displayName: { en: 'Ann' } as never } } }] });
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  const { breakdowns } = app.register.lastClosure!;
+  await copyClosure(app, 'ann', { number: 2, closed_by: '5', breakdowns: { ...breakdowns, closed_by_name: '',
+    labels: { ...(breakdowns.labels as Record<string, unknown>), closed_by_name: '' } } });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-ann'));
+  const panel = within(await screen.findByTestId('closure-panel'));
+  expect(panel.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(bars()).toHaveLength(1);
+  fireEvent.click(panel.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(bars()).toEqual([]);
+  expect(screen.getByTestId('closure-row-ann')).not.toBeNull();
+}, 20_000);
+
+test("Sales and Closures each have their own scroll view, so neither opens at the other's position", async () => {
+  await setup();
+  const sales = screen.getByTestId('reports-sales-room');
+  await enterClosures();
+  const closures = screen.getByTestId('reports-closures-room');
+  expect(closures).not.toBe(sales);
+  fireEvent.click(screen.getByTestId('reports-back-sales'));
+  expect(await screen.findByTestId('reports-sales-room')).not.toBe(closures);
+}, 20_000);
+
+test('a closure whose figures cannot be worked out shows the bar with the list, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  const { breakdowns } = app.register.lastClosure!;
+  // Only the panel's sums read the movements; the list does not.
+  await copyClosure(app, 'odd', { number: 2, breakdowns: { ...breakdowns, movements: { id: 'm1' } } });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-odd'));
+  await waitFor(() => expect(bars()).toHaveLength(1));
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(screen.getByTestId('closure-row-odd')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(bars()).toEqual([]));
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(screen.getByTestId('closure-row-odd')).not.toBeNull();
 }, 20_000);

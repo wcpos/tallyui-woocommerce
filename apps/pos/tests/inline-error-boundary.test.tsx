@@ -73,6 +73,17 @@ describe('ListErrorBoundary', () => {
     expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
   });
 
+  test('Dismiss calls onDismiss once and tries the row again; a changed resetKey does not call it', () => {
+    const onDismiss = vi.fn();
+    const { rerender } = render(<ListErrorBoundary resetKey="a" onDismiss={onDismiss}><Row /></ListErrorBoundary>);
+    rerender(<ListErrorBoundary resetKey="b" onDismiss={onDismiss}><Row /></ListErrorBoundary>);
+    expect(onDismiss).not.toHaveBeenCalled();
+    failure = null;
+    fireEvent.click(screen.getByTestId('error-boundary-fallback-dismiss'));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Row')).not.toBeNull();
+  });
+
   test('changing resetKey preserves child state when there is no error', () => {
     function StatefulRow() {
       const [selected, setSelected] = useState(false);

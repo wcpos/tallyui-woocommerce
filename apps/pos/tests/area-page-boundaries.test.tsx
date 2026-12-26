@@ -22,7 +22,8 @@ test('each Store health page has the area error bar as its own route ErrorBounda
   for (const page of pages) expect(page.ErrorBoundary).toBe(AreaErrorBar);
 });
 
-test('Products, Coupons and Customers export the route error screen as ErrorBoundary', async () => {
-  const pages = await Promise.all([import('../app/products'), import('../app/coupons'), import('../app/customers')]);
+test('Products, Coupons, Customers, Orders and Reports export the route error screen as ErrorBoundary', async () => {
+  const pages = await Promise.all([import('../app/products'), import('../app/coupons'), import('../app/customers'),
+    import('../app/orders'), import('../app/reports')]);
   for (const page of pages) expect(page.ErrorBoundary).toBe(RouteErrorScreen);
 });
