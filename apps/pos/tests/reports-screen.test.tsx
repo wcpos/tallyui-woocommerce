@@ -2188,3 +2188,50 @@ test('a broken closures list shows the bar under its scope row, and another cash
   expect(bars()).toEqual([]);
   expect(screen.getByTestId('reports-closures')).not.toBeNull();
 }, 20_000);
+
+test('a table cell React cannot draw shows the bar in the sheet, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const app = await setup();
+  await payCash();
+  const [order] = await app.orders.find().exec();
+  const [line] = order.toMutableJSON().lines;
+  // The fifth product by amount: the card draws four, so only the table reads its name.
+  const lines = [500, 400, 300, 200, 100].map((netMinor, index) => ({ ...line, productId: `p${index}`, variantId: `v${index}`, netMinor,
+    name: (index === 4 ? { en: 'Tea' } : `Product ${index}`) as string }));
+  await act(async () => { await order.incrementalPatch({ lines }); });
+  await waitFor(() => expect(screen.getByTestId('card-products-row-3')).not.toBeNull());
+  fireEvent.click(screen.getByTestId('card-products-open'));
+  const sheet = within(await screen.findByTestId('sales-table'));
+  expect(sheet.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(bars()).toHaveLength(1);
+  expect(screen.getByTestId('reports-sales-room')).not.toBeNull();
+  expect(cardsShown()).toEqual(CARDS);
+  fireEvent.click(sheet.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('sales-table')).toBeNull());
+  expect(bars()).toEqual([]);
+  fireEvent.click(screen.getByTestId('card-taxes-open'));
+  expect(within(await screen.findByTestId('sales-table')).getByTestId('sales-table-total')).not.toBeNull();
+  expect(bars()).toEqual([]);
+}, 20_000);
+
+test('a closure panel React cannot draw shows the bar in the panel, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The list writes the closer's name into a string; only the panel draws it as it is.
+  const me = loadSession()!;
+  saveCashiers({ [me.site.home]: [{ ...me, tokens: { ...me.tokens, user: { id: 5, uuid: 'ann', displayName: { en: 'Ann' } as never } } }] });
+  const app = await setup();
+  await openRegister();
+  await closeRegister('100.00');
+  const { breakdowns } = app.register.lastClosure!;
+  await copyClosure(app, 'ann', { number: 2, closed_by: '5', breakdowns: { ...breakdowns, closed_by_name: '',
+    labels: { ...(breakdowns.labels as Record<string, unknown>), closed_by_name: '' } } });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-ann'));
+  const panel = within(await screen.findByTestId('closure-panel'));
+  expect(panel.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(bars()).toHaveLength(1);
+  fireEvent.click(panel.getByTestId('error-boundary-fallback-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(bars()).toEqual([]);
+  expect(screen.getByTestId('closure-row-ann')).not.toBeNull();
+}, 20_000);

@@ -621,3 +621,19 @@ test('a broken filter row shows the bar in its place, with the search and the li
   expect(screen.queryByTestId('orders-chip-row')).toBeNull();
   expect(screen.getByTestId('search-orders')).not.toBeNull();
 });
+
+test('an order whose record does not draw shows the bar in its sheet, and Dismiss closes it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The row draws no line names; the record does.
+  const order = { ...storeOrder, lines: [{ ...storeOrder.lines[0], name: { en: 'Espresso' } }] } as unknown as StoreOrder;
+  await setup(async () => ({ kind: 'results', results: [] }), { list: async () => ({ orders: [order], hasMore: false }) }, false);
+  fireEvent.click(await screen.findByTestId('history-open-901'));
+  const sheet = within(await screen.findByTestId('order-modal'));
+  expect(sheet.getByTestId('error-boundary-fallback-message').textContent).toContain('not valid as a React child');
+  expect(screen.getAllByTestId('error-boundary-fallback')).toHaveLength(1);
+  fireEvent.click(sheet.getByTestId('error-boundary-fallback-dismiss'));
+  await vi.waitFor(() => expect(screen.queryByTestId('order-modal')).toBeNull());
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(screen.getByTestId('history-row-901')).not.toBeNull();
+  expect(screen.getByTestId('search-orders')).not.toBeNull();
+});

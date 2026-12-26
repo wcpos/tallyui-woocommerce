@@ -8,6 +8,7 @@ import { orderCustomerName } from '../lib/orders/customer-name';
 import { wooStatusLabel } from '../lib/orders/order-history';
 import { orderIdentity, type KnownIdentity } from '../lib/orders/order-identity';
 import { useIsWide } from '../lib/layout/wide';
+import { ListErrorBoundary } from './inline-error-boundary';
 import { SheetCloseButton } from './sheet';
 
 // v2's status tones (packages/core/src/screens/main/orders/cells/status.tsx:10-21), drawn as
@@ -299,7 +300,9 @@ export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, k
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="order-modal" accessibilityLabel={`Order #${order.reference}`} className={ORDER_SHEET}>
+        <ListErrorBoundary onDismiss={onClose}>
         <OrderDetailView order={order} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
+        </ListErrorBoundary>
       </DialogContent>
     </Dialog>
   );
