@@ -216,3 +216,13 @@ test('Send again keeps Save to Billing on the row', async () => {
   await waitFor(async () => expect((await collection.findOne('a').exec())?.status).toBe('queued'));
   expect((await collection.findOne('a').exec())?.saveToBilling).toBe(true);
 });
+
+test('a failed store order email shows the store id, and Send again keeps it', async () => {
+  await collection.insert({ attempts: 1, id: '901', status: 'failed', email: 'a@example.invalid', queuedAt: '2026-10-07T07:00:00.000Z',
+    error: 'Bad address', storeOrderId: '901' });
+  render(<QueuedEmailsPanel collection={collection} orders={orders} now={() => new Date('2026-10-07T10:00:00.000Z')} />);
+  expect(await screen.findByText('a@example.invalid · #901')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('db-queued-email-retry-901'));
+  await waitFor(async () => expect((await collection.findOne('901').exec())?.status).toBe('queued'));
+  expect((await collection.findOne('901').exec())?.storeOrderId).toBe('901');
+});

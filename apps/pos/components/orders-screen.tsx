@@ -17,12 +17,15 @@ import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
 import { OrderDetailSheet, orderPaymentState } from './order-detail';
 import { ReceiptCopyLine } from './receipt-identity';
+import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
+import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
+import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { RefusedOrdersNotice } from './refused-orders-notice';
 import { toast } from '../lib/toast/toast';
@@ -32,12 +35,15 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview }: {
+export function OrdersScreen({ onBack, history, storeName, cashierName, cashierId, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   cashierId?: string;
   paymentMethods?: readonly PaymentMethodDescriptor[];
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
   onReview?(): void;
+  receiptEmails?: ReceiptEmailCollection;
+  /** The store's email route; without it a receipt offers no email. The till's own sender posts the queued rows. */
+  mailer?: ReceiptMailer | null;
 }) {
   const outbox = useOutbox();
   const register = useRegister();
@@ -80,6 +86,20 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
   // TallyUI's top Reprint line stays off: the app's copy line, in the footer, carries it after the totals as v2's does.
   const receipt = opened && { ...opened.data, fiscal: { ...opened.data.fiscal, is_reprint: false, reprint_count: 0 } };
   const liveOpened = opened?.posOrder && ((outbox.enabled && outbox.recent.find(o => o.id === opened.posOrder!.id)) || opened.posOrder);
+  // The queue row's id for an opened store order: the local sale's when this till rang it, so the sale has one row.
+  const localOrders = outbox.enabled ? outbox.orders : null;
+  const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string } | null>(null);
+  useEffect(() => {
+    if (!opened?.storeOrder || !localOrders) return;
+    const { id, clientOrderId } = opened.storeOrder;
+    let active = true;
+    void (async () => {
+      const sale = clientOrderId ? await localOrders.findOne(clientOrderId).exec() : null;
+      if (active) setEmailRow({ opened, id: sale ? sale.id : id });
+    })();
+    return () => { active = false; };
+  }, [opened, localOrders]);
+  const emailId = liveOpened ? liveOpened.id : emailRow && emailRow.opened === opened ? emailRow.id : null;
 
   async function loadPage(nextPage: number, query: string) {
     const mine = ++request.current;
@@ -182,7 +202,10 @@ export function OrdersScreen({ onBack, history, storeName, cashierName, cashierI
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
               footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} /></ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
-            <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /></View>
+            <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
+            {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
+              defaultEmail={(liveOpened ?? opened.storeOrder)?.customer?.email ?? ''}
+              localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
           : local.length === 0 && orders.length === 0 && !failed && !loading
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />

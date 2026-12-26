@@ -338,8 +338,8 @@ test('a send that finishes during mount recovery is not posted again', async () 
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-test('a v0 receipt email migrates to v1 with no attempts', async () => {
-  const v0Schema: RxJsonSchema<Omit<ReceiptEmailRow, 'attempts' | 'nextAttemptAt' | 'lastAttemptAt' | 'saveToBilling'>> = {
+test('a v0 receipt email migrates with no attempts', async () => {
+  const v0Schema: RxJsonSchema<Omit<ReceiptEmailRow, 'attempts' | 'nextAttemptAt' | 'lastAttemptAt' | 'saveToBilling' | 'storeOrderId'>> = {
     version: 0, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -370,6 +370,65 @@ test('a v0 receipt email migrates to v1 with no attempts', async () => {
   } finally {
     await migratedDb.remove();
   }
+});
+
+test('a waiting v1 row survives the move to v2', async () => {
+  const v1Schema: RxJsonSchema<Omit<ReceiptEmailRow, 'storeOrderId'>> = {
+    version: 1, primaryKey: 'id', type: 'object',
+    properties: {
+      id: { type: 'string', maxLength: 64 },
+      email: { type: 'string' },
+      status: { type: 'string', enum: ['queued', 'sending', 'sent', 'failed'] },
+      queuedAt: { type: 'string', maxLength: 32 },
+      attempts: { type: 'integer', minimum: 0 },
+      nextAttemptAt: { type: 'string' },
+      lastAttemptAt: { type: 'string' },
+      saveToBilling: { type: 'boolean' },
+      sentAt: { type: 'string' }, error: { type: 'string' },
+    },
+    required: ['id', 'email', 'status', 'queuedAt', 'attempts'],
+    indexes: ['queuedAt'],
+  };
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: `emails_migration_${crypto.randomUUID()}`, multiInstance: false, storage };
+  const row = { id: 'sale', email, status: 'queued' as const, queuedAt: '2026-11-10T09:58:00.000Z', attempts: 2,
+    lastAttemptAt: '2026-11-10T09:59:00.000Z', nextAttemptAt: '2026-11-10T10:00:00.000Z', saveToBilling: true,
+    error: 'Could not reach the store' };
+  const oldDb = await createRxDatabase(options);
+  try {
+    const { receipt_emails } = await oldDb.addCollections({ receipt_emails: { schema: v1Schema } });
+    await receipt_emails.insert(row);
+  } finally {
+    await oldDb.close();
+  }
+  const migratedDb = await createRxDatabase(options);
+  try {
+    const { receipt_emails } = await migratedDb.addCollections<{ receipt_emails: ReceiptEmailCollection }>({
+      receipt_emails: { schema: receiptEmailSchema, migrationStrategies: receiptEmailMigrationStrategies },
+    });
+    const migrated = () => receipt_emails.findOne('sale').exec();
+    expect((await migrated())?.toJSON()).toEqual(row);
+    // It still resolves through the local sale.
+    await order('sale', true);
+    const { unmount } = renderHook(() => useReceiptEmailSender({ collection: receipt_emails, mailer, orders, now, sleep }));
+    await vi.waitFor(async () => expect((await migrated())?.toJSON()).toMatchObject({ status: 'sent', attempts: 3 }));
+    expect(send).toHaveBeenCalledExactlyOnceWith('115', email, { saveToBilling: true });
+    unmount();
+  } finally {
+    await migratedDb.remove();
+  }
+});
+
+test('a row with a store order id is posted to it without a local sale', async () => {
+  // The control: the same row without the id has no order to go to.
+  await queueReceiptEmail(collection, 'control', email, new Date('2026-01-01'));
+  await queueReceiptEmail(collection, '901', email, new Date('2026-01-02'), { storeOrderId: '901' });
+  expect((await collection.findOne('control').exec())?.toJSON()).not.toHaveProperty('storeOrderId');
+  start();
+  await vi.waitFor(async () => expect((await collection.findOne('901').exec())?.status).toBe('sent'));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith('901', email, undefined);
+  expect((await collection.findOne('control').exec())?.toJSON()).toMatchObject({ status: 'queued', attempts: 0 });
 });
 
 test.each(['collection', 'mailer', 'orders'] as const)('does nothing without %s', async missing => {
