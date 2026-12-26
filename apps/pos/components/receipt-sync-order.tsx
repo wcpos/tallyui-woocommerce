@@ -13,6 +13,11 @@ export function canSyncOrder(order: SyncState | undefined): boolean {
   return !!order && order.syncStatus === 'rejected' && !order.serverRefs?.orderId && isRequeueableOrder(order);
 }
 
+/** Refused for good with no order on the store: its email could never go out, so a receipt offers none. */
+export function isNeverStored(order: SyncState | undefined): boolean {
+  return order?.syncStatus === 'rejected' && !order.serverRefs?.orderId && !canSyncOrder(order);
+}
+
 // v2 receipt-actions.tsx:24-38: "Save to store", disabled while it works; v2 hooks/use-sync-order.ts pushes the order again.
 export function ReceiptSyncOrder({ posOrder, onRequeue }: {
   posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error' | 'storeOrderId' | 'storeSettlement'> | undefined;

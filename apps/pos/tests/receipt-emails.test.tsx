@@ -338,6 +338,21 @@ test('a send that finishes during mount recovery is not posted again', async () 
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+test('an email queued again during its send keeps the new request, which goes out next', async () => {
+  let finish!: () => void;
+  const delivered = new Promise<void>(resolve => { finish = resolve; });
+  send.mockImplementationOnce(async () => { await delivered; });
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  start();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await queueReceiptEmail(collection, 'sale', 'new@example.invalid');
+  await act(async () => { finish(); });
+  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid', attempts: 1 }));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenNthCalledWith(2, '115', 'new@example.invalid', undefined);
+});
+
 test('a v0 receipt email migrates with no attempts', async () => {
   const v0Schema: RxJsonSchema<Omit<ReceiptEmailRow, 'attempts' | 'nextAttemptAt' | 'lastAttemptAt' | 'saveToBilling' | 'storeOrderId'>> = {
     version: 0, primaryKey: 'id', type: 'object',
@@ -529,6 +544,33 @@ test.each([true, false])('completed sale receipt UI, mailer available: %s', asyn
     expect(send).not.toHaveBeenCalled();
   }
   await vi.waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
+}, 20_000);
+
+// total_mismatch is refused for good; store_configuration can be sent again with Save to store.
+test.each([['total_mismatch', false], ['store_configuration', true]] as const)('the till receipt of a sale refused with %s, email offered: %s', async (code, offered) => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const transport: CommandTransport<OrderCreateEnvelope> = { send: async batch => ({ kind: 'results',
+    results: batch.map(envelope => ({ id: envelope.id, status: 'rejected', error: { code, message: 'No.' } })) }) };
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => transport} storage={getRxStorageMemory()}>
+        <OrderStoreReady />
+        <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} mailer={mailer} receiptEmails={collection} />
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-store-line').textContent).toBe('Not saved to the store · no order number'));
+  expect(screen.queryByTestId('receipt-email-button') !== null).toBe(offered);
 }, 20_000);
 
 test('a queued email keeps Save to Billing for the send', async () => {

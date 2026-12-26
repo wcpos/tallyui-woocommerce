@@ -19,12 +19,24 @@ export function backoffMs(attempts: number): number {
 
 const defaultNow = () => Date.now();
 const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-// ids this JS process is posting now; a remounted sender must not requeue or re-post them, v2 queue.ts `claimedRows`.
-const inFlight = new WeakMap<ReceiptEmailCollection, Set<string>>();
-function claims(collection: ReceiptEmailCollection) {
-  let claimed = inFlight.get(collection);
-  if (!claimed) { claimed = new Set<string>(); inFlight.set(collection, claimed); }
-  return claimed;
+/** What a send's result writes to its row. */
+type SendResult = Partial<ReceiptEmail>;
+// The sends of this page whose result is not on their row yet, by database name and row id: no mount may requeue or
+// re-post them (v2 queue.ts `claimedRows`). By name, since the next sign-in opens the database as a new collection.
+const inFlight = new Map<string, Promise<SendResult>>();
+const flightPrefix = (collection: ReceiptEmailCollection) => `${collection.database.name}|`;
+
+/** Writes the result to the row if it still waits for it, then ends the entry; a closed database leaves both to the next mount. */
+async function writeResult(collection: ReceiptEmailCollection, id: string, send: Promise<SendResult>, result: SendResult) {
+  const key = flightPrefix(collection) + id;
+  try {
+    const doc = await collection.findOne(id).exec();
+    // Two mounts may write the same result: the second finds the row, or the entry, moved on.
+    await doc?.incrementalModify(latest => latest.status === 'sending' && inFlight.get(key) === send ? { ...latest, ...result } : latest);
+    if (inFlight.get(key) === send) inFlight.delete(key);
+  } catch (cause) {
+    if (!collection.closed) throw cause;
+  }
 }
 
 export interface ReceiptEmail {
@@ -106,28 +118,31 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
           if (stopped) return;
           const current = doc.getLatest();
           if (current.deleted || current.status !== 'queued') continue;
-          const claimed = claims(collection!);
-          if (claimed.has(current.id)) continue;
-          claimed.add(current.id);
+          const key = flightPrefix(collection!) + current.id;
+          if (inFlight.has(key)) continue;
           posted += 1;
-          try {
+          const send = (async (): Promise<SendResult> => {
             await current.incrementalPatch({ status: 'sending' });
             const attempts = current.attempts + 1;
             const attemptedAt = new Date(now()).toISOString();
             let failure: EmailSendFailure | undefined;
             try { await mailer!.send(orderId, current.email, current.saveToBilling ? { saveToBilling: true } : undefined); } catch (cause) { failure = classifyEmailSendError(cause); }
-            if (!failure) {
-              await current.incrementalPatch({ status: 'sent', attempts, lastAttemptAt: attemptedAt, sentAt: attemptedAt, error: '' });
-            } else if (failure.kind === 'permanent' || attempts >= MAX_SEND_ATTEMPTS) {
-              await current.incrementalPatch({ status: 'failed', attempts, lastAttemptAt: attemptedAt,
-                error: failure.kind === 'permanent' ? failure.reason : `${failure.reason} (gave up after ${attempts} tries)` });
-            } else {
-              await current.incrementalPatch({ status: 'queued', attempts, lastAttemptAt: attemptedAt,
-                nextAttemptAt: new Date(now() + backoffMs(attempts)).toISOString(), error: failure.reason });
-              transportDown = true;
-              break;
-            }
-          } finally { claimed.delete(current.id); }
+            if (!failure) return { status: 'sent', attempts, lastAttemptAt: attemptedAt, sentAt: attemptedAt, error: '' };
+            if (failure.kind === 'permanent' || attempts >= MAX_SEND_ATTEMPTS) return { status: 'failed', attempts, lastAttemptAt: attemptedAt,
+              error: failure.kind === 'permanent' ? failure.reason : `${failure.reason} (gave up after ${attempts} tries)` };
+            return { status: 'queued', attempts, lastAttemptAt: attemptedAt,
+              nextAttemptAt: new Date(now() + backoffMs(attempts)).toISOString(), error: failure.reason };
+          })();
+          inFlight.set(key, send);
+          let result: SendResult;
+          try { result = await send; } catch (cause) {
+            // The row never became `sending`, so nothing was posted.
+            inFlight.delete(key);
+            if (collection!.closed) return;
+            throw cause;
+          }
+          await writeResult(collection!, current.id, send, result);
+          if (result.status === 'queued') { transportDown = true; break; }
         }
       } finally {
         running = false;
@@ -139,15 +154,20 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
     const online = () => { void tick(); };
     window.addEventListener('online', online);
     const interval = setInterval(online, 30_000);
+    // Sends an earlier mount left under way: their results go to this collection. One that never started writes nothing.
+    const prefix = flightPrefix(collection);
+    for (const [key, send] of inFlight) {
+      if (key.startsWith(prefix)) void send.then(result => writeResult(collection, key.slice(prefix.length), send, result), () => {});
+    }
     void (async () => {
       const interrupted = await collection.find({ selector: { status: 'sending' } }).exec();
       for (const doc of interrupted) {
         if (stopped) return;
         // Decide on the latest revision inside the write queue: the send may have
-        // finished, or still be claimed by an earlier mount, since the query ran.
+        // finished, or still be under way from an earlier mount, since the query ran.
         // v2 is at-least-once; a send cut off by a reload is posted again.
         await doc.incrementalModify(latest =>
-          latest.status === 'sending' && !claims(collection).has(latest.id) ? { ...latest, status: 'queued' } : latest);
+          latest.status === 'sending' && !inFlight.has(prefix + latest.id) ? { ...latest, status: 'queued' } : latest);
       }
       ready = true;
       await tick();
