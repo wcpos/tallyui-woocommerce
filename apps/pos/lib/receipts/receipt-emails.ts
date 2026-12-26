@@ -100,7 +100,7 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
   useEffect(() => {
     if (!collection || !mailer || !orders) return;
     let stopped = false, ready = false, running = false, pending = false;
-    const writers = new Set<string>();
+    const writers = new Set<Promise<SendResult | undefined>>();
     async function tick() {
       if (stopped || !ready) return;
       if (running) { pending = true; return; }
@@ -145,13 +145,13 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
               nextAttemptAt: new Date(now() + backoffMs(attempts)).toISOString(), error: failure.reason };
           })();
           inFlight.set(key, send);
-          writers.add(key);
+          writers.add(send);
           let result: SendResult | undefined;
           try {
             result = await send;
             if (result) await writeResult(collection!, current.id, send, result);
           } finally {
-            writers.delete(key);
+            writers.delete(send);
             // The row never became `sending`, so nothing was posted.
             if (!result) inFlight.delete(key);
           }
@@ -175,10 +175,10 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
     const prefix = flightPrefix(collection);
     const followSends = () => {
       for (const [key, send] of inFlight) {
-        if (!key.startsWith(prefix) || writers.has(key)) continue;
-        writers.add(key);
+        if (!key.startsWith(prefix) || writers.has(send)) continue;
+        writers.add(send);
         void send.then(result => result && writeResult(collection, key.slice(prefix.length), send, result), () => {})
-          .finally(() => writers.delete(key));
+          .finally(() => writers.delete(send));
       }
     };
     followSends();
