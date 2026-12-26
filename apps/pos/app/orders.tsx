@@ -12,6 +12,9 @@ import { receiptMailer } from '../lib/receipts/receipt-mailer';
 import { useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { customerSource } from '../lib/customers/customer-source';
 
+// As on the till, a screen render error leaves the navigation rail usable.
+export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-screen';
+
 export default function Orders() {
   const { session, cashiers, ready } = useSession();
   const { catalogue, error } = useCatalogue();

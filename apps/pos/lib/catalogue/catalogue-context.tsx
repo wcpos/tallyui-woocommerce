@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
+import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { SessionExpiredError } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { storageStartMessage } from '../storage-start-failure';
@@ -15,6 +16,8 @@ interface CatalogueContextValue {
   progress?: number;
   notice?: { code: string; message?: string; fixedBy?: 'till' | 'store' };
   error?: string;
+  // Starts again from the beginning; only with status 'error', when nothing local was opened yet.
+  retry?: () => void;
 }
 
 /** The value outside a CatalogueProvider: compare with it to know that none is mounted. */
@@ -24,6 +27,7 @@ export const CatalogueContext = createContext<CatalogueContextValue>(NO_CATALOGU
 export function CatalogueProvider({ children }: { children: ReactNode }): JSX.Element {
   const { session, hold, ready } = useSession();
   const [value, setValue] = useState<CatalogueContextValue>({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
+  const [attempt, setAttempt] = useState(0);
   const latestSession = useRef(session);
   const latestHold = useRef(hold);
   const active = useRef<{ catalogue: Catalogue; token: string } | null>(null);
@@ -42,12 +46,16 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
     }
     let disposed = false;
     let catalogue: Catalogue | undefined;
+    let reached = 0;
     const subscriptions: { unsubscribe(): void }[] = [];
     setValue({ catalogue: null, products: [], productsLoaded: false, status: 'starting', progress: 5 });
     void (async () => {
       try {
         const started = await startCatalogue(initialSession, {
-          onProgress: progress => { if (!disposed) setValue(previous => ({ ...previous, progress })); },
+          onProgress: progress => {
+            reached = progress;
+            if (!disposed) setValue(previous => ({ ...previous, progress }));
+          },
         });
         if (disposed) { await started.stop(); return; }
         catalogue = started;
@@ -67,13 +75,18 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         }));
       } catch (error) {
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.
-        if (!disposed && error instanceof SessionExpiredError) {
+        // The connector's own check refuses with its own error; its 403 is not a hold, as signing in again returns the same user.
+        const refused = error instanceof SessionExpiredError || (error instanceof ConnectorUnauthorizedError && error.status === 401);
+        if (!disposed && refused) {
           latestHold.current(initialSession.tokens.accessToken);
           setValue(previous => ({ ...previous, status: 'error', progress: undefined, error: 'The store did not accept this sign-in. Log in again to load the catalogue.' }));
           return;
         }
         if (!disposed) setValue(previous => ({
           ...previous, status: 'error', progress: undefined, error: storageStartMessage(error) ?? (error instanceof Error ? error.message : String(error)),
+          // From 50 percent on the database may be half made, so only a page reload is a safe way to start again.
+          // Once per start: a start that is running cannot be cancelled, and a second one would open the same database twice.
+          retry: reached < 50 ? () => { if (!disposed) setAttempt(attempt + 1); } : undefined,
         }));
       }
     })();
@@ -83,7 +96,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
       active.current = null;
       if (catalogue) void catalogue.stop();
     };
-  }, [home, userId, ready]);
+  }, [home, userId, ready, attempt]);
 
   useEffect(() => {
     if (active.current && active.current.catalogue === value.catalogue && token && active.current.token !== token) {

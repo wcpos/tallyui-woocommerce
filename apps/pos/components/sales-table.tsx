@@ -4,6 +4,7 @@ import { Button, Checkbox, Dialog, DialogContent, DialogFooter, DialogHeader, Di
 import { useIsWide } from '../lib/layout/wide';
 import type { SalesTable as SalesTableData } from '../lib/reports/sales-tables';
 import { ChevronLeftIcon } from './icons';
+import { ListErrorBoundary } from './inline-error-boundary';
 import { PHONE_PAGE, RIGHT_SHEET_XL } from './sheet';
 
 /** The Orders table's tick boxes (v2 reports/panels/orders-panel.tsx): unticked rows are left out of every figure. */
@@ -52,6 +53,8 @@ export function SalesTable({ table, scope, ticks, filters, onClose, onExport, on
           right-1 top-1), `xl` (560 px) since every panel is wide (panels/panel.tsx:277 and :305, the Orders head has
           five columns); the full page on a phone. */}
       <DialogContent testID="sales-table" className={wide ? RIGHT_SHEET_XL : PHONE_PAGE}>
+        {/* The contents are drawn at the root PortalHost, outside the page's own boundaries. */}
+        <ListErrorBoundary onDismiss={onClose}>
         <DialogHeader className="pl-4 pr-11">
           {phone ? <PanelCrumb title={table.title} onBack={onClose} /> : <DialogTitle>{table.title}</DialogTitle>}
           <Text testID="sales-table-scope">{scope}</Text>
@@ -123,6 +126,7 @@ export function SalesTable({ table, scope, ticks, filters, onClose, onExport, on
           {onPrint && <Button testID="detail-panel-print" variant="outline" onPress={onPrint}><Text>Print report</Text></Button>}
           <Button testID="sales-table-close" onPress={onClose}><Text>Close</Text></Button>
         </DialogFooter>
+        </ListErrorBoundary>
       </DialogContent>
     </Dialog>
   );

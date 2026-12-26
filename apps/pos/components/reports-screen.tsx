@@ -34,6 +34,7 @@ import { ClosurePrint } from './closure-print';
 import { ClosureStats } from './closure-stats';
 import { HourlyBars } from './hourly-bars';
 import { FolderIcon } from './icons';
+import { ListErrorBoundary } from './inline-error-boundary';
 import { MenuChip } from './menu-chip';
 import { ReportCards, type ReportTable } from './report-cards';
 import { CompareChip, LeftOutChip, PrintSummaryButton, ReportChips, reportCashiers } from './report-chips';
@@ -171,6 +172,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const categoryLabel = openTable === 'products' && productCategory !== 'all'
     ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
   const panelScope = categoryLabel ? `${tableScope} · ${categoryLabel}` : tableScope;
+  // A card or hero that broke is tried again when a choice that changes its figures does.
+  const figuresKey = [range.from, range.to, cashierId, scope].join(':');
   const closeTable = () => { setOpenTable(null); setProductCategory('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
     : openTable === 'products' ? productsTable(tillPeriod, categoryLabel
@@ -249,7 +252,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           </View>
         : <Text testID="reports-title" numberOfLines={1} className="min-w-0 shrink font-semibold text-foreground">{scopeTitle}</Text>} />
       {reportsRoom === 'closures' ? <>
-        <ScrollView testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
+        {/* Keyed: without the keys React keeps one scroll view for both rooms, and its position with it. */}
+        <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
           {/* v2 reports/index.tsx `renderScopeRow`: the date and the cashier chip, then Export CSV at the right. */}
           <View testID="closures-scope-row" className="flex-row flex-wrap items-center gap-2">
             <View className="shrink-0"><ReportsPeriod preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
@@ -260,7 +264,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             <ClosuresExportButton disabled={closureFilter === 'open'}
               onPress={() => downloadCsv(closuresCsv(closures, currency, deviceCashiers(session, cashiers), storeName), `closures-${closuresRange.from}-${closuresRange.to}.csv`)} />
           </View>
-          <View testID="reports-closures" className="gap-2">
+          <ListErrorBoundary resetKey={[closuresRange.from, closuresRange.to, closuresCashier, closureFilter].join(':')}>{() => <View testID="reports-closures" className="gap-2">
             {/* v2 feeds the strip every row and open session, whatever the All / Open / Closed tab shows. */}
             <ClosureStats rows={closures} openSession={openSession} blind={register.blind} currency={currency} locale={locale} />
             <ClosureList
@@ -276,9 +280,17 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
               filter={closureFilter}
               onFilterChange={setClosureFilter}
             />
-          </View>
+          </View>}</ListErrorBoundary>
         </ScrollView>
-      </> : <ScrollView testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
+      </> : <>
+        {/* Above the room, so a broken table's bar is seen; Dismiss closes the table. */}
+        {openTable && table && <ListErrorBoundary key={openTable} onDismiss={closeTable}>{() => <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => { setTablePrint(true); print(); }}
+          filters={openTable === 'products' && categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
+            icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
+            choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
+          ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
+          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
+        <ScrollView key="sales" testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
         <TillStrip orders={orders} currency={currency} locale={locale} resolveCashierName={resolveCashierName}
           onPrintXReport={printXReport} onReprint={openSheet} onOpenClosure={closure => setOpenClosureId(closure.id)}
           onOpenClosures={() => setReportsRoom('closures')} />
@@ -294,7 +306,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
               <View className="flex-row items-center justify-between gap-2">{periodButton}{printButton}</View>
               {chips}
             </View>}
-        <ReportsHero today={room.today} previous={room.yesterdaySoFar} comparisonLabel={`vs ${comparisonName}`}
+        <ListErrorBoundary resetKey={`${figuresKey}:${compare}`}>{() => <ReportsHero today={room.today} previous={room.yesterdaySoFar} comparisonLabel={`vs ${comparisonName}`}
           money={minor => money(minor) ?? ''} onOpenOrders={() => setOpenTable('orders')}
           compareChip={<CompareChip compare={compare} onCompare={setCompare} weekday={weekday}
             fixed={multiDay ? `vs ${comparisonName}` : undefined} />}
@@ -313,17 +325,14 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           {room.today.rejected > 0 && <Text testID="hero-not-accepted">{`Not accepted by the store: ${room.today.rejected}${
             room.today.rejectedCashMinor > 0 ? ` · ${money(room.today.rejectedCashMinor) ?? ''} cash taken` : ''}`}</Text>}
           {room.today.count === 0 && <Text>{preset === 'today' ? 'No sales yet today.' : 'No sales in this period.'}</Text>}
-        </ReportsHero>
-        <ReportCards period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
+        </ReportsHero>}</ListErrorBoundary>
+        <ReportCards resetKey={figuresKey} period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
           categories={categories} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} />
-        {openTable && table && <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => { setTablePrint(true); print(); }}
-          filters={openTable === 'products' && categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
-            icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
-            choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
-          ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
-          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}
-      </ScrollView>}
-      {openClosure && <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />}
+        </ScrollView>
+      </>}
+      {openClosure && <ListErrorBoundary key={openClosure.id} onDismiss={() => setOpenClosureId(null)}>
+        <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />
+      </ListErrorBoundary>}
       {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
         onPrint={print} onClose={closeSheet}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">

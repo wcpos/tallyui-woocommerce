@@ -23,6 +23,7 @@ import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollect
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
 import { logPulledBatches } from '../logs/pull-log';
+import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
 import { fetchStoreInfo } from './store-info';
 import type { StoreInfo } from './store-info';
 import { logCatalogueChecks } from '../logs/catalogue-check-log';
@@ -79,12 +80,14 @@ export async function startCatalogue(
 ): Promise<Catalogue> {
   const connector = createWooCommerceConnector();
   const requestMetrics = createRequestMetrics();
+  // WCPOS sends the load as X-Server-Load (v2 engine-fetcher.ts:386).
+  const metering = { serverLoadHeader: 'X-Server-Load' };
   const context: SyncContext = {
     connectorId: connector.id,
     baseUrl: session.site.wcposApiUrl,
     headers: { ...connector.auth.getHeaders({ token: session.tokens.accessToken }) },
-    // WCPOS sends the load as X-Server-Load (v2 engine-fetcher.ts:386). The arrow looks fetch up per request.
-    fetch: meteredFetch((input, init) => globalThis.fetch(input, init), requestMetrics, { serverLoadHeader: 'X-Server-Load' }),
+    // The arrow looks fetch up per request. No limit here: the downloads and the checks may take long.
+    fetch: meteredFetch((input, init) => globalThis.fetch(input, init), requestMetrics, metering),
   };
   const store = await fetchStoreInfo(session, context.headers, options.fetchImpl);
   options.onProgress?.(25);
@@ -93,7 +96,20 @@ export async function startCatalogue(
     fetchPermissionRegistry(session, context.headers, options.fetchImpl),
   ]);
   const cashier: CashierCapabilities = { ...permissions, registry };
-  const capabilities = await connector.capabilities?.(context);
+  let unanswered: StoreTimeoutError | undefined;
+  const capabilities = await connector.capabilities?.({
+    ...context,
+    fetch: meteredFetch(async (input, init) => {
+      try {
+        return await fetchWithDeadline(input, init);
+      } catch (error) {
+        if (error instanceof StoreTimeoutError && !String(input).endsWith('/site')) unanswered = error;
+        throw error;
+      }
+    }, requestMetrics, metering),
+  });
+  // The connector swallows it, and without the store's answer the till would offer payment tiles the store may have switched off.
+  if (unanswered) throw unanswered;
   options.onProgress?.(50);
   const db = await createTallyDatabase({
     connector, name: databaseName(session),

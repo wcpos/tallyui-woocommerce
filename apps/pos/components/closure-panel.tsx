@@ -8,6 +8,7 @@ import { useIsWide } from '../lib/layout/wide';
 import { resultText, resultWord, signedMoney } from './closure-list';
 import { closureContext } from './closure-print';
 import { ChevronLeftIcon } from './icons';
+import { ListErrorBoundary } from './inline-error-boundary';
 import { PHONE_PAGE, RIGHT_SHEET, SHEET_TITLE, SheetCloseButton } from './sheet';
 import { drawerResultClass } from './till-strip';
 
@@ -79,6 +80,7 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="closure-panel" className={wide ? RIGHT_SHEET : PHONE_PAGE}>
+        <ListErrorBoundary onDismiss={onClose}>
         <DialogHeader testID="closure-panel-header" className="flex-row items-center gap-3 pl-4 pr-11">
           {!wide && <IconButton variant="ghost" className="h-11 w-11" testID="closure-back" accessibilityLabel="Back" onPress={onClose}><ChevronLeftIcon size={18} /></IconButton>}
           <View testID={`closure-tone-${tone}`} className={`size-11 items-center justify-center rounded-full ${TONES[tone].disc}`}>
@@ -151,6 +153,7 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
           {wide && <SheetCloseButton testID="closure-panel-close" onPress={onClose} />}
           <Button testID="closure-reprint" variant="outline" className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={() => onReprint(closure)}><Text>Print closure</Text></Button>
         </View>
+        </ListErrorBoundary>
       </DialogContent>
     </Dialog>
   );
