@@ -54,6 +54,7 @@ import { StatusDot } from './status-dot';
 import { Segmented } from './segmented';
 import { FieldLabel } from './select-chevron';
 import { CaptionRowInset, TableCount, TableSurface, useCatalogueSync } from './table-surface';
+import { ListErrorBoundary } from './inline-error-boundary';
 import type { StatusTone } from './status-dot';
 
 // The image cell's square, about v2's thumbnail.
@@ -561,14 +562,16 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
         </AreaToolbar>
         <View testID="products-filter-row" className={`pb-2 ${gutter}`}>
           {/* v2's ChipRow (chip-row/index.tsx:29-37): the chips stay on one row that scrolls sideways at every width. */}
-          <ScrollView testID="products-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+          <ListErrorBoundary><ScrollView testID="products-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             contentContainerClassName="items-center gap-2">
             {/* v2's `changed >= 2` Clear all (components/product/filter-bar/index.tsx:25-31,61-65): the filters only; the search stays. */}
             <CatalogueFilterChips products={products} filters={filters} onChange={setFilters} trailing={filtersOn >= 2
               ? <Button testID="products-filter-clear-all" variant="ghost" onPress={() => setFilters({})}><Text>Clear all</Text></Button> : undefined} />
-          </ScrollView>
+          </ScrollView></ListErrorBoundary>
         </View>
-        {drilled ? pane : <TableSurface testID="products-table-surface">{body}</TableSurface>}
+        <ListErrorBoundary resetKey={query}>
+          {drilled ? pane : <TableSurface testID="products-table-surface">{body}</TableSurface>}
+        </ListErrorBoundary>
         {drilled ? (
           // v2's VariationTableFooter: the parent's own variation list is the total, never fewer than are drawn.
           variations.length > 0 && <CaptionRowInset>

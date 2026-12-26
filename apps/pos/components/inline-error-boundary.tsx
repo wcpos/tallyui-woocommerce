@@ -1,6 +1,6 @@
 // v2 components/error-boundary/fallback.tsx (wide form) and navigation-area/area-page.tsx:53-57: a page that throws shows
 // a bar in place of its body, and the area's navigation stays usable. The words are English constants, as v2's are.
-import type { JSX } from 'react';
+import { Component, type JSX, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Path } from 'react-native-svg';
 import type { ErrorBoundaryProps } from 'expo-router';
@@ -26,4 +26,20 @@ export function ErrorBar({ error, onDismiss }: { error: unknown; onDismiss: () =
 // v2 area-page.tsx:53-57 puts the boundary inside each page; as an expo-router route `ErrorBoundary` it mounts below the area's navigator, so the Slot stays mounted (React #185, settings-area.tsx:90).
 export function AreaErrorBar({ error, retry }: ErrorBoundaryProps): JSX.Element {
   return <ErrorBar error={error} onDismiss={() => { void retry(); }} />;
+}
+
+type ListErrorState = { caught: { error: unknown } | null };
+
+export class ListErrorBoundary extends Component<{ resetKey?: string; children: ReactNode }, ListErrorState> {
+  state: ListErrorState = { caught: null };
+  static getDerivedStateFromError(error: unknown) { return { caught: { error } }; }
+  dismiss = () => { this.setState({ caught: null }); };
+  componentDidUpdate(prevProps: this['props'], prevState: ListErrorState) {
+    if (prevState.caught && prevProps.resetKey !== this.props.resetKey) this.dismiss();
+  }
+  render() {
+    return this.state.caught
+      ? <ErrorBar error={this.state.caught.error} onDismiss={this.dismiss} />
+      : this.props.children;
+  }
 }

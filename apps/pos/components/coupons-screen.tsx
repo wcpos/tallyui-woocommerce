@@ -43,6 +43,7 @@ import { SortHead } from './sort-head';
 import { StatusDot } from './status-dot';
 import type { StatusTone } from './status-dot';
 import { CaptionRowInset, TableCount, TableSurface, useCatalogueSync } from './table-surface';
+import { ListErrorBoundary } from './inline-error-boundary';
 
 // v2 coupons/discount-type-label.ts with the English strings of core.json; an unknown type reads as itself.
 const TYPE_LABELS: Record<string, string> = { percent: 'Percentage', fixed_cart: 'Fixed Cart', fixed_product: 'Fixed Product' };
@@ -456,7 +457,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
       </AreaToolbar>
       <View testID="coupons-filter-row" className={`pb-2 ${gutter}`}>
         {/* v2's ChipRow (chip-row/index.tsx:29-37, coupons/filter-bar/index.tsx:17): one row that scrolls sideways. */}
-        <ScrollView testID="coupons-filter-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        <ListErrorBoundary><ScrollView testID="coupons-filter-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
           {pill('status', InfoIcon, 'Status', STATUS_CHOICES)}
           {pill('discount_type', PercentIcon, 'Discount Type', TYPE_CHOICES)}
@@ -464,9 +465,9 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
           {Object.keys(filters).length >= 2 && (
             <Button testID="coupons-filter-clear-all" variant="ghost" size="sm" onPress={() => setFilters({})}><Text>Clear all</Text></Button>
           )}
-        </ScrollView>
+        </ScrollView></ListErrorBoundary>
       </View>
-      <TableSurface testID="coupons-table-surface">{body}</TableSurface>
+      <TableSurface testID="coupons-table-surface"><ListErrorBoundary resetKey={query}>{body}</ListErrorBoundary></TableSurface>
       {shown.length > 0 && (
         <CaptionRowInset><TableCount shown={shown.length} total={total} active={sync.active} onSync={sync.sync} onClearAndSync={sync.clearAndSync ? () => { clear(); sync.clearAndSync!(); } : undefined} /></CaptionRowInset>
       )}

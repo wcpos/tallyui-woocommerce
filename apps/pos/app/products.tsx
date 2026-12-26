@@ -9,6 +9,9 @@ import { useSession } from '../lib/auth/session-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useTillStoreSettingsState } from '../lib/sale/store-settings-context';
 
+// As on the till, a screen render error leaves the navigation rail usable.
+export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-screen';
+
 export default function Products() {
   const { session, ready } = useSession();
   const { catalogue, products, error } = useCatalogue();

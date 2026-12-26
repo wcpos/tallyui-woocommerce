@@ -23,6 +23,7 @@ import { AreaToolbar, useAreaGutter } from './area-header';
 import { EmptyState } from './empty-state';
 import { SortHead } from './sort-head';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
+import { ListErrorBoundary } from './inline-error-boundary';
 
 // The customer picker's floor (components/customer-picker.tsx:46); the store search is online. Below it the
 // screen shows the store's default list, search(''), as the picker does and as v2's Customers screen opens.
@@ -244,7 +245,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         <AreaDisplayOptions area="customers" columns={CUSTOMERS_COLUMNS} settings={settings} onChange={setSettings} />
       </AreaToolbar>
       {source ? <>
-        <TableSurface testID="customers-table-surface">{body}</TableSurface>
+        <TableSurface testID="customers-table-surface"><ListErrorBoundary resetKey={query}>{body}</ListErrorBoundary></TableSurface>
         {/* The store's count of every match, when it gives one (v2 data-table/footer.tsx:58-63). */}
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}
