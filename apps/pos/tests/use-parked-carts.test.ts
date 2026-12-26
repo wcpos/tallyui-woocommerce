@@ -30,26 +30,28 @@ afterEach(async () => {
   await db.remove();
 });
 
-test('parks, swaps and discards carts without a collection', async () => {
+test('parks and discards carts without a collection', async () => {
   const { result } = renderHook(() => useParkedCarts());
   await act(() => result.current.park(a));
   await act(() => result.current.park(b));
   expect(result.current.parked.map(cart => cart.id)).toEqual(['b', 'a']);
-  await act(() => result.current.swap(a.id, c));
+  await act(() => result.current.park(c));
+  await act(() => result.current.discard(a.id));
   expect(result.current.parked.map(cart => cart.id)).toEqual(['c', 'b']);
-  await act(() => result.current.swap(c.id));
+  await act(() => result.current.discard(c.id));
   expect(result.current.parked.map(cart => cart.id)).toEqual(['b']);
   await act(() => result.current.discard(b.id));
   expect(result.current.parked).toEqual([]);
 });
 
-test('follows collection order and persists swaps and discards', async () => {
+test('follows collection order and persists parks and discards', async () => {
   const { result } = renderHook(() => useParkedCarts(collection));
   await act(() => result.current.park(b));
   await act(() => result.current.park(a));
   await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['b', 'a']));
   expect((await collection.find().exec()).map(doc => doc.id).sort()).toEqual(['a', 'b']);
-  await act(() => result.current.swap(a.id, c));
+  await act(() => result.current.park(c));
+  await act(() => result.current.discard(a.id));
   await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['c', 'b']));
   expect((await collection.find().exec()).map(doc => doc.id).sort()).toEqual(['b', 'c']);
   await act(() => result.current.discard(b.id));
@@ -57,13 +59,12 @@ test('follows collection order and persists swaps and discards', async () => {
   expect((await collection.find().exec()).map(doc => doc.id)).toEqual(['c']);
 });
 
-test('rejects failed inserts without removing the cart being swapped', async () => {
+test('rejects failed inserts and keeps the stored carts', async () => {
   const { result } = renderHook(() => useParkedCarts(collection));
   await act(() => result.current.park(a));
   await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['a']));
   vi.spyOn(collection, 'insert').mockRejectedValue(new Error('disk full'));
   await expect(result.current.park(b)).rejects.toThrow('disk full');
-  await expect(result.current.swap(a.id, c)).rejects.toThrow('disk full');
   expect((await collection.find().exec()).map(doc => doc.id)).toEqual(['a']);
   expect(result.current.parked.map(cart => cart.id)).toEqual(['a']);
 });

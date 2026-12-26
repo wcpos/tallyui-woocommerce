@@ -212,8 +212,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [message, setMessage] = useState<string>();
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setMessage);
   const parkedStore = useParkedCarts(parkedCarts);
-  const { parked } = parkedStore;
-  const { park, resume, resumeCart, hold, unhold, currentOpenedAt } = useParkAndResume(sale, {
+  const { parked, park, resume, resumeCart, hold, unhold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
     catalogueReady: props.status === 'ready', say: setMessage,
   });

@@ -7,8 +7,6 @@ export interface ParkedCartStore {
   park(cart: ParkedCart): Promise<void>;
   /** Deletes the parked cart with this id. */
   discard(id: string): Promise<void>;
-  /** Takes the cart with this id out of the list, parking `current` in its place when given. */
-  swap(id: string, current?: ParkedCart): Promise<void>;
 }
 
 /** Keeps parked carts in a collection or local React state. */
@@ -30,12 +28,6 @@ export function useParkedCarts(collection?: ParkedCartCollection): ParkedCartSto
     async discard(id) {
       if (collection) await collection.findOne(id).remove();
       else setParked(carts => carts.filter(cart => cart.id !== id));
-    },
-    async swap(id, current) {
-      if (collection) {
-        if (current) await collection.insert(current);
-        await collection.findOne(id).remove();
-      } else setParked(carts => [...(current ? [current] : []), ...carts.filter(cart => cart.id !== id)]);
     },
   };
 }

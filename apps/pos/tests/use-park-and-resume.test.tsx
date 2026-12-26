@@ -1,5 +1,4 @@
-import { createElement } from 'react';
-import type { ReactNode } from 'react';
+import { createElement, useState, type ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { addRxPlugin, createRxDatabase, type RxDatabase } from 'rxdb';
@@ -7,8 +6,8 @@ import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, TaxProvider, useSale } from '@tallyui/pos';
-import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { catalogueEntries, SALE_PARTLY_PAID, TaxProvider, useSale } from '@tallyui/pos';
+import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
@@ -24,6 +23,11 @@ const parkedSale: ParkedCart = {
     { productId: '84', variantId: '84', quantity: 1, name: 'Cold Brew', discounts: [], price: { unitMinor: 400, taxInclusive: false } },
   ],
 };
+const otherSale: ParkedCart = {
+  ...parkedSale, id: 'other', parkedAt: '2026-11-15T11:00:00.000Z', itemCount: 1, totalMinor: 400, lines: [parkedSale.lines[1]],
+};
+const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
+const BUSY_PARKED = 'Another sale is being parked or resumed. The sale is in Parked sales: resume it in a moment.';
 let db: RxDatabase;
 let collection: ParkedCartCollection;
 
@@ -43,56 +47,226 @@ afterEach(async () => {
   await db.remove();
 });
 
-async function setup(parked: ParkedCart, restoreTraits = traits) {
-  await collection.insert(parked);
+async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon }: {
+  productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>;
+} = {}) {
+  for (const cart of carts) await collection.insert(cart);
+  const lineCounts: number[] = [];
   const { result } = renderHook(() => {
-    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } });
+    const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } });
+    const sale = applyCoupon ? { ...real, applyCoupon } : real;
+    lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
-    const cartRestore = useCartRestore(sale, products, restoreTraits, 'USD', () => {});
+    const cartRestore = useCartRestore(sale, products, productTraits, 'USD', () => {});
     return { sale, store, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady: true, say: () => {} }) };
   }, {
-    wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
+    wrapper: ({ children }: { children: ReactNode }) => {
+      const [gone, setGone] = useState(false);
+      leaveTill = () => setGone(true);
+      return createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children: gone ? null : children });
+    },
   });
-  await waitFor(() => expect(result.current.store.parked).toHaveLength(1));
-  // Not awaited inside act, which would hold back the renders the restore steps wait for.
-  async function resume() {
-    let settled: string | null | undefined;
-    act(() => { void result.current.resume(parked.id).then(message => { settled = message; }); });
-    await waitFor(() => expect(settled).toBeDefined());
-    return settled;
-  }
+  await waitFor(() => expect(result.current.store.parked).toHaveLength(carts.length));
   const openLine = () => act(() => { result.current.sale.add(catalogueEntries([products[0]], traits, { currency: 'USD' })[0], traits); });
-  return { result, resume, openLine };
+  const lines = () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]);
+  return { result, openLine, lines, lineCounts };
+}
+/** Takes the till off the screen, as a sign-out does. */
+let leaveTill: () => void;
+// Not awaited inside act, which would hold back the renders the restore steps wait for.
+function press<T>(work: () => Promise<T>) {
+  let answer: { value: T } | undefined;
+  act(() => { void work().then(value => { answer = { value }; }); });
+  return async () => {
+    await waitFor(() => expect(answer).toBeDefined());
+    return answer!.value;
+  };
+}
+function byHand<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+/** Holds every delete of a parked record until the returned promise is settled. */
+function holdDelete() {
+  const gate = byHand<void>();
+  const asked = vi.fn();
+  const findOne = collection.findOne.bind(collection);
+  vi.spyOn(collection, 'findOne').mockImplementation(((id: string) => ({
+    remove: async () => { asked(id); await gate.promise; return findOne(id).remove(); },
+  })) as unknown as typeof collection.findOne);
+  return { ...gate, asked };
 }
 const stored = async () => (await collection.find().exec()).map(doc => doc.toJSON() as ParkedCart);
 
-test('a resume that breaks puts the parked sale back beside the open one', async () => {
-  const { result, resume, openLine } = await setup(parkedSale, brokenTraits);
+const ESPRESSO_AND_COLD_BREW = [['80', 2], ['84', 1]];
+
+test('P1: a resume that breaks leaves the parked sale stored beside the open one', async () => {
+  const { result, openLine, lines } = await setup([parkedSale], { productTraits: brokenTraits });
   openLine();
-  expect(await resume()).toBe('The sale could not be resumed: broken product. It is back in the parked sales.');
+  expect(await press(() => result.current.resume('parked'))()).toBe('The sale could not be resumed: broken product. It is still in the parked sales.');
   const carts = await stored();
   expect(carts).toHaveLength(2);
   expect(carts.find(cart => cart.id === parkedSale.id)).toEqual(parkedSale);
   expect(carts.find(cart => cart.id !== parkedSale.id)).toMatchObject({ totalMinor: 300, lines: [{ productId: '80', quantity: 1 }] });
-  expect(result.current.sale.order.lineItems).toEqual([]);
+  expect(lines()).toEqual([]);
+  // It is drawn again, and the next park is not refused.
+  await waitFor(() => expect(result.current.parked).toHaveLength(2));
+  openLine();
+  expect(await press(() => result.current.park())()).toBeNull();
+  expect(await stored()).toHaveLength(3);
 });
 
 test('a parked sale whose customer is refused is resumed and leaves the parked list', async () => {
-  const { result, resume } = await setup({
+  const { result, lines } = await setup([{
     ...parkedSale, customer: { id: '7', name: 'Gee Four', email: `${'a'.repeat(243)}@example.com` },
-  });
-  expect(await resume()).toBeNull();
-  expect(result.current.sale.order.lineItems.map(line => [line.productId, line.quantity])).toEqual([['80', 2], ['84', 1]]);
+  }]);
+  expect(await press(() => result.current.resume('parked'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
   expect(result.current.sale.order.totalMinor).toBe(parkedSale.totalMinor);
   expect(await stored()).toEqual([]);
 });
 
-test('a parked sale that cannot be put back says why', async () => {
-  const { resume, openLine } = await setup(parkedSale, brokenTraits);
+test('P2: an open sale that cannot be parked stays open, and the other one stays parked', async () => {
+  const { result, openLine, lines } = await setup([parkedSale]);
   openLine();
+  const { id } = result.current.sale.order;
+  vi.spyOn(collection, 'insert').mockRejectedValue(new Error('disk full'));
+  expect(await press(() => result.current.resume('parked'))()).toBe('disk full');
+  expect(result.current.sale.order.id).toBe(id);
+  expect(lines()).toEqual([['80', 1]]);
+  expect(await stored()).toEqual([parkedSale]);
+  expect(result.current.parked).toEqual([parkedSale]);
+});
+
+test('P3: a till that goes away while the lines come back leaves the sale parked', async () => {
+  const threeLines = { ...parkedSale, lines: [...parkedSale.lines, { ...parkedSale.lines[0], quantity: 1 }], itemCount: 4, totalMinor: 1300 };
+  const looked: unknown[] = [];
+  const { result, lineCounts } = await setup([threeLines], { productTraits: { ...traits, getId: product => {
+    // The second line is being added: the render that shows it is the one that takes the till away.
+    if (looked.push(product.id) && product.id === 84) leaveTill();
+    return traits.getId(product);
+  } } });
+  act(() => { void result.current.resume('parked'); });
+  await waitFor(() => expect(looked).toContain(84));
+  expect(Math.max(...lineCounts)).toBe(1);
+  expect(await stored()).toEqual([threeLines]);
+});
+
+test('P4: a parked copy that cannot be removed is said, and shown again', async () => {
+  const { result, lines } = await setup([parkedSale]);
+  const { asked, reject } = holdDelete();
+  const answer = press(() => result.current.resume('parked'));
+  await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith('parked'));
+  // The lines are back and the record is still stored, but it is not drawn beside its own sale.
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(await stored()).toEqual([parkedSale]);
+  expect(result.current.parked).toEqual([]);
+  expect(result.current.summaries).toEqual([]);
+  reject(new Error('disk full'));
+  expect(await answer()).toBe('The sale is open, but its parked copy could not be removed: disk full.');
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(await stored()).toEqual([parkedSale]);
+  await waitFor(() => expect(result.current.parked).toEqual([parkedSale]));
+});
+
+test('P5: of two sales resumed in the same moment the first comes back and the second stays parked', async () => {
+  const { result, lines } = await setup([parkedSale, otherSale]);
+  let second: Promise<string | null>;
+  const first = press(() => {
+    const resumed = result.current.resume('parked');
+    second = result.current.resume('other');
+    return resumed;
+  });
+  expect(await first()).toBeNull();
+  expect(await second!).toBe(BUSY_PARKED);
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(await stored()).toEqual([otherSale]);
+  await waitFor(() => expect(result.current.parked).toEqual([otherSale]));
+});
+
+test('P6: Park and a hold are refused until the last coupon of the sale coming back is checked', async () => {
+  const coupon = byHand<string | null>();
+  const applyCoupon = vi.fn(() => coupon.promise);
+  const { result, lines } = await setup([{ ...parkedSale, coupons: ['ten'] }], { applyCoupon });
+  const answer = press(() => result.current.resume('parked'));
+  await waitFor(() => expect(applyCoupon).toHaveBeenCalledTimes(1));
+  // The sale can be paid from here on, so its record is already gone.
+  expect(await stored()).toEqual([]);
+  expect(await press(() => result.current.park())()).toBe(BUSY);
+  expect(await press(() => result.current.hold())()).toBe(BUSY);
+  coupon.resolve(null);
+  expect(await answer()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(await stored()).toEqual([]);
+});
+
+test('P7: a voided sale is stored before it comes back', async () => {
+  const { result, lines } = await setup([]);
+  const { asked, resolve } = holdDelete();
+  const answer = press(() => result.current.resumeCart(parkedSale));
+  await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith('parked'));
+  expect(await stored()).toEqual([parkedSale]);
+  resolve();
+  expect(await answer()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(await stored()).toEqual([]);
+});
+
+test('P8 and P9: while a sale comes back, a voided one is stored and the same one pressed again is not', async () => {
+  const coupon = byHand<string | null>();
+  const applyCoupon = vi.fn(() => coupon.promise);
+  const comingBack = { ...otherSale, coupons: ['ten'] };
+  const { result, lines } = await setup([comingBack], { applyCoupon });
+  const answer = press(() => result.current.resume('other'));
+  await waitFor(() => expect(applyCoupon).toHaveBeenCalledTimes(1));
+  expect(await press(() => result.current.resumeCart(comingBack))()).toBe(BUSY);
+  expect(await stored()).toEqual([]);
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(BUSY_PARKED);
+  coupon.resolve(null);
+  expect(await answer()).toBeNull();
+  expect(lines()).toEqual([['84', 1]]);
+  expect(await stored()).toEqual([parkedSale]);
+});
+
+test('P10: a payment taken on the open sale while its copy is stored keeps it open, and once', async () => {
+  const { result, openLine, lines } = await setup([parkedSale]);
+  openLine();
+  const { id } = result.current.sale.order;
+  const gate = byHand<void>();
   const insert = collection.insert.bind(collection);
-  vi.spyOn(collection, 'insert').mockImplementation(cart => (cart as ParkedCart).id === parkedSale.id ? Promise.reject(new Error('disk full')) : insert(cart));
-  const message = await resume();
-  expect(message).toBe('The sale could not be resumed: broken product. disk full');
-  expect(message).not.toContain('It is back');
+  const asked = vi.spyOn(collection, 'insert').mockImplementation(async cart => { await gate.promise; return insert(cart); });
+  const answer = press(() => result.current.resume('parked'));
+  expect(asked).toHaveBeenCalledTimes(1);
+  act(() => result.current.sale.startTender('cash'));
+  act(() => { result.current.sale.addTender({ method: 'cash', amountMinor: 100 }); });
+  expect(result.current.sale.order.payments).toHaveLength(1);
+  gate.resolve();
+  expect(await answer()).toBe(`The sale could not be resumed: ${SALE_PARTLY_PAID} It is still in the parked sales.`);
+  expect(result.current.sale.order.id).toBe(id);
+  expect(lines()).toEqual([['80', 1]]);
+  expect(result.current.sale.order.payments).toMatchObject([{ method: 'cash', amountMinor: 100 }]);
+  expect(await stored()).toEqual([parkedSale]);
+  await waitFor(() => expect(result.current.parked).toEqual([parkedSale]));
+});
+
+test('P11: a voided sale brought back over the receipt of a later one does not park the finished sale', async () => {
+  const { result, openLine, lines } = await setup([]);
+  openLine();
+  const voided = parkCart(result.current.sale.order);
+  act(() => result.current.sale.newSale());
+  openLine();
+  openLine();
+  act(() => result.current.sale.startTender('cash'));
+  act(() => { result.current.sale.addTender({ method: 'cash', amountMinor: 600 }); });
+  await act(() => result.current.sale.complete());
+  expect(result.current.sale.stage.kind).toBe('receipt');
+  // The finished sale is still the order the builder holds.
+  expect(lines()).toEqual([['80', 2]]);
+  expect(await press(() => result.current.resumeCart(voided))()).toBeNull();
+  expect(result.current.sale.stage.kind).toBe('cart');
+  expect(lines()).toEqual([['80', 1]]);
+  expect(result.current.sale.order.payments).toEqual([]);
+  expect(await stored()).toEqual([]);
 });

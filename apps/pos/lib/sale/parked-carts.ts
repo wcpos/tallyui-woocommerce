@@ -157,7 +157,8 @@ export function* restoreCart(
   // A customer whose addresses change the tax context rebuilds the sale's builder; add lines after that render (#623).
   if (parked.customer) sale = yield;
   const { customer } = sale.order;
-  if (parked.customer && (customer?.id !== parked.customer.id || (customer.email ?? '') !== (parked.customer.email ?? ''))) {
+  const customerRefused = parked.customer && (customer?.id !== parked.customer.id || (customer.email ?? '') !== (parked.customer.email ?? ''));
+  if (parked.customer && customerRefused) {
     const reason = sale.error ?? 'choose the customer again.';
     problems.push(`${parked.customer.name} was refused: ${reason}${reason.endsWith('.') ? '' : '.'}`);
     // A refusal leaves the till's default customer on the new sale: the parked sale comes back as Guest instead.
@@ -191,6 +192,8 @@ export function* restoreCart(
     if (typeof added === 'string') { problems.push(`${line.name} was refused: ${added}.`); continue; }
     sale = yield;
     const { lineId } = added;
+    // A late default customer changes the builder under this line, and the order shows the line one render later.
+    if (!sale.order.lineItems.some(item => item.id === lineId)) sale = yield;
     const item = sale.order.lineItems.find(item => item.id === lineId)!;
     // A zero-width space survives trim and keeps add from merging split lines until all are in, even at different prices.
     const repeated = parked.lines.some(other => other !== line && other.productId === line.productId && other.variantId === line.variantId);
@@ -241,6 +244,13 @@ export function* restoreCart(
   for (const discount of parked.orderDiscounts) {
     const refused = sale.applyDiscount(null, discount);
     if (refused) problems.push(`Order discount was refused: ${refused}.`);
+  }
+  // The till's default customer can resolve late, and useSale then puts it on the sale that has no line yet. Setting the right
+  // one can rebuild the builder, so its render comes before the coupons, which must be checked on the rebuilt one.
+  const customerMeant = parked.customer && !customerRefused ? parked.customer : null;
+  if (sale.order.customer?.id !== customerMeant?.id) {
+    sale.setCustomer(customerMeant);
+    yield;
   }
   return problems;
 }
