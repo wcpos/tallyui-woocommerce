@@ -375,6 +375,25 @@ test('Search Orders asks the store after a pause and starts again at page 1', as
   expect(list.mock.calls).toEqual([[1], [2], [1, '902']]);
 });
 
+// RNW's ScrollView sends a throttled scroll 100 ms later, to the props the list last had; a new search remounts it.
+test('a trailing scroll that fires after the search changed asks for no page of the old search', async () => {
+  const list = vi.fn<OrderHistorySource['list']>()
+    .mockResolvedValueOnce({ orders: [storeOrder], hasMore: true })
+    .mockReturnValue(new Promise<StoreOrderPage>(() => {}));
+  await setup(async batch => ({ kind: 'results', results: batch.map(applied) }), { list }, false);
+  expect(await screen.findByTestId('history-row-901')).not.toBeNull();
+  measure(600, 1200);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: '902' } });
+  act(() => { vi.advanceTimersByTime(200); });
+  scrollTo(0, 1200);
+  scrollTo(600, 1200);
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(list.mock.calls).toEqual([[1], [1, '902']]);
+  act(() => { vi.advanceTimersByTime(100); });
+  expect(list.mock.calls).toEqual([[1], [1, '902']]);
+});
+
 test('a slower earlier search does not replace a later one', async () => {
   let resolveFirst!: (page: StoreOrderPage) => void;
   const list = vi.fn<OrderHistorySource['list']>()

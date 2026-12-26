@@ -2,18 +2,24 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { catchError, debounceTime, from, of, startWith, switchMap } from 'rxjs';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton,
-  Text } from '@tallyui/components';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DropdownMenu, DropdownMenuContent,
+  DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Text,
+} from '@tallyui/components';
 import { countFresh } from '@tallyui/pos';
 import { estimateCollectionSize, formatBytes } from '../lib/health/database-stats';
 import { useManualSync } from '../lib/health/use-manual-sync';
-import { MoreIcon } from './icons';
+import { useOnlineStatus } from '../lib/online/online-status';
+import { toast } from '../lib/toast/toast';
+import { MoreIcon, TrashIcon } from './icons';
 
 export interface DatabaseCountRow {
   key: string;
   label: string;
   collection: RxCollection<any>;
   onSyncNow?(): Promise<void>;
+  onClear?(): Promise<void>;
 }
 
 // v2's column head (components/src/table/index.tsx:105-109, TABLE_HEAD_TEXT = text/ladder.ts:18 `caption`): muted,
@@ -54,6 +60,9 @@ function CountRow({ row, onCount }: { row: DatabaseCountRow; onCount?(key: strin
   const [count, setCount] = useState<number | null>(null);
   const [size, setSize] = useState<number | null>(null);
   const { syncing, sync } = useManualSync(() => row.onSyncNow!());
+  const [confirm, setConfirm] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const reachable = useOnlineStatus().status === 'online-website-available';
   // Read through a ref so a new callback never resubscribes: one count subscription per collection
   const report = useRef({ key: row.key, onCount });
   report.current = { key: row.key, onCount };
@@ -73,33 +82,78 @@ function CountRow({ row, onCount }: { row: DatabaseCountRow; onCount?(key: strin
     return () => subscription.unsubscribe();
   }, [row.collection]);
 
+  async function clear() {
+    setConfirm(false);
+    if (clearing || !row.onClear) return;
+    const error = { type: 'error', title: `Couldn’t finish re-downloading ${row.label}`,
+      description: 'Check your connection and try again. If it keeps failing, reload the app.' } as const;
+    if (!reachable) return void toast(error);
+    setClearing(true);
+    try {
+      await row.onClear();
+      toast({ type: 'success', title: `${row.label} re-downloaded fresh from your server` });
+    } catch { toast(error); }
+    finally { setClearing(false); }
+  }
+
   const sizeText = formatBytes(size);
+  const sizeLabel = sizeText !== null ? `≈ ${sizeText}` : '—';
+  const countLabel = (count ?? 0).toLocaleString();
   return (
     <View testID={`db-row-${row.key}`} className={ROW}>
       <View className="flex-row items-center gap-3">
         {/* v2's collection label in font-medium, the count right-aligned in tabular figures (database.tsx:391, :413) */}
-        <Text className="flex-1 font-medium">{row.label}</Text>
+        <View className="flex-1">
+          <Text className="font-medium">{row.label}</Text>
+          {clearing && <Text testID={`db-row-clearing-${row.key}`} className="text-xs text-muted-foreground">
+            Re-downloading — {countLabel} so far
+          </Text>}
+        </View>
         <Text testID={`db-row-count-${row.key}`} className={`${LOCAL} tabular-nums`}>{count === null ? '…' : String(count)}</Text>
         {/* v2 database.tsx:415-419, the key rank (text/ladder.ts:14). */}
         <Text testID={`db-row-size-${row.key}`} className={`${SIZE} tabular-nums text-sm text-muted-foreground`}>
-          {sizeText !== null ? `≈ ${sizeText}` : '—'}
+          {sizeLabel}
         </Text>
         <View className={ACTIONS}>
           {/* v2's row menu (health/database.tsx:347-374): a ⋮ IconButton (`more`, size-ctl 44 px, 18 px muted glyph,
-              "More actions"), disabled while busy, its content aligned to the end. Tally has no Clear & re-download. */}
-          {row.onSyncNow && <DropdownMenu>
+              "More actions"), disabled while busy, its content aligned to the end. Products and Coupons can clear and re-download. */}
+          {(row.onSyncNow || row.onClear) && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton testID={`db-row-menu-${row.key}`} accessibilityLabel="More actions" className="h-11 w-11"
-                disabled={syncing}><MoreIcon size={18} strokeWidth={1.5} className="text-muted-foreground" /></IconButton>
+                disabled={syncing || clearing}><MoreIcon size={18} strokeWidth={1.5} className="text-muted-foreground" /></IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem testID={`db-row-sync-now-${row.key}`} onPress={() => void sync()}>
+              {row.onSyncNow && <DropdownMenuItem testID={`db-row-sync-now-${row.key}`} onPress={() => void sync()}>
                 <Text>Check for changes now</Text>
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
+              {row.onSyncNow && row.onClear && <DropdownMenuSeparator />}
+              {/* TallyUI's DropdownMenuItem has no destructive variant (v2 `variant="destructive"`), so colour the icon and text. */}
+              {row.onClear && <DropdownMenuItem testID={`db-row-clear-${row.key}`} className="gap-2" onPress={() => setConfirm(true)}>
+                <TrashIcon size={18} strokeWidth={1.5} className="text-destructive" />
+                <Text className="text-destructive">Clear &amp; re-download…</Text></DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>}
         </View>
       </View>
+      {confirm && <AlertDialog open onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear {row.label} from this device?</AlertDialogTitle>
+            <AlertDialogDescription testID={`db-row-clear-body-${row.key}`}>
+              {countLabel} {row.label.toLowerCase()} ({sizeLabel}) will be removed and re-downloaded fresh from your server.
+              Sales and orders are not affected. You can keep selling — search may be incomplete for a minute.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel asChild onPress={() => setConfirm(false)}>
+              <Button variant="outline" testID={`db-row-clear-cancel-${row.key}`}><Text>Cancel</Text></Button>
+            </AlertDialogCancel>
+            <AlertDialogAction asChild onPress={clear}>
+              <Button variant="destructive" testID={`db-row-clear-confirm-${row.key}`}><Text>Clear &amp; re-download</Text></Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
     </View>
   );
 }

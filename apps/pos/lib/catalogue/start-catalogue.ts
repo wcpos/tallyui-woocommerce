@@ -1,5 +1,5 @@
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { ServerCapabilities, SyncContext, SyncNotice, TallyConnector } from '@tallyui/core';
+import { errorKind, type ServerCapabilities, type SyncContext, type SyncNotice, type TallyConnector } from '@tallyui/core';
 import {
   createRequestMetrics, createTallyDatabase, meteredFetch, persistRequestMetrics, readSyncCadence,
   REQUEST_METRICS_COLLECTION, replicationGeneration, requestMetricsCollection, resetCollection, startCatalogueReconcile, startReplication,
@@ -10,7 +10,9 @@ import type {
   TallyReplicationState,
 } from '@tallyui/database';
 import type { RxCollection } from 'rxdb';
-import { BehaviorSubject, switchMap, type Observable } from 'rxjs';
+import {
+  BehaviorSubject, concat, filter, firstValueFrom, map, merge, NEVER, switchMap, type Observable, type ObservableInput,
+} from 'rxjs';
 import {
   addPrinterProfileCollection, addScannerProfileCollection, type PrinterProfileCollection, type ScannerProfileCollection,
 } from '@tallyui/pos';
@@ -52,10 +54,12 @@ export interface Catalogue {
   cadence: SyncCadenceRunner;
   // The products replication's notice; it follows the replication across clearAndSync.
   notice$: Observable<SyncNotice | undefined>;
-  // False until the current products replication's initial sync resolves; a products reset sets it false again.
+  // False until the first products sync resolves. A products or coupons reset sets it false again until that
+  // collection's records are stored again; with both reset, until the later one is back.
   productsReady$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
-  // Resolves once the new replication has downloaded the collection; does nothing after stop().
+  // Resolves once the records are stored again, rejects when the store refuses them, and stays pending when stop()
+  // comes during the swap; does nothing after stop().
   clearAndSync(name: 'products' | 'coupons'): Promise<void>;
   setAccessToken(token: string): void;
   stop(): Promise<void>;
@@ -140,10 +144,17 @@ export async function startCatalogue(
   });
   const products$ = new BehaviorSubject(replication);
   const productsReady$ = new BehaviorSubject(false);
-  // A cancelled replication's initial sync never resolves, and a replaced one's is ignored.
-  const watchReady = (state: TallyReplicationState<any>) => void state.awaitInitialReplication()
-    .then(() => { if (state === replication) productsReady$.next(true); }, () => {});
-  watchReady(replication);
+  // The collections readiness waits for, each with the replication that ends the wait (undefined while it is swapped).
+  const waiting = new Map<'products' | 'coupons', TallyReplicationState<any> | undefined>();
+  const back = (name: 'products' | 'coupons') => { if (waiting.delete(name) && !waiting.size) productsReady$.next(true); };
+  // A cancelled replication's initial sync never resolves, and a replaced one's is ignored. A failed wait ends it too:
+  // waiting longer would not help.
+  function watchReady(name: 'products' | 'coupons', state: TallyReplicationState<any>, synced: Promise<unknown>) {
+    waiting.set(name, state);
+    const end = () => { if (waiting.get(name) === state) back(name); };
+    void synced.then(end, end);
+  }
+  watchReady('products', replication, replication.awaitInitialReplication());
   let stopped = false;
   const resets = new Map<string, Promise<void>>();
   // stop() waits for these, the swaps of a replication, but not for a re-download.
@@ -154,27 +165,65 @@ export async function startCatalogue(
     else couponReconcile = startCouponReconcile();
     pullLogs[name === 'products' ? 0 : 1] = logPulledBatches(name === 'products' ? replication : couponReplication, name);
   }
+  // Resolves once a reset collection's records are stored. The initial replication alone ends too early: the coupons'
+  // pull only drains what their check queues, and a refused sign-in ends it on an empty page.
+  async function downloaded(name: 'products' | 'coupons', state: TallyReplicationState<any>) {
+    const { state$ } = couponReconcile;
+    // The till can sell without its coupons, so records the store refuses end each wait, the initial replication
+    // included: the pull keeps retrying them. Products have nothing to sell, so they wait. After stop() nothing ends.
+    const refused$ = name === 'products' ? NEVER : state.notice$.pipe(
+      filter(notice => notice?.fixedBy === 'store' && !stopped),
+      map((notice): never => { throw Object.assign(new Error('The store refused the coupons'), { code: notice!.code }); }),
+    );
+    const until = <T>(wait: ObservableInput<T>) => firstValueFrom(merge(wait, refused$));
+    await until(state.awaitInitialReplication());
+    if (name === 'coupons') {
+      // NEVER: a stopped check leaves this pending.
+      const { lastResult, lastError } = await until(concat(state$, NEVER)
+        .pipe(filter(check => check.lastResult !== undefined || errorKind(check.lastError) === 'store')));
+      if (!lastResult) throw lastError;
+    }
+    const heldBySignIn = (notice?: SyncNotice) => notice?.fixedBy === 'till';
+    do {
+      await until(state.notice$.pipe(filter(notice => !heldBySignIn(notice))));
+      await until(state.awaitInSync());
+    } while (heldBySignIn(await firstValueFrom(state.notice$)));
+  }
+  // Makes the replication a reset left the current one. The wait is wrapped, so awaiting the swap does not await it.
+  function swapTo(name: 'products' | 'coupons', state: TallyReplicationState<any>) {
+    if (name === 'products') products$.next(replication = state);
+    else couponReplication = state;
+    restart(name);
+    const synced = downloaded(name, state);
+    watchReady(name, state, synced);
+    return { synced };
+  }
   async function reset(name: 'products' | 'coupons') {
     const products = name === 'products';
-    if (products) productsReady$.next(false);
+    waiting.set(name, undefined);
+    productsReady$.next(false);
     (products ? reconcile : couponReconcile).stop();
     pullLogs[products ? 0 : 1].unsubscribe();
+    const options = products ? productOptions : couponOptions;
+    const old = products ? replication : couponReplication;
     let state: TallyReplicationState<any>;
     try {
       state = await resetCollection({
-        ...(products ? productOptions : couponOptions), state: products ? replication : couponReplication,
+        ...options, state: old,
         reconcileStateIds: [products ? 'catalogue-reconcile' : 'coupons-reconcile'],
       });
     } catch (error) {
       // A failed reset keeps sync alive on whatever replication now holds, and nothing stays at syncing.
-      if (!stopped) { restart(name); if (products) productsReady$.next(true); }
+      if (!stopped && old.isStopped()) {
+        // It failed after its cancel, so records may be gone: sync goes on, and readiness waits, on a new replication.
+        const generation = await replicationGeneration(options.collection).catch(() => { throw error; });
+        swapTo(name, startReplication({ ...options, generation }));
+      } else if (!stopped) { restart(name); back(name); }
       throw error;
     }
-    if (stopped) { await state.cancel(); return undefined; }
-    if (products) { products$.next(replication = state); watchReady(state); }
-    else couponReplication = state;
-    restart(name);
-    return state;
+    // Once cancelled its initial replication never ends, so the call stays pending.
+    if (stopped) { await state.cancel(); return { synced: state.awaitInitialReplication() }; }
+    return swapTo(name, state);
   }
   return {
     db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
@@ -189,8 +238,8 @@ export async function startCatalogue(
       const running = resets.get(name) ?? (async () => {
         const swap = reset(name);
         swaps.add(swap);
-        const state = await swap.finally(() => swaps.delete(swap));
-        await state?.awaitInitialReplication();
+        const { synced } = await swap.finally(() => swaps.delete(swap));
+        await synced;
       })().finally(() => resets.delete(name));
       resets.set(name, running);
       return running;
@@ -199,6 +248,8 @@ export async function startCatalogue(
       Object.assign(context.headers, connector.auth.getHeaders({ token }));
       void replication.resume();
       void couponReplication.resume();
+      // The coupon check does not retry a refused sign-in, and a coupons reset waits for it.
+      if (waiting.get('coupons')) couponReconcile.reconcile();
     },
     async stop() {
       stopped = true;

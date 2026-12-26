@@ -6,10 +6,12 @@ import type { ReceiptEmail as EmailRequest, ReceiptEmailCollection } from '../li
 import { toast } from '../lib/toast/toast';
 
 // WCPOS v2's receipt/email.tsx dialog behind receipt-actions.tsx's Email Receipt button.
-export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = false }: {
+export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = false, storeOrderId }: {
   collection: ReceiptEmailCollection; orderId: string; defaultEmail: string;
   /** v2's localOnly: the store has not confirmed this sale yet, so the dialog reads as offline. */
   localOnly?: boolean;
+  /** The store's order id, when the receipt is a store order's. */
+  storeOrderId?: string;
 }) {
   const [request, setRequest] = useState<EmailRequest | null>(null);
   const [open, setOpen] = useState(false);
@@ -56,7 +58,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
     setBusy(true);
     try {
       // The switch rides on the queue row; the sender passes it to the store (v2 email.tsx saveToBilling).
-      await queueReceiptEmail(collection, orderId, email, undefined, { saveToBilling });
+      await queueReceiptEmail(collection, orderId, email, undefined, { saveToBilling, storeOrderId });
       // v2 email.tsx:98: receipt.email_queued and its detail.
       toast({ type: 'success', title: 'Receipt email queued', description: 'It will send as soon as this device can reach your store.' });
       setOpen(false);

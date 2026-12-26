@@ -14,6 +14,8 @@ export async function takeCash(minor: number): Promise<void> {
  * records, so this waits for that turn.
  */
 export async function takeLeg(minor: number, method: 'pos_cash' | 'pos_card' = 'pos_cash'): Promise<void> {
+  // The tiles show only once the store has answered the payment-methods request; a tile already there adds no turn.
+  if (!screen.queryByTestId(`tender-method-${method}`)) await screen.findByTestId(`tender-method-${method}`);
   fireEvent.click(screen.getByTestId(`tender-method-${method}`));
   fireEvent.click(screen.getByTestId('tender-keypad-key-clear'));
   for (const digit of String(minor)) fireEvent.click(screen.getByTestId(`tender-keypad-key-${digit}`));

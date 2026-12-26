@@ -35,7 +35,7 @@ const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, onState }
  * `@tallyui/components` money display below it, as v2's use-currency-format.tsx does for its components.
  */
 export function StoreSettingsProvider({ children }: { children: ReactNode }) {
-  const { session } = useSession();
+  const { session, ready } = useSession();
   const url = session?.site.wcposApiUrl;
   const [held, setHeld] = useState<Held | undefined>(undefined);
   // A state handed up for another site (or before sign-out) is never shown, even for the commit before it clears.
@@ -58,7 +58,8 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   }, [currency, money === undefined, money?.position, money?.thousandSeparator, money?.decimalSeparator, money?.decimals, money?.symbol]);
   return (
     <>
-      {session ? <StoreSettingsFetch key={url} session={session} onState={setHeld} /> : null}
+      {/* `ready`: the first renewal has ended, so /stores is never asked with a token that ran out overnight. */}
+      {session && ready ? <StoreSettingsFetch key={url} session={session} onState={setHeld} /> : null}
       <StoreSettingsContext.Provider value={store}>
         {/* The same clamped format for the @tallyui/components displays, so they agree with the app's own. */}
         <MoneyFormatProvider format={storeMoney?.format}>
@@ -69,7 +70,7 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** The signed-in store's settings from `StoreSettingsProvider`; `loading` while signed out. */
+/** The signed-in store's settings from `StoreSettingsProvider`; `loading` while signed out or before the first renewal ends. */
 export function useTillStoreSettingsState(): StoreSettingsState {
   const store = useContext(StoreSettingsContext);
   if (!store) throw new Error('useTillStoreSettingsState needs a StoreSettingsProvider above it');

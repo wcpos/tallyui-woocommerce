@@ -11,12 +11,12 @@ export interface ParkAndResume {
   park(): Promise<string | null>;
   /** Resumes the parked cart with this id once the catalogue is ready; resolves null, or the message. */
   resume(id: string): Promise<string | null>;
-  /** Takes `cart` out of the parked list, parking a non-empty open cart in its place, and restores it. */
+  /** Restores `cart` out of the parked list, parking a non-empty open cart in its place; while not ready, keeps it parked. */
   resumeCart(cart: ParkedCart): Promise<string | null>;
   /** Parks a non-empty open cart and records it under heldCartKey so it comes back after a redirect.
    *  Resolves the parked cart, undefined for an empty cart, or the failure message. */
   hold(): Promise<ParkedCart | undefined | string>;
-  /** Forgets the heldCartKey record and resumes `held` at once (a cashier switch that failed). */
+  /** Forgets the heldCartKey record and resumes `held` as resumeCart does (a cashier switch that failed). */
   unhold(held: ParkedCart): Promise<string | null>;
   /** Deletes a parked cart; a failure is said, not thrown. */
   discard(id: string): Promise<void>;
@@ -36,6 +36,9 @@ export interface ParkAndResumeContext {
 export function useParkAndResume(sale: ReturnType<typeof useSale>, context: ParkAndResumeContext): ParkAndResume {
   const currentOrder = useRef<typeof sale.order | null>(sale.order);
   currentOrder.current = sale.order;
+  // The Undo toast calls the resumeCart of the render that voided, so what may have changed since is read from here.
+  const latest = useRef(context);
+  latest.current = context;
   const heldAtMount = useRef<string | null>(null);
   // Keyed to the order id: every new, completed or voided sale has a new id, which clears it.
   const [opened, setOpened] = useState<{ id: string; at: string }>();
@@ -67,11 +70,21 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return resumeCart(context.store.parked.find(cart => cart.id === id)!);
   }
 
-  async function resumeCart(selected: ParkedCart): Promise<string | null> {
+  // `held`: the cart was just parked, though the parked list may not have rendered it yet.
+  async function resumeCart(selected: ParkedCart, held = false): Promise<string | null> {
     const { id } = selected;
+    const { store, catalogueReady } = latest.current;
+    if (!catalogueReady) {
+      try {
+        if (!held && !store.parked.some(cart => cart.id === id)) await store.park(selected);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      return 'The catalogue is still syncing. The sale is in Parked sales: resume it in a moment.';
+    }
     const current = currentOrder.current?.lineItems.length ? parkCart(currentOrder.current, undefined, currentOpenedAt) : undefined;
     try {
-      await context.store.swap(id, current);
+      await store.swap(id, current);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -117,7 +130,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   async function unhold(held: ParkedCart) {
     try { if (context.heldCartKey) localStorage.removeItem(context.heldCartKey); } catch {}
-    return resumeCart(held);
+    return resumeCart(held, true);
   }
 
   return { summaries, park, resume, resumeCart, hold, unhold, discard, currentOpenedAt };

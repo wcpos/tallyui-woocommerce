@@ -17,6 +17,7 @@ import { Toaster } from '../components/toaster';
 import { LocalDataResetGate } from '../components/local-data-reset-gate';
 import { RootErrorBoundary } from '../components/root-error-screen';
 import { AppFrame } from '../components/app-rail';
+import { ReceiptEmailSender } from '../components/receipt-email-sender';
 import { UpdateRequiredGate } from '../components/update-required';
 import { railNavigation } from '../lib/layout/rail-routes';
 import { useIsWide } from '../lib/layout/wide';
@@ -62,7 +63,7 @@ export default function RootLayout() {
                 <RegisterProvider>
                   <UnreadLogsProvider>
                     {/* v2 (app)/_layout.tsx:306-322: the gate sits below every provider, so it never unmounts the catalogue. */}
-                    <UpdateRequiredGate><RailFrame><Stack screenOptions={{ headerShown: false }} /></RailFrame></UpdateRequiredGate>
+                    <UpdateRequiredGate><ReceiptEmailSender /><RailFrame><Stack screenOptions={{ headerShown: false }} /></RailFrame></UpdateRequiredGate>
                     <PortalHost />
                   </UnreadLogsProvider>
                 </RegisterProvider>

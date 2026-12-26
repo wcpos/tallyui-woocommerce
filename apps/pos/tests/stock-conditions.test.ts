@@ -53,3 +53,13 @@ test('custom lines and store lines are not judged', () => {
   expect(unmetStock([{ ...line, custom: true }, { ...line, storeLineId: '7' },
     { ...line, quantity: 0 }, { ...line, quantity: -1 }], [], getId)).toEqual([]);
 });
+
+test('while the catalogue is not ready a missing record is skipped, and a present one is still judged', () => {
+  const missing = { ...line, id: 'missing', productId: '999', variantId: '999', name: 'Not back yet' };
+  const lines = [missing, { ...line, quantity: 2 }];
+  const docs = [{ ...products[0], stock_quantity: 1 }];
+  const short = { lineId: line.id, name: line.name, available: 1, fit: 1, fix: 'reduce' };
+  expect(unmetStock(lines, docs, getId, false)).toEqual([short]);
+  expect(unmetStock(lines, docs, getId, true)).toEqual([
+    { lineId: 'missing', name: 'Not back yet', available: null, fit: 0, fix: 'remove' }, short]);
+});

@@ -11,6 +11,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { Cart } from '@tallyui/components';
 import * as TallyComponents from '@tallyui/components';
 import * as OpenOrdersListModule from '../components/open-orders-list';
+import { createTallyDatabase } from '@tallyui/database';
 import { catalogueEntries, TaxProvider, useSale } from '@tallyui/pos';
 import type { OutboxState } from '@tallyui/pos';
 import { SaleScreen as SaleScreenWithoutHost, syncLineShown } from '../components/sale-screen';
@@ -23,7 +24,7 @@ import type { SaleScreenProps } from '../components/sale-screen';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
-import { OutboxProvider } from '../lib/sale/outbox-context';
+import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -32,6 +33,7 @@ import { openParkedList, parkedRow, parkedTabs, resumeFromList, rowContents } fr
 import { cartPane, cartTabCount, openCartTab, openProductsTab, paneShown, productsPane } from './phone-tabs-helpers';
 import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
 import { installFakeAudio, tones } from './fake-audio-context';
+import { openAddMenuItem } from './cart-head-helpers';
 
 function SaleScreen(props: SaleScreenProps) {
   return <><SaleScreenWithoutHost {...props} /><PortalHost /></>;
@@ -1223,4 +1225,98 @@ test('Undo after a new sale was started parks that sale and brings the voided on
   expect(within(parkedRow()).getByText('$4.00')).not.toBeNull();
   await act(async () => { fireEvent.click(parkedRow()); });
   await waitFor(() => expect(queryCartItem('Cold Brew')).not.toBeNull());
+}, 20_000);
+
+const STILL_SYNCING = 'The catalogue is still syncing. The sale is in Parked sales: resume it in a moment.';
+
+test('Undo after the catalogue left ready keeps the voided sale in Parked sales, whole, until it is ready', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const validated = () => wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const db = await createTallyDatabase({ connector: props.connector, name: `undo_${crypto.randomUUID()}`, storage: validated() });
+  await db.coupons.insert({ uuid: 'c-1', id: 1, code: 'save10', status: 'publish', discount_type: 'percent', amount: '10', usage_count: 0, used_by: [] });
+  const { parked_carts: parkedCarts } = await db.addCollections<{ parked_carts: ParkedCartCollection }>({
+    parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+  });
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const taxRounding = { granularity: 'woocommerce', roundAtSubtotal: false } as const;
+  const settings = { ...noTaxSettings, taxRounding, taxRates: { default: [] } };
+  const capabilities = { orderCreate: 6, coupons: true, taxRounding } as const;
+  const couponCollections = { coupons: db.coupons, products: db.products };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = validated();
+  const till = (over: Partial<SaleScreenProps> = {}) => <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <OrderStoreReady /><SaleScreen {...props} storeSettings={settings} capabilities={capabilities}
+      couponCollections={couponCollections} parkedCarts={parkedCarts} {...over} /><Toaster />
+  </OutboxProvider></SessionProvider>;
+  try {
+    const view = render(till());
+    await screen.findByText('Order store ready');
+    fireEvent.click(screen.getByText('Espresso'));
+    fireEvent.click(screen.getByText('Cold Brew'));
+    openAddMenuItem('discount');
+    fireEvent.click(await screen.findByTestId('add-discount-kind-coupon'));
+    fireEvent.click(await screen.findByRole('button', { name: 'save10' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await screen.findByTestId('coupon-chip-save10', {}, { timeout: 5_000 });
+    act(() => dismissToast());
+    // The void is made while the catalogue is ready; the products go before Undo is pressed.
+    fireEvent.click(screen.getByTestId('cart-foot-more'));
+    fireEvent.click(screen.getByText('Order details'));
+    fireEvent.click(screen.getByTestId('order-details-void'));
+    fireEvent.click(screen.getByText('Espresso'));
+    act(() => dismissToast(ADDED_TO_CART_TOAST_ID));
+    view.rerender(till({ products: [], status: 'syncing' }));
+    await act(async () => { fireEvent.click(screen.getByTestId('toast-action')); });
+    expect((await screen.findAllByText(STILL_SYNCING)).length).toBeGreaterThan(0);
+    const kept = (await parkedCarts.find().exec()).map(doc => doc.toJSON());
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ coupons: ['save10'], lines: [{ name: 'Espresso', quantity: 1 }, { name: 'Cold Brew', quantity: 1 }] });
+    // The open cart is not touched.
+    expect(queryCartItem('Espresso')).not.toBeNull();
+    expect(queryCartItem('Cold Brew')).toBeNull();
+
+    view.rerender(till());
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    await resumeFromList();
+    await screen.findByTestId('coupon-chip-save10', {}, { timeout: 5_000 });
+    expect(queryCartItem('Espresso')).not.toBeNull();
+    expect(queryCartItem('Cold Brew')).not.toBeNull();
+  } finally {
+    cleanup();
+    await db.remove();
+  }
+}, 30_000);
+
+test.each(['stored', 'in memory'])('a cashier switch that fails while the catalogue syncs keeps the held sale parked once (%s)', async kind => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const db = await createRxDatabase({ name: `held_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  try {
+    const { parked_carts } = await db.addCollections<{ parked_carts: ParkedCartCollection }>({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    const parkedCarts = kind === 'stored' ? parked_carts : undefined;
+    const till = (over: Partial<SaleScreenProps> = {}) => <SaleScreen {...props} parkedCarts={parkedCarts}
+      cashiers={[{ uuid: 'b', name: 'Sam' }]} heldCartKey="held-test" onSwitchCashier={async () => 'Could not switch cashier.'} {...over} />;
+    const view = render(till());
+    fireEvent.click(screen.getByText('Espresso'));
+    view.rerender(till({ products: [], status: 'syncing' }));
+    fireEvent.click(screen.getByTestId('register-bar-avatar'));
+    fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+    await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
+    expect(await screen.findByText(STILL_SYNCING)).not.toBeNull();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    openParkedList();
+    expect(rowContents(parkedRow()).items).toBe('Espresso');
+    if (parkedCarts) expect(await parkedCarts.find().exec()).toHaveLength(1);
+    expect(queryCartItem('Espresso')).toBeNull();
+  } finally {
+    cleanup();
+    await db.remove();
+  }
 }, 20_000);
