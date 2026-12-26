@@ -1,9 +1,13 @@
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom } from 'rxjs';
-import { loadSession, saveSession, type Session } from '../lib/auth/session';
+import { CatalogueUnavailable } from '../components/catalogue-unavailable';
+import { SessionHoldBanner } from '../components/session-hold-banner';
+import { loadSession, saveSession, SessionExpiredError, type Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { CatalogueProvider, useCatalogue } from '../lib/catalogue/catalogue-context';
 import { startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
 import { START_REQUEST_TIMEOUT_MS } from '../lib/online/fetch-with-deadline';
 import { useTillStoreSettings } from '../lib/sale/use-till-store-settings';
@@ -33,15 +37,25 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-/** A store that accepts every request to `silent` and, after the first `answered`, never answers it; as in a browser,
- *  an aborted signal ends it. Returns the signal each request without an answer came with. */
-function storeSilentOn(silent: string, answered = 0) {
+/** After the first `answered`, the store goes silent on this route or fails as specified.
+ *  Returns the signals for those requests. As in a browser, abort ends a pending request or body. */
+function storeSilentOn(silent: string, answered = 0, failure?: 'stalls' | 'breaks off' | 'offline') {
   const signals: (AbortSignal | null | undefined)[] = [];
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const { pathname, searchParams } = new URL(String(input));
     if (pathname.endsWith(silent) && answered-- <= 0) {
       const signal = init?.signal;
       signals.push(signal);
+      if (failure === 'offline') throw new TypeError('Failed to fetch');
+      if (failure) {
+        return new Response(new ReadableStream({
+          start(body) {
+            if (failure === 'breaks off') body.error(new TypeError('Body broke off'));
+            else if (signal?.aborted) body.error(signal.reason);
+            else signal?.addEventListener('abort', () => body.error(signal.reason));
+          },
+        }), { status: 401 });
+      }
       return new Promise<Response>((_, reject) => {
         if (signal?.aborted) reject(signal.reason);
         else signal?.addEventListener('abort', () => reject(signal.reason));
@@ -182,4 +196,59 @@ test('S6: a refresh that never answers keeps the session and lets the start go o
   await pass();
   await waitFor(() => expect(shown()).toEqual({ ready: true, held: false, token: 't1' }));
   expect(loadSession()).toEqual(session);
+});
+
+test.each([
+  { from: 'start', body: 'stalls' },
+  { from: 'start', body: 'breaks off' },
+  { from: 'connector', body: 'stalls' },
+  { from: 'connector', body: 'breaks off' },
+] as const)('S7: a 401 on /stores for the $from stops the start at once when its body $body', async ({ from, body }) => {
+  storeSilentOn('/stores', from === 'start' ? 0 : 1, body);
+  const pass = holdLimits();
+  const start = startCatalogue(session, { storage: getRxStorageMemory() });
+  if (from === 'start') {
+    await expect(start).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(start).rejects.not.toHaveProperty('status');
+  } else {
+    await expect(start).rejects.toBeInstanceOf(ConnectorUnauthorizedError);
+    await expect(start).rejects.toHaveProperty('status', 401);
+  }
+  await pass();
+});
+
+test('S7b: a stalled 401 on the connector\'s /stores holds the session and offers Log in without Try again', async () => {
+  saveSession(session);
+  storeSilentOn('/stores', 1, 'stalls');
+  const pass = holdLimits();
+  function Notice() {
+    const { error, status } = useCatalogue();
+    const { held } = useSession();
+    return <><CatalogueUnavailable message={error ?? status} /><span data-testid="held">{String(held)}</span></>;
+  }
+  render(<SessionProvider><CatalogueProvider><Notice /><SessionHoldBanner /></CatalogueProvider></SessionProvider>);
+  await screen.findByText('The store did not accept this sign-in. Log in again to load the catalogue.');
+  expect(screen.getByTestId('held').textContent).toBe('true');
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  expect(screen.queryByTestId('catalogue-error-retry')).toBeNull();
+  await pass();
+});
+
+test('S8: a 401 on /auth/refresh holds the session before the limit even when its body stalls', async () => {
+  session.tokens.expiresAt = Math.floor(Date.now() / 1000) + 60;
+  saveSession(session);
+  const signals = storeSilentOn('/auth/refresh', 0, 'stalls');
+  const pass = holdLimits();
+  const { result } = renderHook(() => useSession(), { wrapper: SessionProvider });
+  await waitFor(() => expect(result.current).toMatchObject({ ready: true, held: true, session }));
+  expect(signals).toHaveLength(1);
+  expect(loadSession()).toEqual(session);
+  await pass();
+});
+
+test('S9: the till opens when /status refuses the connection', async () => {
+  const signals = storeSilentOn('/status', 0, 'offline');
+  catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  expect(signals).toHaveLength(1);
+  await expectProductsSync(catalogue);
 });

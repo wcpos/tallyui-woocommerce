@@ -100,3 +100,53 @@ test('D5: a request that fails gives the same error and leaves no timer', async 
   await expect(fetchWithDeadline(URL_)).rejects.toBe(offline);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test('D6: a 401 comes at once even when its body never ends, and the body still has 30 seconds', async () => {
+  const stub = stubFetch(init => new Response(new ReadableStream({
+    start: body => onAbort(init?.signal, reason => body.error(reason)),
+  }), { status: 401 }));
+  const request = fetchWithDeadline(URL_);
+  const ended = watch(request);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended).toHaveBeenCalledTimes(1);
+  const response = await request;
+  expect(response.status).toBe(401);
+  const signal = stub.mock.calls[0][1]!.signal!;
+  const body = response.text();
+  const rejected = expect(body).rejects.toBeInstanceOf(StoreTimeoutError);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signal.aborted).toBe(true);
+  await rejected;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('D7: a 401 whose body breaks off leaves no timer or caller listener', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  stubFetch(() => new Response(new ReadableStream({ start(body) { stream = body; } }), { status: 401 }));
+  const { signal } = new AbortController();
+  const add = vi.spyOn(signal, 'addEventListener');
+  const remove = vi.spyOn(signal, 'removeEventListener');
+  const request = fetchWithDeadline(URL_, { signal });
+  const ended = watch(request);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended).toHaveBeenCalledTimes(1);
+  expect((await request).status).toBe(401);
+  expect(add).toHaveBeenCalledTimes(1);
+  expect(remove).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(1);
+  stream.error(new TypeError('Body broke off'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(remove).toHaveBeenCalledExactlyOnceWith('abort', add.mock.calls[0][1]);
+});
+
+test('D8: the caller can read the complete body of a 401 and no timer is left', async () => {
+  stubFetch(() => new Response('Unauthorized', { status: 401 }));
+  const response = await fetchWithDeadline(URL_);
+  expect(response.status).toBe(401);
+  expect(await response.text()).toBe('Unauthorized');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
