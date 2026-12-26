@@ -7,6 +7,7 @@ import { useSession } from '../lib/auth/session-context';
 import { useRequestContext } from '../lib/auth/request-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { orderHistorySource } from '../lib/orders/order-history';
+import { receiptMailer } from '../lib/receipts/receipt-mailer';
 import { useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { customerSource } from '../lib/customers/customer-source';
 
@@ -19,6 +20,7 @@ export default function Orders() {
   const tillMethods = useTillPaymentMethods(connector, context);
   const history = useMemo(() => connector ? orderHistorySource(connector, context) : null, [connector, context]);
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);
+  const mailer = useMemo(() => connector ? receiptMailer(connector, context) : null, [connector, context]);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   if (!catalogue) return (
@@ -30,6 +32,7 @@ export default function Orders() {
   return <><SessionHoldBanner /><OrdersScreen onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
+    receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
     onCustomerSearch={customers ? text => customers.search(text).then(found => found.map(({ id, name }) => ({ id, name }))) : undefined} /></>;
 }

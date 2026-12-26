@@ -32,7 +32,7 @@ export function QueuedEmailsPanel({ collection, orders, now = () => new Date() }
     async function resolveOrders() {
       const numbers = await Promise.all(rows.map(async row => {
         const order = await orders?.findOne(row.id).exec();
-        return [row.id, order?.serverRefs?.orderId] as const;
+        return [row.id, order?.serverRefs?.orderId ?? row.storeOrderId] as const;
       }));
       if (active) setOrderNumbers(Object.fromEntries(numbers));
     }
@@ -46,7 +46,8 @@ export function QueuedEmailsPanel({ collection, orders, now = () => new Date() }
     try {
       const latest = await collection.findOne(id).exec();
       if (latest?.status === 'failed') {
-        await queueReceiptEmail(collection, id, latest.email, undefined, { saveToBilling: latest.saveToBilling === true });
+        await queueReceiptEmail(collection, id, latest.email, undefined, { saveToBilling: latest.saveToBilling === true,
+          storeOrderId: latest.storeOrderId });
       }
     } catch {
       // v2 queued-emails.tsx:82-112: each outcome is a toast of v2's type.

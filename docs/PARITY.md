@@ -234,7 +234,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 127 | Printer profiles and printer per template | core/settings/printer, printing | W/components/settings/printing-settings.tsx, printer-dialog.tsx | PARTIAL | behaviour | M | Network profiles are saved and routed in settings, then never used; no code page, columns, cut |
 | 128 | Printer discovery, test print, setup report | packages/printer | none | MISSING | behaviour | M | |
 | 129 | Cash drawer kick | `autoOpenDrawer`, descriptor `open_drawer` | L/pos/src/print/escpos/drawer.ts unused | MISSING | behaviour | M | |
-| 130 | Reprint and email from Orders | orders view → receipt | W/components/order-detail.tsx | PARTIAL | behaviour | S | Print yes; email only on the sale screen |
+| 130 | Reprint and email from Orders | orders view → receipt | W/components/order-detail.tsx; W/components/orders-screen.tsx | MATCH | – | – | |
 
 ### Refunds
 
