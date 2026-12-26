@@ -19,6 +19,7 @@ export interface ParkedCart {
   fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
   note?: string;
   coupons?: string[];
+  currency?: string;
 }
 
 export type ParkedCartCollection = RxCollection<ParkedCart>;
@@ -76,6 +77,7 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
       }, required: ['type', 'value'],
     } },
     coupons: { type: 'array', items: { type: 'string' } },
+    currency: { type: 'string' },
     itemCount: { type: 'number' }, totalMinor: { type: 'integer' },
   },
   required: ['id', 'parkedAt', 'lines', 'orderDiscounts', 'itemCount', 'totalMinor'],
@@ -86,7 +88,7 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v1 carts have no charges or custom lines.
 // v2 carts have no coupons.
 // v3 customers have no addresses, and they restore taxed on the shop base.
-// v4 catalogue lines have no parked prices, and they restore at today's catalogue prices.
+// v4 carts have no currency and their catalogue lines no parked prices, and they restore at today's catalogue prices.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
@@ -134,6 +136,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
     ...(order.coupons?.length ? { coupons: order.coupons.map(coupon => coupon.code) } : {}),
     itemCount: order.lineItems.reduce((count, line) => count + line.quantity, 0),
     totalMinor: order.totalMinor,
+    currency: order.currency,
   };
 }
 
@@ -145,6 +148,11 @@ export function* restoreCart(
   sale: RestoreSale, parked: ParkedCart, products: any[], traits: ProductTraits<any>, currency: string,
 ): Generator<void, string[], RestoreSale> {
   const problems: string[] = [];
+  // A parked price is a number in the parked currency, so it means nothing in another one.
+  const currencyChanged = parked.currency !== undefined && parked.currency !== currency;
+  if (currencyChanged && parked.lines.some(line => line.price)) {
+    problems.push("The store's currency has changed since this sale was parked: products are at today's prices.");
+  }
   sale.setCustomer(parked.customer ?? null);
   // A customer whose addresses change the tax context rebuilds the sale's builder; add lines after that render (#623).
   if (parked.customer) sale = yield;
@@ -188,7 +196,7 @@ export function* restoreCart(
       const refused = sale.updateLine(lineId, { sku: line.sku });
       if (refused) problems.push(`SKU for ${line.name} was refused: ${refused}.`);
     }
-    const { price } = line;
+    const price = currencyChanged ? undefined : line.price;
     if (price && price.taxInclusive !== item.taxInclusive) {
       problems.push(`${line.name} is at today's price: the store's tax setting has changed.`);
     } else if (price) {
