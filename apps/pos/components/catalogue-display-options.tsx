@@ -6,7 +6,7 @@ import { Button, createSvgIcon, Dialog, DialogContent, DialogTitle, IconButton, 
 import type { ProductSort } from '@tallyui/pos';
 import { BROWSE_BY, CATALOGUE_COLUMNS, CATALOGUE_TILE_FIELDS, CATALOGUE_VIEW_DEFAULTS } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState, PanelPosition, VariationsStyle } from '../lib/catalogue/catalogue-view-state';
-import { QUICK_FILTER_SORT_FIELDS } from '../lib/catalogue/quick-filters';
+import { QUICK_FILTER_SORT_FIELDS, SORT_LABELS } from '../lib/catalogue/quick-filters';
 import { termOptions } from './catalogue-filter-chips';
 import { Segmented } from './segmented';
 import { LEFT_SHEET, RIGHT_SHEET, SHEET_TITLE, SheetCloseButton, RestoreDefaultsButton } from './sheet';
@@ -23,8 +23,6 @@ export function settingsSheetClassName(position: PanelPosition): string {
   // v2's usePanelSide('products'): the sheet slides in over the cart.
   return position === 'left' ? RIGHT_SHEET : LEFT_SHEET;
 }
-
-const SORT_LABELS: Record<(typeof QUICK_FILTER_SORT_FIELDS)[number], string> = { name: 'Name', sku: 'SKU', barcode: 'Barcode', price: 'Price', stock: 'Stock Quantity' };
 
 function countLabel(count: number, one: string, many: string): string { return `${count} ${count === 1 ? one : many}`; }
 

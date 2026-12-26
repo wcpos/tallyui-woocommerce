@@ -30,10 +30,13 @@ export function initialOrderFilters(fields: readonly OrderFilterField[], cashier
 }
 
 /** Whether one of this till's own sales passes the bar's filters, judged from what the till knows. */
-export function matchesOrderFilters(order: Pick<PosOrder, 'createdAt' | 'customer'>, value: OrderFilterValue, cashierId: string | undefined, timezone: string): boolean {
+export function matchesOrderFilters(order: Pick<PosOrder, 'createdAt' | 'customer' | 'payments'>, value: OrderFilterValue, cashierId: string | undefined, timezone: string): boolean {
   if (value.cashierId !== undefined && value.cashierId !== cashierId) return false;
   if (value.createdVia !== undefined && value.createdVia !== 'woocommerce-pos') return false;
-  if (value.storeId !== undefined || value.registerId !== undefined || value.paymentMethod !== undefined) return false;
+  if (value.storeId !== undefined || value.registerId !== undefined) return false;
+  // A sale matches if any payment has the method id the connector sends to the store.
+  if (value.paymentMethod !== undefined && !order.payments.some(({ methodId, method }) =>
+    (methodId ?? (method === 'cash' ? 'pos_cash' : 'pos_card')) === value.paymentMethod)) return false;
   if (value.status !== undefined && value.status !== 'completed') return false;
   if (value.customerId !== undefined && (value.customerId === '0' ? !!order.customer?.id : value.customerId !== order.customer?.id)) return false;
   const range = value.dateRange ? orderFiltersQuery({ dateRange: value.dateRange }, timezone).dateRange : undefined;

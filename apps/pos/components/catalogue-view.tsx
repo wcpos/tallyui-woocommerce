@@ -5,12 +5,12 @@ import { ConnectorProvider } from '@tallyui/core';
 import type { TallyConnector } from '@tallyui/core';
 import { Button, CameraScanButton, CameraScannerPanel, defaultProductColumns, ProductGrid, ProductTable, SearchInput, Text } from '@tallyui/components';
 import type { ProductTableColumn } from '@tallyui/components';
-import { catalogueEntries, productSortValue, resolveGridColumns, searchProducts, sortProducts } from '@tallyui/pos';
+import { catalogueEntries, resolveGridColumns, searchProducts, sortProducts } from '@tallyui/pos';
 import type { CatalogueEntry } from '@tallyui/pos';
 import { catalogueQuery, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState } from '../lib/catalogue/catalogue-view-state';
-import { captureQuickFilter, catalogueFilterBaseline, isQuickFilterActive, matchesCatalogueFilters, useQuickFilters } from '../lib/catalogue/quick-filters';
+import { captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, isQuickFilterActive, matchesCatalogueFilters, useQuickFilters } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter } from '../lib/catalogue/quick-filters';
 import { normalizeFilterBarOrder, useFilterBarOrder } from '../lib/catalogue/filter-bar-order';
 import { useHiddenPills } from '../lib/catalogue/filter-bar-pills';
@@ -203,7 +203,7 @@ export function CatalogueView({
   const items = useMemo(() => {
     const matching = levelProducts.filter(doc => matchesCatalogueFilters(doc, filters));
     const searched = searching ? searchProducts(matching, term, connector.traits.product) : matching;
-    return sortProducts([...searched], sort, (doc, field) => productSortValue(doc, field, connector.traits.product, { currency }));
+    return sortProducts([...searched], sort, (doc, field) => catalogueSortValue(doc, field, connector.traits.product, { currency }));
   }, [levelProducts, filters, term, searching, connector.traits.product, currency, sort]);
   // v2's DrillIn in the dealt grid (drill-in.tsx, variations-grid.tsx): a tapped variable product opens its
   // variations in place of the products, under a crumb that ends in its name. It holds only while the search,
