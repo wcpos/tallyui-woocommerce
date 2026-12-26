@@ -294,7 +294,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
 | 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | No role, username, shipping, modified |
-| 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | PARTIAL | behaviour | M | One server page only, though the connector can page |
+| 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | MATCH | – | – | Loads 20 more near the end of the list; the store's count shows from the first page |
 | 169 | Customers search | local query | customers-screen.tsx | PARTIAL | behaviour | S | Server search; sort applies to loaded rows only |
 | 170 | Open and edit a customer | core/customers/edit/form.tsx | W/components/edit-customer-dialog.tsx | PARTIAL | behaviour | L | Since wiring pass 6 the caret (table) or the row (phone) opens "Edit {name}" in a right sheet with name, email, phone, company, billing and shipping (CustomerEditor, 4.2.0), gated on edit_users. v2 autosaves and has Delete and Sync in the footer; here an explicit Save. No username, role, password, tax ID or custom-field rows, and no permission tooltip on the disabled caret |
 | 171 | Add customer (full form) | core/customers/add.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | M | Four fields; no addresses, company, username, password, tax IDs or custom fields (v2's add form has no Role). Blocked: 4.2.0's createCustomer drops billing address parts, shipping and tax IDs |
