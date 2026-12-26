@@ -35,6 +35,9 @@ const docs = variations.documents.map(doc => ({ ...doc.payload, barcode: doc.pay
 const shirt = { ...products[2], attributes, variation_docs: docs };
 // As catalogue-drill-in.test: 105 leaves Size open ("Any").
 const anySize = { ...shirt, variation_docs: [docs[0], { ...docs[1], attributes: [{ id: 0, name: 'Colour', slug: 'colour', option: 'White' }] }] };
+// Over 10 values: a searchable combobox (variation-picker.test's manyShirt).
+const colours = ['Black', 'White', 'Red', 'Green', 'Blue', 'Yellow', 'Purple', 'Orange', 'Pink', 'Brown', 'Grey'];
+const shirtIn = (options: string[]) => ({ ...shirt, attributes: [attributes[0], { ...attributes[1], options }] });
 
 function renderView(items: unknown[] = [products[0], shirt], extra: Partial<CatalogueViewProps> = {}) {
   const onSelect = vi.fn(), onAddEntry = vi.fn();
@@ -84,6 +87,30 @@ test('on a phone the variations open as a bottom sheet, and Add passes the entry
   expect(onAddEntry.mock.calls[0][0].variant.id).toBe('104');
   // The sheet leaves the page once its exit has played.
   await waitFor(() => expect(popover()).toBeNull());
+});
+
+test('on a phone a product with a searchable option keeps the anchored panel, and Add passes the entry and closes it', () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  const { onAddEntry } = renderView([shirtIn(colours)]);
+  openPopover();
+  expect(classesOf('variations-popover-102')).toContain('max-w-80');
+  expect(classesOf('variations-popover-102')).not.toContain('bottom-0');
+  fireEvent.click(screen.getByTestId('variation-combobox-Colour'));
+  fireEvent.change(screen.getByTestId('variation-combobox-search'), { target: { value: 'whi' } });
+  expect(screen.queryAllByTestId(/^variation-option-/).map(option => option.textContent)).toEqual(['White']);
+  fireEvent.click(screen.getByTestId('variation-option-White'));
+  pick('S');
+  add();
+  expect(onAddEntry).toHaveBeenCalledTimes(1);
+  expect(onAddEntry.mock.calls[0][0].variant.id).toBe('105');
+  expect(popover()).toBeNull();
+});
+
+test('on a phone a product with exactly ten values in an option opens as a bottom sheet', () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  renderView([shirtIn(colours.slice(0, 10))]);
+  openPopover();
+  expect(classesOf('variations-popover-102')).toContain('bottom-0');
 });
 
 test('with no variationsStyle stored the tap drills in, with no popover', () => {
