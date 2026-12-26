@@ -1,4 +1,4 @@
-import { useMemo, useReducer, useState } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { ComponentProps, JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { ConnectorProvider } from '@tallyui/core';
@@ -25,6 +25,7 @@ import { useStorageDegraded } from '../lib/storage-health';
 import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
+import { SEARCH_DEBOUNCE_MS } from '../lib/search-term';
 import { toast } from '../lib/toast/toast';
 import { type BrowseField, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
 import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, TAGS_LABEL } from './browse-terms-view';
@@ -167,7 +168,12 @@ export function CatalogueView({
   const setViewState = onViewStateChange ?? setOwnViewState;
   const [query, dispatch] = useReducer(catalogueQuery, viewState.showOutOfStock,
     showOutOfStock => initialCatalogueQuery(catalogueFilterBaseline(showOutOfStock)));
-  const { term, filters, sortOverride, place } = query;
+  const { draft, term, filters, sortOverride, place } = query;
+  useEffect(() => {
+    if (draft === term) return;
+    const timer = setTimeout(() => dispatch({ type: 'search', term: draft }), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, term]);
   const baseline = useMemo(() => catalogueFilterBaseline(viewState.showOutOfStock), [viewState.showOutOfStock]);
   // As v2: the stock filter rebases only when the setting moves, and a sort set in the sheet replaces a quick filter's.
   function changeViewState(next: AppCatalogueViewState) {
@@ -345,8 +351,8 @@ export function CatalogueView({
   const searchSlot = <View testID="catalogue-search-slot" className={wide ? 'gap-3 pt-1 pb-1' : 'gap-2'}>
     <View className="flex-row items-center gap-2">
       {/* h-11: v2's control height `h-ctl`, 44 px (monorepo apps/main/global.css:40), over TallyUI's 40. */}
-      <SearchInput testID="catalogue-search" className="h-11 flex-1" value={term} onChangeText={text => dispatch({ type: 'search', term: text })} placeholder="Search products"
-        onSubmitEditing={() => { const code = term.trim(); if (code && onScan) scan(code); }} />
+      <SearchInput testID="catalogue-search" className="h-11 flex-1" value={draft} onChangeText={text => dispatch({ type: 'draft', draft: text })} placeholder="Search products"
+        onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code); }} />
       {/* v2 index.tsx:578-581: the camera button sits after the search, before the view toggle. */}
       {onScan ? <CameraScanButton open={scannerOpen} onPress={() => setScannerOpen(open => !open)} /> : null}
       <ViewModeToggle view={viewState.view} onChange={view => setViewState({ ...viewState, view })} />
@@ -366,7 +372,7 @@ export function CatalogueView({
         }}
         menu={{ onHide: id => showPill(id, false), onCustomise: chipMenu.onCustomise }} />
       {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: level === null ? undefined : field! })} />}
-      {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter(queryState, baseline, viewState.sort))} />}
+      {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter({ ...queryState, search: draft }, baseline, viewState.sort))} />}
     </ScrollView>
     {/* v2 index.tsx:607-610: the panel mounts under the chips, above the products, and keeps scanning after a decode. */}
     {scannerOpen && onScan ? <CameraScannerPanel onClose={() => setScannerOpen(false)} onDetected={camera.onDetected}

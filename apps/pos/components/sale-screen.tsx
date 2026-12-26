@@ -8,7 +8,7 @@ import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/sto
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CatalogueEntry, CustomerSummary, OutboxState } from '@tallyui/pos';
-import { createCustomersBlockedReason, type CashierCapabilities } from '../lib/auth/capabilities';
+import { createCustomersBlockedReason, deriveSellingCapabilities, type CashierCapabilities } from '../lib/auth/capabilities';
 import { useRequestContext } from '../lib/auth/request-context';
 import { useSession } from '../lib/auth/session-context';
 import { drawerFigureText, drawerVerbs, sheetMoney } from '../lib/cashier/sheet-figures';
@@ -137,6 +137,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [liveWidth, setLiveWidth] = useState<number | null>(null);
   const [groupWidth, setGroupWidth] = useState(0);
   const effective: CashierCapabilities = props.cashier ?? { known: false, reason: 'Your permissions have not been read from the store.' };
+  const selling = deriveSellingCapabilities(effective);
   const outbox = useOutbox();
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const register = useRegister();
@@ -164,6 +165,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // useSale's own coupon gate (codesFor): the UI shows only when applyCoupon can succeed.
   const couponsOffered = capabilities.coupons === true && (capabilities.orderCreate ?? 0) >= 6
     && !!discountCodes && discountCodes.supports({ capabilities, rounding });
+  // Adding or removing a coupon also takes the cashier's permission; an applied one shows and counts without it.
+  const couponsAllowed = couponsOffered && selling.canApplyCoupons;
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -246,6 +249,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const voiding = useVoidSale(sale, { resumeCart, say: setMessage, openedAt: currentOpenedAt });
+  const voidOffered = voiding.offered && selling.canVoidSales;
   const changeCashier = useLeaveTill(sale, { hold, unhold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, say: setMessage });
   const checkout = {
     onCheckout: () => { void startTenderChecked('cash'); },
@@ -279,13 +283,14 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   useChord('ArrowRight', () => stepCart(1), cartChords && stripIds.length > 1);
   useChord('KeyP', checkout.onCheckout, cartChords && hasLines);
   // v2's alt+v `pos.cart.void` (commands.ts:40-43): what the Order details Void runs, Undo included, while it is offered.
-  useChord('KeyV', voiding.voidSale, cartChords && voiding.offered);
+  useChord('KeyV', voiding.voidSale, cartChords && voidOffered);
   // v2's alt+slash `pos.help.open` has no `when`; its sheet greys each row by the gate its chord uses here.
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useChord('Slash', () => setShortcutsOpen(true), props.searchChord !== false);
   const onCart = cartChords && hasLines, canStep = cartChords && stripIds.length > 1;
   const shortcuts = { 'pos.search.focus': chords, 'pos.checkout.open': onCart, 'pos.cart.new': onCart, 'pos.cart.previous': canStep,
-    'pos.cart.next': canStep, 'pos.cart.discount': onCart, 'pos.cart.void': cartChords && voiding.offered, 'pos.help.open': true };
+    'pos.cart.next': canStep, 'pos.cart.discount': onCart && (selling.canApplyDiscounts || couponsAllowed),
+    'pos.cart.void': cartChords && voidOffered, 'pos.help.open': true };
 
   function onSelect(doc: any) {
     try {
@@ -419,16 +424,16 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         <>
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
           {/* B7: quantity and price open keypad popovers, as v2's cart/cells/quantity-keypad.tsx and cart/cells/price.tsx do. */}
-          <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} canEditPrice lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
+          <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
             notice={<CartConditionsNotice unmet={unmet}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} />}
             taxLabel={taxLabel}
-            afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} /> : undefined}
+            afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
             // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
             couponDiscountMinor={couponsOffered && props.couponCollections
               ? (sale.order.display.coupons ?? []).reduce((sum, coupon) => sum + coupon.amountMinor, 0) : undefined}
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
-            orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsOffered}
+            orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
             customer={props.customers ? <CustomerPicker source={props.customers} customer={sale.order.customer ?? null} onChange={assignCustomer} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
@@ -441,7 +446,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             openOrdersList={<OpenOrdersList parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
               onSelect={resume} onClose={() => setListOpen(false)} onError={setMessage} leaving={!listOpen} />} listOpen={listOpen} />
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}
-            note={sale.order.note} onNoteChange={sale.setNote} onVoid={voiding.offered ? voiding.voidSale : undefined}
+            note={sale.order.note} onNoteChange={sale.setNote} onVoid={voidOffered ? voiding.voidSale : undefined}
             onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined} />
           <OpenSaleReceipt open={billOpen} onClose={() => setBillOpen(false)} side={viewState.position} order={sale.order}
             config={{ storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined }} />
@@ -556,7 +561,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       {bar}
       <View testID="pos-pane-products" className="flex-1" style={active === 'products' ? undefined : { display: 'none' }}>{browse}</View>
       <View testID="pos-pane-cart" className="flex-1" style={active === 'cart' ? undefined : { display: 'none' }}>{cart}</View>
-      <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')}
+      {/* A restore adds its lines one render at a time: no cart is settled until the last is back. */}
+      <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={cartRestore.restoring ? undefined : sale.order.id}
         cartCount={sale.order.lineItems.reduce((sum, line) => sum + line.quantity, 0)} />
     </View>
   );

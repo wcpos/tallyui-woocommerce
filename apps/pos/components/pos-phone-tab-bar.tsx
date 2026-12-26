@@ -2,12 +2,13 @@
 // bar with a top border, `pos-tab-bar`, a tablist of two equal tabs `pos-tab-products` / `pos-tab-cart`, each an icon
 // over a small label, the active one in the primary colour and the other muted, the cart's badge hung off its icon's
 // top right) and `packages/core/src/screens/main/pos/cart/cart-tab-count.tsx` (`CartTabCount`: the summed product
-// quantities when above 0, else `New`, as a primary pill). Deviations: no count beat, no native haptic, no home
-// indicator padding.
+// quantities when above 0, else `New`, as a primary pill). Deviations: no native haptic, no home indicator
+// padding.
 import type { JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import { Path, Rect, Line, Circle } from 'react-native-svg';
 import { createSvgIcon, Text } from '@tallyui/components';
+import { BeatingCount } from './count-beat';
 
 export type PosPhoneTab = 'products' | 'cart';
 
@@ -21,10 +22,12 @@ const TABS: { tab: PosPhoneTab; label: string; Glyph: typeof CartIcon }[] = [
   { tab: 'cart', label: 'Cart', Glyph: CartIcon },
 ];
 
-export function PosPhoneTabBar({ active, onSelect, cartCount }: {
+export function PosPhoneTabBar({ active, onSelect, cartCount, cartId }: {
   active: PosPhoneTab;
   onSelect(tab: PosPhoneTab): void;
   cartCount: number;
+  /** The cart in front of the cashier: its count beats when it changes, another cart's does not. */
+  cartId?: string;
 }): JSX.Element {
   const badge = cartCount > 0 ? String(cartCount) : 'New';
   return (
@@ -42,9 +45,9 @@ export function PosPhoneTabBar({ active, onSelect, cartCount }: {
                 // The badge's left edge two thirds across the icon, hanging off its right (v2).
                 <View>
                   <Glyph size={18} className={tone} />
-                  <View pointerEvents="none" className="absolute -top-2 left-3 h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5">
-                    <Text testID="pos-tab-cart-count" className="text-xs font-bold tabular-nums text-primary-foreground">{badge}</Text>
-                  </View>
+                  <BeatingCount value={cartCount} text={badge} identity={cartId} textTestID="pos-tab-cart-count"
+                    className="absolute -top-2 left-3 h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5"
+                    textClassName="text-xs font-bold tabular-nums text-primary-foreground" />
                 </View>
               ) : <Glyph size={18} className={tone} />}
               <Text className={`text-xs ${tone}`}>{label}</Text>

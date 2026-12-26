@@ -29,7 +29,7 @@ export type SlideOverProps = {
 };
 
 // v2 useReducedMotion: on web the media query, read once per mount; on native the system setting.
-function useReducedMotion(): boolean {
+export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => Platform.OS === 'web' && typeof window !== 'undefined'
     && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
