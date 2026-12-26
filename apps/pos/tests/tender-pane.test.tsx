@@ -135,6 +135,48 @@ test('keypad clear and backspace edit the entry in minor units and an entry unde
   expect(disabled()).toBe('true');
 }, 20_000);
 
+test('the single-payment keypad explains an over-limit entry until C clears it and digits work again', async () => {
+  await startTender('Cash');
+  press(...'1000000000');
+  expect(text('checkout-entry-hint')).toBe('That number is too large. Clear it to type an amount.');
+  press('clear');
+  expect(text('checkout-entry-hint')).toBe('');
+  press('2');
+  expect(text('checkout-entry')).toBe('$0.02');
+}, 20_000);
+
+test.each([
+  { multi: false, digits: '1000000000', after: 'Tab', blocked: false, amount: '$3.00' },
+  { multi: false, digits: '1000000000', after: '', blocked: true, amount: '$0.00' },
+  { multi: false, digits: '1000000000', after: 'A', blocked: true, amount: '$0.00' },
+  { multi: false, digits: '1000000000', after: 'C button', blocked: false, amount: '$0.00' },
+  { multi: false, digits: '25', after: '', blocked: false, amount: '$0.25' },
+  { multi: true, digits: '1000000000', after: '', blocked: true, amount: '$0.00' },
+  { multi: true, digits: '1000000000', after: 'C button', blocked: false, amount: '$0.00' },
+])('web: multi $multi, Cash tile after $digits $after, Enter blocked: $blocked', async ({ multi, digits, after, blocked, amount }) => {
+  await startTender('Cash', 'online-website-available', multi);
+  const prefix = multi ? 'tender' : 'checkout';
+  const tile = screen.getByTestId(`${prefix}-method-pos_cash`);
+  const entry = multi ? 'tender-entry-amount' : 'checkout-entry';
+  const take = multi ? 'tender-take' : 'checkout-commit';
+  const refused = () => multi ? screen.queryByTestId('tender-entry-refused') !== null : text('checkout-entry-hint')?.includes('too large');
+  tile.focus();
+  for (const key of digits) fireEvent.keyDown(tile, { key });
+  expect(refused()).toBe(digits !== '25');
+  if (after === 'C button') {
+    fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
+    tile.focus();
+  } else if (after) fireEvent.keyDown(tile, { key: after });
+  expect(document.activeElement).toBe(tile);
+  const allowed = fireEvent.keyDown(tile, { key: 'Enter' });
+  // A browser turns an unprevented Enter on a button into its click; jsdom does not.
+  if (allowed) { fireEvent.keyUp(tile, { key: 'Enter' }); fireEvent.click(tile); }
+  expect(allowed).toBe(!blocked);
+  expect(text(entry)).toBe(amount);
+  expect(refused()).toBe(blocked);
+  if (blocked) expect(screen.getByTestId(take).getAttribute('aria-disabled')).toBe('true');
+}, 20_000);
+
 test('web: the tender pane takes focus and typed digits, Backspace and Clear drive the keypad', async () => {
   await startTender('Cash');
   const pane = screen.getByTestId('checkout-tender');
@@ -466,7 +508,7 @@ test('P5-P7: the Split strip offers the Percent tile, and Percent shows the four
   expect(screen.getByText('Percent of the rest')).not.toBeNull();
   expect([10, 20, 25, 50].map(value => text(`tender-percent-${value}`))).toEqual(['10 %', '20 %', '25 %', '50 %']);
   expect(text('tender-percent-type')).toBe('Type');
-  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
   expect(screen.queryByTestId('tender-percent')).toBeNull();
   expect(text('tender-entry-amount')).toBe('$0.00');
 }, 20_000);
@@ -493,8 +535,8 @@ test('P6: 50 % of a 20.00 balance is a 10.00 leg, and 50 % of the rest after it 
   expect(text('tender-entry-hint')).toBe('50 % of $10.00 · type another share');
 }, 20_000);
 
-// WCPOS v2: tender-pane.tsx:180-183 has no decimal key, so a typed share is a whole percent; the library's percentOfMinor caps it at the balance.
-test('P7: a typed share is a whole percent of the balance, and above 100 % takes the balance', async () => {
+// The keypad has no decimal key for a share. The tender reducer refuses a whole percent above 100.
+test('P7: a typed share is a whole percent of the balance and a share above 100 % is refused', async () => {
   await startTender('Cash', 'online-website-available', true, '20.00');
   fireEvent.click(screen.getByTestId('tender-split-chip'));
   fireEvent.click(screen.getByTestId('tender-percent'));
@@ -507,9 +549,9 @@ test('P7: a typed share is a whole percent of the balance, and above 100 % takes
   expect(text('tender-entry-hint')).toBe('12 % of $20.00 · type another share');
   expect(screen.getByTestId('tender-percent-type').getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(screen.getByTestId('tender-keypad-key-5'));
-  expect(text('tender-entry-amount')).toBe('$20.00');
-  expect(text('tender-entry-hint')).toBe('100 % of $20.00');
-  expect(text('tender-take')).toContain('$20.00');
+  expect(text('tender-entry-amount')).toBe('$0.00');
+  expect(screen.getByTestId('tender-entry-refused')).not.toBeNull();
+  expect(screen.getByTestId('tender-take').getAttribute('aria-disabled')).toBe('true');
 }, 20_000);
 
 // WCPOS v2: tender-state.ts `pick-method` keeps the percent.

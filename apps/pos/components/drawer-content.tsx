@@ -17,7 +17,7 @@ import { UnreadBadge } from './unread-badge';
 // v2's phone front drawer is 200 wide and flush left: full height, no rounding, a right border, on the window rail's
 // surface (apps/main/app/(app)/(drawer)/_layout.tsx:84-107 `--color-sidebar` / `--color-sidebar-border`, aliases of
 // --rail / --rail-border at apps/main/global.css:407-409). Rail tokens only, so every theme follows.
-const FRONT_DRAWER = 'left-0 right-auto top-0 h-full w-[200px] max-w-[200px] translate-x-0 translate-y-0 gap-1 rounded-none border-0 border-r border-rail-border bg-rail p-2';
+const FRONT_DRAWER = 'fixed left-0 right-auto top-0 h-full w-[200px] max-w-[200px] translate-x-0 translate-y-0 gap-1 rounded-none border-0 border-r border-rail-border bg-rail p-2';
 // v2's NavItem at size `drawer` (packages/components/src/nav-item/index.tsx:31-34, 54-71): 48 tall, `rounded-lg px-3 gap-3`,
 // the label in the rail's ink; the selected item on `bg-rail-selected` in `text-rail-selected-foreground`.
 // Hover and press wash the others in `rail-accent` (pressable-surface/index.tsx:29); the selected one keeps `rail-selected`.

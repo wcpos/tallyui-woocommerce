@@ -54,7 +54,7 @@ test('removing a product line toasts "<name> removed from cart" as success', () 
 test('removing a fee toasts its name removed from cart', () => {
   renderCart();
   act(() => { latest.addFee({ name: 'Bag', amountMinor: 20 }); });
-  fireEvent.click(screen.getByRole('button', { name: 'Edit total of Bag' })); // 4.0.0: the Total opens the line strip
+  fireEvent.click(screen.getByRole('button', { name: 'Bag, $0.20, actions' })); // 4.0.0: the Total opens the line strip
   fireEvent.click(screen.getByRole('button', { name: 'Remove Bag' }));
   expect(getToasts()).toContainEqual(expect.objectContaining({ type: 'success', title: 'Bag removed from cart' }));
   expect(latest.order.fees ?? []).toHaveLength(0);
@@ -63,7 +63,7 @@ test('removing a fee toasts its name removed from cart', () => {
 test('removing a shipping line toasts its name removed from cart', () => {
   renderCart();
   act(() => { latest.addShipping({ name: 'Flat rate', amountMinor: 500 }); });
-  fireEvent.click(screen.getByRole('button', { name: 'Edit total of Flat rate' })); // 4.0.0: the Total opens the line strip
+  fireEvent.click(screen.getByRole('button', { name: 'Flat rate, $5.00, actions' })); // 4.0.0: the Total opens the line strip
   fireEvent.click(screen.getByRole('button', { name: 'Remove Flat rate' }));
   expect(getToasts()).toContainEqual(expect.objectContaining({ type: 'success', title: 'Flat rate removed from cart' }));
   expect(latest.order.shipping ?? []).toHaveLength(0);
@@ -95,7 +95,7 @@ test('Undo puts a product line back where it was', () => {
 test('Undo puts back a fee', () => {
   renderCart();
   act(() => { latest.addFee({ name: 'Bag', amountMinor: 20 }); });
-  fireEvent.click(screen.getByRole('button', { name: 'Edit total of Bag' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bag, $0.20, actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Remove Bag' }));
   act(() => getToasts()[0].action!.onPress());
   expect(latest.order.fees).toContainEqual(expect.objectContaining({ name: 'Bag' }));
@@ -104,7 +104,7 @@ test('Undo puts back a fee', () => {
 test('Undo puts back a shipping line', () => {
   renderCart();
   act(() => { latest.addShipping({ name: 'Flat rate', amountMinor: 500 }); });
-  fireEvent.click(screen.getByRole('button', { name: 'Edit total of Flat rate' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Flat rate, $5.00, actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Remove Flat rate' }));
   act(() => getToasts()[0].action!.onPress());
   expect(latest.order.shipping).toContainEqual(expect.objectContaining({ name: 'Flat rate' }));

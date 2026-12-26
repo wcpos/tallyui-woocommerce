@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
-import { mintUuid } from '@tallyui/pos';
-import type { ProductSort } from '@tallyui/pos';
+import { mintUuid, productSortValue } from '@tallyui/pos';
+import type { ProductSort, ProductSortValue } from '@tallyui/pos';
 
 export const QUICK_FILTERS_KEY = 'tallywoo.quick_filters.v1';
 export type QuickFilterStockStatus = 'instock' | 'outofstock' | 'onbackorder';
@@ -18,8 +18,13 @@ export type QuickFilterConditionField = QuickFilterCondition['field'];
 // v2's condition order, without brands and featured.
 export const QUICK_FILTER_CONDITION_FIELDS: readonly QuickFilterConditionField[] =
   ['categories', 'tags', 'price', 'on_sale', 'stock_status', 'type', 'search'];
-export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'price' | 'stock';
-export const QUICK_FILTER_SORT_FIELDS: readonly QuickFilterSortField[] = ['name', 'sku', 'barcode', 'price', 'stock'];
+export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'type' | 'price' | 'date_modified_gmt' | 'stock' | 'stock_status';
+export const SORT_LABELS: Record<QuickFilterSortField, string> = {
+  name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price',
+  date_modified_gmt: 'Date Modified', stock: 'Stock Quantity', stock_status: 'Stock Status',
+};
+// v2's sort order, without Date Created, Popularity and Menu Order: they wait for the connector to store them.
+export const QUICK_FILTER_SORT_FIELDS = Object.keys(SORT_LABELS) as readonly QuickFilterSortField[];
 export interface QuickFilterSort extends ProductSort { field: QuickFilterSortField }
 export interface QuickFilter {
   id: string;
@@ -204,6 +209,15 @@ export function matchesCatalogueFilters(doc: any, filters: CatalogueFilters): bo
   });
 }
 
+/** productSortValue plus the fields only the WooCommerce product has. undefined sorts last in both directions. */
+export function catalogueSortValue(...[doc, field, traits, context]: Parameters<typeof productSortValue<any>>): ProductSortValue {
+  switch (field) {
+    case 'type': return doc.type ?? 'simple';
+    case 'date_modified_gmt': case 'stock_status': return doc[field] || undefined;
+    default: return productSortValue(doc, field, traits, context);
+  }
+}
+
 export function isQuickFilterActive(
   quickFilter: QuickFilter,
   state: { filters: CatalogueFilters; search: string; sort: ProductSort | null },
@@ -244,8 +258,7 @@ export function describeQuickFilter(quickFilter: QuickFilter, formatPrice: (valu
     }
   });
   if (quickFilter.sort) {
-    const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', price: 'Price', stock: 'Stock Quantity' };
-    parts.push(`Sort: ${labels[quickFilter.sort.field]} ${quickFilter.sort.dir === 'asc' ? '↑' : '↓'}`);
+    parts.push(`Sort: ${SORT_LABELS[quickFilter.sort.field]} ${quickFilter.sort.dir === 'asc' ? '↑' : '↓'}`);
   }
   return parts.join(' · ');
 }

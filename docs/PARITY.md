@@ -49,6 +49,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
   - **PARTIAL:** some of it is there.
   - **MISSING:** none of it is there.
   - **UNVISITED:** not reached, and left out of the percentage.
+  - **NOT PLANNED:** left out on purpose; the row gives the reason. It is not an open row.
 - **Kind:** look, behaviour or money. **Size:** S is one small PR, M several PRs, L a workstream.
 - **Paths:**
   - `core/` is the monorepo's `packages/core/src/screens/main/`;
@@ -73,7 +74,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
 | 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:199 | MISSING | behaviour | M | "One store, no Switch"; the library sheet has the rows, the app does not mount it |
-| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | v2 has some thirty gates (`core/hooks/user-capabilities.ts:91-142`); eleven are derived here (`W/lib/auth/capabilities.ts:52-70`) and two mounted, creating and editing a customer. The cart's own are missing: discounts, coupons, prices, custom lines, taxes, voids and the drawer are open to every cashier |
+| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
 | 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No server versions, licence status or release-notes link |
 
 ### Shell and layouts
@@ -84,12 +85,12 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 10 | Rail width follows Scale | drawer rail 56/64/80 | W/components/app-rail.tsx | MATCH | – | – | `w-16` is 16 spacing units, as v2's `useRailWidth`, and Scale sets the unit; read from code, not measured |
 | 11 | Phone drawer | drawer | W/components/drawer-content.tsx | MATCH | – | – | |
 | 12 | Screen bar: menu, store, offline badge, bell, avatar | core/components/bar-controls | W/components/register-bar-shell.tsx | MATCH | – | – | |
-| 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | MISSING | behaviour | L | Empty sheet only: no feed, kinds or mark-read |
+| 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | NOT PLANNED | behaviour | L | No notification feed: the app keeps its own notices (ruled 26 Dec 2026) |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
-| 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No count animation or haptic |
-| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
+| 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
+| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no progress bar. Only the loader is to be built until the app has a mark of its own (ruled 26 Dec 2026) |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
 | 20 | Themes, fonts, Scale, icon set | theme settings | theme-settings.tsx, W/themes.css | PARTIAL | look | S | Ten themes, fonts and Scale are there; no icon-set choice |
 | 21 | Translations | i18n throughout | none in W; L/components/src/i18n is en only | MISSING | behaviour | L | The app hard-codes English and does not use the library's `useT` |
@@ -122,13 +123,13 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 38 | General: store name, language | core/settings/general.tsx:242 | W/components/settings/general-settings.tsx | PARTIAL | behaviour | S | Locked "Set in WooCommerce"; v2 edits them |
 | 39 | General: currency position, separators, decimals, grouping | general.tsx | general-settings.tsx, W/lib/money/store-money.ts | PARTIAL | money | M | Locked to the store; no lakh or wan grouping |
 | 40 | General: default customer, customer is cashier, restore server settings | general.tsx | general-settings.tsx:151 | MATCH | – | – | |
-| 41 | Tax: based on, totals display, shop and cart display, suffix | core/settings/tax.tsx:142-218 | W/components/settings/tax-settings.tsx:60-100 | PARTIAL | money | M | Every row is locked; a v2 till can override them |
+| 41 | Tax: based on, totals display, shop and cart display, suffix | core/settings/tax.tsx:142-218 | W/components/settings/tax-settings.tsx:60-100 | NOT PLANNED | money | M | Every row stays locked to the store: the tax address basis and the tax display are the store's to set (ruled 26 Dec 2026) |
 | 42 | Barcode scanning settings | core/settings/barcode-scanning | W/components/settings/barcode-scanning-settings.tsx:287 | PARTIAL | behaviour | M | Thresholds, prefix, suffix, sound, test panel match; no BLE, keyboard register flow, device chooser or reset notice |
 | 43 | Customer display (settings page, pairing, second screen) | core/settings/customer-display, core/pos/customer-display | none mounted (L has screen and pairing) | MISSING | behaviour | L | Library has it; the app mounts none of it |
 | 44 | Products display options | core/pos/products/ui-settings-form.tsx | W/components/catalogue-display-options.tsx | PARTIAL | look | S | No meta-data keys field |
 | 45 | Cart display options | core/pos/cart ui-settings-form | W/components/cart-settings.tsx | PARTIAL | behaviour | S | Auto-show and auto-print receipt are there. Missing: "Open the cash drawer for Paid in and Paid out" with its drawer line, which needs a printer that can kick a drawer |
 | 46 | Column switches with "Restore default settings" | core/components/ui-settings | W/components/area-display-options.tsx | MATCH | – | – | |
-| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | MISSING | look | S | "Reordering is not offered"; no resize in any table |
+| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | PARTIAL | look | S | Order moves by buttons, not by drag; no resize in any table |
 
 ### Catalogue, search, barcode, variations
 
@@ -136,9 +137,9 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 |---|---|---|---|---|---|---|---|
 | 48 | Grid and table views, tile size 2 to 8 | core/pos/products | W/components/catalogue-display-options.tsx | MATCH | – | – | |
 | 49 | Tile fields | products/tiles | L catalogue tile fields | PARTIAL | look | S | No cost-of-goods field; tile visuals not checkable from code |
-| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | PARTIAL | behaviour | S | Five fields; no date, popularity, stock status, menu order, type |
+| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | PARTIAL | behaviour | S | No date created, popularity or menu order: the connector does not store them |
 | 51 | Large catalogues | products/index.tsx (paged DB query) | W catalogue-context.tsx | PARTIAL | behaviour | M | Whole collection loaded into memory and sorted; fine small, a risk at tens of thousands |
-| 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys, no debounce |
+| 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
 | 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MISSING | behaviour | M | Listed but disabled |
@@ -195,7 +196,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 |---|---|---|---|---|---|---|---|
 | 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | tender-pane.tsx:16-20 | MISSING | behaviour | L | `pos_cash` and `pos_card` only |
 | 96 | Order-pay webview (Legacy tab) | PaymentWebview | none | MISSING | behaviour | L | |
-| 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | PARTIAL | look | S | No Payments / Legacy tabs |
+| 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | NOT PLANNED | look | S | No Legacy tab, so no tabs: the store's payment methods (row 95) replace it (ruled 26 Dec 2026) |
 | 98 | Cash keypad | tender/tender-pane.tsx | tender-pane.tsx | MATCH | – | – | |
 | 99 | Quick-cash chips | tender-figures.ts:25 | L `quickTenderedAmounts` | MATCH | – | – | |
 | 100 | Change due | tender-pane | tender-pane (`changeMinor`) | MATCH | – | – | |
@@ -293,7 +294,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
 | 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | No role, username, shipping, modified |
-| 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | PARTIAL | behaviour | M | One server page only, though the connector can page |
+| 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | MATCH | – | – | Loads 20 more near the end of the list; the store's count shows from the first page |
 | 169 | Customers search | local query | customers-screen.tsx | PARTIAL | behaviour | S | Server search; sort applies to loaded rows only |
 | 170 | Open and edit a customer | core/customers/edit/form.tsx | W/components/edit-customer-dialog.tsx | PARTIAL | behaviour | L | Since wiring pass 6 the caret (table) or the row (phone) opens "Edit {name}" in a right sheet with name, email, phone, company, billing and shipping (CustomerEditor, 4.2.0), gated on edit_users. v2 autosaves and has Delete and Sync in the footer; here an explicit Save. No username, role, password, tax ID or custom-field rows, and no permission tooltip on the disabled caret |
 | 171 | Add customer (full form) | core/customers/add.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | M | Four fields; no addresses, company, username, password, tax IDs or custom fields (v2's add form has no Role). Blocked: 4.2.0's createCustomer drops billing address parts, shipping and tax IDs |

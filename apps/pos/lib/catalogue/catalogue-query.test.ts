@@ -5,6 +5,7 @@ import { quickFilterToQueryPatch } from './quick-filters';
 import type { CatalogueFilters, QuickFilter } from './quick-filters';
 
 const state: CatalogueQuery = {
+  draft: 'wool hat',
   term: 'wool',
   filters: { categories: [3], stock_status: 'outofstock', on_sale: true },
   sortOverride: { field: 'price', dir: 'desc' },
@@ -18,11 +19,15 @@ const quickFilter: QuickFilter = {
 };
 
 test('initialCatalogueQuery starts with the supplied baseline', () => {
-  expect(initialCatalogueQuery(state.filters)).toEqual({ term: '', filters: state.filters, sortOverride: null, place: null });
+  expect(initialCatalogueQuery(state.filters)).toEqual({ draft: '', term: '', filters: state.filters, sortOverride: null, place: null });
 });
 
-test('search replaces only the term', () => {
-  expect(catalogueQuery(state, { type: 'search', term: 'cotton' })).toEqual({ ...state, term: 'cotton' });
+test('draft changes the box without changing the search term', () => {
+  expect(catalogueQuery(state, { type: 'draft', draft: 'cot' })).toEqual({ ...state, draft: 'cot' });
+});
+
+test('search replaces the draft and term together', () => {
+  expect(catalogueQuery(state, { type: 'search', term: 'cotton' })).toEqual({ ...state, draft: 'cotton', term: 'cotton' });
 });
 
 test('filter replaces only the filters', () => {
@@ -54,35 +59,41 @@ test('browseByChanged clears only the place', () => {
 test('applyQuickFilter replaces the query from the baseline and keeps the place', () => {
   const patch = quickFilterToQueryPatch(quickFilter);
   expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter, baseline })).toEqual({
-    ...state, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: quickFilter.sort,
+    ...state, draft: patch.search, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: quickFilter.sort,
   });
   expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter: { ...quickFilter, sort: undefined }, baseline })).toEqual({
-    ...state, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: null,
+    ...state, draft: patch.search, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: null,
   });
+});
+
+test('applyQuickFilter puts its search in both the draft and term', () => {
+  const saved: QuickFilter = { ...quickFilter, conditions: [{ field: 'search', value: 'cotton' }] };
+  expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter: saved, baseline }))
+    .toMatchObject({ draft: 'cotton', term: 'cotton' });
 });
 
 test('clearQuickFilter restores the baseline and returns to the browse root', () => {
   expect(catalogueQuery(state, { type: 'clearQuickFilter', baseline })).toEqual({
-    term: '', filters: baseline, sortOverride: null, place: null,
+    draft: '', term: '', filters: baseline, sortOverride: null, place: null,
   });
 });
 
 test('appliedQuickFilterGone restores the baseline and keeps the place', () => {
   expect(catalogueQuery(state, { type: 'appliedQuickFilterGone', baseline })).toEqual({
-    ...state, term: '', filters: baseline, sortOverride: null,
+    ...state, draft: '', term: '', filters: baseline, sortOverride: null,
   });
 });
 
 test('clearAll restores the baseline filters and the search, and keeps the sort and the place', () => {
-  expect(catalogueQuery(state, { type: 'clearAll', baseline })).toEqual({ ...state, term: '', filters: baseline });
+  expect(catalogueQuery(state, { type: 'clearAll', baseline })).toEqual({ ...state, draft: '', term: '', filters: baseline });
 });
 
 test("clearAll keeps the open level's own categories when asked", () => {
   expect(catalogueQuery(state, { type: 'clearAll', baseline, keep: 'categories' })).toEqual({
-    ...state, term: '', filters: { ...baseline, categories: [3] },
+    ...state, draft: '', term: '', filters: { ...baseline, categories: [3] },
   });
   const none = { ...state, filters: { on_sale: true, categories: [] } };
-  expect(catalogueQuery(none, { type: 'clearAll', baseline, keep: 'categories' })).toEqual({ ...none, term: '', filters: baseline });
+  expect(catalogueQuery(none, { type: 'clearAll', baseline, keep: 'categories' })).toEqual({ ...none, draft: '', term: '', filters: baseline });
 });
 
 test('every action returns a new object without mutating the state or its filters', () => {
@@ -90,6 +101,7 @@ test('every action returns a new object without mutating the state or its filter
   Object.freeze(state.filters);
   Object.freeze(state);
   const actions: CatalogueQueryAction[] = [
+    { type: 'draft', draft: 'cot' },
     { type: 'search', term: 'cotton' },
     { type: 'filter', filters: baseline },
     { type: 'open', place: null },

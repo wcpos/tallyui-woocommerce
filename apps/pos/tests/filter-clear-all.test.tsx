@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import * as pos from '@tallyui/pos';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
@@ -48,12 +49,14 @@ function pickCategory(id: number): void {
 /** True when `a` comes before `b` in the document. */
 const before = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-test('till: Clear all shows only once two filters are on', () => {
+test('till: Clear all shows only once two filters are on', async () => {
   renderTill();
   expect(tillClear()).toBeNull();
   fireEvent.change(search(), { target: { value: 'Cold' } });
+  await screen.findByText('Showing 1 of 3');
   expect(tillClear()).toBeNull();
   fireEvent.change(search(), { target: { value: '' } });
+  await screen.findByText('3 products');
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
   expect(saveAs()).not.toBeNull();
   expect(tillClear()).toBeNull();
@@ -64,11 +67,13 @@ test('till: Clear all shows only once two filters are on', () => {
   expect(before(clear, saveAs()!)).toBe(true);
 });
 
-test('till: Clear all turns every filter and the search off', () => {
+test('till: Clear all turns every filter and the search off', async () => {
   renderTill();
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
   pickCategory(25);
+  const searchProducts = vi.spyOn(pos, 'searchProducts');
   fireEvent.change(search(), { target: { value: 'Cold' } });
+  await waitFor(() => expect(searchProducts).toHaveBeenCalled());
   fireEvent.click(tillClear()!);
   expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByTestId('filter-pill-categories').textContent).toBe('Category');
