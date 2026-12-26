@@ -11,6 +11,8 @@ interface CatalogueContextValue {
   products: any[];
   productsLoaded?: boolean;
   status: 'idle' | 'starting' | 'syncing' | 'ready' | 'error';
+  // Percent of the start done, only while status is 'starting'.
+  progress?: number;
   notice?: { code: string; message?: string; fixedBy?: 'till' | 'store' };
   error?: string;
 }
@@ -41,10 +43,12 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
     let disposed = false;
     let catalogue: Catalogue | undefined;
     const subscriptions: { unsubscribe(): void }[] = [];
-    setValue({ catalogue: null, products: [], productsLoaded: false, status: 'starting' });
+    setValue({ catalogue: null, products: [], productsLoaded: false, status: 'starting', progress: 5 });
     void (async () => {
       try {
-        const started = await startCatalogue(initialSession);
+        const started = await startCatalogue(initialSession, {
+          onProgress: progress => { if (!disposed) setValue(previous => ({ ...previous, progress })); },
+        });
         if (disposed) { await started.stop(); return; }
         catalogue = started;
         active.current = { catalogue: started, token: initialSession.tokens.accessToken };
@@ -65,11 +69,11 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.
         if (!disposed && error instanceof SessionExpiredError) {
           latestHold.current(initialSession.tokens.accessToken);
-          setValue(previous => ({ ...previous, status: 'error', error: 'The store did not accept this sign-in. Log in again to load the catalogue.' }));
+          setValue(previous => ({ ...previous, status: 'error', progress: undefined, error: 'The store did not accept this sign-in. Log in again to load the catalogue.' }));
           return;
         }
         if (!disposed) setValue(previous => ({
-          ...previous, status: 'error', error: storageStartMessage(error) ?? (error instanceof Error ? error.message : String(error)),
+          ...previous, status: 'error', progress: undefined, error: storageStartMessage(error) ?? (error instanceof Error ? error.message : String(error)),
         }));
       }
     })();
