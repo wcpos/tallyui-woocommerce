@@ -485,7 +485,7 @@ test("v2's cells: centred on the row with its padding, Amount right on head and 
 test("an on chip's icon and × take the selected ink, as the catalogue chips'; an off chip's icon keeps its own", async () => {
   await withCoupons();
   const glyph = (testID: string) => screen.getByTestId(testID).querySelector('svg')?.getAttribute('class') ?? '';
-  expect(glyph('filter-pill-status')).toBe('');
+  expect(glyph('filter-pill-status')).toBe('text-foreground');
   expect(screen.getByTestId('filter-pill-status').querySelectorAll('svg')).toHaveLength(1);
   choose('status', 'coupon-filter-status-publish');
   await waitFor(() => expect(glyph('filter-pill-status')).toBe('text-selected-foreground'));

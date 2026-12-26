@@ -80,12 +80,12 @@ test('sells a fee, a shipping charge and a custom item and pushes them to WooCom
   fireEvent.click(screen.getByText('Espresso'));
   openAddMenuItem('fee');
   const fee = within(screen.getByTestId('charge-form'));
-  fireEvent.change(fee.getByLabelText('Name'), { target: { value: 'Bag' } });
+  fireEvent.change(fee.getByLabelText('Fee Name'), { target: { value: 'Bag' } });
   fireEvent.change(fee.getByLabelText('Amount'), { target: { value: '0.20' } });
   fireEvent.click(fee.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('shipping');
   const shipping = within(screen.getByTestId('charge-form'));
-  fireEvent.change(shipping.getByLabelText('Name'), { target: { value: 'Delivery' } });
+  fireEvent.change(shipping.getByLabelText('Shipping Method Title'), { target: { value: 'Delivery' } });
   fireEvent.change(shipping.getByLabelText('Amount'), { target: { value: '5.00' } });
   fireEvent.click(shipping.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('misc-product');
@@ -143,7 +143,7 @@ test('pushes a percent fee and a custom item SKU to WooCommerce', async () => {
   fireEvent.click(screen.getByText('Espresso'));
   openAddMenuItem('fee');
   const fee = within(screen.getByTestId('charge-form'));
-  fireEvent.change(fee.getByRole('textbox', { name: 'Name' }), { target: { value: 'Service' } });
+  fireEvent.change(fee.getByRole('textbox', { name: 'Fee Name' }), { target: { value: 'Service' } });
   fireEvent.click(within(fee.getByRole('group', { name: 'Amount unit' })).getByRole('button', { name: '%' }));
   fireEvent.change(fee.getByRole('textbox', { name: 'Amount' }), { target: { value: '10' } });
   fireEvent.click(fee.getByRole('button', { name: 'Add to Cart' }));
@@ -195,7 +195,7 @@ test('pushes an inclusive fee as net and includes its tax in the receipt total',
   fireEvent.click(screen.getByText('Espresso'));
   openAddMenuItem('fee');
   const fee = within(screen.getByTestId('charge-form'));
-  fireEvent.change(fee.getByRole('textbox', { name: 'Name' }), { target: { value: 'Bag' } });
+  fireEvent.change(fee.getByRole('textbox', { name: 'Fee Name' }), { target: { value: 'Bag' } });
   fireEvent.change(fee.getByRole('textbox', { name: 'Amount' }), { target: { value: '1.10' } });
   fireEvent.click(fee.getByRole('switch', { name: 'Amount Includes Tax' }));
   fireEvent.click(fee.getByRole('button', { name: 'Add to Cart' }));
@@ -232,7 +232,7 @@ test('pushes inclusive shipping as net and includes its tax in the receipt total
   fireEvent.click(screen.getByText('Espresso'));
   openAddMenuItem('shipping');
   const shipping = within(screen.getByTestId('charge-form'));
-  fireEvent.change(shipping.getByRole('textbox', { name: 'Name' }), { target: { value: 'Delivery' } });
+  fireEvent.change(shipping.getByRole('textbox', { name: 'Shipping Method Title' }), { target: { value: 'Delivery' } });
   fireEvent.change(shipping.getByRole('textbox', { name: 'Amount' }), { target: { value: '5.50' } });
   fireEvent.click(shipping.getByRole('switch', { name: 'Amount Includes Tax' }));
   fireEvent.click(shipping.getByRole('button', { name: 'Add to Cart' }));

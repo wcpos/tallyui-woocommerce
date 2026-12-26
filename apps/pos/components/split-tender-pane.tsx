@@ -175,7 +175,8 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
-    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit
+    {/* The app handles Escape, Delete and digits so Escape goes Back. */}
+    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
       beforeTake={beforeTake} onTaken={onTaken} offline={!online} />
     {balance > 0 && planned && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
       <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}

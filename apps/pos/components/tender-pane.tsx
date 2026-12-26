@@ -85,7 +85,8 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
   const noChange = !method.givesChange && entry > balance;
   const fmt = (amount: number) => formatMoney({ amount, currency: sale.order.currency }) ?? '';
   // WCPOS v2: tender-pane.tsx:302-306, 334.
-  const hint = noChange ? `Only ${fmt(balance)} is due — ${method.title} can't give change`
+  const hint = state.entryRefused ? 'That number is too large. Clear it to type an amount.'
+    : noChange ? `Only ${fmt(balance)} is due — ${method.title} can't give change`
     : entry > 0 && applied < balance ? `Part payment · ${fmt(balance - applied)} left after this` : '';
 
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
