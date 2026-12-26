@@ -7,7 +7,7 @@ export interface CartRestore {
   restoring: ParkedCart | undefined;
   /** Clears the sale and restores `cart` into it; resolves null once done, or a message when it broke and left an empty new sale,
    *  or when another sale was started or the open one could not be left, which stays. `onLinesBack` (must not reject) runs once, when every line and charge is back
-   *  and before the coupons are checked: the sale can be paid from then on. */
+   *  and the sale can be paid. Coupon checks start immediately, but onDone and resolution wait for both. */
   restore(cart: ParkedCart, onLinesBack: () => Promise<void>): Promise<string | null>;
 }
 /** Restores a parked cart one step per render. */
@@ -55,13 +55,14 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
       const { id } = sale.order;
       const lineProblems = [...problems];
       void (async () => {
-        await linesBack.current();
+        const back = linesBack.current();
         for (const code of restoring.coupons ?? []) {
           // applyCoupon acts on whatever sale is open.
           if (openId.current !== id) break;
           const refusal = await sale.applyCoupon(code).catch((error: unknown) => error instanceof Error ? error.message : String(error));
           if (refusal !== null) problems.push(`Coupon ${code} was removed: ${refusal}.`);
         }
+        await back;
         onDone((openId.current === id ? problems : lineProblems).join(' ') || undefined);
         resolve?.(null);
       })();
