@@ -187,7 +187,12 @@ test.each([
   ['C5: an accepted customer stays', gee, (till: Till) => till.restoring !== undefined, gee, undefined],
 ])('%s when the default customer resolves before the first line', async (_, customer, resolves, expected, message) => {
   const customersAtCoupon: unknown[] = [];
-  const applyCoupon = async () => { customersAtCoupon.push(result.current.sale.order.customer); return null; };
+  const applyCoupon = async () => {
+    // `result.current` follows the hook's own effects of the same render, so it is read a microtask later.
+    await Promise.resolve();
+    customersAtCoupon.push(result.current.sale.order.customer);
+    return null;
+  };
   const defaultsSeen: unknown[] = [];
   const { result, onDone } = setup(products, { applyCoupon, afterStep: till => {
     if (till.sale.order.customer?.id === walkIn.id) defaultsSeen.push(till.sale.order.lineItems.length);
