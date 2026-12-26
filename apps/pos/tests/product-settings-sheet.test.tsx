@@ -124,7 +124,8 @@ test('with out-of-stock products shown, pressing an applied quick filter again k
 test('Sort By lists the fields the catalogue can sort in v2\'s order and copy', () => {
   openSheet();
   fireEvent.click(screen.getByTestId('sort-by'));
-  expect(screen.getAllByTestId(/^sort-by-option-/).map(node => node.textContent)).toEqual(['Name', 'SKU', 'Barcode', 'Price', 'Stock Quantity']);
+  expect(screen.getAllByTestId(/^sort-by-option-/).map(node => node.textContent))
+    .toEqual(['Name', 'SKU', 'Barcode', 'Type', 'Price', 'Date Modified', 'Stock Quantity', 'Stock Status']);
 });
 
 test('Sort By is v2\'s select: its trigger ends in a chevron', () => {
@@ -144,6 +145,17 @@ test('Sort By and Sort Direction reorder the grid and save the sort', () => {
   expect(stored().sort).toEqual({ field: 'price', dir: 'desc' });
   fireEvent.click(screen.getByTestId('sort-direction-segment-asc'));
   expect(tiles()).toEqual(['Espresso', 'Cold Brew', 'T-Shirt']);
+});
+
+test('Date Modified, Descending puts the last changed product first and saves the sort', () => {
+  // Neither the name order nor the fixture order, in either direction.
+  const dates = ['2026-12-03T09:00:00', '2026-12-01T09:00:00', '2026-12-02T09:00:00'];
+  openSheet({ products: products.map((doc, index) => ({ ...doc, date_modified_gmt: dates[index] })) });
+  fireEvent.click(screen.getByTestId('sort-by'));
+  fireEvent.click(screen.getByTestId('sort-by-option-date_modified_gmt'));
+  fireEvent.click(screen.getByTestId('sort-direction-segment-desc'));
+  expect(tiles()).toEqual(['Espresso', 'T-Shirt', 'Cold Brew']);
+  expect(stored().sort).toEqual({ field: 'date_modified_gmt', dir: 'desc' });
 });
 
 test('Browse by draws v2\'s sources with All products and Categories available', () => {

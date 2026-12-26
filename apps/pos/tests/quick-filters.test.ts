@@ -1,12 +1,15 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
+import { productSortValue, sortProducts } from '@tallyui/pos';
 import type { ProductSort } from '@tallyui/pos';
 import type { CatalogueFilters, QuickFilter } from '../lib/catalogue/quick-filters';
 import {
-  CATALOGUE_FILTER_BASELINE, QUICK_FILTERS_KEY, captureQuickFilter, catalogueFilterBaseline, describeQuickFilter, isQuickFilterActive, isQuickFilterValid,
+  CATALOGUE_FILTER_BASELINE, QUICK_FILTERS_KEY, captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, describeQuickFilter, isQuickFilterActive, isQuickFilterValid,
   loadQuickFilters, matchesCatalogueFilters, normalizeQuickFilters, quickFilterToQueryPatch,
   rebaseStockStatus, saveQuickFilters, useQuickFilters,
 } from '../lib/catalogue/quick-filters';
+import products from './fixtures/products.json';
 import { memoryStorage } from './memory-storage';
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
@@ -236,8 +239,8 @@ test('describes conditions and sort like v2', () => {
     { field: 'stock_status', value: 'onbackorder' }, { field: 'type', value: 'simple' },
     { field: 'type', value: 'variable' }, { field: 'type', value: 'grouped' }, { field: 'type', value: 'external' },
   ] }), formatPrice)).toBe('Tag: 1 selected · On Sale · Search: red · In Stock · Out of Stock · On Backorder · Simple · Variable · Grouped · External');
-  const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', price: 'Price', stock: 'Stock Quantity' } as const;
-  for (const field of ['name', 'sku', 'barcode', 'price', 'stock'] as const) {
+  const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price', date_modified_gmt: 'Date Modified', stock: 'Stock Quantity', stock_status: 'Stock Status' } as const;
+  for (const field of ['name', 'sku', 'barcode', 'type', 'price', 'date_modified_gmt', 'stock', 'stock_status'] as const) {
     expect(describeQuickFilter(qf({ conditions: [], sort: { field, dir: 'asc' } }), formatPrice)).toBe(`Sort: ${labels[field]} ↑`);
   }
 });
@@ -305,4 +308,47 @@ test('captureQuickFilter: the sort is kept only when it differs from the setting
   expect(capture({ stock_status: 'instock' }, '', { field: 'price', dir: 'asc' }).sort).toEqual({ field: 'price', dir: 'asc' });
   expect(capture({ stock_status: 'instock' }, '', { field: 'name', dir: 'desc' }).sort).toEqual({ field: 'name', dir: 'desc' });
   expect(capture({ stock_status: 'instock' }, '', { field: 'date_created', dir: 'desc' }).sort).toBeUndefined();
+});
+
+test.each(['type', 'date_modified_gmt', 'stock_status'] as const)('normalise keeps a quick filter sorted by %s', field => {
+  const quickFilter = qf({ conditions: [], sort: { field, dir: 'desc' } });
+  expect(normalizeQuickFilters([quickFilter])).toEqual([quickFilter]);
+});
+
+const traits = createWooCommerceConnector().traits.product;
+const namesBy = (docs: any[], field: string, dir: ProductSort['dir']) =>
+  sortProducts(docs, { field, dir }, (doc, by) => catalogueSortValue(doc, by, traits, { currency: 'USD' })).map(doc => doc.name);
+
+test('sorts by type, and a product without one is simple', () => {
+  const docs = [{ name: 'V', type: 'variable' }, { name: 'None' }, { name: 'G', type: 'grouped' }, { name: 'S', type: 'simple' }, { name: 'E', type: 'external' }];
+  expect(namesBy(docs, 'type', 'asc')).toEqual(['E', 'G', 'None', 'S', 'V']);
+  expect(namesBy(docs, 'type', 'desc')).toEqual(['V', 'None', 'S', 'G', 'E']);
+});
+
+test('sorts by date modified, a missing date last', () => {
+  const docs = [{ name: 'Missing' }, { name: 'Empty', date_modified_gmt: '' }, { name: 'Mid', date_modified_gmt: '2026-10-05T22:20:33' },
+    { name: 'New', date_modified_gmt: '2026-12-01T08:00:00' }, { name: 'Old', date_modified_gmt: '2025-12-31T23:59:59' }];
+  expect(namesBy(docs, 'date_modified_gmt', 'desc')).toEqual(['New', 'Mid', 'Old', 'Missing', 'Empty']);
+  expect(namesBy(docs, 'date_modified_gmt', 'asc')).toEqual(['Old', 'Mid', 'New', 'Missing', 'Empty']);
+});
+
+test('sorts by stock status', () => {
+  // The quantities run the other way, so sorting by quantity would not pass.
+  const docs = [{ name: 'Missing', stock_quantity: 5 }, { name: 'Out', stock_status: 'outofstock', stock_quantity: 1 },
+    { name: 'In', stock_status: 'instock', stock_quantity: 3 }, { name: 'Back', stock_status: 'onbackorder', stock_quantity: 2 }];
+  expect(namesBy(docs, 'stock_status', 'asc')).toEqual(['In', 'Back', 'Out', 'Missing']);
+  expect(namesBy(docs, 'stock_status', 'desc')).toEqual(['Out', 'Back', 'In', 'Missing']);
+});
+
+test.each(['name', 'sku', 'barcode', 'price', 'stock'])('the five older fields sort as the library does: %s', field => {
+  const values = products.map(doc => catalogueSortValue(doc, field, traits, { currency: 'USD' }));
+  expect(values).toEqual(products.map(doc => productSortValue(doc as any, field, traits, { currency: 'USD' })));
+  expect(values.some(value => value !== undefined)).toBe(true);
+});
+
+test('an unknown field leaves the order alone', () => {
+  const docs = [{ name: 'B', total_sales: 2 }, { name: 'C', total_sales: 3 }, { name: 'A', total_sales: 1 }];
+  expect(docs.map(doc => catalogueSortValue(doc, 'total_sales', traits))).toEqual([undefined, undefined, undefined]);
+  expect(namesBy(docs, 'total_sales', 'asc')).toEqual(['B', 'C', 'A']);
+  expect(namesBy(docs, 'total_sales', 'desc')).toEqual(['B', 'C', 'A']);
 });
