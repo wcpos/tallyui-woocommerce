@@ -49,6 +49,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
   - **PARTIAL:** some of it is there.
   - **MISSING:** none of it is there.
   - **UNVISITED:** not reached, and left out of the percentage.
+  - **NOT PLANNED:** left out on purpose; the row gives the reason. It is not an open row.
 - **Kind:** look, behaviour or money. **Size:** S is one small PR, M several PRs, L a workstream.
 - **Paths:**
   - `core/` is the monorepo's `packages/core/src/screens/main/`;
@@ -84,12 +85,12 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 10 | Rail width follows Scale | drawer rail 56/64/80 | W/components/app-rail.tsx | MATCH | – | – | `w-16` is 16 spacing units, as v2's `useRailWidth`, and Scale sets the unit; read from code, not measured |
 | 11 | Phone drawer | drawer | W/components/drawer-content.tsx | MATCH | – | – | |
 | 12 | Screen bar: menu, store, offline badge, bell, avatar | core/components/bar-controls | W/components/register-bar-shell.tsx | MATCH | – | – | |
-| 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | MISSING | behaviour | L | Empty sheet only: no feed, kinds or mark-read |
+| 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | NOT PLANNED | behaviour | L | No notification feed: the app keeps its own notices (ruled 26 Dec 2026) |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
 | 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
-| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no logo or progress bar |
+| 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | Plain "Connecting to…" text, no progress bar. Only the loader is to be built until the app has a mark of its own (ruled 26 Dec 2026) |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
 | 20 | Themes, fonts, Scale, icon set | theme settings | theme-settings.tsx, W/themes.css | PARTIAL | look | S | Ten themes, fonts and Scale are there; no icon-set choice |
 | 21 | Translations | i18n throughout | none in W; L/components/src/i18n is en only | MISSING | behaviour | L | The app hard-codes English and does not use the library's `useT` |
@@ -122,7 +123,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 38 | General: store name, language | core/settings/general.tsx:242 | W/components/settings/general-settings.tsx | PARTIAL | behaviour | S | Locked "Set in WooCommerce"; v2 edits them |
 | 39 | General: currency position, separators, decimals, grouping | general.tsx | general-settings.tsx, W/lib/money/store-money.ts | PARTIAL | money | M | Locked to the store; no lakh or wan grouping |
 | 40 | General: default customer, customer is cashier, restore server settings | general.tsx | general-settings.tsx:151 | MATCH | – | – | |
-| 41 | Tax: based on, totals display, shop and cart display, suffix | core/settings/tax.tsx:142-218 | W/components/settings/tax-settings.tsx:60-100 | PARTIAL | money | M | Every row is locked; a v2 till can override them |
+| 41 | Tax: based on, totals display, shop and cart display, suffix | core/settings/tax.tsx:142-218 | W/components/settings/tax-settings.tsx:60-100 | NOT PLANNED | money | M | Every row stays locked to the store: the tax address basis and the tax display are the store's to set (ruled 26 Dec 2026) |
 | 42 | Barcode scanning settings | core/settings/barcode-scanning | W/components/settings/barcode-scanning-settings.tsx:287 | PARTIAL | behaviour | M | Thresholds, prefix, suffix, sound, test panel match; no BLE, keyboard register flow, device chooser or reset notice |
 | 43 | Customer display (settings page, pairing, second screen) | core/settings/customer-display, core/pos/customer-display | none mounted (L has screen and pairing) | MISSING | behaviour | L | Library has it; the app mounts none of it |
 | 44 | Products display options | core/pos/products/ui-settings-form.tsx | W/components/catalogue-display-options.tsx | PARTIAL | look | S | No meta-data keys field |
@@ -195,7 +196,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 |---|---|---|---|---|---|---|---|
 | 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | tender-pane.tsx:16-20 | MISSING | behaviour | L | `pos_cash` and `pos_card` only |
 | 96 | Order-pay webview (Legacy tab) | PaymentWebview | none | MISSING | behaviour | L | |
-| 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | PARTIAL | look | S | No Payments / Legacy tabs |
+| 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | NOT PLANNED | look | S | No Legacy tab, so no tabs: the store's payment methods (row 95) replace it (ruled 26 Dec 2026) |
 | 98 | Cash keypad | tender/tender-pane.tsx | tender-pane.tsx | MATCH | – | – | |
 | 99 | Quick-cash chips | tender-figures.ts:25 | L `quickTenderedAmounts` | MATCH | – | – | |
 | 100 | Change due | tender-pane | tender-pane (`changeMinor`) | MATCH | – | – | |
