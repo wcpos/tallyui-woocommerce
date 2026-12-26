@@ -58,10 +58,10 @@ function OrderStoreReady() {
 async function renderTill(preventOverselling = true) {
   const send = vi.fn(async () => ({ kind: 'results' as const, results: [] }));
   const storage = getRxStorageMemory();
-  const till = (docs: SaleScreenProps['products'], productsLoaded?: boolean) => <SessionProvider>
+  const till = (docs: SaleScreenProps['products'], productsLoaded?: boolean, status: SaleScreenProps['status'] = 'ready') => <SessionProvider>
     <OutboxProvider transportFor={() => ({ send })} storage={storage}>
       <OrderStoreReady />
-      <SaleScreen {...props} products={docs} productsLoaded={productsLoaded} storeSettings={{ ...noTaxSettings, preventOverselling }} />
+      <SaleScreen {...props} products={docs} productsLoaded={productsLoaded} status={status} storeSettings={{ ...noTaxSettings, preventOverselling }} />
       <PortalHost />
     </OutboxProvider>
   </SessionProvider>;
@@ -71,7 +71,7 @@ async function renderTill(preventOverselling = true) {
   expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toBe('3');
   act(() => dismissToast());
   return { send, drop: (doc: SaleScreenProps['products'][number] = { ...products[0], stock_quantity: 1 }) => view.rerender(till([doc])),
-    rerender: (docs: SaleScreenProps['products'], productsLoaded?: boolean) => view.rerender(till(docs, productsLoaded)) };
+    rerender: (...args: Parameters<typeof till>) => view.rerender(till(...args)) };
 }
 
 const checkoutButton = () => screen.getByTestId('cart-checkout');
@@ -150,4 +150,24 @@ test('with prevent overselling off, no notice and Checkout opens the tender', as
   fireEvent.click(checkoutButton());
   expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
   expect(screen.queryByTestId('cart-checkout')).toBeNull();
+}, 20_000);
+
+test('while the products re-download, a missing product does not block Checkout; one short of stock does', async () => {
+  const app = await renderTill();
+  const notice = () => within(screen.getByTestId('cart-conditions-notice'));
+  // Ready: a missing product is out of stock.
+  app.rerender([], true);
+  expect(notice().getByText('Espresso out of stock')).not.toBeNull();
+  fireEvent.click(checkoutButton());
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  // Clearing, the product back and short of stock.
+  app.rerender([{ ...products[0], stock_quantity: 1 }], true, 'syncing');
+  expect(notice().getByText('Only 1 available for Espresso')).not.toBeNull();
+  fireEvent.click(checkoutButton());
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  // Clearing, the product not back yet.
+  app.rerender([], true, 'syncing');
+  expect(screen.queryByTestId('cart-conditions-notice')).toBeNull();
+  fireEvent.click(checkoutButton());
+  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
 }, 20_000);
