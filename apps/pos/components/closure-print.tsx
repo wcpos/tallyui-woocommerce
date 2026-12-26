@@ -41,25 +41,26 @@ export function closureContext(storeName: string, currency: string, locale: stri
   return ctx;
 }
 
-export function ClosurePrint({ kind, closure, expected, storeName, currency, locale = 'en-US', copy, registerName, resolveCashierName }: {
-  storeName: string; currency: string; locale?: string; copy?: boolean;
+export function ClosurePrint({ kind, closure, expected, storeName, currency, locale = 'en-US', copy, registerName, resolveCashierName, preview }: {
+  storeName: string; currency: string; locale?: string; copy?: boolean; preview?: boolean;
   registerName?: string; resolveCashierName?: (id: string) => string;
 } & ({ kind?: 'z'; closure: Closure; expected?: never } | { kind: 'x'; closure: RegisterSession; expected: Record<string, number> })) {
   const formatMoney = useFormatStoreMoney();
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    if (preview || Platform.OS !== 'web' || typeof document === 'undefined') return;
     const style = document.createElement('style');
     // The root PortalHost puts the report beside the application and dialog overlays.
     style.textContent = '@media print { [data-print="hide"], :has(> [data-print="closure"]) > :not([data-print="closure"]) { display: none !important } [data-print="closure"] { display: flex !important } }';
     document.head.appendChild(style);
     return () => style.remove();
-  }, []);
+  }, [preview]);
   const ctx = closureContext(storeName, currency, locale, formatMoney, expected);
   const { closure: report, store, register, order, i18n } = kind === 'x' ? buildXReportDocument(closure, ctx) : buildClosureDocument(closure, ctx);
   const { breakdowns } = report;
   const openedBy = kind === 'x' ? closure.opened_by : report.opened_by;
   return (
-    <View testID="closure-print-document" dataSet={{ print: 'closure' }} style={{ display: 'none' }} className="gap-2 p-4">
+    <View testID={preview ? 'closure-preview-document' : 'closure-print-document'} className="gap-2 p-4"
+      dataSet={preview ? undefined : { print: 'closure' }} style={preview ? undefined : { display: 'none' }}>
       <Text accessibilityRole="header">{`${String(store.name)} — ${kind === 'x' ? i18n.x_report : `${i18n.closure} #${closure.number}`}`}</Text>
       {copy && <Text>{i18n.copy}</Text>}
       <Text>{`Register: ${String(register.name || registerName || register.id)}`}</Text>
