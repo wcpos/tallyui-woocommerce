@@ -76,7 +76,8 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
       return createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children: gone ? null : children });
     },
   });
-  await waitFor(() => expect(result.current.store.parked).toHaveLength(carts.length));
+  // A held sale comes back by itself, and may leave the list before anyone looks.
+  if (!heldCartKey) await waitFor(() => expect(result.current.store.parked).toHaveLength(carts.length));
   const addProduct = (product: (typeof products)[number]) =>
     act(() => { result.current.sale.add(catalogueEntries([product], traits, { currency: 'USD' })[0], traits); });
   const openLine = () => addProduct(products[0]);
@@ -500,8 +501,10 @@ test.each([
 
 test('P24: a held sale that comes back by itself says both troubles in one message', async () => {
   localStorage.setItem('held', 'parked');
-  holdDelete().reject(new Error('disk full'));
+  const deletion = holdDelete();
   const { say, lines } = await setup([{ ...parkedSale, coupons: ['ten'] }], { applyCoupon: refuseCoupon, heldCartKey: 'held' });
+  await waitFor(() => expect(deletion.asked).toHaveBeenCalledExactlyOnceWith('parked'));
+  deletion.reject(new Error('disk full'));
   await waitFor(() => expect(say).toHaveBeenCalledTimes(2));
   expect(say.mock.calls).toEqual([[undefined], [`${TEN_REMOVED} ${NOT_REMOVED}`]]);
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
