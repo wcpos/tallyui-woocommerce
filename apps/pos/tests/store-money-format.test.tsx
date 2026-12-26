@@ -3,7 +3,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChangeDisplay } from '@tallyui/components';
-import type { Money, StoreSettings } from '@tallyui/core';
+import type { Money, StoreSettings, SyncContext } from '@tallyui/core';
 import Catalogue from '../app/catalogue';
 import TaxSettingsRoute from '../app/settings/tax';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
@@ -17,6 +17,7 @@ const euroStore: StoreSettings = {
 
 const mocks = vi.hoisted(() => ({
   session: null as unknown,
+  ready: true,
   storeSettings: vi.fn(),
   createConnector: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn(), canGoBack: () => false, back: vi.fn() },
@@ -31,7 +32,7 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('../lib/auth/session-context', () => ({
   useSession: () => ({
-    session: mocks.session, ready: true,
+    session: mocks.session, ready: mocks.ready,
     signOut: vi.fn(), cashiers: [], switchCashier: vi.fn(), removeCashier: vi.fn(), startAddCashier: vi.fn(),
   }),
 }));
@@ -57,6 +58,7 @@ vi.mock('../components/settings/tax-settings', () => ({ TaxSettings: () => <span
 const fetchStub = vi.fn<typeof fetch>(async () => { throw new Error('no network in this test'); });
 
 beforeEach(() => {
+  mocks.ready = true;
   mocks.session = {
     site: {
       name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -97,6 +99,30 @@ test('without a session nothing is fetched and the state is loading', async () =
   expect(fetchStub).toHaveBeenCalledTimes(0);
   // No store format: the display falls back to Intl, as outside any provider.
   expect(screen.queryByText(/1\.234,50/)).toBeNull();
+});
+
+// A till opened after its access token ran out: `ready` turns true when the session's first renewal has ended.
+test('the settings wait for the renewed sign-in and are asked for once, with the new token', async () => {
+  const asked: unknown[] = [];
+  mocks.createConnector.mockImplementation(() => ({
+    id: 'woocommerce', auth: { getHeaders: ({ token }: { token: string }) => ({ Authorization: `Bearer ${token}` }) },
+    storeSettings: mocks.storeSettings,
+  }));
+  // The headers are a getter over the latest token, so they are read when the call is made.
+  mocks.storeSettings.mockImplementation(async (context: SyncContext) => { asked.push(context.headers); return euroStore; });
+  mocks.ready = false;
+  const tree = () => <StoreSettingsProvider><StoreState /></StoreSettingsProvider>;
+  const { rerender } = render(tree());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(mocks.storeSettings).toHaveBeenCalledTimes(0);
+  expect(mocks.createConnector).toHaveBeenCalledTimes(0);
+  expect(screen.getByTestId('store-state').textContent).toBe('loading');
+  const session = mocks.session as { site: unknown; tokens: Record<string, unknown> };
+  mocks.session = { ...session, tokens: { ...session.tokens, accessToken: 'renewed' } };
+  mocks.ready = true;
+  act(() => { rerender(tree()); });
+  await waitFor(() => { expect(screen.getByTestId('store-state').textContent).toBe('ready'); });
+  expect(asked).toEqual([{ Authorization: 'Bearer renewed' }]);
 });
 
 test('catalogue and the tax settings route share one store-settings fetch', async () => {
