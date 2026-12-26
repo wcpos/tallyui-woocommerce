@@ -65,11 +65,12 @@ export function variationsFoundLabel(count: number, term: string): string {
   return `${variationsLabel(count)} found for "${term}"`;
 }
 
-/** v2's variationAllMatch for one criterion: a variation without that attribute ("Any") matches, else the option must. */
-export function variationMatches(variation: VariationDoc, match: VariationMatch | undefined): boolean {
-  if (!match) return true;
-  const own = variation.attributes?.find(attribute => attribute.name === match.name);
-  return own === undefined || own.option === match.option;
+/** v2's variationAllMatch: each selected attribute must match, with a missing attribute counting as "Any". */
+export function variationMatches(variation: VariationDoc, matches: readonly VariationMatch[]): boolean {
+  return matches.every(match => {
+    const own = variation.attributes?.find(attribute => attribute.name === match.name);
+    return own === undefined || own.option === match.option;
+  });
 }
 
 /** v2's resolveVariationName (cells/variation-name.tsx): the variation's own options, else its name. */

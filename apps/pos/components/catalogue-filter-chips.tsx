@@ -146,8 +146,8 @@ const TERM_SEARCH = { categories: 'Search Categories', tags: 'Search Tags' } as 
  *  by name, and the empty copy on a miss. Flat: v2's category tree needs parent data the connector does not sync.
  *  The primitives' Popover anchors it under the chip (TallyUI's ComboboxContent does no positioning), and its
  *  overlay closes it on an outside press, as menu-chip.tsx does; v2's panel is `max-h-75 w-80` (combobox.tsx:183). */
-function TermSearchMenu({ field, options, selected, emptyText, search, onChoose, onLongPress, children }: {
-  field: 'categories' | 'tags'; options: ChipOption[]; selected: { value: string; label: string } | undefined;
+export function TermSearchMenu({ testID, options, selected, emptyText, search, onChoose, onLongPress, children }: {
+  testID: string; options: ChipOption[]; selected: { value: string; label: string } | undefined;
   emptyText?: string; search: string; onChoose(value: string): void; onLongPress?(): void; children: ReactNode;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -157,11 +157,11 @@ function TermSearchMenu({ field, options, selected, emptyText, search, onChoose,
   const shown = options.filter(option => option.label.toLowerCase().includes(term));
   return <Popover.Root open={open} onOpenChange={toggle}>
     <Popover.Trigger asChild>
-      <Pressable testID={`filter-pill-${field}`} role="button" className="flex-row items-center gap-1.5" onLongPress={onLongPress}>{children}</Pressable>
+      <Pressable testID={testID} role="button" className="flex-row items-center gap-1.5" onLongPress={onLongPress}>{children}</Pressable>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Overlay testID={`filter-pill-${field}-overlay`} style={StyleSheet.absoluteFill} />
-      <Popover.Content testID={`filter-pill-${field}-menu`} align="start" sideOffset={4}
+      <Popover.Overlay testID={`${testID}-overlay`} style={StyleSheet.absoluteFill} />
+      <Popover.Content testID={`${testID}-menu`} align="start" sideOffset={4}
         className="z-50 max-h-75 w-80 rounded-md border border-border bg-popover p-1 shadow-md outline-none">
         {/* Inside the portal: the primitives' Portal carries only the Popover's own context across. */}
         <Combobox value={selected} onValueChange={option => { if (option) onChoose(option.value); }}
@@ -169,13 +169,13 @@ function TermSearchMenu({ field, options, selected, emptyText, search, onChoose,
           {/* v2's ComboboxInput: focused on open, `mb-2` above the rows (combobox.tsx:238-245), a 44 field. The unstyled
               primitive: TallyUI's styled one adds `flex-1`, which folds the field's height in this column. */}
           <ComboboxPrimitive.Input asChild placeholder={search}>
-            <TextInput testID={`filter-pill-${field}-search`} autoFocus placeholderTextColorClassName="accent-muted-foreground"
+            <TextInput testID={`${testID}-search`} autoFocus placeholderTextColorClassName="accent-muted-foreground"
               className="mb-2 h-11 rounded-md border border-border px-3 text-base text-foreground web:outline-none" />
           </ComboboxPrimitive.Input>
           {shown.length ? shown.map(option => <ComboboxItem key={option.value} value={option.value} label={option.label}
             testID={option.testID}><Text>{option.label}</Text></ComboboxItem>)
             /* v2's ComboboxEmpty row (combobox.tsx:312-317); TallyUI's prints fixed copy. */
-            : <Text testID={`filter-pill-${field}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
+            : <Text testID={`${testID}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
         </Combobox>
       </Popover.Content>
     </Popover.Portal>
@@ -213,7 +213,7 @@ function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, s
     {extra > 0 && <Text className={filterChipTextClassName(active)}>{`+${extra}`}</Text>}
   </>;
   return <View className={filterChipClassName(active)}>
-    {search && field !== 'stock_status' ? <TermSearchMenu field={field} options={options} selected={selected} emptyText={emptyText}
+    {search && field !== 'stock_status' ? <TermSearchMenu testID={`filter-pill-${field}`} options={options} selected={selected} emptyText={emptyText}
       search={search} onChoose={onChoose} onLongPress={onLongPress}>{face}</TermSearchMenu> : <Select value={selected} onValueChange={option => { if (option) onChoose(option.value); }}>
       {/* v2's filter chips draw no chevron (filter-bar). */}
       <SelectTrigger testID={`filter-pill-${field}`} chevron={false} onLongPress={onLongPress} className="h-auto w-auto justify-start gap-1.5 rounded-none border-0 bg-transparent px-0 py-0">
