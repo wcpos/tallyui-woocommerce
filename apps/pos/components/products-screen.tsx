@@ -11,8 +11,7 @@
 // Deviations: no inline editing, Manage toggle, Actions column or column reordering, since
 // edits must go through the store's REST API; the products collection is replicated from the server, so this
 // screen takes plain docs and never touches it. The Featured and Brands chips are still missing: they need
-// connector data the app does not sync. The drilled view has no per-attribute variation selects or variation
-// search: an option's match shows as one chip that clears it.
+// connector data the app does not sync. The drill's search and attribute filters sit above the table's labels.
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -44,6 +43,7 @@ import { AreaDisplayOptions } from './area-display-options';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { BrowseCrumb } from './browse-terms-view';
 import { CatalogueFilterChips } from './catalogue-filter-chips';
+import { VariationFilterStrip } from './variation-filter-strip';
 import { EmptyState } from './empty-state';
 import { LevelBack } from './level-back';
 import { foundVariations, PlainAttributes, ProductAttributes, variationMatches, variationName, variationsFoundFor } from './product-attributes';
@@ -119,8 +119,8 @@ interface ProductDoc {
   variation_docs?: VariationDoc[];
 }
 
-/** v2's Drill: the product, the search it was opened under, and an option's match. */
-interface Drill { id: number; query: string; match?: VariationMatch; found: boolean }
+/** v2's Drill: the product, the search it was opened under, and the selected options. */
+interface Drill { id: number; query: string; matches: VariationMatch[]; found: boolean }
 type OnDrill = (doc: ProductDoc, match?: VariationMatch) => void;
 type ProductRow = ProductDoc | { id: string; variationOf: ProductDoc; variation: VariationDoc };
 
@@ -256,11 +256,11 @@ function VariationTouchRow({ variation, parent, currency, locale }: { variation:
   </View>;
 }
 
-/** v2's DrillPane rows: the drilled product's published variations that pass the Stock Status chip and the match. */
-function drilledVariations(parent: ProductDoc, filters: CatalogueFilters, match: VariationMatch | undefined, term: string): VariationDoc[] {
+/** v2's DrillPane rows: the drilled product's published variations that pass the Stock Status chip and all selected options. */
+function drilledVariations(parent: ProductDoc, filters: CatalogueFilters, matches: readonly VariationMatch[], term: string): VariationDoc[] {
   const published = (parent.variation_docs ?? []).filter(variation => variation.status === undefined || variation.status === 'publish');
   return foundVariations(published, term, v => v).filter(variation => (filters.stock_status === undefined || resolveStock(variation) === filters.stock_status)
-    && variationMatches(variation, match));
+    && variationMatches(variation, matches));
 }
 
 function termNames(terms: { name?: string }[] | undefined): string {
@@ -428,7 +428,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
       if (match || !next.has(doc.id)) next.add(doc.id); else next.delete(doc.id);
       return next;
     });
-    else setDrill({ id: doc.id, query, match, found: !match && variationsFoundFor(connector.traits.product.getVariants?.(doc) ?? [], query) > 0 });
+    else setDrill({ id: doc.id, query, matches: match ? [match] : [], found: !match && variationsFoundFor(connector.traits.product.getVariants?.(doc) ?? [], query) > 0 });
   }, [inline, query, connector.traits.product]);
 
   function clear() { set(''); setFilters({}); }
@@ -472,9 +472,11 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
   const listed = useMemo(() => sortProducts([...shown], sort,
     (doc, field) => columns.find(column => column.id === field)?.sortValue?.(doc)) as ProductDoc[], [shown, columns, sort]);
   const items = useMemo(() => listed.flatMap<ProductRow>(doc => inline && expanded.has(doc.id) && doc.type === 'variable'
-    ? [doc, ...drilledVariations(doc, filters, undefined, query).map(variation => ({ id: `variation-${variation.id}`, variationOf: doc, variation }))]
+    ? [doc, ...drilledVariations(doc, filters, [], query).map(variation => ({ id: `variation-${variation.id}`, variationOf: doc, variation }))]
     : [doc]), [listed, inline, expanded, filters, query]);
-  const variations = useMemo(() => drilled ? drilledVariations(drilled, filters, drill?.match, drill?.found ? query : '') : [], [drilled, filters, drill?.match, drill?.found, query]);
+  const variationSearch = drill?.found ? query.trim() : '';
+  const variations = useMemo(() => drilled && drill ? drilledVariations(drilled, filters, drill.matches, variationSearch) : [],
+    [drilled, filters, drill, variationSearch]);
   const bodyColumns = useMemo(() => centred(tableColumns).map(column => ({ ...column, render: (item: ProductRow) => {
     if (!('variationOf' in item)) return column.render(item);
     const cell = centred(variationColumns(tableColumns, item.variationOf)).find(cell => cell.id === column.id)!.render(item.variation);
@@ -486,35 +488,27 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
     <EmptyState kind="no-results" title="No variations found" />
   );
   // v2's DrillIn: the crumb, then the pane on its own card, the variations under the table's labels.
-  const pane = drilled ? (
+  const pane = drilled && drill ? (
     // v2's drill-in.tsx:58-70: the focused crumb and variations share Escape-to-back.
     <LevelBack testID="products-variations-pane" onBack={() => setDrill(null)}>
       <View testID="products-crumb-row" className={`flex-row flex-wrap items-center gap-2 pb-2 ${gutter}`}>
         <BrowseCrumb key={drilled.id} autoFocus place={null} onRoot={() => setDrill(null)} product={{ name: drilled.name, onBack: () => setDrill(null) }} />
-        {drill?.match ? (
-          <Button testID="products-variation-match" accessibilityLabel={`Clear ${drill.match.name}: ${drill.match.option}`}
-            variant="outline" size="sm" onPress={() => setDrill({ ...drill, match: undefined })}>
-            <Text>{`${drill.match.name}: ${drill.match.option} ×`}</Text>
-          </Button>
-        ) : null}
-        {drill?.found ? (
-          <Button testID="products-variation-search" accessibilityLabel={`Clear search: ${query.trim()}`}
-            variant="outline" size="sm" onPress={() => setDrill({ ...drill, found: false })}>
-            <Text>{`Search: ${query.trim()} ×`}</Text>
-          </Button>
-        ) : null}
       </View>
-      {/* Only the list: a broken row leaves the crumb and Escape, the way back. */}
-      <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-variations-surface">
-        {variations.length === 0 ? noVariations : touchRows ? (
+      {/* A broken row leaves the filters available as well as the crumb and Escape. */}
+      <TableSurface testID="products-variations-surface">
+        <ListErrorBoundary>
+          <VariationFilterStrip attributes={drilled.attributes ?? []} matches={drill.matches} search={variationSearch}
+            onChange={matches => setDrill({ ...drill, matches })} onClearSearch={() => setDrill({ ...drill, found: false })} />
+        </ListErrorBoundary>
+        <ListErrorBoundary resetKey={JSON.stringify([variationSearch, drill.matches])}>{() => variations.length === 0 ? noVariations : touchRows ? (
           <ScrollView testID="products-variations-body">
             {variations.map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={drilled} currency={currency} locale={locale} />)}
           </ScrollView>
         ) : (
           // In the doc's order, as v2's pane lists them (menu_order); its head row has no sort.
           <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} showUnsellable />
-        )}
-      </TableSurface>}</ListErrorBoundary>
+        )}</ListErrorBoundary>
+      </TableSurface>
     </LevelBack>
   ) : null;
 
@@ -555,7 +549,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
                 {rowChevron(doc.id)}
               </View>
             </View>
-            {inline && expanded.has(doc.id) && doc.type === 'variable' && drilledVariations(doc, filters, undefined, query)
+            {inline && expanded.has(doc.id) && doc.type === 'variable' && drilledVariations(doc, filters, [], query)
               .map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={doc} currency={currency} locale={locale} />)}</Fragment>
           ))}
         </ScrollView>

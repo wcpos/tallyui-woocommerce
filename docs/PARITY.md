@@ -290,7 +290,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MISSING | behaviour | M | |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
 | 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2. The choice is not remembered (v2 keeps it), and there is no Date created column, which the product schema does not sync |
-| 164 | Products variations | display-options.tsx | products-screen.tsx | PARTIAL | behaviour | S | No per-attribute selects or variation search in the drilled view |
+| 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
 | 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | Role, username and date modified remain open because the connector's `Customer` does not carry them. |
