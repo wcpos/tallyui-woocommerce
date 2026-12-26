@@ -20,7 +20,7 @@ test('exports selected closures with English headers and saved cashier display n
   expect(typeof csv).toBe('string');
   const [header, ...data] = csv.split('\r\n').map(line => line.split(',').map(cell => cell.slice(1, -1)));
   expect(header).toEqual(['Business day', 'Closure', 'Register', 'Store', 'Opened', 'Closed', 'Closer',
-    'Expected (cash)', 'Counted (cash)', 'Variance (cash)', 'Status']);
+    'Expected (cash)', 'Counted (cash)', 'Variance (cash)', 'Status', 'Note']);
   expect(csv).not.toContain('reports.');
   expect(data).toHaveLength(2);
   expect(data.map(row => row[0])).toEqual(['2026-10-02', '2026-10-01']);
