@@ -159,10 +159,10 @@ test('a failed re-download shows the error and releases the row', async () => {
   expect(screen.getByTestId('db-row-menu-products').getAttribute('aria-disabled')).not.toBe('true');
 });
 
-test('offline, Confirm shows the error without clearing the local copy', () => {
+test.each(['offline', 'online-website-unavailable'] as const)('%s, Confirm shows the error without clearing the local copy', status => {
   const onClear = vi.fn(async () => {});
   rows[0].onClear = onClear;
-  render(<OnlineStatusContext.Provider value={{ status: 'offline' }}><DatabaseCounts rows={rows} /><PortalHost /></OnlineStatusContext.Provider>);
+  render(<OnlineStatusContext.Provider value={{ status }}><DatabaseCounts rows={rows} /><PortalHost /></OnlineStatusContext.Provider>);
   fireEvent.click(screen.getByTestId('db-row-menu-products'));
   fireEvent.click(screen.getByTestId('db-row-clear-products'));
   fireEvent.click(screen.getByTestId('db-row-clear-confirm-products'));

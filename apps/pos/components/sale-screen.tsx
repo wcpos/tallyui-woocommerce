@@ -186,8 +186,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const inCart = useMemo(() => inCartCounts(sale.order.lineItems), [sale.order.lineItems]);
   const unmet = useMemo(() => props.storeSettings.preventOverselling === true && props.productsLoaded !== false
-    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId) : [],
-    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId]);
+    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId, props.status === 'ready') : [],
+    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId, props.status]);
   const receiptOrderId = sale.stage.kind === 'receipt' ? sale.stage.posOrder.id : null;
   const printCount = useReceiptPrintCount(receiptOrderId);
   const [receiptSettings] = useReceiptSettings();

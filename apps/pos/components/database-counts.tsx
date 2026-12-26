@@ -62,7 +62,7 @@ function CountRow({ row, onCount }: { row: DatabaseCountRow; onCount?(key: strin
   const { syncing, sync } = useManualSync(() => row.onSyncNow!());
   const [confirm, setConfirm] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const offline = useOnlineStatus().status === 'offline';
+  const reachable = useOnlineStatus().status === 'online-website-available';
   // Read through a ref so a new callback never resubscribes: one count subscription per collection
   const report = useRef({ key: row.key, onCount });
   report.current = { key: row.key, onCount };
@@ -87,7 +87,7 @@ function CountRow({ row, onCount }: { row: DatabaseCountRow; onCount?(key: strin
     if (clearing || !row.onClear) return;
     const error = { type: 'error', title: `Couldn’t finish re-downloading ${row.label}`,
       description: 'Check your connection and try again. If it keeps failing, reload the app.' } as const;
-    if (offline) return void toast(error);
+    if (!reachable) return void toast(error);
     setClearing(true);
     try {
       await row.onClear();

@@ -554,3 +554,64 @@ test('R5: clearAndSync after stop() starts no replication, reset or check', asyn
   await expect(catalogue.clearAndSync('products')).resolves.toBeUndefined();
   expect(counts()).toEqual(before);
 });
+
+/** Starts a catalogue, waits until it is ready and records what productsReady$ says from there. */
+async function readyCatalogue() {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  await vi.waitFor(async () => expect(await firstValueFrom(catalogue.productsReady$)).toBe(true));
+  const seen: boolean[] = [];
+  catalogue.productsReady$.subscribe(ready => seen.push(ready));
+  return { catalogue, seen };
+}
+
+test('R6: a coupons reset turns productsReady$ false until the coupons are back', async () => {
+  const { catalogue, seen } = await readyCatalogue();
+  try {
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('coupons');
+    await settle();
+    expect(seen).toEqual([true, false]);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true]));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R7: with both cleared, productsReady$ stays false until the later one is back, whichever that is', async () => {
+  const { catalogue, seen } = await readyCatalogue();
+  const clear = (name: 'products' | 'coupons') => {
+    const release = holdNextReset();
+    return { release, reset: catalogue.clearAndSync(name) };
+  };
+  try {
+    for (const productsFirst of [true, false]) {
+      const products = clear('products');
+      const coupons = clear('coupons');
+      const [first, last] = productsFirst ? [products, coupons] : [coupons, products];
+      first.release();
+      await first.reset;
+      await settle();
+      expect(seen.at(-1)).toBe(false);
+      last.release();
+      await last.reset;
+      await vi.waitFor(() => expect(seen.at(-1)).toBe(true));
+    }
+    expect(seen.filter(Boolean)).toHaveLength(3);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R8: a failed coupons reset gives productsReady$ back', async () => {
+  const { catalogue, seen } = await readyCatalogue();
+  try {
+    vi.mocked(resetCollection).mockRejectedValueOnce(new Error('reset failed'));
+    await expect(catalogue.clearAndSync('coupons')).rejects.toThrow('reset failed');
+    expect(seen).toEqual([true, false, true]);
+  } finally {
+    await catalogue.stop();
+  }
+});

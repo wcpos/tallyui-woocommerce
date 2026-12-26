@@ -52,7 +52,8 @@ export interface Catalogue {
   cadence: SyncCadenceRunner;
   // The products replication's notice; it follows the replication across clearAndSync.
   notice$: Observable<SyncNotice | undefined>;
-  // False until the current products replication's initial sync resolves; a products reset sets it false again.
+  // False until the first products sync resolves. A products or coupons reset sets it false again until that
+  // collection's new replication has synced; with both reset, until the later one is back.
   productsReady$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
   // Resolves once the new replication has downloaded the collection; does nothing after stop().
@@ -136,10 +137,15 @@ export async function startCatalogue(
   });
   const products$ = new BehaviorSubject(replication);
   const productsReady$ = new BehaviorSubject(false);
+  // The collections readiness waits for, each with the replication that ends the wait (undefined while it is swapped).
+  const waiting = new Map<'products' | 'coupons', TallyReplicationState<any> | undefined>();
+  const back = (name: 'products' | 'coupons') => { if (waiting.delete(name) && !waiting.size) productsReady$.next(true); };
   // A cancelled replication's initial sync never resolves, and a replaced one's is ignored.
-  const watchReady = (state: TallyReplicationState<any>) => void state.awaitInitialReplication()
-    .then(() => { if (state === replication) productsReady$.next(true); }, () => {});
-  watchReady(replication);
+  function watchReady(name: 'products' | 'coupons', state: TallyReplicationState<any>) {
+    waiting.set(name, state);
+    void state.awaitInitialReplication().then(() => { if (waiting.get(name) === state) back(name); }, () => {});
+  }
+  watchReady('products', replication);
   let stopped = false;
   const resets = new Map<string, Promise<void>>();
   // stop() waits for these, the swaps of a replication, but not for a re-download.
@@ -152,7 +158,8 @@ export async function startCatalogue(
   }
   async function reset(name: 'products' | 'coupons') {
     const products = name === 'products';
-    if (products) productsReady$.next(false);
+    waiting.set(name, undefined);
+    productsReady$.next(false);
     (products ? reconcile : couponReconcile).stop();
     pullLogs[products ? 0 : 1].unsubscribe();
     let state: TallyReplicationState<any>;
@@ -163,12 +170,13 @@ export async function startCatalogue(
       });
     } catch (error) {
       // A failed reset keeps sync alive on whatever replication now holds, and nothing stays at syncing.
-      if (!stopped) { restart(name); if (products) productsReady$.next(true); }
+      if (!stopped) { restart(name); back(name); }
       throw error;
     }
     if (stopped) { await state.cancel(); return undefined; }
-    if (products) { products$.next(replication = state); watchReady(state); }
+    if (products) products$.next(replication = state);
     else couponReplication = state;
+    watchReady(name, state);
     restart(name);
     return state;
   }
