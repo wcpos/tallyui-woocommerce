@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -79,14 +79,15 @@ test('All products opens every product under the crumb Categories › All produc
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesAll products');
 });
 
-test('a search inside a level applies within the level, and Browse by stays in it', () => {
+test('a search inside a level applies within the level, and Browse by stays in it', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   search('T-Shirt');
+  await screen.findByTestId('browse-level-empty');
   expect(productTiles()).toEqual([]);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
   search('Espresso');
-  expect(productTiles()).toEqual(['product-tile-80']);
+  await waitFor(() => expect(productTiles()).toEqual(['product-tile-80']));
   expect(footer()).toBe('Showing 1 of 3');
 });
 
@@ -125,14 +126,15 @@ test('the grid view root has no table card', () => {
   expect(screen.queryByTestId('browse-root-card')).toBeNull();
 });
 
-test('a search at the root shows the matching products, and clearing it brings the tiles back', () => {
+test('a search at the root shows the matching products, and clearing it brings the tiles back', async () => {
   render(<CatalogueView {...props} />);
   search('Cold');
+  await screen.findByTestId('product-tile-84');
   expect(screen.queryByTestId('browse-all-products')).toBeNull();
   expect(productTiles()).toEqual(['product-tile-84']);
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
   search('');
-  expect(termIds()).toEqual(['browse-all-products', 'browse-term-25', 'browse-term-27']);
+  await waitFor(() => expect(termIds()).toEqual(['browse-all-products', 'browse-term-25', 'browse-term-27']));
   expect(productTiles()).toEqual([]);
 });
 

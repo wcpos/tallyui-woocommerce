@@ -2,7 +2,7 @@
 import type { JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import { Path } from 'react-native-svg';
-import { createSvgIcon, Switch, Text } from '@tallyui/components';
+import { createSvgIcon, IconButton, Switch, Text } from '@tallyui/components';
 
 // TallyUI 3.19.0's SelectTrigger draws a chevron at 50% of the text colour; v2's is text-muted-foreground
 // (select/index.tsx:141), so the settings select faces pass chevron={false} and draw this one.
@@ -27,4 +27,13 @@ export function SwitchRow({ label, testID, accessibilityLabel, checked, disabled
       <FieldLabel>{label}</FieldLabel>
     </Pressable>
   </View>;
+}
+
+/** A column row's Move up and Move down, TallyUI's CartColumnsForm buttons in place of v2's drag handle (columns-form.tsx). */
+export function ColumnMoveButtons({ label, testID, first, last, onMove }: { label: string; testID: string; first: boolean; last: boolean; onMove(by: -1 | 1): void }): JSX.Element {
+  const icon = <ChevronDownIcon size={18} strokeWidth={1.5} />;
+  return <>{([['up', -1, first], ['down', 1, last]] as const).map(([way, by, off]) => <IconButton key={way} size="sm" testID={`${testID}-${way}`}
+    accessibilityLabel={`Move ${label} ${way}`} disabled={off} aria-disabled={off} onPress={() => onMove(by)}>
+    {way === 'up' ? <View style={{ transform: [{ rotate: '180deg' }] }}>{icon}</View> : icon}
+  </IconButton>)}</>;
 }
