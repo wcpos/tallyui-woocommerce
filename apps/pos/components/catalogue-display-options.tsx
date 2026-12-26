@@ -46,7 +46,7 @@ export function SettingsTrigger({ testID, label, tooltip, onPress, className }: 
 }
 
 /** v2's Product settings trigger in the search row: a sliders icon with the tooltip "Product settings". `h-11 w-11` is
- *  v2's IconButton `size-ctl`, 44 px (monorepo packages/components/src/icon-button/index.tsx:26), over TallyUI's 40. */
+ *  v2's IconButton `size-ctl`, 44 px (monorepo packages/components/src/icon-button/index.tsx:26), matching TallyUI's default. */
 export function CatalogueSettingsButton({ onPress }: { onPress(): void }): JSX.Element {
   return <SettingsTrigger testID="catalogue-settings-button" label="Product settings" tooltip="Product settings" onPress={onPress}
     className="h-11 w-11" />;

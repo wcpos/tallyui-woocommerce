@@ -8,6 +8,11 @@ import {
 import type { PickerGroupState } from '../lib/catalogue/variation-match';
 import { ChevronDownIcon, SELECT_FACE } from './select-chevron';
 
+/** More than 10 values get the searchable combobox. */
+export function needsSearch(values: string[]): boolean {
+  return values.length > 10;
+}
+
 /**
  * v2's VariationSelect (variations-popover/select.tsx:53-122): up to 10 values a "Select an option" select, more a
  * searchable combobox. A value no variant takes with the cashier's other choices is disabled.
@@ -21,7 +26,7 @@ export function VariationSelect({ group, selected, onSelect }: {
   const value = selected ? { value: selected, label: selected } : undefined;
   const pick = (option: { value: string } | undefined) => { if (option && !off(option.value)) onSelect(option.value); };
 
-  if (group.values.length <= 10) {
+  if (!needsSearch(group.values)) {
     return (
       <Select value={value} onValueChange={pick}>
         <SelectTrigger testID={`variation-select-${group.name}`} className={SELECT_FACE} chevron={false}>

@@ -148,6 +148,18 @@ test('searches from two trimmed characters and attaches the selected summary', a
   expect(screen.queryByPlaceholderText('Search Customers')).toBeNull();
 });
 
+// A popover with a text field stays anchored on a phone: the keyboard would cover a bottom sheet.
+test('on a phone the panel stays anchored, and a typed search still attaches the picked customer', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  openPicker();
+  expect(classesOf('customer-select-panel')).toContain('w-80');
+  expect(classesOf('customer-select-panel')).not.toContain('bottom-0');
+  typeQuery('ge');
+  fireEvent.click(await screen.findByLabelText(geeLabel));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(summary);
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+});
+
 test('picking a customer preserves billing and shipping addresses', async () => {
   const billing = { country: 'GB', city: 'London', postcode: 'N1 1AA' };
   const shipping = { country: 'US', state: 'CA', city: 'Los Angeles', postcode: '90001' };

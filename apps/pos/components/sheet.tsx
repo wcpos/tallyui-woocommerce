@@ -13,7 +13,7 @@ export const LEFT_SHEET = 'fixed left-0 right-auto top-0 h-full w-full max-w-lg 
 /** v2's DialogFooter `destructive` slot (dialog/index.tsx): Button `outline-destructive`, a red border on the card fill
  *  with the foreground label. TallyUI has no such variant, so it is `outline` with v2's border and fill; the label
  *  takes the outline's `text-foreground`. The catalogue, area and cart settings sheets all draw this one.
- *  `h-11` is v2's Button `size.default` `h-ctl` (button/index.tsx; `--spacing-ctl: 44px`), over TallyUI's h-10. */
+ *  `h-11` matches both v2's Button `size.default` `h-ctl` (button/index.tsx, `--spacing-ctl: 44px`) and TallyUI's default. */
 export function RestoreDefaultsButton({ testID, onPress }: { testID: string; onPress(): void }): JSX.Element {
   return <Button testID={testID} variant="outline" className="h-11 border-destructive" onPress={onPress}>
     <Text testID={`${testID}-label`}>Restore Default Settings</Text>
