@@ -15,6 +15,7 @@ import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { useNearEnd } from '../lib/near-end';
 import { dayLabel } from '../lib/orders/order-days';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
 import { toast } from '../lib/toast/toast';
@@ -67,7 +68,7 @@ function sortable(id: CustomersColumnId): id is CustomerSortField {
   return id !== 'avatar_url' && id !== 'billing' && id !== 'shipping';
 }
 
-function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: ViewProps['style']): JSX.Element {
+function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: ViewProps['style'], zone?: string): JSX.Element {
   const className = cell(id);
   switch (id) {
     // v2 cells/avatar.tsx:19-23 draws size="lg", which is v2's size-10 (components/src/avatar/index.tsx:45): TallyUI's md, h-10.
@@ -82,7 +83,7 @@ function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: View
         {addressLines(c[id] ?? {}, { showName: true }).map((line, i) => <Text key={i}>{line}</Text>)}
       </TableCell>;
     // v2 customers/cells/date.tsx:18 leaves a missing date empty.
-    case 'date_created_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now)) || ''}</Text></TableCell>;
+    case 'date_created_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now, zone)) || ''}</Text></TableCell>;
   }
 }
 
@@ -199,6 +200,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const columns = visibleAreaColumns(CUSTOMERS_COLUMNS, settings);
   const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'avatar_url'));
   const now = new Date();
+  const zone = useStoreZone();
 
   const header = (
     <TableHeader><TableRow>
@@ -254,7 +256,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
           {header}
           <TableBody>
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
-              {columns.map(({ id }) => customerCell(id, c, now, resize.style(id)))}
+              {columns.map(({ id }) => customerCell(id, c, now, resize.style(id), zone))}
               <TableCell className={`${CELL} w-16 flex-none`}>
                 <IconButton testID="customer-open-button" accessibilityLabel="Open customer" variant="ghost" size="sm" disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>
               </TableCell>

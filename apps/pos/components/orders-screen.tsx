@@ -6,6 +6,7 @@ import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { CashierName } from '../lib/auth/cashier-name';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
@@ -27,14 +28,13 @@ import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
+import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { RefusedOrdersNotice } from './refused-orders-notice';
 import { toast } from '../lib/toast/toast';
 
-// The app has no store timezone yet (lib/orders/order-days.ts)
-const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
@@ -54,6 +54,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   mailer?: ReceiptMailer | null;
 }) {
   const outbox = useOutbox();
+  const zone = useStoreZone(), timezone = zone ?? 'device';
   const register = useRegister();
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
@@ -128,7 +129,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     setLoading(true);
     setFailed(false);
     try {
-      const result = await (fields.length > 0 ? history!.list(nextPage, query || undefined, orderFiltersQuery(value, TIMEZONE))
+      const result = await (fields.length > 0 ? history!.list(nextPage, query || undefined, orderFiltersQuery(value, timezone))
         : query ? history!.list(nextPage, query) : history!.list(nextPage));
       if (mine !== request.current) return;
       setOrders(current => [...new Map([...current, ...result.orders].map(order => [order.id, order])).values()]);
@@ -145,7 +146,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   useEffect(() => {
     if (outbox.enabled && history) void loadPage(1, search);
-  }, [outbox.enabled, history, search, value]);
+  }, [outbox.enabled, history, search, value, value.dateRange && timezone]);
 
   function scan(code: string) { if (outbox.enabled && opened === null && viewing === null) set(code); }
   // Orders keeps the claim while a receipt or detail is open, so the till underneath does not ring the scan up.
@@ -174,7 +175,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     } else setOpened({ data: buildReceiptDataFromPosOrder(row, config), posOrder: row });
   }
 
-  const local = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, TIMEZONE)) : [];
+  const local = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, timezone)) : [];
   const filtered = (['status', 'customerId', 'cashierId', 'registerId', 'paymentMethod', 'storeId', 'createdVia'] as const)
     .some(key => value[key] !== initial[key]) || value.dateRange?.from !== initial.dateRange?.from || value.dateRange?.to !== initial.dateRange?.to;
   const footer = history ? <>
@@ -195,7 +196,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       {outbox.enabled && history && fields.length > 0 && !opened && !viewing && <View className={`pb-3 ${gutter}`}>
         <ListErrorBoundary><ScrollView testID="orders-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
-          <OrderFilterBar value={value} onChange={setValue} fields={fields} initial={initial} timezone={TIMEZONE}
+          <OrderFilterBar value={value} onChange={setValue} fields={fields} initial={initial} timezone={timezone}
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
               paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
               customer: [{ value: '0', label: 'Guest' }, ...found],
@@ -217,6 +218,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
+              formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
               footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} />
             <ReceiptNotSent order={liveOpened ?? (emailRow?.opened === opened ? emailRow.sale : undefined)} />
             </ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>

@@ -89,6 +89,11 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function useStoreZone(): string | undefined {
+  const store = useContext(StoreSettingsContext);
+  return store?.state === 'ready' ? store.settings.timezone : undefined;
+}
+
 /** The signed-in store's settings from `StoreSettingsProvider`; `loading` while signed out or before the first renewal ends. */
 export function useTillStoreSettingsState(): StoreSettingsState {
   const store = useContext(StoreSettingsContext);
