@@ -1,10 +1,10 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import type { useOrderOutbox } from '@tallyui/pos';
+import { outboxLogger, type useOrderOutbox } from '@tallyui/pos';
 import type { ContextType } from 'react';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { saveSession } from '../lib/auth/session';
-import { SessionProvider } from '../lib/auth/session-context';
+import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
+import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -78,6 +78,54 @@ test('without the capability the outbox gets a function that returns undefined',
 test('with no catalogue yet the function returns undefined', () => {
   render(harness({ catalogue: null, products: [], productsLoaded: false, status: 'idle' }));
   expect(captured?.getCustomLineFacts?.()).toBeUndefined();
+});
+
+test('openFailed follows the cashier from A to B and back to A', async () => {
+  const a = loadSession()!;
+  const b = { ...a, tokens: { ...a.tokens, user: { id: 3, uuid: 'b', displayName: 'Sam' } } };
+  saveCashiers({ [a.site.home]: [b] });
+  const log = vi.spyOn(outboxLogger, 'error');
+  const error = new Error('storage failed');
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async () => { throw error; };
+  let auth!: ReturnType<typeof useSession>;
+  let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  const seenByB: boolean[] = [];
+  function Probe() {
+    auth = useSession();
+    const outbox = useOutbox();
+    if (outbox.enabled) {
+      box = outbox;
+      if (auth.session?.tokens.user.uuid === 'b') seenByB.push(box.openFailed);
+    }
+    return null;
+  }
+  render(<SessionProvider><OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={storage}>
+    <Probe />
+  </OutboxProvider></SessionProvider>);
+  await act(async () => {});
+  await act(async () => {
+    await expect(box.record({ payments: [], totalMinor: 0 } as never)).rejects.toBe(error);
+  });
+  expect.soft(box.openFailed).toBe(true);
+  expect(box.orders).toBeNull();
+  storage.createStorageInstance = create;
+  await act(async () => { await auth.switchCashier('b'); });
+  await waitFor(() => expect(box.orders).not.toBeNull());
+  expect.soft(seenByB[0]).toBe(false);
+  expect.soft(box.openFailed).toBe(false);
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  storage.createStorageInstance = async params => { await held; return create(params); };
+  await act(async () => { await auth.switchCashier(a.tokens.user.uuid); });
+  expect(auth.session?.tokens.user.uuid).toBe(a.tokens.user.uuid);
+  expect(box.orders).toBeNull();
+  expect.soft(box.openFailed).toBe(false);
+  release();
+  await waitFor(() => expect(box.orders).not.toBeNull());
+  expect(log.mock.calls).toEqual([['Order store could not open', { error: error.message }]]);
 });
 
 test('keeps the order across a keyed remount', async () => {
