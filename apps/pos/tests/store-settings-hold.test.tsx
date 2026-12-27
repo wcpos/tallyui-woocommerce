@@ -20,7 +20,7 @@ let asked: { path: string; auth: string | undefined }[];
 let heldSeen: boolean[];
 let sessionsSeen: ReturnType<typeof useSession>['session'][];
 let statesSeen: ReturnType<typeof useTillStoreSettingsState>[];
-let switchCashier: (uuid: string) => Promise<void>;
+let switchCashier: (uuid: string) => Promise<string | null>;
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
