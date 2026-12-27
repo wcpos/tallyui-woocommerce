@@ -11,7 +11,8 @@ export function isRefusedSignIn(error: unknown): boolean {
   return error instanceof ConnectorUnauthorizedError && error.status === 401;
 }
 
-/** `hold` is told which access token the store refused, so the banner offers Log in; a later token asks again by itself. */
+/** `hold` is told which access token the store refused, so the banner offers Log in; a later token asks again by itself.
+ *  A refused refresh leaves the previous settings ready. */
 export function useTillStoreSettings(session: Session | null, hold?: (accessToken: string) => void): StoreSettingsState {
   const latest = useRef(session);
   latest.current = session;
@@ -39,10 +40,12 @@ export function useTillStoreSettings(session: Session | null, hold?: (accessToke
   const token = session?.tokens.accessToken;
   // `session` is a dependency because every new session object clears the hold, one with the same token string too.
   useEffect(() => {
-    if (!session || store.state !== 'error' || !isRefusedSignIn(store.error)) return;
+    if (!session || (store.state !== 'error' && store.state !== 'ready')) return;
+    if (!isRefusedSignIn(store.state === 'ready' ? store.refreshError : store.error)) return;
     const refused = refusedHeader.current;
     // With nothing recorded, or a token no header carries unchanged, it holds: asking again could go on for ever.
     if (!usableToken(token) || refused === null || refused === connector.auth.getHeaders({ token }).Authorization) hold?.(session.tokens.accessToken);
+    else if (store.state === 'ready') store.refresh();
     else store.retry();
   }, [store, session, token, hold, connector]);
   return store;

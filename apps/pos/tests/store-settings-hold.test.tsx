@@ -9,6 +9,9 @@ import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
 import { useTillStoreSettings } from '../lib/sale/use-till-store-settings';
 import stores from './fixtures/stores.json';
+import taxedStores from './fixtures/taxes/stores.json';
+import rates from './fixtures/taxes/taxes.json';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { memoryStorage } from './memory-storage';
 
 vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => ({ enabled: false }) }));
@@ -79,7 +82,8 @@ function Till() {
   switchCashier = session.switchCashier;
   return <>
     <span data-testid="held">{String(held)}</span>
-    <StoreSettingsGate store={store}>{() => <span data-testid="sale" />}</StoreSettingsGate>
+    <StoreSettingsGate store={store}>{settings => <button data-testid="sale" onClick={store.state === 'ready' ? store.refresh : undefined}>
+      {settings.taxRatesPpm.default / 10_000}</button>}</StoreSettingsGate>
   </>;
 }
 const renderTill = () => render(<SessionProvider><StoreSettingsProvider><Till /><SessionHoldBanner /></StoreSettingsProvider></SessionProvider>);
@@ -142,6 +146,35 @@ function later() {
   const answer = new Promise<Response>(done => { give = done; });
   return { answer, give };
 }
+
+test.each(['current', 'renewed', 'older'])('Sync 401: %s token', async when => {
+  const refusal = later();
+  storeAnswers(() => askedFor('/taxes/classes').length === 2 ? refusal.answer : Response.json([]), {
+    other: (path, auth) => {
+      if (path === '/stores') return Response.json(taxedStores);
+      if (path === '/taxes') return Response.json([{ ...rates[0], rate: auth === 'Bearer t2' ? '20.0000' : '10.0000' }]);
+    },
+  });
+  dismissToast();
+  render(<SessionProvider><StoreSettingsProvider><Till /></StoreSettingsProvider></SessionProvider>);
+  expect((await screen.findByTestId('sale')).textContent).toBe('10');
+  await pass(RENEWAL_MS - 10_000);
+  fireEvent.click(screen.getByTestId('sale'));
+  await waitFor(() => expect(askedFor('/taxes/classes')).toEqual(['Bearer t1', 'Bearer t1']));
+  if (when === 'older') await pass(11_000);
+  await act(async () => { refusal.give(new Response(null, { status: 401 })); });
+  expect(getToasts()).toEqual([]);
+  if (when !== 'older') expect(screen.getByTestId('sale').textContent).toBe('10');
+  if (when === 'current') {
+    expect(screen.getByTestId('held').textContent).toBe('true');
+    return;
+  }
+  if (when === 'renewed') await pass(11_000);
+  expect(askedFor('/taxes/classes')).toEqual(['Bearer t1', 'Bearer t1', 'Bearer t2']);
+  expect(screen.getByTestId('sale').textContent).toBe('20');
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  if (when === 'older') expect(heldSeen).not.toContain(true);
+});
 
 test('a refusal of the other cashier, switched to and away from during one read, does not hold this one', async () => {
   const mine = loadSession()!;
