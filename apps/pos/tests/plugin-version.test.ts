@@ -7,7 +7,9 @@ const api = 'https://store.test/wp-json';
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 test.each([
-  [{ namespaces: ['wcpos/v1'] }, true],
+  [{ namespaces: ['wcpos/v1'] }, false],
+  [{ namespaces: ['wp/v2', 'wcpos/v1'], wcpos_version: '1.9.17' }, true],
+  [{ namespaces: ['wcpos/v1'], wcpos_version: '2.0.11' }, false],
   [{ ...v2, wcpos_version: '1.9.12' }, true],
   [{ ...v2, wcpos_version: 'v1.9' }, true],
   [{ ...v2, wcpos_version: '0.11.0' }, true],
@@ -30,7 +32,7 @@ test.each([
 
 test('the public index GET has no headers and uses the time of each request', async () => {
   const request = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ namespaces: ['wcpos/v1'] }))
+    .mockResolvedValueOnce(Response.json({ namespaces: ['wcpos/v1'], wcpos_version: '1.9.17' }))
     .mockResolvedValueOnce(Response.json({ ...v2, wcpos_version: '1.10.0' }));
   vi.stubGlobal('fetch', request);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(100);

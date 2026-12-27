@@ -107,6 +107,16 @@ test('a late answer for the first failure cannot cover the next start or its fai
   expectChildren();
 });
 
+test('a late answer for the previous cashier cannot show the gate for the new cashier', async () => {
+  const { rerender } = render(gate());
+  expect(readPluginOutdated).toHaveBeenCalledExactlyOnceWith(api);
+  auth = { session: { site: { wpApiUrl: api }, tokens: { user: { id: 2 } } }, signOut };
+  catalogue = { status: 'error', retry: vi.fn() };
+  rerender(gate());
+  await answer(true);
+  expectChildren();
+});
+
 test('a late Check again after signing out cannot retry the old start', async () => {
   const { rerender } = render(gate());
   await answer(true);

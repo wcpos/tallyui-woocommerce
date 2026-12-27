@@ -5,9 +5,8 @@ export const MINIMUM_WCPOS_PLUGIN_VERSION = '1.10.0';
 
 export function isPluginOutdated(index: unknown): boolean {
   if (!index || typeof index !== 'object' || !('namespaces' in index) || !Array.isArray(index.namespaces)) return false;
-  if (!index.namespaces.includes('wcpos/v2')) {
-    return index.namespaces.some(name => typeof name === 'string' && name.startsWith('wcpos/'));
-  }
+  if (!index.namespaces.some(name => typeof name === 'string' && name.startsWith('wcpos/'))) return false;
+  // A current plugin can list only wcpos/v1 and omit its version if WordPress never sees ?wcpos=1.
   if (!('wcpos_version' in index) || typeof index.wcpos_version !== 'string') return false;
   const version = /^v?(\d+)\.(\d+)(?=[.+-]|$)/.exec(index.wcpos_version.trim());
   if (!version) return false;
