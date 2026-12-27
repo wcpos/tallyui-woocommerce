@@ -84,9 +84,10 @@ const noLookup = async () => null;
 /** The resolved customer, null for Guest; undefined while it resolves, and again while a changed setting re-resolves. */
 export function useDefaultCustomer(
   setting: DefaultCustomerSetting | undefined, user: { id: number; displayName: string } | undefined,
-  getCustomer?: (id: string) => Promise<CustomerSummary | null>,
+  getCustomer?: (id: string) => Promise<CustomerSummary | null>, site?: string,
 ): CustomerSummary | null | undefined {
-  const key = setting && user ? JSON.stringify([setting.customerId, setting.isCashier, user.id, user.displayName]) : undefined;
+  // The site is in the key: a till that stays mounted while another store opens must not keep the first one's customer.
+  const key = setting && user ? JSON.stringify([site, setting.customerId, setting.isCashier, user.id, user.displayName]) : undefined;
   const [resolved, setResolved] = useState<{ key: string; customer: CustomerSummary | null }>();
   useEffect(() => {
     if (!key) return;

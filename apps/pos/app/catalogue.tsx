@@ -33,7 +33,7 @@ export default function Catalogue() {
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);
   const mailer = useMemo(() => connector ? receiptMailer(connector, context) : null, [connector, context]);
   const [defaultSetting] = useDefaultCustomerSetting(session?.site.home, catalogue?.store);
-  const defaultCustomer = useDefaultCustomer(defaultSetting, session?.tokens.user, customers?.get);
+  const defaultCustomer = useDefaultCustomer(defaultSetting, session?.tokens.user, customers?.get, session?.site.home);
   const couponCollections = useMemo(() => catalogue ? { coupons: catalogue.coupons, products: catalogue.db.products } : undefined, [catalogue]);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;

@@ -12,7 +12,7 @@ const { session, signInSaved } = vi.hoisted(() => {
   const user = { id: 1, uuid: '12345678-1234-1234-1234-123456789aaa', displayName: 'Cashier' };
   const tokens = { accessToken: 'access', refreshToken: 'refresh', expiresAt: 1791325400, user };
   const signInSaved = vi.fn<(home: string, uuid: string) => Promise<void>>();
-  return { signInSaved, session: { signInSaved, savedSites: [{ site, cashiers: [{ site, tokens }] }],
+  return { signInSaved, session: { session: null as object | null, signInSaved, savedSites: [{ site, cashiers: [{ site, tokens }] }],
     startSignIn: vi.fn(), startSignInAt: vi.fn(), removeSaved: vi.fn(), removeSavedSite: vi.fn() } };
 });
 vi.mock('../lib/auth/session-context', () => ({ useSession: () => session }));
@@ -34,10 +34,11 @@ vi.mock('expo-router', () => {
 });
 
 let tills = 0;
+let mounts = 0;
 let stack: () => string[] = () => [];
 
 function Till() {
-  useEffect(() => { tills += 1; return () => { tills -= 1; }; }, []);
+  useEffect(() => { tills += 1; mounts += 1; return () => { tills -= 1; }; }, []);
   return <div data-testid="till" />;
 }
 function Layout() {
@@ -61,11 +62,12 @@ const openPos = () => act(async () => { fireEvent.click(screen.getByText('Open P
 const atTheTill = () => waitFor(() => expect(window.location.pathname).toBe('/catalogue'));
 
 beforeEach(() => {
+  mounts = 0;
   // jsdom has none; React Navigation measures its container with one.
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   signInSaved.mockResolvedValue(undefined);
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); session.session = null; vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 test.each([
   { name: 'the till under an area page', first: '/catalogue', pushed: '/orders', before: ['catalogue', 'connect'] },
@@ -100,4 +102,57 @@ test('a rejected sign-in does not navigate', async () => {
   await openPos();
   expect(screen.getByText('Could not sign in. Try again.')).not.toBeNull();
   expect(stack()).toEqual(['catalogue', 'connect']);
+});
+
+const signedIn = { site: { home: 'https://shop.example' } };
+function open(location: string) {
+  window.history.replaceState(null, '', location);
+  render(<ExpoRoot context={context} location={location} />);
+}
+
+test('F1: signed in, the browser\'s Forward to Connect ends on the same till', async () => {
+  await signedOut('/catalogue', '/orders');
+  await openPos();
+  await atTheTill();
+  session.session = signedIn;
+  const visited: string[] = [];
+  const onPop = () => { visited.push(window.location.pathname); };
+  window.addEventListener('popstate', onPop);
+  try {
+    await act(async () => window.history.forward());
+    await waitFor(() => expect(visited).toEqual(['/connect', '/catalogue']));
+  } finally { window.removeEventListener('popstate', onPop); }
+  await waitFor(() => expect(stack()).toEqual(['catalogue']));
+  expect(window.location.pathname).toBe('/catalogue');
+  expect(screen.queryByText('Open POS')).toBeNull();
+  expect(tills).toBe(1);
+  expect(mounts).toBe(1);
+});
+
+test('F2: signed in, Connect with no till under it ends on one till', async () => {
+  session.session = signedIn;
+  open('/connect');
+  await atTheTill();
+  expect(stack()).toEqual(['catalogue']);
+  expect(tills).toBe(1);
+});
+
+test('F3: signed in, a failed sign-in keeps its error on Connect', async () => {
+  session.session = signedIn;
+  open('/connect?error=unknown');
+  await act(async () => {});
+  expect(stack()).toEqual(['connect']);
+  expect(screen.getByTestId('connect-error-message').textContent).toBe("The login didn't complete.");
+  expect(tills).toBe(0);
+});
+
+test('F5: a session that comes after the first render does not navigate', async () => {
+  open('/connect');
+  await act(async () => {});
+  session.session = signedIn;
+  // Renders Connect again: it reads its search params.
+  await act(async () => router.setParams({ again: '1' }));
+  expect(window.location.search).toBe('?again=1');
+  expect(stack()).toEqual(['connect']);
+  expect(screen.getByText('Open POS')).not.toBeNull();
 });
