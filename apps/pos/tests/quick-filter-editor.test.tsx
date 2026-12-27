@@ -210,6 +210,23 @@ test('changing a row field resets its value', () => {
   });
 });
 
+test('a Featured condition starts on Yes and saves No', () => {
+  const { onSave } = renderEditor();
+  fireEvent.change(screen.getByTestId('quick-filter-name'), { target: { value: 'Plain' } });
+  fireEvent.click(screen.getByTestId('quick-filter-add-condition'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-option-0-featured'));
+  expect(screen.getByTestId('quick-filter-condition-field-0').textContent).toBe('Featured');
+  expect(screen.getByTestId('quick-filter-toggle-featured')).not.toBeNull();
+  expect(screen.getByTestId('quick-filter-toggle-featured-yes').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('quick-filter-toggle-featured-no'));
+  expect(screen.getByTestId('quick-filter-toggle-featured-no').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('quick-filter-save'));
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({
+    id: expect.any(String), type: 'quick', label: 'Plain', conditions: [{ field: 'featured', value: false }],
+  });
+});
+
 test('each field can be used once', () => {
   renderEditor();
   const add = screen.getByTestId('quick-filter-add-condition');
@@ -219,9 +236,9 @@ test('each field can be used once', () => {
   }
   expect(add.getAttribute('aria-disabled')).toBe('true');
   expect(screen.getAllByTestId(/^quick-filter-condition-field-/).map(row => row.textContent)).toEqual([
-    'Category', 'Tag', 'Price', 'On Sale', 'Stock Status', 'Type', 'Search',
+    'Category', 'Tag', 'Price', 'On Sale', 'Featured', 'Stock Status', 'Type', 'Search',
   ]);
-  expect(screen.getAllByText('and')).toHaveLength(6);
+  expect(screen.getAllByText('and')).toHaveLength(7);
   fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
   expect(screen.getAllByTestId(/^quick-filter-condition-option-0-/)).toHaveLength(1);
   expect(screen.getByTestId('quick-filter-condition-option-0-categories').textContent).toBe('Category');

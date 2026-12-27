@@ -35,7 +35,7 @@ const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products,
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
 };
-const PILLS = ['stock_status', 'on_sale', 'categories', 'tags'];
+const PILLS = ['stock_status', 'featured', 'on_sale', 'categories', 'tags'];
 
 function renderView() {
   return render(<><CatalogueView {...props} /><PortalHost /></>);
@@ -50,15 +50,15 @@ function dialogIds() {
 function chipIds() {
   return Array.from(screen.getByTestId('catalogue-chip-row').querySelectorAll('[data-testid]'))
     .map(node => node.getAttribute('data-testid'))
-    .filter(id => /^(filter-pill-(stock_status|on_sale|categories|tags)|quick-filter-(sale|cheap))$/.test(id!));
+    .filter(id => /^(filter-pill-(stock_status|featured|on_sale|categories|tags)|quick-filter-(sale|cheap))$/.test(id!));
 }
 
 test('normalizeFilterBarOrder', () => {
   expect(normalizeFilterBarOrder(null, ['sale', 'cheap'])).toEqual([...PILLS, 'sale', 'cheap']);
   expect(normalizeFilterBarOrder(['cheap', 'tags', 'sale', 'cheap', 'gone', 7], ['sale', 'cheap']))
-    .toEqual(['cheap', 'tags', 'sale', 'stock_status', 'on_sale', 'categories']);
+    .toEqual(['cheap', 'tags', 'sale', 'stock_status', 'featured', 'on_sale', 'categories']);
   expect(normalizeFilterBarOrder(['tags'], ['sale', 'cheap']))
-    .toEqual(['tags', 'stock_status', 'on_sale', 'categories', 'sale', 'cheap']);
+    .toEqual(['tags', 'stock_status', 'featured', 'on_sale', 'categories', 'sale', 'cheap']);
   expect(normalizeFilterBarOrder('x', [])).toEqual(PILLS);
 });
 
@@ -76,12 +76,12 @@ test('moving a quick filter up past a pill', () => {
   openFilterBar();
   fireEvent.click(screen.getByTestId('filter-bar-move-up-sale'));
   fireEvent.click(screen.getByTestId('filter-bar-move-up-sale'));
-  expect(dialogIds()).toEqual(['filter-bar-pill-stock_status', 'filter-bar-pill-on_sale', 'filter-bar-item-sale',
+  expect(dialogIds()).toEqual(['filter-bar-pill-stock_status', 'filter-bar-pill-featured', 'filter-bar-pill-on_sale', 'filter-bar-item-sale',
     'filter-bar-pill-categories', 'filter-bar-pill-tags', 'filter-bar-item-cheap']);
-  expect(chipIds()).toEqual(['filter-pill-stock_status', 'filter-pill-on_sale', 'quick-filter-sale',
+  expect(chipIds()).toEqual(['filter-pill-stock_status', 'filter-pill-featured', 'filter-pill-on_sale', 'quick-filter-sale',
     'filter-pill-categories', 'filter-pill-tags', 'quick-filter-cheap']);
   expect(JSON.parse(localStorage.getItem(FILTER_BAR_ORDER_KEY)!))
-    .toEqual(['stock_status', 'on_sale', 'sale', 'categories', 'tags', 'cheap']);
+    .toEqual(['stock_status', 'featured', 'on_sale', 'sale', 'categories', 'tags', 'cheap']);
   expect(JSON.parse(localStorage.getItem(QUICK_FILTERS_KEY)!).map((qf: QuickFilter) => qf.id)).toEqual(['sale', 'cheap']);
 });
 
@@ -89,19 +89,26 @@ test('moving a pill down', () => {
   renderView();
   openFilterBar();
   fireEvent.click(screen.getByTestId('filter-bar-move-down-stock_status'));
-  expect(dialogIds().slice(0, 2)).toEqual(['filter-bar-pill-on_sale', 'filter-bar-pill-stock_status']);
-  expect(chipIds().slice(0, 2)).toEqual(['filter-pill-on_sale', 'filter-pill-stock_status']);
+  expect(dialogIds().slice(0, 2)).toEqual(['filter-bar-pill-featured', 'filter-bar-pill-stock_status']);
+  expect(chipIds().slice(0, 2)).toEqual(['filter-pill-featured', 'filter-pill-stock_status']);
 });
 
 test('the saved order survives a remount', () => {
   localStorage.setItem(FILTER_BAR_ORDER_KEY, JSON.stringify(['cheap', 'tags', 'sale']));
   const first = renderView();
   const expected = ['quick-filter-cheap', 'filter-pill-tags', 'quick-filter-sale',
-    'filter-pill-stock_status', 'filter-pill-on_sale', 'filter-pill-categories'];
+    'filter-pill-stock_status', 'filter-pill-featured', 'filter-pill-on_sale', 'filter-pill-categories'];
   expect(chipIds()).toEqual(expected);
   first.unmount();
   renderView();
   expect(chipIds()).toEqual(expected);
+});
+
+test('a saved order from before the Featured chip shows it after the saved entries', () => {
+  localStorage.setItem(FILTER_BAR_ORDER_KEY, JSON.stringify(['on_sale', 'sale', 'stock_status', 'tags', 'categories', 'cheap']));
+  renderView();
+  expect(chipIds()).toEqual(['filter-pill-on_sale', 'quick-filter-sale', 'filter-pill-stock_status', 'filter-pill-tags',
+    'filter-pill-categories', 'quick-filter-cheap', 'filter-pill-featured']);
 });
 
 test('a hidden pill keeps its place in the list', () => {
@@ -112,7 +119,7 @@ test('a hidden pill keeps its place in the list', () => {
   expect(dialogIds()[1]).toBe('filter-bar-pill-tags');
   expect(within(screen.getByTestId('catalogue-chip-row')).queryByTestId('filter-pill-tags')).toBeNull();
   expect(chipIds()).toEqual(['quick-filter-cheap', 'quick-filter-sale',
-    'filter-pill-stock_status', 'filter-pill-on_sale', 'filter-pill-categories']);
+    'filter-pill-stock_status', 'filter-pill-featured', 'filter-pill-on_sale', 'filter-pill-categories']);
 });
 
 test('a new quick filter goes last', () => {

@@ -253,3 +253,29 @@ test('after a quick filter goes, every limit has a pill, an open level or a save
   }
   expect(checked).toBe(90);
 });
+
+test.each(['on_sale', 'featured'] as const)('a quick filter that goes leaves no %s: false behind that no chip shows', field => {
+  const n: QuickFilter = { id: 'n', type: 'quick', label: 'Not', conditions: [{ field, value: false }] };
+  const yes: QuickFilter = { ...n, conditions: [{ field, value: true }] };
+  const twin: QuickFilter = { ...n, id: 'twin' };
+  const other: QuickFilter = { ...n, id: 'other', conditions: [{ field: 'type', value: 'simple' }] };
+  const apply = (qf: QuickFilter) => catalogueQuery(root, { type: 'applyQuickFilter', quickFilter: qf, baseline });
+  const remove = (query: CatalogueQuery, gone: QuickFilter, saved: QuickFilter[]) => catalogueQuery(query, {
+    type: 'quickFilterGone', previous: [...saved, gone], saved, goneIds: [gone.id], baseline, baselineSort: null, hiddenPills: [],
+  });
+
+  const searched = remove(catalogueQuery(apply(n), { type: 'search', term: 'wool' }), n, []);
+  expect.soft(searched.filters, 'G1 the false goes').toStrictEqual(baseline);
+  expect.soft(searched.term, 'G1 the search stays').toBe('wool');
+
+  // The twin comes first, so it is the active quick filter and its chip shows the condition.
+  expect.soft(remove(apply(n), n, [twin]).filters, 'G2 a saved active chip').toStrictEqual({ ...baseline, [field]: false });
+
+  const shown = remove(catalogueQuery(apply(yes), { type: 'search', term: 'wool' }), yes, []);
+  expect.soft(shown.filters, 'G3 the chip shows true').toStrictEqual({ ...baseline, [field]: true });
+
+  // The added tag keeps the shortcut open but not active, so its level alone holds the false.
+  const opened = catalogueQuery(root, { type: 'openShortcut', quickFilter: n, baseline });
+  const narrowed = catalogueQuery(opened, { type: 'filter', filters: { ...opened.filters, tags: [4] } });
+  expect.soft(remove(narrowed, other, [n]), 'G4 the open shortcut').toStrictEqual(narrowed);
+});
