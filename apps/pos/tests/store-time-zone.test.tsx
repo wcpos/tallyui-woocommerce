@@ -340,7 +340,13 @@ test('the coupon expiry filter opens on the Tokyo today, and its calendar marks 
     // The chosen day is drawn as chosen, not as today: choose another day first.
     fireEvent.click(pill);
     fireEvent.click(screen.getByTestId('coupon-filter-expires-yesterday'));
-    const day = screen.getByTestId('coupons-expires-calendar-day-2026-11-11');
+    const dayNode = () => screen.getByTestId('coupons-expires-calendar-day-2026-11-11');
+    const firstDrawn = dayNode();
+    // textPropsOf reads a node's first drawing: leave the month and come back, so that the day is a new node.
+    fireEvent.click(screen.getByTestId('coupons-expires-calendar-prev'));
+    fireEvent.click(screen.getByTestId('coupons-expires-calendar-next'));
+    const day = dayNode();
+    expect(day).not.toBe(firstDrawn);
     expect(textPropsOf(within(day).getByText('11')).classes).toEqual(expect.arrayContaining(['font-medium', 'text-primary']));
     fireEvent.click(day);
     doneShowsToday();
