@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { PortalHost } from '@tallyui/primitives';
 import type { StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { OrdersTable } from '../components/orders-table';
@@ -403,8 +404,8 @@ const viaLabel = (row: string) => screen.getByTestId(`${row}-created-via`).query
 
 test("Created Via is a muted icon labelled with the order's origin, in the Orders filter's words; a till sale is POS", () => {
   const vias = ['checkout', 'admin', 'woocommerce-pos', 'rest-api', undefined, 'constructor'];
-  render(<OrdersTable local={[posOrder({ id: 'local-1' })]} store={vias.map((createdVia, i) => ({ ...storeOrder, id: `v${i}`, createdVia }))}
-    onOpen={vi.fn()} now={() => now} />);
+  render(<><OrdersTable local={[posOrder({ id: 'local-1' })]} store={vias.map((createdVia, i) => ({ ...storeOrder, id: `v${i}`, createdVia }))}
+    onOpen={vi.fn()} now={() => now} /><PortalHost /></>);
   expect(vias.map((_, i) => viaLabel(`history-v${i}`))).toEqual(['Online Store', 'WP Admin', 'POS', 'rest-api', 'Unknown', 'constructor']);
   expect(viaLabel('order-local-1')).toBe('POS');
   const cell = screen.getByTestId('history-v0-created-via');
