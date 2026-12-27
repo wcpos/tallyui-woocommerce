@@ -321,7 +321,8 @@ test('R7: a switch with an empty cart parks nothing', async () => {
 
 test('S1: signing out while a switch waits parks the sale once, and the renewal then does nothing', async () => {
   await withWaitingSwitch('Espresso', async ({ insert, answer, parkedLines }) => {
-    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    pressInSheet('user-sheet-sign-out');
+    await act(async () => {});
     await waitFor(() => expect(signedIn()).toBeUndefined());
     expect(await answer()).toBeNull();
     expect(signedIn()).toBeUndefined();
@@ -334,7 +335,8 @@ test('S1: signing out while a switch waits parks the sale once, and the renewal 
 
 test('S2: signing out parks the open sale under the held-cart key', async () => {
   await withTill('Espresso', async ({ insert, parkedLines }) => {
-    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    pressInSheet('user-sheet-sign-out');
+    await act(async () => {});
     await waitFor(() => expect(signedIn()).toBeUndefined());
     expect(screen.queryByTestId('cart-pane')).toBeNull();
     expect(await parkedLines()).toEqual([['Espresso']]);
@@ -346,7 +348,8 @@ test('S3: a sale that cannot be stored keeps the cashier signed in and stays ope
   await withTill('Espresso', async ({ insert, parkedLines }) => {
     const order = openTab();
     insert.mockRejectedValueOnce(new Error('disk full'));
-    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    pressInSheet('user-sheet-sign-out');
+    await act(async () => {});
     expect(await screen.findByText('disk full')).not.toBeNull();
     expect(signedIn()).toBe('a');
     expect(openTab()).toBe(order);
@@ -359,7 +362,8 @@ test('S3: a sale that cannot be stored keeps the cashier signed in and stays ope
 test.each([['S4: over the receipt of a paid sale', 'Espresso'], ['S5: with an empty cart', null]])('%s signing out parks nothing', async (_name, product) => {
   await withTill(product, async ({ insert, parkedLines }) => {
     if (product) await payEspresso();
-    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    pressInSheet('user-sheet-sign-out');
+    await act(async () => {});
     await waitFor(() => expect(signedIn()).toBeUndefined());
     expect(screen.queryByTestId('cart-pane')).toBeNull();
     expect(insert).not.toHaveBeenCalled();
@@ -440,7 +444,8 @@ test('T6: Another account pressed while a switch waits parks the sale once, and 
     vi.stubGlobal('window', new Proxy(window, {
       get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
     }));
-    await act(async () => { pressInSheet('user-sheet-another-account'); });
+    pressInSheet('user-sheet-another-account');
+    await act(async () => {});
     expect(screen.queryByText(/Switching cashier…/)).toBeNull();
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(await answer()).toBeNull();

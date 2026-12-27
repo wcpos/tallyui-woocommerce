@@ -304,14 +304,18 @@ test('leaveAndSignOut keeps the cashier when the till refuses, and else signs ou
 
 test("signing out while the first switch's sale is being parked signs out, and the sale is parked once", async () => {
   const { result, renewals, handler } = await waitingSwitches();
-  let left!: Promise<string | null>;
-  handler.mockImplementation(async () => { left ??= result.current.leaveAndSignOut(); return null; });
+  let parked!: () => void;
+  handler.mockImplementation(() => new Promise(resolve => { parked = () => resolve(null); }));
   await act(async () => {
     const answer = result.current.switchCashier(b.tokens.user.uuid);
     renewals[0]();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    const left = result.current.leaveAndSignOut();
+    parked();
     expect(await answer).toBeNull();
     expect(await left).toBeNull();
   });
+  expect(handler).toHaveBeenCalledTimes(1);
   expect(result.current.session).toBeNull();
   expect(loadSession()).toBeNull();
 });
