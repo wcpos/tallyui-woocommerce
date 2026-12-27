@@ -12,18 +12,35 @@ export function ordersDatabaseName(session: Session): string {
   return databaseName(session).replace('tallywoo_', 'tallywoo_orders_');
 }
 
+// RxDB refuses a second open of the same name until close finishes (DB8).
+// Browser Forward mounts the new provider while the old provider is still closing.
+const closedByName = new Map<string, Promise<void>>();
+
 export async function openOrderStore(
   name: string, storage?: RxStorage<any, any>,
 ): Promise<{ orders: RxCollection<PosOrder>; close(): Promise<void> }> {
-  const db = await createRxDatabase({ name, storage: storage ?? appStorage(), multiInstance: false });
-  const orders = await addPosOrderCollection(db);
-  await addRegisterSessionCollection(db);
-  await db.addCollections({
-    cash_movements: { schema: cashMovementSchema },
-    closures: { schema: closureSchema },
-    tender_voids: tenderVoidCollection(),
-  });
-  guardTenderVoids(db.tender_voids);
-  await ensureRegister(db.register_sessions, REGISTER_ID);
-  return { orders, async close() { await db.close(); } };
+  const previous = closedByName.get(name);
+  let release!: () => void;
+  closedByName.set(name, new Promise<void>(resolve => { release = resolve; }));
+  if (previous) await previous;
+  let db;
+  try {
+    db = await createRxDatabase({ name, storage: storage ?? appStorage(), multiInstance: false });
+    const orders = await addPosOrderCollection(db);
+    await addRegisterSessionCollection(db);
+    await db.addCollections({
+      cash_movements: { schema: cashMovementSchema },
+      closures: { schema: closureSchema },
+      tender_voids: tenderVoidCollection(),
+    });
+    guardTenderVoids(db.tender_voids);
+    await ensureRegister(db.register_sessions, REGISTER_ID);
+    return { orders, async close() {
+      try { await orders.database.close(); } finally { release(); }
+    } };
+  } catch (error) {
+    try { await db?.close(); } catch {}
+    release();
+    throw error;
+  }
 }
