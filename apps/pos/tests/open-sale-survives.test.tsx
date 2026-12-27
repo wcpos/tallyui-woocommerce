@@ -523,6 +523,36 @@ test('row 48: a voided payment without takenAt lets the tiles follow the next an
   expect(commit().textContent).toBe('Take $10.00 in Card');
 });
 
+test('row 52: a voided payment without takenAt lets checkout start on the method the store now puts first', async () => {
+  const start = vi.spyOn(tenderStart, 'useTenderStart');
+  const onSale = () => start.mock.lastCall?.[0].order.payments.map(p => [p.amountMinor, p.status, p.takenAt]);
+  const page = await openPage({ multiplePayments: true });
+  await ringTen();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  storeSends([off(cashRow), cardRow]);
+  page.show({ multiplePayments: true, connector: createWooCommerceConnector() });
+  await waitFor(() => expect(keptMethods()).toEqual(['pos_card']));
+  page.show(null);
+  await editDraft(draft => { delete draft.payments[0].takenAt; draft.payments[0].status = 'voided'; });
+  let letIn!: () => void;
+  storeSends([cashRow, cardRow], new Promise<void>(resolve => { letIn = resolve; }));
+  await page.close();
+  await openPage({});
+  // The sale is back in the cart with its voided payment, and the till has only the kept Card.
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(onSale()).toEqual([[400, 'voided', undefined]]);
+  expect(keptMethods()).toEqual(['pos_card']);
+  letIn();
+  await waitFor(() => expect(keptMethods()).toEqual(['pos_cash', 'pos_card']));
+  expect(onSale()).toEqual([[400, 'voided', undefined]]);
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId(CARD);
+  expect([tiles(), selected(CASH), commit().textContent]).toEqual([[CASH, CARD], 'true', 'Take $10.00 in Cash']);
+  expect(legs()).toEqual([]);
+});
+
 test('row 21: after a failed save an answer of Card alone leaves the tiles and both payments', async () => {
   const { newAnswer } = await checkoutWithBoth();
   vi.spyOn(orders(), 'insert').mockRejectedValueOnce(new Error('disk full'));
