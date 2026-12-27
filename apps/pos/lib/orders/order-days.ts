@@ -97,9 +97,11 @@ export interface OrderRowCells {
   statusLabel: string; tone: OrderTone; number: string; customer: string; date: string; day: string; payment: string; total: string;
   /** v2's refundTotal (orders/cells/total.tsx:41-44) as a negative amount, e.g. "-$4.50"; '' when there is none. */
   refunds: string;
+  /** When the store was paid, as `date`; '' for an unpaid order and for a till sale, which has no store paid date. */
+  datePaid: string;
 }
 
-/** The v2 columns this connector can fill: Status, Order Number, Customer, Date Created, Payment Method, Total; money in the store's format when given and the order is in the store's currency (else the order's own, as v2). */
+/** The v2 columns this connector can fill: Status, Order Number, Customer, Date Created, Date paid, Payment Method, Total; money in the store's format when given and the order is in the store's currency (else the order's own, as v2). */
 export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney): OrderRowCells {
   // v2 orders/row.tsx:47 names the customer with the same fallback as the order detail.
   const customer = orderCustomerName(row.order.customer);
@@ -109,6 +111,7 @@ export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney)
     const refunds = refunded > 0 ? `-${formatStoreMoney({ amount: refunded, currency: row.order.currency }, store) ?? ''}` : '';
     return { statusLabel: wooStatusLabel(row.order.status), tone: storeTone(row.order.status), number: row.order.reference,
       day: dayLabel(row.order.placedAt, now),
+      datePaid: row.order.paidAt ? dateTimeLabel(row.order.paidAt, now) : '',
       customer, date: dateTimeLabel(row.order.placedAt, now), payment: row.order.payments[0]?.title ?? '', total, refunds };
   }
   const status = LOCAL_STATUS[row.order.syncStatus];
@@ -117,5 +120,6 @@ export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney)
     (largest, payment) => (!largest || payment.amountMinor > largest.amountMinor ? payment : largest), undefined);
   return { statusLabel: status.label, tone: status.tone, number: orderReference(row.order), customer,
     day: dayLabel(row.order.createdAt, now),
+    datePaid: '',
     date: dateTimeLabel(row.order.createdAt, now), payment: primary ? (primary.method === 'cash' ? 'Cash' : 'Card') : '', total, refunds: '' };
 }

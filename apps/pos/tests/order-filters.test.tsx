@@ -43,13 +43,13 @@ const order: StoreOrder = {
 };
 const scope = { cashierId: '2', createdVia: 'woocommerce-pos' };
 async function setup(fields: OrderHistorySource['fields'] = ['status', 'customerId', 'cashierId', 'storeId', 'createdVia', 'dateRange'],
-  row: StoreOrder = order, paymentMethods?: readonly PaymentMethodDescriptor[]) {
+  row: StoreOrder = order, paymentMethods?: readonly PaymentMethodDescriptor[], canViewOthersSales?: boolean) {
   const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
   const onCustomerSearch = vi.fn().mockResolvedValue([{ id: '7', name: 'Ada Lovelace' }]);
   render(<SessionProvider><OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
     <OrderStoreReady />
     <OrdersScreen onBack={() => {}} history={{ fields, list }} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch}
-      paymentMethods={paymentMethods} />
+      paymentMethods={paymentMethods} canViewOthersSales={canViewOthersSales} />
     <PortalHost />
   </OutboxProvider></SessionProvider>);
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
@@ -180,4 +180,28 @@ test('only store rows offer the status filter', async () => {
   await screen.findByTestId('order-row-local-1');
   expect(screen.getByTestId('history-901-status-filter')).not.toBeNull();
   expect(screen.queryByTestId('order-local-1-status-filter')).toBeNull();
+});
+
+// v2's Cashier cell (order/cashier.tsx): the chip filters only for a cashier who may see others' sales.
+test("a row's cashier chip filters to that cashier, names them in the Cashier pill and does not open the order", async () => {
+  const { list } = await setup(undefined, { ...order, cashierId: '7' }, undefined, true);
+  expect(screen.getByTestId('order-filter-cashier').textContent).not.toContain('Cashier #7');
+  const chip = screen.getByTestId('history-901-cashier-chip');
+  expect(chip.getAttribute('role')).toBe('button');
+  fireEvent.click(chip);
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { cashierId: '7', createdVia: 'woocommerce-pos' }));
+  expect(screen.getByTestId('order-filter-cashier').textContent).toContain('Cashier #7');
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+});
+
+test.each<{ name: string; fields?: OrderHistorySource['fields']; allowed?: boolean }>([
+  { name: "the right to see others' sales" },
+  { name: 'a cashier filter on the store', fields: ['status', 'createdVia'], allowed: true },
+])('without $name the cashier chip is not a button', async ({ fields, allowed }) => {
+  const { list } = await setup(fields, { ...order, cashierId: '7' }, undefined, allowed);
+  const chip = screen.getByTestId('history-901-cashier-chip');
+  expect(chip.textContent).toBe('Cashier #7');
+  expect(chip.getAttribute('role')).toBeNull();
+  fireEvent.click(chip);
+  expect(list).toHaveBeenCalledTimes(1);
 });
