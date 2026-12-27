@@ -3,7 +3,7 @@ import type { JSX } from 'react';
 import { Platform, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Receipt, SyncStatus, Text } from '@tallyui/components';
-import { catalogueEntries, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
+import { catalogueEntries, legStatus, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
@@ -211,10 +211,11 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }));
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
-  // The single path keeps its own tiles once a payment is on the sale: a list held here would hide from Try again what the store switched on.
+  // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.length > 0);
+  // Only a payment being taken keeps them: one a restored sale holds (`takenAt`) would freeze the tiles for the whole sale.
+  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => p.takenAt === undefined && legStatus(p) !== 'voided'));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.

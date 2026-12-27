@@ -4,7 +4,7 @@ import { Button, Text } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
-import { TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
@@ -47,6 +47,9 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const voidLine = voidError ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{voidError}</Text> : null;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
+  // A sale paid in full takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
+  const held = heldMinor(sale.order.payments);
+  const tiles = singleMethods.length === 0 && held > 0 && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
   const body = outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
@@ -58,7 +61,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}
-        {singleMethods.length > 0 ? <TenderPane key={singleMethods.map(method => method.id).join()} sale={sale} methods={singleMethods} />
+        {tiles.length > 0 ? <TenderPane key={tiles.map(method => method.id).join()} sale={sale} methods={tiles} />
           : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>

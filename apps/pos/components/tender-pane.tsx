@@ -69,12 +69,13 @@ export function heldMinor(payments: Order['payments']): number {
 }
 
 /**
- * WCPOS v2's tender pane for a store that takes one payment per order: tiles, keypad, change or refusal hint, one commit.
+ * WCPOS v2's tender pane for a store that takes one payment at checkout: tiles, keypad, change or refusal hint, one commit.
+ * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
 export function TenderPane({ sale, methods }: {
   sale: ReturnType<typeof useSale>;
-  /** `useSinglePaymentMethods`' rows, never empty. */
+  /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
   methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();

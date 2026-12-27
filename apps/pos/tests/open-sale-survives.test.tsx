@@ -7,18 +7,20 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import type { CommandTransport, Order } from '@tallyui/pos';
+import { SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { dismissToast } from '../lib/toast/toast';
+import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -37,8 +39,10 @@ let parkedCarts: ParkedCartCollection;
 let register: ReturnType<typeof useRegister>;
 let outbox: ReturnType<typeof useOutbox>;
 let send: ReturnType<typeof vi.fn<CommandTransport<OrderCreateEnvelope>['send']>>;
+let status: OnlineStatus;
 
 beforeEach(async () => {
+  status = 'online-website-available';
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   vi.stubGlobal('localStorage', memoryStorage());
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
@@ -65,7 +69,7 @@ afterEach(async () => {
 function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
 const cashierRef = '2';
 function till(props: Partial<SaleScreenProps> | null) {
-  return <SessionProvider>
+  return <OnlineStatusContext.Provider value={{ status }}><SessionProvider>
     <OutboxProvider transportFor={() => ({ send })} storage={storage}>
       <RegisterProvider>
         <Probe />
@@ -76,7 +80,7 @@ function till(props: Partial<SaleScreenProps> | null) {
         <Toaster />
       </RegisterProvider>
     </OutboxProvider>
-  </SessionProvider>;
+  </SessionProvider></OnlineStatusContext.Provider>;
 }
 const orders = () => (outbox as typeof outbox & { enabled: true }).orders!;
 
@@ -402,4 +406,110 @@ test('row 17: a completed sale does not come back', async () => {
   await openPage();
   expect(await screen.findByText(EMPTY_CART_TEXT)).not.toBeNull();
   expect(await storedOrders()).toHaveLength(1);
+});
+
+const [cashRow, cardRow] = forkList.methods;
+const off = (row: object) => ({ ...row, pos_enabled: false });
+const CASH = 'checkout-method-pos_cash';
+const CARD = 'checkout-method-pos_card';
+/** From now on the store answers a read of its payment methods with `rows`, once `ready` lets it. */
+function storeSends(rows: object[], ready?: Promise<unknown>) {
+  const rest = globalThis.fetch;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    // The connector reads the store's currency before its methods.
+    if (String(input).endsWith('/stores')) return Response.json(stores);
+    if (!String(input).endsWith('/payment-methods')) return rest(input, init);
+    await ready;
+    return Response.json({ ...forkList, methods: rows });
+  });
+}
+const tiles = () => screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.dataset.testid);
+const selected = (tile: string) => screen.getByTestId(tile).getAttribute('aria-selected');
+const legs = () => screen.queryAllByTestId(/^checkout-leg-/).map(leg => leg.textContent);
+const openCheckout = async () => { await screen.findByTestId('cart-restored'); fireEvent.click(screen.getByTestId('cart-checkout')); await screen.findByTestId('checkout-title-bar'); };
+/** $4 held, Checkout open on Cash with the store's Cash and Card; `newAnswer` is a new start of the catalogue: its new connector reads the list again. */
+async function checkoutWithBoth() {
+  const page = await reloadWithFourHeld({}, () => storeSends([cashRow, cardRow]));
+  await openCheckout();
+  await screen.findByTestId(CARD);
+  expect([tiles(), selected(CASH), commit().textContent]).toEqual([[CASH, CARD], 'true', 'Take $6.00 in Cash']);
+  return { newAnswer: (rows: object[]) => { storeSends(rows); page.show({ connector: createWooCommerceConnector() }); } };
+}
+/** The till keeps each answer of the store, so this many kept methods switched on means the answer is in. */
+const keptMethods = () => Object.values(JSON.parse(localStorage.getItem('tallywoo.payment_methods.v1') ?? '{}')).flat().map(method => (method as { id: string }).id);
+
+test('row 19: with $4 held and no list read, Cash is alone until the store answers; then Card comes beside it', async () => {
+  let letIn!: () => void;
+  await reloadWithFourHeld({}, () => storeSends([cashRow, cardRow], new Promise<void>(resolve => { letIn = resolve; })));
+  await openCheckout();
+  expect([tiles(), commit().textContent]).toEqual([[CASH], 'Take $6.00 in Cash']);
+  letIn();
+  await screen.findByTestId(CARD);
+  expect([tiles(), selected(CASH), commit().textContent]).toEqual([[CASH, CARD], 'true', 'Take $6.00 in Cash']);
+  expect(legs()).toEqual([expect.stringContaining('$4.00')]);
+  await draftSaved(400);
+});
+
+test('row 20: with $4 held, an answer of Card alone moves the pane to Card, which takes the $6', async () => {
+  const { newAnswer } = await checkoutWithBoth();
+  newAnswer([off(cashRow), cardRow]);
+  await waitFor(() => expect(tiles()).toEqual([CARD]));
+  expect([selected(CARD), commit().textContent]).toEqual(['true', 'Take $6.00 in Card']);
+  expect(legs()).toEqual([expect.stringContaining('$4.00')]);
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['external', 600]] }]);
+});
+
+test('row 21: after a failed save an answer of Card alone leaves the tiles and both payments', async () => {
+  const { newAnswer } = await checkoutWithBoth();
+  vi.spyOn(orders(), 'insert').mockRejectedValueOnce(new Error('disk full'));
+  fireEvent.click(commit());
+  await screen.findByText('The sale could not be saved: disk full');
+  newAnswer([off(cashRow), cardRow]);
+  await waitFor(() => expect(keptMethods()).toEqual(['pos_card']));
+  expect([tiles(), selected(CASH)]).toEqual([[CASH, CARD], 'true']);
+  expect(legs()).toEqual([expect.stringContaining('$4.00'), expect.stringContaining('$6.00')]);
+  expect(await storedOrders()).toEqual([]);
+});
+
+test('row 22: a sale paid in full completes with every method of the store switched off', async () => {
+  await reloadWithFourHeld({}, draft => { storeSends([off(cashRow), off(cardRow)]); draft.payments[0].amountMinor = 1000; });
+  await waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
+  await openCheckout();
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
+  expect(commit().textContent).toBe('Complete sale');
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+});
+
+test('row 23: with $4 held and every method switched off there is the message, and Close lists the $4', async () => {
+  await reloadWithFourHeld({}, () => storeSends([off(cashRow), off(cardRow)]));
+  await openCheckout();
+  await screen.findByTestId('tender-methods-problem');
+  expect(screen.getByTestId('tender-methods-retry')).not.toBeNull();
+  expect(screen.queryByTestId('checkout-commit')).toBeNull();
+  leave.Close();
+  const held = within(await screen.findByTestId('cancel-payment')).getAllByTestId(/^checkout-cancel-leg-/);
+  expect(held.map(leg => leg.textContent)).toEqual([expect.stringContaining('$4.00')]);
+});
+
+// The library refuses a product while a payment is held, so the change here is the method (the press asked for Cash).
+test('row 24: with $4 held and the offline question open a product is refused, and Confirm after a change takes nothing', async () => {
+  // On a phone the products stay mounted beside the payment, so a scan reaches the sale.
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
+  await reloadWithFourHeld({}, () => { storeSends([cashRow, cardRow]); status = 'offline'; });
+  await openCheckout();
+  await screen.findByTestId(CARD);
+  fireEvent.click(commit());
+  expect(screen.getByTestId('checkout-offline-dialog').textContent).toContain('Take $6.00 in Cash while offline?');
+  for (const key of [...'2000000000015', 'Enter']) fireEvent.keyDown(document, { key });
+  expect(await screen.findAllByText(SALE_HAS_PAYMENT)).not.toHaveLength(0);
+  fireEvent.click(screen.getByTestId(CARD));
+  fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  expect(screen.getByTestId('checkout-cart-changed')).not.toBeNull();
+  expect(commit().textContent).toBe('Take $6.00 in Card');
+  expect(await storedOrders()).toEqual([]);
+  await draftSaved(400);
 });
