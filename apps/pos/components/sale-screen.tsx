@@ -180,7 +180,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const saleRef = useRef(sale);
   saleRef.current = sale;
-  useHoldStoreSettings(isSaleOpen(sale.stage, sale.order));
+  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
   useEffect(() => { bindLiveSale?.(() => saleRef.current.registerView()); }, [bindLiveSale, sale.order.payments, sale.stage.kind]);
@@ -481,8 +481,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         const templateId = receiptTemplateIdFor(templatePick, orderId);
         const storeHtml = Platform.OS === 'web' ? renderedStoreReceipt(storeTemplates, { kind: 'pos', order: receiptOrder }, {
           config: { storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined },
-          pricesIncludeTax: props.storeSettings.pricesIncludeTax,
-          store: receiptStoreTax(props.storeTax),
+          pricesIncludeTax: saleSettings.pricesIncludeTax,
+          store: receiptStoreTax(props.storeTax && { ...props.storeTax, calcTaxes: saleSettings.taxBasedOn !== undefined }),
         }, templateId) : null;
         const shownTemplate = storeTemplates.status === 'ready' ? pickReceiptTemplate(storeTemplates.templates, templateId) : null;
         // v2 previews and prints at the shown template's paper (use-receipt-document.ts:214-220); the built-in receipt at 80 mm.

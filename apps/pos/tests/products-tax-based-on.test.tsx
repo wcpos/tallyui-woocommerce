@@ -7,9 +7,19 @@ import { PortalHost } from '@tallyui/primitives';
 import { ProductsScreen } from '../components/products-screen';
 import { ProductsTaxBasedOn } from '../components/products-tax-based-on';
 import { noTaxSettings } from './fixtures/store-settings';
+import Products from '../app/products';
+import { memoryStorage } from './memory-storage';
 
 const mocks = vi.hoisted(() => ({ router: { push: vi.fn() } }));
 vi.mock('expo-router', () => ({ useRouter: () => mocks.router }));
+vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true, session: {} }) }));
+vi.mock('../lib/catalogue/catalogue-context', () => ({ useCatalogue: () => ({
+  catalogue: { connector, store: { currency: 'USD', calcTaxes: false } }, products: [{ ...product, tax_status: 'taxable', tax_class: '' }],
+}) }));
+vi.mock('../lib/sale/store-settings-context', async original => ({
+  ...await original<typeof import('../lib/sale/store-settings-context')>(),
+  useTillStoreSettingsState: () => ({ state: 'ready', settings: { ...settings, taxRatesPpm: { default: 200_000 } } }),
+}));
 
 const connector = createWooCommerceConnector();
 const product = {
@@ -37,7 +47,16 @@ beforeEach(() => {
   mocks.router.push.mockClear();
 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+test('Products sees taxes enabled since catalogue start', () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  render(<><Products /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('products-bar-display'));
+  fireEvent.click(screen.getByTestId('products-display-column-price-tax'));
+  expect(screen.queryByTestId('product-price-tax-1')?.textContent).toBe('excl. $2.00 tax');
+  expect(screen.getByTestId('tax-based-on-value').textContent).toBe('Shop base');
+});
 
 function renderScreen(calcTaxes: boolean | undefined, store: StoreSettings = settings) {
   render(<ProductsScreen products={[product]} connector={connector} currency="USD" locale="en_US" onBack={vi.fn()}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useMemo, useState, type JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, IconButton, Select, SelectContent, SelectGroup, SelectItem,
@@ -9,7 +9,6 @@ import { woocommerceTax, type StoreSettings, type StoreTaxRate } from '@tallyui/
 import { useIsWide } from '../../lib/layout/wide';
 import { useStoreSettingsSync } from '../../lib/sale/store-settings-context';
 import { taxClassOptions } from '../../lib/sale/tax-classes';
-import { toast } from '../../lib/toast/toast';
 import { SHEET_TITLE, SheetCloseButton } from '../sheet';
 import { ChevronDownIcon, SELECT_FACE } from '../select-chevron';
 import { SyncButton } from '../table-surface';
@@ -158,16 +157,6 @@ function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: 
 // v2 dialog/index.tsx:76 `side="right" size="2xl"` (w-200), on the app's right sheet (sheet.tsx RIGHT_SHEET).
 const SHEET = 'fixed left-auto right-0 top-0 h-full w-full max-w-200 translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
 
-/** Says once that a refresh failed. A refresh clears the last error as it starts, so each failure is a new one here; the
- *  error the sheet was opened with has been said already. */
-function useSyncFailedToast(failed: unknown): void {
-  const said = useRef(failed);
-  useEffect(() => {
-    if (failed !== undefined && failed !== said.current) toast({ title: 'Could not refresh the tax rates. Try again.', type: 'error' });
-    said.current = failed;
-  }, [failed]);
-}
-
 // v2 tax-rates/tax-rates.tsx: one tab per class, each holding that class's rates. The rates come with the store
 // settings, so Sync reads those again; while a sale is open the new ones wait for it to end (useHoldStoreSettings).
 // v2 rate-rows.ts:71-88: opened with the "Tax based on" address (and the table to match it against) the sheet marks the rates
@@ -184,7 +173,6 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
   const [value, setValue] = useState(groups[0]!.slug);
   const wide = useIsWide();
   const sync = useStoreSettingsSync();
-  useSyncFailedToast(sync?.failed);
   const current = groups.find(group => group.slug === value) ?? groups[0]!;
   const count = rates?.length ?? 0;
   const applied = (rates ?? []).filter(rate => isApplied(appliesTo, rate)).length;
@@ -199,7 +187,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
           <IconButton variant="ghost" className="h-11 w-11" testID="tax-rates-close-x" accessibilityLabel="Close" onPress={onClose}><XIcon size={18} /></IconButton>
         </View>
         {/* v2 tax-rates.tsx:145-152: a min-h-0 flex-1 View round the Tabs (TallyUI's Tabs root takes no className). */}
-        <View className="min-h-0 flex-1"><Tabs value={value} onValueChange={setValue}>
+        <View className="min-h-0 flex-1"><Tabs value={current.slug} onValueChange={setValue}>
           {wide ? (
             // v2 tax-rates.tsx:167-173 and tabs/index.tsx:126,281-287: a ScrollableTabsList, whose `mx-4` list sits in
             // 8 px of scroll padding (24 px in all) and is only as wide as its tabs, so its `border-b` rule runs under
@@ -211,7 +199,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
               {groups.map(group => (
                 <TabsTrigger key={group.slug} value={group.slug} testID={`tax-rates-tab-${group.slug}`}
                   // v2 tabs/index.tsx:341-346: h-ctl, -mb-px, a 2 px underline, primary when active and transparent when not.
-                  className={`-mb-px h-11 flex-row gap-1 rounded-none border-b-2 bg-transparent px-3 py-0 shadow-none ${group.slug === value ? 'border-primary' : 'border-transparent'}`}>
+                  className={`-mb-px h-11 flex-row gap-1 rounded-none border-b-2 bg-transparent px-3 py-0 shadow-none ${group.slug === current.slug ? 'border-primary' : 'border-transparent'}`}>
                   <Text>{group.name}</Text>
                   <Text className="font-normal tabular-nums text-muted-foreground">{group.rates.length}</Text>
                 </TabsTrigger>
@@ -253,9 +241,8 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
               {/* Disabled only while there is nothing to refresh: no provider, or its settings are not ready. */}
               <SyncButton testID="tax-rates-sync" className="h-6 w-6" active={sync?.active ?? false} onSync={sync?.sync} />
             </View>
-            {/* The sentence @tallyui/pos useStoreSettings suggests for `heldBack`. */}
-            {sync?.heldBack
-              ? <Text testID="tax-rates-held" className={SETTINGS_KEY_CLASS}>Store settings changed; this applies after the current sale</Text> : null}
+            {sync?.waiting ? <Text testID="tax-rates-held" className={SETTINGS_KEY_CLASS}>{sync.waiting === 'reload'
+              ? 'Store currency changed; reload the till to use the new settings' : 'Store settings changed; this applies after the current sale'}</Text> : null}
           </View>
           <SheetCloseButton testID="tax-rates-close" onPress={onClose} />
         </DialogFooter>

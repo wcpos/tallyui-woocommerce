@@ -3,10 +3,15 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { StoreSettings } from '@tallyui/core';
 import type { Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import { StoreSettingsGate } from '../components/store-settings-gate';
+import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { useStoreMoney } from '../lib/money/store-money';
+import { classesOf } from './classes-of';
 import { TaxRatesDialog } from '../components/settings/tax-rates-dialog';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { isSaleOpen } from '../lib/sale/sale-open';
@@ -32,7 +37,7 @@ const site = (host: string) => ({
 });
 /** A store with one rate, `percent` on everything. */
 const taxed = (percent: number): StoreSettings => ({
-  ...noTaxSettings, taxRatesPpm: { default: percent * 10_000 },
+  ...noTaxSettings, moneyFormat: { decimals: 2 }, taxRatesPpm: { default: percent * 10_000 },
   allTaxRates: [{ id: '1', name: 'GST', rate: `${percent}.0000`, taxClass: 'standard', priority: 1, location: { country: 'AU' } }],
 });
 
@@ -41,29 +46,36 @@ beforeEach(() => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
-  mocks.session = site('shop.example');
+  mocks.session = site(`shop.example/${crypto.randomUUID()}`);
   mocks.storeSettings.mockReset().mockResolvedValue(taxed(10));
 });
 afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 let renders = 0;
+let shown: StoreSettings;
 /** The sheet as its callers draw it, with the rates of the provider's settings, and the rate those settings tax with. */
-function Sheet() {
+function Sheet({ initially = true }: { initially?: boolean }) {
   const store = useTillStoreSettingsState();
-  const [open, setOpen] = useState(true);
+  const money = useStoreMoney();
+  const [open, setOpen] = useState(initially);
   renders++;
   if (store.state !== 'ready') return null;
+  shown = store.settings;
   return <>
+    <span data-testid="currency">{money?.currency}</span>
     <span data-testid="taxed-at">{store.settings.taxRatesPpm.default / 10_000}</span>
     <button data-testid="open-sheet" onClick={() => setOpen(true)} />
     {open ? <TaxRatesDialog rates={store.settings.allTaxRates} taxClassSlugs={store.settings.taxClassSlugs} onClose={() => setOpen(false)} /> : null}
   </>;
 }
 /** Stands in for the sale screen: opens and ends a sale. */
-function Sale({ initially = false }: { initially?: boolean }) {
-  const [open, setOpen] = useState(initially);
-  useHoldStoreSettings(open);
-  return <button data-testid="toggle-sale" onClick={() => setOpen(value => !value)} />;
+function Sale({ initially = false, onSync = false }: { initially?: boolean; onSync?: boolean }) {
+  const [open, setOpen] = useState<boolean | null>(initially);
+  const store = useTillStoreSettingsState();
+  const settings = store.state === 'ready' ? store.settings : taxed(10);
+  if (onSync && open === false && settings.taxRatesPpm.default === 200_000) setOpen(true);
+  const sale = useHoldStoreSettings(!!open, settings);
+  return <button data-testid="toggle-sale" onClick={() => setOpen(open ? null : true)}>{open && sale?.taxRatesPpm.default}</button>;
 }
 const tree = (sale = <Sale />) => <StoreSettingsProvider><Sheet />{sale}<PortalHost /></StoreSettingsProvider>;
 const taxedAt = () => screen.getByTestId('taxed-at').textContent;
@@ -111,10 +123,11 @@ test('S2: during a sale the new rate waits, the sheet says so, and it applies wh
   expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
 });
 
-const EMPTY = { lineItems: [], payments: [] } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments'>;
+const EMPTY = { lineItems: [], payments: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'note'>;
 const one = [{ id: '1' }] as never;
 test.each([
   ['an empty cart', 'cart', EMPTY, false],
+  ['only a note', 'cart', { ...EMPTY, note: 'To go' }, true],
   ['an empty cart with empty lists', 'cart', { ...EMPTY, fees: [], shipping: [] }, false],
   ['a product', 'cart', { ...EMPTY, lineItems: one }, true],
   ['only a fee', 'cart', { ...EMPTY, fees: one }, true],
@@ -151,37 +164,174 @@ test('S4: a failed refresh keeps the rate and says so once, not again when the s
   expect(getToasts()).toHaveLength(2);
 });
 
+test('opens as Sync lands', async () => {
+  render(tree(<Sale onSync />));
+  await screen.findByTestId('tax-rates-dialog');
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await synced(2);
+  expect([taxedAt(), shownRate()]).toEqual(['10', '10%']);
+  expect(screen.getByTestId('toggle-sale').textContent).toBe('100000');
+  expect(screen.getByTestId('tax-rates-held').textContent).toBe('Store settings changed; this applies after the current sale');
+  fireEvent.click(screen.getByTestId('toggle-sale'));
+  expect(shownRate()).toBe('20%');
+});
+
+test('equal settings keep identity', async () => {
+  render(tree());
+  await screen.findByTestId('tax-rates-dialog');
+  const first = shown;
+  mocks.storeSettings.mockResolvedValue(taxed(10));
+  sync();
+  await synced(2);
+  expect(shown).toBe(first);
+  expect(screen.queryByTestId('tax-rates-held')).toBeNull();
+});
+
+const reload = 'Store currency changed; reload the till to use the new settings';
+test('EUR waits until reload, then USD returns', async () => {
+  render(tree());
+  await screen.findByTestId('tax-rates-dialog');
+  const first = shown;
+  mocks.storeSettings.mockResolvedValue({ ...taxed(20), currency: 'EUR' });
+  sync();
+  await synced(2);
+  expect([screen.getByTestId('currency').textContent, shownRate()]).toEqual(['USD', '10%']);
+  expect(shown).toBe(first);
+  expect(screen.getByTestId('tax-rates-held').textContent).toBe(reload);
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await synced(3);
+  expect([taxedAt(), shownRate()]).toEqual(['20', '20%']);
+  expect(screen.queryByTestId('tax-rates-held')).toBeNull();
+});
+
+test('500 after close', async () => {
+  render(tree());
+  await screen.findByTestId('tax-rates-dialog');
+  let fail!: (error: Error) => void;
+  mocks.storeSettings.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  sync();
+  await screen.findByTestId('tax-rates-sync-active');
+  fireEvent.click(screen.getByTestId('tax-rates-close'));
+  expect(screen.queryByTestId('tax-rates-dialog')).toBeNull();
+  await act(async () => { fail(Object.assign(new Error('HTTP 500'), { status: 500 })); });
+  expect(getToasts()).toMatchObject([{ title: 'Could not refresh the tax rates. Try again.', type: 'error' }]);
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  await screen.findByTestId('tax-rates-dialog');
+  expect(shownRate()).toBe('10%');
+  expect(getToasts()).toHaveLength(1);
+});
+
+test('Reduced disappears', async () => {
+  mocks.storeSettings.mockResolvedValue({ ...taxed(10), taxClassSlugs: ['standard', 'reduced'] });
+  render(tree());
+  fireEvent.click(await screen.findByTestId('tax-rates-tab-reduced'));
+  expect(classesOf('tax-rates-tab-reduced')).toContain('border-primary');
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await synced(2);
+  expect(classesOf('tax-rates-tab-standard')).toContain('border-primary');
+  expect(shownRate()).toBe('20%');
+});
+
 /** The real till inside the provider, as the catalogue route mounts it, with a Sync beside it. */
 function Till({ connector }: { connector: Parameters<typeof SaleScreen>[0]['connector'] }) {
   const store = useTillStoreSettingsState();
   const refresh = useStoreSettingsSync();
+  const outbox = useOutbox();
   if (store.state !== 'ready') return null;
   return <>
+    {outbox.enabled && outbox.orders ? <span>Order store ready</span> : null}
     <button data-testid="resync" onClick={refresh?.sync} />
-    <span data-testid="held-back">{String(refresh?.heldBack)}</span>
-    <SaleScreen storeSettings={store.settings} connector={connector} currency="USD" products={products} storeName="Store"
-      cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
+    <span data-testid="held-back">{refresh?.waiting}</span>
+    <StoreSettingsGate store={store}>{settings => <SaleScreen storeSettings={settings} connector={connector} currency="USD" products={products} storeName="Store"
+      cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />}</StoreSettingsGate>
   </>;
 }
 const cartTax = () => within(screen.getByTestId('cart-footer')).getAllByTestId(/^cart-total-tax-\d+$/)
   .map(row => within(row).getByText(/^\$/).textContent);
 
-test('S5: the sale screen holds the rate of its open sale, and the next sale has the new one', async () => {
+async function renderTill() {
   const { createWooCommerceConnector } = await vi.importActual<typeof import('@tallyui/connector-woocommerce')>('@tallyui/connector-woocommerce');
-  render(<StoreSettingsProvider><Till connector={createWooCommerceConnector()} /><PortalHost /></StoreSettingsProvider>);
+  render(<StoreSettingsProvider>
+    <OutboxProvider transportFor={() => ({ send: async () => ({ kind: 'retry', reason: 'network' }) })} storage={getRxStorageMemory()}>
+      <Till connector={createWooCommerceConnector()} /><Sheet initially={false} /><PortalHost />
+    </OutboxProvider>
+  </StoreSettingsProvider>);
+  await screen.findByText('Order store ready');
+}
+
+test('empty till adopts 20%', async () => {
+  await renderTill();
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await synced(2);
+  expect(shownRate()).toBe('20%');
+  fireEvent.click(screen.getByTestId('tax-rates-close'));
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(cartTax()).toEqual(['$0.60']);
+});
+
+test.each([10, 20])('empty cart note at %i%%', async percent => {
+  await renderTill();
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'To go' } });
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  mocks.storeSettings.mockResolvedValue(taxed(percent));
+  sync();
+  await synced(2);
+  expect(shownRate()).toBe('10%');
+  expect(screen.queryByTestId('tax-rates-held')?.textContent).toBe(percent === 10 ? undefined : 'Store settings changed; this applies after the current sale');
+  fireEvent.click(screen.getByTestId('tax-rates-close'));
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  expect((screen.getByLabelText('Customer note') as HTMLTextAreaElement).value).toBe('To go');
+});
+
+const zero = { ...taxed(20), moneyFormat: { decimals: 0 } };
+test('decimals change on receipt', async () => {
+  await renderTill();
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(1000);
+  const receipt = await screen.findByTestId('receipt-order');
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  mocks.storeSettings.mockResolvedValue(zero);
+  sync();
+  await synced(2);
+  expect(screen.queryByTestId('store-decimals-block')).toBeNull();
+  expect(screen.getByTestId('receipt-order')).toBe(receipt);
+  expect(shownRate()).toBe('10%');
+  expect(screen.getByTestId('tax-rates-held').textContent).toBe(reload);
+}, 20_000);
+
+test('Check again opens the till', async () => {
+  mocks.storeSettings.mockResolvedValue(zero);
+  await renderTill();
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  fireEvent.click(screen.getByTestId('store-decimals-check-again'));
+  expect(await screen.findByText('Espresso')).toBeTruthy();
+});
+
+test('S5: the sale screen holds the rate of its open sale, and the next sale has the new one', async () => {
+  await renderTill();
   fireEvent.click(await screen.findByText('Espresso'));
   await screen.findByLabelText('Edit quantity of Espresso');
   expect(cartTax()).toEqual(['$0.30']);
   mocks.storeSettings.mockResolvedValue(taxed(20));
   fireEvent.click(screen.getByTestId('resync'));
-  await waitFor(() => { expect(screen.getByTestId('held-back').textContent).toBe('true'); });
+  await waitFor(() => { expect(screen.getByTestId('held-back').textContent).toBe('sale'); });
   expect(cartTax()).toEqual(['$0.30']);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await takeCash(1000);
   const receipt = within((await screen.findByTestId('receipt-order')).parentElement!);
   expect(receipt.getByLabelText('Total: $3.30')).not.toBeNull();
   fireEvent.click(receipt.getByRole('button', { name: 'New sale' }));
-  await waitFor(() => { expect(screen.getByTestId('held-back').textContent).toBe('false'); });
+  await waitFor(() => { expect(screen.getByTestId('held-back').textContent).toBe(''); });
   fireEvent.click(await screen.findByText('Espresso'));
   await screen.findByLabelText('Edit quantity of Espresso');
   expect(cartTax()).toEqual(['$0.60']);
