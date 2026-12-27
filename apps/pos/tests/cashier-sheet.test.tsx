@@ -217,8 +217,11 @@ async function withTill(product: string | null, run: (till: TestTill) => Promise
         await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
       },
       answer: async (failure, at = 0) => {
-        await act(async () => { renewals[at](failure ? 500 : 200); await switches[at]; });
-        return switches[at];
+        // The switch is awaited outside act: a press made while an act is pending is not drawn, and tests press while a switch waits.
+        await act(async () => { renewals[at](failure ? 500 : 200); });
+        const said = await switches[at];
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+        return said;
       },
       parkedLines: async () => (await parkedCarts.find().exec()).map(doc => doc.toJSON().lines.map(line => line.name)),
       holdInsert: () => {
