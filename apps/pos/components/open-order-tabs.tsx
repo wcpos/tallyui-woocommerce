@@ -43,6 +43,8 @@ export function stripCartIds(parked: readonly { id: string; parkedAt: string }[]
 
 export interface OpenOrderTabsParked {
   id: string; parkedAt: string; totalMinor: number;
+  /** The currency it was parked in; a sale parked by an older version has none and reads in the store's. */
+  currency?: string;
   lines: readonly { name: string }[];
   customer?: { name: string } | null;
   fees?: readonly { name: string }[];
@@ -177,7 +179,7 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
     event.preventDefault();
     step(event.key === 'ArrowLeft' ? -1 : 1);
   } } : {};
-  function tab(id: string, selected: boolean, who: string, totalMinor: number, onPress?: () => void, parkedAt?: string) {
+  function tab(id: string, selected: boolean, who: string, totalMinor: number, onPress?: () => void, parkedAt?: string, saleCurrency = currency) {
     // The age runs from when the cart was first parked (v2 TabContent: date created); a cart never parked has no start time, so it shows no age.
     const delta = parkedAt === undefined ? NaN : nowMs - Date.parse(parkedAt);
     const stale = delta >= STALE_AFTER_MS;
@@ -195,7 +197,7 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
           <Text testID={`open-order-tab-${id}-who`} numberOfLines={1}
             className={`max-w-52 ${selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}>{who}</Text>
           <Text testID={`open-order-tab-${id}-amount`} numberOfLines={1} className="text-muted-foreground tabular-nums">
-            {formatMoney({ amount: totalMinor, currency }, locale) ?? plainMoney({ amount: totalMinor, currency })}
+            {formatMoney({ amount: totalMinor, currency: saleCurrency }, locale) ?? plainMoney({ amount: totalMinor, currency: saleCurrency })}
             {/* Only the age carries the warning tone; the separator stays muted (v2 TabContent). */}
             {stale ? <>{' · '}<Text testID={`open-order-tab-${id}-age`} className="font-semibold text-warning-text">
               {`${Math.round(delta / HOUR_MS)} h`}
@@ -225,7 +227,7 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
         onScrollBeginDrag={() => { dragged.current = true; }}>
         {sorted.map(cart => cart ? tab(cart.id, false,
           who(cart.customer?.name),
-          cart.totalMinor, () => void run(() => onSelect(cart.id)), cart.parkedAt)
+          cart.totalMinor, () => void run(() => onSelect(cart.id)), cart.parkedAt, cart.currency)
           : tab(current.id, true, who(current.customer?.name), current.totalMinor, undefined, currentOpenedAt))}
       </ScrollView>
       <Pressable testID="new-order-tab" role="tab" aria-selected={fresh} accessibilityLabel="New order" disabled={busy} ref={focusOpen(fresh)}
