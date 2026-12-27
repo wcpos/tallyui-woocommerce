@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { APP_PAYMENT_METHODS, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import forkList from './fixtures/fork-payment-methods.json';
 import { memoryStorage } from './memory-storage';
 
@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); forgetPaymentMethods(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test('undefined and core defaults select the app cash and card descriptors', () => {
   for (const input of [undefined, defaultPaymentMethods()]) {
@@ -263,6 +263,7 @@ test('L3: reopening offline uses the list saved by the previous mount', async ()
   const first = renderHook(() => useTillPaymentMethods(connector, context));
   await advance();
   first.unmount();
+  forgetPaymentMethods();
   const { result } = renderHook(() => useTillPaymentMethods(connector, context));
   await advance();
   expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
@@ -709,6 +710,7 @@ test('E3: no rows is still Cash alone after a reload, while the read runs and af
   await advance();
   expect(paneTiles(first.result.current)).toEqual([CASH, CASH]);
   first.unmount();
+  forgetPaymentMethods();
   const { result, reads } = mountHttp(serverError);
   expect(result.current).toMatchObject({ ready: false, problem: undefined });
   expect(paneTiles(result.current)).toEqual([[], CASH]);
@@ -752,4 +754,176 @@ test.each([
   act(() => { till.result.current.retry(); });
   await advance();
   expect(paneTiles(till.result.current)).toEqual([CASH, CASH]);
+});
+
+// #766: the till and Orders are open together and show one record, the store's newest answer.
+type Reply = () => Response | Promise<Response>;
+/** One fetch for every reader on the page. Reads of the list are answered in the order they are asked; the last reply repeats. */
+function stubPage(replies: Reply[], stores: Reply = () => Response.json([{ currency: 'EUR' }])) {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let reads = 0;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+    String(input).endsWith('/stores') ? stores() : replies[Math.min(reads++, replies.length - 1)]());
+  return () => reads;
+}
+/** A till or an Orders screen of its own, with its tiles in both panes. */
+function mountReader(url = baseUrl) {
+  const from = () => ({ ...context(), baseUrl: url });
+  let props = { connector: createWooCommerceConnector(), hold: false };
+  const hook = renderHook(({ connector, hold }) => useTillPaymentMethods(connector, from, hold), { initialProps: props });
+  return {
+    unmount: hook.unmount,
+    tiles: () => paneTiles(hook.result.current),
+    show: (next: Partial<typeof props>) => { props = { ...props, ...next }; hook.rerender(props); },
+    retry: () => { act(() => { hook.result.current.retry(); }); return advance(); },
+  };
+}
+/** A reply the test lets go itself. */
+function heldBack(reply: () => Response) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return { reply: () => gate.then(reply), release };
+}
+const refuseWrite = () => vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Full'); });
+const storedIds = () => stored()[baseUrl].map((method: { id: string }) => method.id);
+
+test.each([
+  { row: "no rows, the till's write refused", refused: 'till', newer: rows([]), ids: CASH },
+  { row: "no rows, Orders' write refused", refused: 'orders', newer: rows([]), ids: CASH },
+  { row: 'Card switched off', refused: 'till', newer: cashSwitchedOn, ids: CASH },
+  { row: 'every row switched off', refused: 'till', newer: allOff, ids: [] },
+])('R1: $row, read by Orders, stays after a failed read of the till', async ({ refused, newer, ids }) => {
+  keepList(baseUrl, appCash, appCard);
+  stubPage([both, newer, serverError]);
+  if (refused === 'till') refuseWrite();
+  const till = mountReader();
+  await advance();
+  expect(till.tiles()).toEqual([BOTH, BOTH]);
+  if (refused === 'orders') refuseWrite();
+  mountReader();
+  await advance();
+  const atOnce = till.tiles();
+  await till.retry();
+  expect({ atOnce, afterFailure: till.tiles() }).toEqual({ atOnce: [ids, ids], afterFailure: [ids, ids] });
+});
+
+test('R2: no rows that storage refused is still Cash alone after a new sign-in, while the read runs and after it fails', async () => {
+  keepList(baseUrl, appCash, appCard);
+  stubPage([rows([]), serverError]);
+  refuseWrite();
+  const till = mountReader();
+  await advance();
+  till.show({ connector: createWooCommerceConnector() });
+  expect(till.tiles()).toEqual([[], CASH]);
+  await advance();
+  expect(till.tiles()).toEqual([CASH, CASH]);
+});
+
+test('R3: with nothing kept and every write refused, no rows and then a 404 is Cash alone, asked again', async () => {
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Full'); });
+  await cashStays(notFound);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test.each([
+  { row: 'after', order: ['till', 'orders'], steps: [CASH, CASH] },
+  { row: 'before', order: ['orders', 'till'], steps: [BOTH, CASH] },
+])("R4: the read Orders began first answers $row the till's newer one", async ({ order, steps }) => {
+  keepList(baseUrl, appCash, appCard);
+  const older = heldBack(() => Response.json([{ currency: 'EUR' }]));
+  const newer = heldBack(rows([]));
+  const reads = stubPage([both, newer.reply, serverError], older.reply);
+  const orders = mountReader();
+  await advance();
+  const till = mountReader();
+  await advance();
+  expect([till.tiles(), orders.tiles(), storedIds()]).toEqual([[[], BOTH], [[], BOTH], BOTH]);
+  for (const [index, reader] of order.entries()) {
+    (reader === 'till' ? newer : older).release();
+    await advance();
+    const ids = steps[index];
+    expect([till.tiles(), orders.tiles(), storedIds()]).toEqual([[ids, ids], [ids, ids], ids]);
+  }
+  await till.retry();
+  expect(reads()).toBe(3);
+  expect([till.tiles(), storedIds()]).toEqual([[CASH, CASH], CASH]);
+});
+
+test('R5: a refused write is lost over a page load: the older stored list is back until the first answer', async () => {
+  keepList(baseUrl, appCash, appCard);
+  stubPage([rows([])]);
+  refuseWrite();
+  const before = mountReader();
+  await advance();
+  expect(before.tiles()).toEqual([CASH, CASH]);
+  before.unmount();
+  forgetPaymentMethods();
+  const { tiles } = mountReader();
+  expect(tiles()).toEqual([[], BOTH]);
+  await advance();
+  expect(tiles()).toEqual([CASH, CASH]);
+});
+
+test.each([
+  { row: 'no rows', first: both, then: rows([]), before: BOTH, after: CASH, asked: 1 },
+  { row: 'Cash and Card', first: rows([]), then: both, before: CASH, after: BOTH, asked: 0 },
+])('R6: $row, read by Orders, is on the till at once', async ({ first, then, before, after, asked }) => {
+  const reads = stubPage([first, then]);
+  const till = mountReader();
+  await advance();
+  expect(till.tiles()).toEqual([before, before]);
+  const orders = mountReader();
+  await advance();
+  expect(reads()).toBe(2);
+  expect(till.tiles()).toEqual([after, after]);
+  orders.unmount();
+  await advance(59_999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(2 + asked);
+  await advance(59_999);
+  expect(reads()).toBe(2 + asked);
+});
+
+test('R7: an open split payment keeps its tiles until it closes', async () => {
+  stubPage([both, rows([])]);
+  const till = mountReader();
+  await advance();
+  till.show({ hold: true });
+  mountReader();
+  await advance();
+  expect(till.tiles()).toEqual([BOTH, BOTH]);
+  till.show({ hold: false });
+  expect(till.tiles()).toEqual([CASH, CASH]);
+});
+
+test('R8: the answer of one store never shows for another', async () => {
+  const other = 'https://other.example';
+  const reads = stubPage([both, rows([])]);
+  const till = mountReader();
+  await advance();
+  const elsewhere = mountReader(other);
+  await advance();
+  expect(reads()).toBe(2);
+  expect([till.tiles(), elsewhere.tiles()]).toEqual([[BOTH, BOTH], [CASH, CASH]]);
+  expect(storedIds()).toEqual(BOTH);
+  expect(stored()[other]).toEqual(cashOnly);
+});
+
+test('R9: a read that fails after another reader found no rows is asked again once', async () => {
+  const failure = heldBack(serverError);
+  const reads = stubPage([failure.reply, rows([])]);
+  const till = mountReader();
+  await advance();
+  const orders = mountReader();
+  await advance();
+  expect(till.tiles()).toEqual([CASH, CASH]);
+  orders.unmount();
+  await advance(10_000);
+  failure.release();
+  await advance(59_999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(3);
+  expect(till.tiles()).toEqual([CASH, CASH]);
 });
