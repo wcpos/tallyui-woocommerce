@@ -113,7 +113,7 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
     `Store: ${storeName}`, `Site: ${siteUrl}`,
     `Connectivity: ${connectivity}`,
     // Unlike v2's lane, the cadence only starts a check and never hears the store's answer, so no "(ok)" here.
-    `Last server check started: ${lastCheck ? new Date(lastCheck.atMs).toISOString() : 'none yet'}`,
+    `Last sync tick: ${lastCheck ? new Date(lastCheck.atMs).toISOString() : 'none yet'}`,
     `Events today: ${eventsToday}`, `Errors today: ${errorsToday}`, `Stuck records: ${sync.stuck}`,
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,
