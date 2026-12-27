@@ -111,7 +111,7 @@ test.each([true, false])('while the list is read, only the split path shows the 
   await checkout({ multi, loading: multi });
   expect(read).toHaveBeenCalledTimes(1);
   expect(screen.queryByTestId('tender-methods-loading')?.textContent).toBe(multi ? 'Loading payment methods…' : undefined);
-  expect(screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/)).toHaveLength(multi ? 0 : 2);
+  expect(screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.dataset.testid)).toEqual(multi ? [] : ['checkout-method-pos_cash']);
 }, 20_000);
 
 const cart = () => within(screen.getByTestId('pos-cart-panel'));

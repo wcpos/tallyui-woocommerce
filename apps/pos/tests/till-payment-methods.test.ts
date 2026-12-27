@@ -534,11 +534,11 @@ test.each(['answer', 'failure'])('S13: an unmount during the read ignores its %s
 const kontant = { ...cashRow, title: 'Kontant' };
 const cod = { ...cardRow, id: 'cod', title: 'Cash on delivery', kind: 'other' };
 /** The pane's tiles for one answer of the store, before and after it came. */
-async function singleTiles(answer: () => Response) {
+async function singleTiles(answer: () => Response, from: () => ReturnType<typeof context> = context) {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => String(input).endsWith('/stores') ? Response.json([{ currency: 'EUR' }]) : answer());
   const connector = createWooCommerceConnector();
-  const { result } = renderHook(() => useSinglePaymentMethods(useTillPaymentMethods(connector, context), false));
+  const { result } = renderHook(() => useSinglePaymentMethods(useTillPaymentMethods(connector, from), false));
   const loading = result.current;
   await advance();
   return { loading, tiles: result.current };
@@ -555,58 +555,111 @@ test.each([
   { row: 'a Card reader beside Cash', answer: rows([cashRow, cardReader]), titles: ['Cash'] },
   { row: 'everything off', answer: allOff, titles: [] },
   { row: 'a 404', answer: notFound, titles: ['Cash', 'Card'] },
-  { row: 'offline', answer: offline, titles: ['Cash', 'Card'] },
-  { row: 'a 500', answer: serverError, titles: ['Cash', 'Card'] },
-  { row: 'unreadable rows', answer: rows(unreadable), titles: ['Cash', 'Card'] },
-])('P1: $row gives the single pane $titles, and both while it loads', async ({ answer, titles }) => {
+  { row: 'offline', answer: offline, titles: ['Cash'] },
+  { row: 'a 500', answer: serverError, titles: ['Cash'] },
+  { row: 'unreadable rows', answer: rows(unreadable), titles: ['Cash'] },
+])('P1: $row gives the single pane $titles, and Cash alone while it loads', async ({ answer, titles }) => {
   const { loading, tiles } = await singleTiles(answer);
-  expect(loading).toBe(APP_PAYMENT_METHODS);
+  expect(loading).toEqual(cashOnly);
   expect(tiles.map(method => method.title)).toEqual(titles);
 });
 
 test.each([
   { row: 'a 404', answer: notFound }, { row: 'offline', answer: offline },
   { row: 'a 500', answer: serverError }, { row: 'unreadable rows', answer: rows(unreadable) },
-])('P2: $row with a stored list without Card gives the single pane Cash, and both while it loads', async ({ answer }) => {
+])('P2: $row with a stored list without Card gives the single pane Cash, while it loads too', async ({ answer }) => {
   seed();
   const { loading, tiles } = await singleTiles(answer);
-  expect(loading).toBe(APP_PAYMENT_METHODS);
+  expect(loading).toEqual(cashOnly);
   expect(tiles).toEqual(cashOnly);
 });
 
-type List = Parameters<typeof useSinglePaymentMethods>[0];
-const answered = (...methods: PaymentMethodDescriptor[]): List => ({ methods, ready: true, problem: undefined });
 const [appCash, appCard] = APP_PAYMENT_METHODS;
-const mountSingle = (list: List, open: boolean) =>
-  renderHook(props => useSinglePaymentMethods(props.list, props.open), { initialProps: { list, open } });
+const readerCard = { ...appCard, capture: { ...appCard.capture, mode: 'reader' } };
+const appCod = { ...appCard, id: 'cod', title: 'Cash on delivery' };
+const keepList = (url: string, ...methods: object[]) => localStorage.setItem(key, JSON.stringify({ [url]: methods }));
+
+test.each([
+  { row: 'only Card', url: baseUrl, kept: [appCard], titles: ['Card'] },
+  { row: 'both', url: baseUrl, kept: [appCash, appCard], titles: ['Cash', 'Card'] },
+  { row: 'a Card reader beside cod', url: baseUrl, kept: [readerCard, appCod], titles: [] },
+  { row: "another store's Card", url: 'https://other.example', kept: [appCard], titles: ['Cash'] },
+])('P6: a kept list with $row gives the single pane $titles while the read runs and after it fails', async ({ url, kept, titles }) => {
+  keepList(url, ...kept);
+  const { loading, tiles } = await singleTiles(offline);
+  expect(loading.map(method => method.title)).toEqual(titles);
+  expect(tiles.map(method => method.title)).toEqual(titles);
+});
+
+test.each([
+  { row: 'both on', answer: both, titles: ['Cash', 'Card'] },
+  { row: 'only pos_cash', answer: cashSwitchedOn, titles: ['Cash'] },
+  { row: 'everything off', answer: allOff, titles: [] },
+])('P7: $row takes the place of a kept list with only Card', async ({ answer, titles }) => {
+  keepList(baseUrl, appCard);
+  const { loading, tiles } = await singleTiles(answer);
+  expect(loading).toEqual([appCard]);
+  expect(tiles.map(method => method.title)).toEqual(titles);
+});
+
+test('P8: with no connector to read from the single pane has both at once, and asks for no address', () => {
+  const connector = {};
+  const context = vi.fn();
+  const { result } = renderHook(() => useSinglePaymentMethods(useTillPaymentMethods(connector, context), false));
+  expect(result.current).toEqual(APP_PAYMENT_METHODS);
+  expect(context).not.toHaveBeenCalled();
+});
+
+test('P9: a store address that cannot be read leaves the single pane Cash', async () => {
+  const { loading, tiles } = await singleTiles(both, () => { throw new Error('No session'); });
+  expect([loading, tiles]).toEqual([cashOnly, cashOnly]);
+});
+
+type List = Parameters<typeof useSinglePaymentMethods>[0];
+const answered = (...methods: PaymentMethodDescriptor[]): List => ({ methods, ready: true, problem: undefined, stored: null });
+const loadingList: List = { methods: [], ready: false, problem: undefined, stored: null };
+const nothing: List = { ...loadingList, problem: 'none' };
+const mountSingle = (list: List, entered: boolean) =>
+  renderHook(props => useSinglePaymentMethods(props.list, props.entered), { initialProps: { list, entered } });
 
 test('P3: the single pane has Cash first and leaves out a method the store cannot use now', () => {
   const { result, rerender } = mountSingle(answered(appCard, appCash), false);
   expect(result.current).toEqual([appCash, appCard]);
-  rerender({ list: answered(appCash, { ...appCard, unavailable: { message: 'Not set up' } }), open: false });
+  rerender({ list: answered(appCash, { ...appCard, unavailable: { message: 'Not set up' } }), entered: false });
   expect(result.current).toEqual([appCash]);
 });
 
 test.each([
-  { row: 'both answered', first: answered(appCash, appCard) },
-  { row: 'still loading', first: { methods: [], ready: false, problem: undefined } },
-])('P4: a payment opened with both tiles ($row) keeps them until it closes', ({ first }) => {
+  { row: 'both answered', first: answered(appCash, appCard), tiles: [appCash, appCard], next: answered(appCash) },
+  { row: 'still loading', first: loadingList, tiles: [appCash], next: answered(appCard) },
+])('P4: a payment on the sale ($row) keeps the tiles it was taken with until it is gone', ({ first, tiles, next }) => {
   const { result, rerender } = mountSingle(first, true);
-  for (const list of [answered(appCash), { methods: [], ready: false, problem: 'none' } as const]) {
-    rerender({ list, open: true });
-    expect(result.current).toEqual([appCash, appCard]);
+  for (const list of [next, nothing]) {
+    rerender({ list, entered: true });
+    expect(result.current).toEqual(tiles);
   }
-  rerender({ list: answered(appCash), open: false });
-  expect(result.current).toEqual([appCash]);
-  rerender({ list: answered(appCard), open: true });
+  rerender({ list: next, entered: false });
+  expect(result.current).toEqual(next.methods);
+  rerender({ list: answered(appCard), entered: true });
   expect(result.current).toEqual([appCard]);
 });
 
-test('P5: a payment opened with no tiles takes the first ones that come, and keeps those', () => {
-  const { result, rerender } = mountSingle({ methods: [], ready: false, problem: 'none' }, true);
+test('P5: with a payment on the sale, no tiles take the first ones that come, and keep those', () => {
+  const { result, rerender } = mountSingle(nothing, true);
   expect(result.current).toEqual([]);
-  rerender({ list: answered(appCash), open: true });
+  rerender({ list: answered(appCash), entered: true });
   expect(result.current).toEqual([appCash]);
-  rerender({ list: answered(appCash, appCard), open: true });
+  rerender({ list: answered(appCash, appCard), entered: true });
   expect(result.current).toEqual([appCash]);
+});
+
+test('P10: with no payment on the sale the tiles follow every answer', () => {
+  const { result, rerender } = mountSingle(loadingList, false);
+  expect(result.current).toEqual([appCash]);
+  for (const methods of [[appCash, appCard], [appCash], [appCard], [appCash, appCard]]) {
+    rerender({ list: answered(...methods), entered: false });
+    expect(result.current).toEqual(methods);
+  }
+  rerender({ list: nothing, entered: false });
+  expect(result.current).toEqual([]);
 });

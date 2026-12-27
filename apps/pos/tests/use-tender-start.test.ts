@@ -1,7 +1,7 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { RegisterSessionRequiredError, useSale, type PosOrder } from '@tallyui/pos';
+import { RegisterSessionRequiredError, TAX_IDS_INVALID, TaxProvider, useSale, type CustomerSummary, type PosOrder } from '@tallyui/pos';
 import { TenderPane } from '../components/tender-pane';
 import { cartLogger } from '../lib/sale/cart-log';
 import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
@@ -23,16 +23,31 @@ test('the register hears whether the sale is at tender', () => {
   expect(register.setTenderInProgress).toHaveBeenLastCalledWith(false);
 });
 
-test.each(['cash', 'external'] as const)('a %s tender opens with no payment preset, on a single-payment till too', async method => {
-  const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
-  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 0, lineItems: [] } };
-  const { result } = renderHook(() => useTenderStart(sale as never, { register: register as never, say: vi.fn() }));
+const taxed = ({ children }: { children?: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children });
+/** The real sale with a $3.00 bag on it, and the app's Checkout. */
+function realSale(defaultCustomer?: CustomerSummary) {
+  const { result } = renderHook(() => {
+    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', defaultCustomer });
+    return { sale, start: useTenderStart(sale, { register: undefined, say: vi.fn() }) };
+  }, { wrapper: taxed });
+  act(() => { result.current.sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
+  return result;
+}
 
-  await act(async () => { await result.current(method); });
+test.each(['cash', 'external'] as const)('a %s tender opens with no payment on the real sale', async method => {
+  const till = realSale();
+  await act(async () => { await till.current.start(method); });
+  expect(till.current.sale.stage).toEqual({ kind: 'tender', method });
+  expect(till.current.sale.order.payments).toEqual([]);
+  expect(till.current.sale.error).toBeNull();
+});
 
-  expect(sale.startTender.mock.calls[0][0]).toBe(method);
-  expect(sale.setTender.mock.calls).toEqual([[null]]);
-  expect(sale.setTender.mock.invocationCallOrder[0]).toBeGreaterThan(sale.startTender.mock.invocationCallOrder[0]);
+test.each(['cash', 'external'] as const)('a refused %s start stays on the cart and keeps its reason', async method => {
+  const taxId = { type: 'eu_vat', value: 'DE123' };
+  const till = realSale({ id: '7', name: 'Ann Lee', taxIds: [taxId, taxId] });
+  await act(async () => { await till.current.start(method); });
+  expect(till.current.sale.stage).toEqual({ kind: 'cart' });
+  expect(till.current.sale.error).toBe(TAX_IDS_INVALID);
 });
 
 test.each([
@@ -50,7 +65,7 @@ test.each([
     start = useTenderStart(sale, { register: register as never, say: vi.fn() });
     return sale.stage.kind === 'tender' ? createElement(TenderPane, { sale, methods }) : null;
   }
-  render(createElement(Till));
+  render(createElement(Till), { wrapper: taxed });
   act(() => { sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
   await act(async () => { await start('cash'); });
   fireEvent.click(screen.getByTestId('checkout-method-pos_card'));

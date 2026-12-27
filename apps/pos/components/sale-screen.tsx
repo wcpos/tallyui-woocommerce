@@ -203,10 +203,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }));
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
-  // The single path keeps its own tiles in an open payment: a list held here would hide from Try again what the store switched on.
+  // The single path keeps its own tiles once a payment is on the sale: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const singleMethods = useSinglePaymentMethods(tillMethods, sale.stage.kind === 'tender');
+  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.length > 0);
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.

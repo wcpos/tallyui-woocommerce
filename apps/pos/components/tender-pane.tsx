@@ -79,7 +79,9 @@ export function TenderPane({ sale, methods }: {
     { methodId: opening.id, balanceMinor: sale.order.totalMinor },
     initTenderState);
   const [reference, setReference] = useState('');
-  const [asking, setAsking] = useState(false);
+  /** What the offline question asked to take: method, amount and balance. */
+  const [asking, setAsking] = useState<string | false>(false);
+  const [cartChanged, setCartChanged] = useState(false);
   const online = useIsOnline();
   // WCPOS v2: tender-pane.tsx:106. Only a save in flight counts: a failed one already says so through Retry and its error.
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
@@ -87,11 +89,9 @@ export function TenderPane({ sale, methods }: {
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
-  // startTender presets a full-total payment for Card. Nothing is on the sale until Take, which sets its own.
-  const startWith = (next: 'cash' | 'external') => { sale.startTender(next); sale.setTender(null); };
   // Tiles that came with Try again may not have the method the tender started with: start it with theirs, as a tile press does.
   useEffect(() => {
-    if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) startWith(opening.method);
+    if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) sale.startTender(opening.method);
   }, []);
   // WCPOS v2: tender-pane.tsx:207-213.
   useEffect(() => {
@@ -119,15 +119,20 @@ export function TenderPane({ sale, methods }: {
     : noChange ? `Only ${fmt(balance)} is due — ${method.title} can't give change`
     : entry > 0 && applied < balance ? `Part payment · ${fmt(balance - applied)} left after this` : '';
 
+  const toTake = [method.id, applied, balance].join();
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
   // the gate is held across the question, so a second press cannot open a second prompt.
   function press() {
     if (taking.current) return;
-    if (!online && balance > 0) { taking.current = true; setAsking(true); return; }
+    if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
   const cancelOffline = () => { taking.current = false; setAsking(false); };
-  const confirmOffline = () => { taking.current = false; setAsking(false); take(); };
+  const confirmOffline = () => {
+    cancelOffline();
+    setCartChanged(asking !== toTake);
+    if (asking === toTake) take();
+  };
 
   function take() {
     if (taking.current) return;
@@ -175,7 +180,7 @@ export function TenderPane({ sale, methods }: {
           className={`flex-1 items-center gap-1 rounded-lg border px-4 py-3 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
           onPress={() => {
             dispatch({ type: 'pick-method', methodId: m.id, prefillMinor: balance, readerId: null });
-            if (m.method !== stage.method) startWith(m.method);
+            if (m.method !== stage.method) sale.startTender(m.method);
             if (m.method === 'cash') setReference('');
           }}>
           {/* WCPOS v2: tender-pane.tsx:280 draws methodIcon (:1030) above the title: register for cash, card for the rest; 18 px (icon/index.tsx:27). */}
@@ -223,6 +228,7 @@ export function TenderPane({ sale, methods }: {
       <Text>{sale.saving ? 'Saving order…' : `Take ${fmt(applied)} in ${method.title}`}</Text>
     </Button>
     {sale.error ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
+    {cartChanged ? <Text accessibilityRole="alert" testID="checkout-cart-changed" className="text-destructive">The cart changed. Check the amount, then take the payment again.</Text> : null}
     {sale.canContinue ? <>
       <Text className="text-foreground">This sale is stored and will be sent. Continue to the next sale.</Text>
       <Pressable accessibilityRole="button" onPress={() => sale.continueSale()} className="rounded-md bg-primary px-4 py-3">

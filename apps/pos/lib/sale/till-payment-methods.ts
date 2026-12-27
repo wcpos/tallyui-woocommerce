@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultPaymentMethods, paymentMethodOf, type PaymentMethodDescriptor, type SyncContext, type TallyConnector } from '@tallyui/core';
 import { deepEqual } from 'rxdb/plugins/utils';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
@@ -47,6 +47,10 @@ export function useTillPaymentMethods(
   // undefined while loading, null after a failure with no list to fall back on.
   const [answer, setAnswer] = useState<{ connector: typeof connector; methods: readonly PaymentMethodDescriptor[] | null }>();
   const result = answer?.connector === connector ? answer?.methods : undefined;
+  // The list kept from an earlier session, for the single pane while the first read runs.
+  const stored = useMemo(() => {
+    try { return connector?.paymentMethods ? storedMethods(context().baseUrl) : null; } catch { return null; }
+  }, [connector, context]);
   const [held, setHeld] = useState<readonly PaymentMethodDescriptor[]>();
   const [reading, setReading] = useState(false);
   const retry = useRef<() => void>(() => {});
@@ -126,22 +130,22 @@ export function useTillPaymentMethods(
   const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && held && result !== undefined ? held : result;
   const problem = shown === null ? 'unread' as const : shown?.length === 0 ? 'none' as const : undefined;
   return {
-    methods: shown ?? [], ready: !!shown?.length, problem, reading,
+    methods: shown ?? [], ready: !!shown?.length, problem, reading, stored,
     retry: () => { retry.current(); },
   };
 }
 
-/** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, the app's two. */
+/** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, its kept list; with none, Cash alone. */
 export function useSinglePaymentMethods(
-  list: Pick<ReturnType<typeof useTillPaymentMethods>, 'methods' | 'ready' | 'problem'>,
-  /** The sale is in the tender stage. */
-  open: boolean,
+  list: Pick<ReturnType<typeof useTillPaymentMethods>, 'methods' | 'ready' | 'problem' | 'stored'>,
+  /** A payment is on the sale. */
+  entered: boolean,
 ): readonly PaymentMethodDescriptor[] {
-  const offered = list.problem === 'none' ? [] : !list.ready ? APP_PAYMENT_METHODS
-    : APP_PAYMENT_METHODS.flatMap(({ id }) => list.methods.find(method => method.id === id && method.capture.mode === 'manual' && !method.unavailable) ?? []);
-  // An open payment keeps the first tiles it had. No tiles is not kept, so Try again can bring them.
+  const rows = list.ready ? list.methods : list.problem === 'none' ? [] : list.stored ?? [APP_PAYMENT_METHODS[0]];
+  const offered = APP_PAYMENT_METHODS.flatMap(({ id }) => rows.find(method => method.id === id && method.capture.mode === 'manual' && !method.unavailable) ?? []);
+  // A payment on the sale keeps the tiles it was taken with.
   const [kept, setKept] = useState<readonly PaymentMethodDescriptor[]>();
-  if (!open && kept) setKept(undefined);
-  if (open && !kept && offered.length > 0) setKept(offered);
-  return (open && kept) || offered;
+  if (!entered && kept) setKept(undefined);
+  if (entered && !kept && offered.length > 0) setKept(offered);
+  return (entered && kept) || offered;
 }

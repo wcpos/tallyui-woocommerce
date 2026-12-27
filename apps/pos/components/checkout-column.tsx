@@ -46,7 +46,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
       {!multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => sale.cancelTender()} />
-        {singleMethods.length > 0 ? <TenderPane sale={sale} methods={singleMethods} />
+        {singleMethods.length > 0 ? <TenderPane key={singleMethods.map(method => method.id).join()} sale={sale} methods={singleMethods} />
           : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : cancelling && live.length > 0 ? <>
         {voidLine}
