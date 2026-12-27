@@ -5,8 +5,8 @@ import type { ViewProps } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Loader, Text } from '@tallyui/components';
 import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
-import { appliedMinor, changeMinor, initTenderState, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
-import type { TenderKey, useSale } from '@tallyui/pos';
+import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
+import type { Order, TenderKey, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
@@ -63,20 +63,32 @@ export function useElapsed(active: boolean, ms: number): boolean {
   return active && elapsed;
 }
 
+/** What the taken, unvoided payments hold; a preset is not taken yet. */
+export function heldMinor(payments: Order['payments']): number {
+  return payments.reduce((sum, p) => sum + (p.takenAt !== undefined && legStatus(p) !== 'voided' ? p.amountMinor : 0), 0);
+}
+
 /**
- * WCPOS v2's tender pane for a store that takes one payment per order: tiles, keypad, change or refusal hint, one commit.
+ * WCPOS v2's tender pane for a store that takes one payment at checkout: tiles, keypad, change or refusal hint, one commit.
+ * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods }: {
+export function TenderPane({ sale, methods, voiding }: {
   sale: ReturnType<typeof useSale>;
-  /** `useSinglePaymentMethods`' rows, never empty. */
+  voiding?: () => boolean;
+  /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
   methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
+  // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
+  // once card presets its payment).
+  const paid = heldMinor(sale.order.payments);
+  const balance = sale.order.totalMinor - paid;
+  const settled = paid > 0 && balance <= 0;
   const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
   const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
   const [state, dispatch] = useReducer(tenderReducer,
-    { methodId: opening.id, balanceMinor: sale.order.totalMinor },
+    { methodId: opening.id, balanceMinor: balance },
     initTenderState);
   const [reference, setReference] = useState('');
   /** What the offline question asked to take: method, amount and balance. */
@@ -104,8 +116,6 @@ export function TenderPane({ sale, methods }: {
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
-  // One payment per order: the total is the balance.
-  const balance = sale.order.totalMinor;
   const method = tiles.find(m => m.id === state.methodId)!;
   const entry = state.entryMinor;
   const applied = appliedMinor(entry, balance);
@@ -123,7 +133,9 @@ export function TenderPane({ sale, methods }: {
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
   // the gate is held across the question, so a second press cannot open a second prompt.
   function press() {
-    if (taking.current) return;
+    if (taking.current || voiding?.()) return;
+    // Nothing is taken now, so there is no payment to set and no offline question.
+    if (settled) { void sale.complete(); return; }
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
@@ -135,7 +147,7 @@ export function TenderPane({ sale, methods }: {
   };
 
   function take() {
-    if (taking.current) return;
+    if (taking.current || voiding?.()) return;
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });
@@ -222,10 +234,10 @@ export function TenderPane({ sale, methods }: {
     </View>
     {method.method === 'external' ? <TextInput accessibilityLabel="Terminal reference" placeholder="Terminal reference" maxLength={REFERENCE_MAX}
       value={reference} onChangeText={setReference} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
-    <Button size="lg" testID="checkout-commit" disabled={sale.saving || applied <= 0 || applied < balance || noChange} onPress={press}>
+    <Button size="lg" testID="checkout-commit" disabled={sale.saving || (!settled && (applied <= 0 || applied < balance || noChange))} onPress={press}>
       {/* WCPOS v2: tender-pane.tsx:1055-1072 (loading while saving), button/index.tsx:258-266 (a Loader before the label). */}
       {sale.saving ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}
-      <Text>{sale.saving ? 'Saving order…' : `Take ${fmt(applied)} in ${method.title}`}</Text>
+      <Text>{sale.saving ? 'Saving order…' : settled ? 'Complete sale' : `Take ${fmt(applied)} in ${method.title}`}</Text>
     </Button>
     {sale.error ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
     {cartChanged ? <Text accessibilityRole="alert" testID="checkout-cart-changed" className="text-destructive">The cart changed. Check the amount, then take the payment again.</Text> : null}
