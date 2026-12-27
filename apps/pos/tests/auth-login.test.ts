@@ -60,6 +60,15 @@ test.each(['access_token', 'refresh_token'])('requires %s', key => {
   expect(() => parseCallback(`?${params}`, 'expected')).toThrow(expect.objectContaining({ code: 'missing_token' }));
 });
 
+test.each(['access_token', 'refresh_token'].flatMap(key => ['', ' ', 't2 ', 't 2', 't2\n'].map(token => [key, token])))(
+  'refuses the %s %j, which no request can carry', (key, token) => {
+    const params = new URLSearchParams(query);
+    params.set(key, token);
+    expect(() => parseCallback(`?${params}`, 'expected')).toThrow(expect.objectContaining({
+      code: 'missing_token', message: 'Sign-in did not return the required tokens.',
+    }));
+  });
+
 test.each(['expected', 'wrong'])('callback redirects with pending state %s', async state => {
   const home = 'https://shop.example';
   const site = { name: 'Store', home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` };
