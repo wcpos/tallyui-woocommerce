@@ -1,5 +1,5 @@
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
-import type { AuthTokens } from './login';
+import { usableToken, type AuthTokens } from './login';
 import type { StoreSite } from './site';
 
 // epoch ms when this cashier came onto this till (signed in or switched to); absent on sessions saved before it was recorded
@@ -49,7 +49,7 @@ export class SessionExpiredError extends Error {}
 export async function refreshSession(
   session: Session, fetchImpl: typeof fetch = fetchWithDeadline, nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<Session> {
-  if (session.tokens.expiresAt - REFRESH_WINDOW_SECONDS > nowSeconds) return session;
+  if (usableToken(session.tokens.accessToken) && session.tokens.expiresAt - REFRESH_WINDOW_SECONDS > nowSeconds) return session;
   const response = await fetchImpl(`${session.site.wcposApiUrl}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-WCPOS': '1' },
@@ -63,7 +63,7 @@ export async function refreshSession(
   } catch {
     throw new Error('refresh failed: bad body');
   }
-  if (typeof body?.access_token !== 'string') throw new SessionExpiredError();
+  if (!usableToken(body?.access_token)) throw new SessionExpiredError();
   return {
     ...session,
     tokens: {

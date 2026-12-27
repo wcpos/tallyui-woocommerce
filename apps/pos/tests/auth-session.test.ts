@@ -84,6 +84,21 @@ test('treats an HTTP 200 invalid_grant response as an expired session', async ()
   await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBeInstanceOf(SessionExpiredError);
 });
 
+test.each(['', ' ', 't2 ', 't 2', 't2\n'])('treats the renewed token %j, which no request can carry, as an expired session', async token => {
+  const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ access_token: token, expires_in: 1800 }));
+  await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBeInstanceOf(SessionExpiredError);
+});
+
+test.each(['', ' ', 't2 ', 't 2', 't2\n'])('renews the stored token %j, which no request can carry, far from its expiry', async accessToken => {
+  const stored = { ...session, tokens: { ...session.tokens, accessToken, expiresAt: now + 86400 } };
+  const error = new TypeError('offline');
+  const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(error)
+    .mockResolvedValueOnce(Response.json({ access_token: 'new-access', expires_in: 1800 }));
+  await expect(refreshSession(stored, fetchImpl as unknown as typeof fetch, now)).rejects.toBe(error);
+  expect((await refreshSession(stored, fetchImpl as unknown as typeof fetch, now)).tokens).toEqual({ ...session.tokens, accessToken: 'new-access', expiresAt: now + 1800 });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
 test('rethrows the same network rejection', async () => {
   const error = new TypeError('offline');
   const fetchImpl = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>().mockRejectedValue(error);
@@ -149,6 +164,24 @@ test.each(['network', 'expired'])('handles a %s failure during the initial refre
   expect(result.current.session).toEqual(session);
   expect(result.current.held).toBe(outcome === 'expired');
   expect(loadSession()).toEqual(result.current.session);
+});
+
+test('holds a stored token no request can carry while its renewal fails, until one works', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(now * 1000);
+  const stored = { ...session, tokens: { ...session.tokens, accessToken: 't1 ', expiresAt: now + 86400 } };
+  saveSession(stored);
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ access_token: 't2', expires_in: 86400 })));
+  const { result } = renderHook(useSession, { wrapper });
+  expect(result.current.ready).toBe(false);
+  await act(async () => {});
+  expect(result.current.ready).toBe(true);
+  expect(result.current.held).toBe(true);
+  expect(loadSession()).toEqual(stored);
+  await act(() => vi.advanceTimersByTimeAsync(300000));
+  expect(result.current.held).toBe(false);
+  expect(loadSession()?.tokens.accessToken).toBe('t2');
 });
 
 test('an in-flight refresh cannot restore a signed-out session', async () => {

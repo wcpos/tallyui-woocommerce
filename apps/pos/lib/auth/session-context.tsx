@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { buildAuthUrl, LoginError, newState, parseCallback } from './login';
+import { buildAuthUrl, LoginError, newState, parseCallback, usableToken } from './login';
 import { discoverSite } from './site';
 import type { ConnectStage, StoreSite } from './site';
 import { clearSession, loadCashiers, loadSession, PENDING_KEY, refreshSession, saveCashiers, saveSession, SessionExpiredError } from './session';
@@ -71,7 +71,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
         }
       } catch (error) {
         // An expired session is held, not cleared: the order outbox is keyed by it, so unsent sales stay queued until the cashier signs in again (v2 session-hold-banner).
-        if (mounted && current.current === previous && error instanceof SessionExpiredError) {
+        // One whose token no request can carry is held on any failure: the store could only refuse it.
+        if (mounted && current.current === previous
+          && (error instanceof SessionExpiredError || !usableToken(previous.tokens.accessToken))) {
           setHeld(true);
         }
       }

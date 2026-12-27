@@ -240,6 +240,31 @@ test('a renewal that answers with the refused token again brings the banner back
   expect(askedFor('/taxes/classes')).toEqual(['Bearer t1']);
 });
 
+test.each(['', 't1 '])('a stored token %j, which no request can carry, offers Log in and is not asked with again and again', async accessToken => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  storeAnswers(() => new Response(null, { status: 401 }));
+  renderTill();
+  await screen.findByText(REFUSED);
+  await pass(60_000);
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  // The connector sends nothing at all with an empty token.
+  if (accessToken !== '') expect(askedFor('/taxes/classes')).toEqual(['Bearer t1']);
+});
+
+test('a renewed token no request can carry is never asked with, and Log in stays', async () => {
+  storeAnswers(() => new Response(null, { status: 401 }), { renewed: 't2 ' });
+  renderTill();
+  await screen.findByText(REFUSED);
+  await pass(RENEWAL_MS);
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  const requests = asked.length;
+  await pass(60_000);
+  expect(asked).toHaveLength(requests);
+  expect(asked.filter(({ auth }) => auth?.includes('t2'))).toEqual([]);
+  expect(screen.getByTestId('session-hold-login')).toBeTruthy();
+});
+
 test.each([
   { answer: 'everything', classes: () => Response.json([]), shown: () => screen.findByTestId('sale'), held: 'false' },
   { answer: 'a refusal', classes: () => new Response(null, { status: 401 }), shown: () => screen.findByText(REFUSED), held: 'true' },

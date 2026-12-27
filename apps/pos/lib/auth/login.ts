@@ -23,6 +23,11 @@ export function newState(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Whether a request can carry this token: a header carries nothing but visible ASCII unchanged. */
+export function usableToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[\x21-\x7e]+$/.test(value);
+}
+
 export function parseCallback(search: string, expectedState: string): AuthTokens {
   const params = new URLSearchParams(search);
   if (params.get('state') !== expectedState) {
@@ -30,7 +35,7 @@ export function parseCallback(search: string, expectedState: string): AuthTokens
   }
   const accessToken = params.get('access_token');
   const refreshToken = params.get('refresh_token');
-  if (!accessToken || !refreshToken) {
+  if (!usableToken(accessToken) || !usableToken(refreshToken)) {
     throw new LoginError('missing_token', 'Sign-in did not return the required tokens.');
   }
   return {

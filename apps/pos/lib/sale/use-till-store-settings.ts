@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import { useStoreSettings, type StoreSettingsState } from '@tallyui/pos';
+import { usableToken } from '../auth/login';
 import type { Session } from '../auth/session';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
 
@@ -35,10 +36,10 @@ export function useTillStoreSettings(session: Session | null, hold?: (accessToke
   const token = session?.tokens.accessToken;
   // `session` is a dependency because every new session object clears the hold, one with the same token string too.
   useEffect(() => {
-    if (!token || store.state !== 'error' || !isRefusedSignIn(store.error)) return;
+    if (!session || store.state !== 'error' || !isRefusedSignIn(store.error)) return;
     const refused = refusedHeader.current;
-    // With nothing recorded it holds: asking again could go on for ever.
-    if (refused === null || refused === connector.auth.getHeaders({ token }).Authorization) hold?.(token);
+    // With nothing recorded, or a token no header carries unchanged, it holds: asking again could go on for ever.
+    if (!usableToken(token) || refused === null || refused === connector.auth.getHeaders({ token }).Authorization) hold?.(session.tokens.accessToken);
     else store.retry();
   }, [store, session, token, hold, connector]);
   return store;
