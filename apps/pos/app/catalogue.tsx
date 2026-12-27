@@ -76,8 +76,7 @@ export default function Catalogue() {
       onSwitchCashier={async uuid => {
         const name = cashiers.find(c => c.tokens.user.uuid === uuid)!.tokens.user.displayName;
         try {
-          await switchCashier(uuid);
-          return null;
+          return await switchCashier(uuid);
         } catch (error) {
           return error instanceof SessionExpiredError
             ? `${name}'s sign-in has expired. Use Another account to sign them in again.`

@@ -41,23 +41,29 @@ export function AreaHeader({ title, backTestID, onBack, gap = true, controls, me
   );
 }
 
-/** The register bar's cashier entry (CashierSheet) for a page outside the till. A switch or another account
- *  first runs the till's before-leave handler, which parks its open cart, as the till's own sheet does. */
+/** The register bar's cashier entry (CashierSheet) for a page outside the till. Another account first runs
+ *  the till's before-leave handler, which parks its open cart; a switch runs it itself, once the sign-in is renewed. */
 function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const outbox = useOutbox();
   if (!auth?.session) return null;
   const { session, cashiers, switchCashier, startAddCashier, removeCashier, signOut } = auth;
-  async function leaveThen(go: () => unknown) {
+  async function change(go: () => Promise<string | null>) {
+    try {
+      const refusal = await go();
+      if (refusal !== null) toast({ type: 'error', title: refusal });
+    } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
+  }
+  async function addCashier() {
     const refusal = await runBeforeLeave();
-    if (refusal !== null) { toast({ type: 'error', title: refusal }); return; }
-    try { await go(); } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
+    if (refusal === null) startAddCashier();
+    return refusal;
   }
   return <View testID={testID}>
     <CashierSheet name={session.tokens.user.displayName} storeName={session.site.name} adminUrl={`${session.site.home}/wp-admin`}
       signedInAt={session.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
-      onSwitch={uuid => { void leaveThen(() => switchCashier(uuid)); }} onAddAnother={() => { void leaveThen(startAddCashier); }}
+      onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(addCashier); }}
       onRemove={removeCashier} onSignOut={signOut} />
   </View>;
 }

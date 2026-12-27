@@ -212,7 +212,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [message, setMessage] = useState<string>();
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency);
   const parkedStore = useParkedCarts(parkedCarts);
-  const { parked, park, resume, resumeCart, hold, unhold, currentOpenedAt } = useParkAndResume(sale, {
+  const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
     catalogueReady: props.status === 'ready', say: setMessage,
   });
@@ -247,7 +247,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [billOpen, setBillOpen] = useState(false);
   const voiding = useVoidSale(sale, { resumeCart, say: setMessage, openedAt: currentOpenedAt });
   const voidOffered = voiding.offered && selling.canVoidSales;
-  const changeCashier = useLeaveTill(sale, { hold, unhold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, say: setMessage });
+  const changeCashier = useLeaveTill(sale, { hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, say: setMessage });
   const checkout = {
     onCheckout: () => { void startTenderChecked('cash'); },
     actions: [{ label: 'Order details', onPress: () => setDetailsOpen(true) }],

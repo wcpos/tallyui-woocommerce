@@ -1292,7 +1292,7 @@ test('Undo after the catalogue left ready keeps the voided sale in Parked sales,
   }
 }, 30_000);
 
-test.each(['stored', 'in memory'])('a cashier switch that fails while the catalogue syncs keeps the held sale parked once (%s)', async kind => {
+test.each(['stored', 'in memory'])('a cashier switch that fails while the catalogue syncs leaves the sale open (%s)', async kind => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const db = await createRxDatabase({ name: `held_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
@@ -1309,12 +1309,10 @@ test.each(['stored', 'in memory'])('a cashier switch that fails while the catalo
     fireEvent.click(screen.getByTestId('register-bar-avatar'));
     fireEvent.click(screen.getByTestId('user-sheet-user-b'));
     await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
-    expect(await screen.findByText(`Could not switch cashier. ${STILL_SYNCING}`)).not.toBeNull();
-    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
-    openParkedList();
-    expect(rowContents(parkedRow()).items).toBe('Espresso');
-    if (parkedCarts) expect(await parkedCarts.find().exec()).toHaveLength(1);
-    expect(queryCartItem('Espresso')).toBeNull();
+    expect(await screen.findByText('Could not switch cashier.')).not.toBeNull();
+    expect(queryCartItem('Espresso')).not.toBeNull();
+    expect(parkedTabs()).toHaveLength(0);
+    if (parkedCarts) expect(await parkedCarts.find().exec()).toEqual([]);
   } finally {
     cleanup();
     await db.remove();

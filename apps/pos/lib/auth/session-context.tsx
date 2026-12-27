@@ -29,7 +29,8 @@ interface SessionContextValue {
   /** Forgets a saved store and all its saved cashiers. */
   removeSavedSite(home: string): void;
   startAddCashier(): void;
-  switchCashier(uuid: string): Promise<void>;
+  /** Resolves null, or the till's reason not to leave its sale; throws when the sign-in could not be renewed. */
+  switchCashier(uuid: string): Promise<string | null>;
   removeCashier(uuid: string): void;
   ready: boolean;
   startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void>;
@@ -45,6 +46,8 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [roster, setRoster] = useState<Roster>({});
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
+  // Counts the switches asked for: only the latest one may still happen.
+  const switchAsked = useRef(0);
   const updateSession = useCallback((next: Session | null) => {
     current.current = next;
     setSession(next);
@@ -146,14 +149,23 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     return next;
   }, [updateSession]);
 
-  async function switchCashier(uuid: string): Promise<void> {
+  // The renewal comes before the parking: it can take long or fail, and the till stays usable meanwhile. A sale parked
+  // first could be reopened, paid, and then brought back by the failure and charged again. So a failed switch touches
+  // no sale, and whatever is open when the renewal has worked is what gets parked.
+  async function switchCashier(uuid: string): Promise<string | null> {
     const active = current.current;
     const target = active && (loadCashiers()[active.site.home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
     if (!target) throw new Error('No such cashier');
+    const asked = ++switchAsked.current;
+    // The same cashier, not the same session object: the background refresh replaces that.
+    const askerActive = () => current.current?.site.home === active.site.home
+      && current.current.tokens.user.uuid === active.tokens.user.uuid;
+    const outdated = () => asked !== switchAsked.current || !askerActive();
     let next;
     try {
       next = { ...(await refreshSession(target)), signedInAt: Date.now() };
     } catch (error) {
+      if (outdated()) return null;
       if (error instanceof SessionExpiredError) {
         {
           const updated = withoutCashier(loadCashiers(), target.site.home, uuid);
@@ -163,6 +175,11 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
       }
       throw error;
     }
+    if (outdated()) return null;
+    const refusal = await runBeforeLeave();
+    if (refusal !== null) return refusal;
+    // Signed out while the sale was being parked: it stays held for the cashier who left.
+    if (!askerActive()) return null;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -171,6 +188,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
       saveCashiers(updated);
       setRoster(updated);
     }
+    return null;
   }
 
   function removeCashier(uuid: string): void {

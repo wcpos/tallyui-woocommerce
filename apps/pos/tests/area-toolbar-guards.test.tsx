@@ -22,7 +22,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 
 const REFUSAL = 'Finish or cancel the payment first.';
 
-beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(undefined); });
+beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(null); });
 afterEach(() => { vi.useRealTimers(); cleanup(); dismissToast(); });
 
 async function switchToAna() {
@@ -32,24 +32,26 @@ async function switchToAna() {
   await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
 }
 
-test("the area avatar's switch is refused while the till refuses to leave: no switch, and the refusal is toasted", async () => {
-  const refuse = async () => REFUSAL;
-  setBeforeLeave(refuse);
-  try {
-    await switchToAna();
-    await waitFor(() => expect(getToasts().map(t => t.title)).toContain(REFUSAL));
-    expect(state.switchCashier).not.toHaveBeenCalled();
-  } finally { clearBeforeLeave(refuse); }
+test("the till's refusal of the area avatar's switch is toasted", async () => {
+  state.switchCashier.mockResolvedValue(REFUSAL);
+  await switchToAna();
+  await waitFor(() => expect(getToasts().map(t => t.title)).toEqual([REFUSAL]));
 });
 
-test('the area avatar switches cashier once the till lets it leave', async () => {
-  const allow = async () => null;
-  setBeforeLeave(allow);
+// switchCashier runs the before-leave handler itself, once the sign-in is renewed: a run here would park the sale too early.
+test.each([
+  ['works', null, []],
+  ['fails', new Error('offline'), ['Could not switch cashier. Check the connection and try again.']],
+])('the area avatar parks nothing itself when the switch %s', async (_name, failure, said) => {
+  if (failure) state.switchCashier.mockRejectedValue(failure);
+  const handler = vi.fn(async () => null);
+  setBeforeLeave(handler);
   try {
     await switchToAna();
-    await waitFor(() => expect(state.switchCashier).toHaveBeenCalledWith('ana'));
-    expect(getToasts()).toEqual([]);
-  } finally { clearBeforeLeave(allow); }
+    await waitFor(() => expect(getToasts().map(t => t.title)).toEqual(said));
+    expect(state.switchCashier).toHaveBeenCalledExactlyOnceWith('ana');
+    expect(handler).not.toHaveBeenCalled();
+  } finally { clearBeforeLeave(handler); }
 });
 
 function SyncedCount() {

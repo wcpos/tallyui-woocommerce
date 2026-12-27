@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SessionExpiredError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { setBeforeLeave } from '../lib/sale/before-leave';
 import { memoryStorage } from './memory-storage';
 
 const now = 1791239000;
@@ -24,6 +25,7 @@ const b: Session = {
     user: { id: 2, uuid: '12345678-1234-1234-1234-123456789bbb', displayName: 'Cashier B' },
   },
 };
+const c: Session = { site, tokens: { ...b.tokens, user: { id: 3, uuid: '12345678-1234-1234-1234-123456789ccc', displayName: 'Cashier C' } } };
 const bSearch = `?state=s&access_token=access-b&refresh_token=refresh-b&expires_at=${b.tokens.expiresAt}&id=2&uuid=${b.tokens.user.uuid}&display_name=Cashier+B`;
 const wrapper = ({ children }: { children: ReactNode }) => createElement(SessionProvider, { children });
 
@@ -36,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setBeforeLeave(null);
   cleanup();
   localStorage.clear();
   vi.useRealTimers();
@@ -149,6 +152,93 @@ test('a switch that fails for another reason changes nothing', async () => {
   expect(loadSession()).toEqual(a);
   expect(loadCashiers()[home]).toEqual([due]);
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+// The other cashiers' tokens are due: each switch's renewal waits until the test answers it.
+async function waitingSwitches() {
+  saveSession(a);
+  const due = [b, c].map(cashier => ({ ...cashier, tokens: { ...cashier.tokens, expiresAt: now + 300 } }));
+  saveCashiers({ [home]: due });
+  const renewals: ((status?: number) => void)[] = [];
+  vi.mocked(fetch).mockImplementation(() => new Promise(resolve => {
+    renewals.push((status = 200) => resolve(new Response(JSON.stringify({ access_token: 'renewed', expires_in: 3600 }), { status })));
+  }));
+  const handler = vi.fn<() => Promise<string | null>>(async () => null);
+  setBeforeLeave(handler);
+  const { result } = renderHook(useSession, { wrapper });
+  await act(async () => {});
+  const state = () => ({ session: result.current.session, cashiers: result.current.cashiers, saved: loadSession(), roster: loadCashiers() });
+  return { result, renewals, handler, state };
+}
+
+test('the till is asked to leave after the renewal and before the session changes', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  const before = state();
+  handler.mockImplementation(async () => { expect(state()).toEqual(before); return null; });
+  let answer!: Promise<string | null>;
+  await act(async () => { answer = result.current.switchCashier(b.tokens.user.uuid); });
+  expect(handler).not.toHaveBeenCalled();
+  await act(async () => { renewals[0](); expect(await answer).toBeNull(); });
+  expect(handler).toHaveBeenCalledTimes(1);
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+});
+
+test('a till that refuses to leave keeps the cashier, and its reason is the answer', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  const before = state();
+  handler.mockResolvedValue('Finish or cancel the payment first.');
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0]();
+    expect(await answer).toBe('Finish or cancel the payment first.');
+  });
+  expect(state()).toEqual(before);
+});
+
+test('a renewal that fails never asks the till to leave', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  const before = state();
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0](500);
+    await expect(answer).rejects.toThrow('refresh failed: 500');
+  });
+  expect(handler).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
+});
+
+test.each([['works', 200], ['is refused', 401]])('signed out while the renewal waits: one that %s does nothing', async (_name, status) => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  let answer!: Promise<string | null>;
+  await act(async () => { answer = result.current.switchCashier(b.tokens.user.uuid); });
+  act(() => result.current.signOut());
+  const before = state();
+  expect(before.session).toBeNull();
+  await act(async () => { renewals[0](status); expect(await answer).toBeNull(); });
+  expect(handler).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
+});
+
+test('signed out while the sale is being parked: nobody is signed in', async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  handler.mockImplementation(async () => { result.current.signOut(); return null; });
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0]();
+    expect(await answer).toBeNull();
+  });
+  expect(result.current.session).toBeNull();
+  expect(loadSession()).toBeNull();
+});
+
+test.each([['first', [0, 1]], ['last', [1, 0]]])('of two switches the later one counts, the earlier renewal ending %s', async (_name, order) => {
+  const { result, renewals, handler } = await waitingSwitches();
+  await act(async () => {
+    const answers = [b, c].map(cashier => result.current.switchCashier(cashier.tokens.user.uuid));
+    for (const at of order) { renewals[at](); expect(await answers[at]).toBeNull(); }
+  });
+  expect(result.current.session!.tokens.user).toEqual(c.tokens.user);
+  expect(handler).toHaveBeenCalledTimes(1);
 });
 
 test('signing out keeps the cashier saved, and signing another saved cashier in lists the first', async () => {
