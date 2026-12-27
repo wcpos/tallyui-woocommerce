@@ -12,6 +12,8 @@ import { orderTransport, ownerToken } from './order-transport';
 
 // The key this device's id is kept under in web storage, sent on every order command (getDeviceId)
 const DEVICE_ID_KEY = 'tallywoo.device_id';
+// An order store still opening after this long counts as failed, so the cashier is told to reload; a late open still makes the till ready.
+const ORDER_STORE_OPEN_LIMIT_MS = 15_000;
 
 type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean }) | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
@@ -40,12 +42,16 @@ export function OutboxProvider({ children, transportFor, storage }: {
     open: async name => {
       const opening = { key: name, failed: false };
       setLastOpen(opening);
+      const markFailed = () => setLastOpen(current => current === opening ? { key: name, failed: true } : current);
+      const limit = setTimeout(markFailed, ORDER_STORE_OPEN_LIMIT_MS);
       try {
         return await openOrderStore(name, storage);
       } catch (error) {
-        setLastOpen(current => current === opening ? { key: name, failed: true } : current);
+        markFailed();
         outboxLogger.error('Order store could not open', { error: error instanceof Error ? error.message : String(error) });
         throw error;
+      } finally {
+        clearTimeout(limit);
       }
     },
     transport: () => transport!,
