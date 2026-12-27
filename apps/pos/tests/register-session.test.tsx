@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { getBoundRegisterId, readRegister, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
+import { getBoundRegisterId, readRegister, RegisterSaleSavingError, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
@@ -131,6 +131,39 @@ test('an opened session stamps the cash sale and envelope and still shows its re
   expect(rows[0].toJSON()).toMatchObject({ sessionId, registerId: 'web' });
   expect(app.send.mock.calls[0][0]).toEqual([expect.objectContaining({ type: 'order.create', payload: expect.objectContaining({ sessionId }) })]);
 }, 20_000);
+
+test.each(['startCounting', 'closeSession'])('row 39: %s explains how to clear the payment', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-keypad');
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBeInstanceOf(RegisterTenderInProgressError);
+  await expect(attempt).rejects.toHaveProperty('message', 'Finish the open sale or cancel its payment first.');
+});
+
+test.each(['startCounting', 'closeSession'])('row 40: %s keeps the sale saving message', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  act(() => app.register.bindLiveSale(() => ({ takenLegs: [], saving: true })));
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBeInstanceOf(RegisterSaleSavingError);
+  await expect(attempt).rejects.toHaveProperty('message', new RegisterSaleSavingError().message);
+});
+
+test.each(['empty cart', 'unpaid line'])('row 41: counting starts with an %s', async cart => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  if (cart === 'unpaid line') fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { await app.register.actions.startCounting(); });
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+});
 
 test("the open session's expected cash counts a cash leg taken in the live sale", async () => {
   const app = await setup({ multiplePayments: true });

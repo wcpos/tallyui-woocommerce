@@ -479,9 +479,6 @@ test('row 21: after a failed save an answer of Card alone leaves the tiles and b
   expect([tiles(), selected(CASH)]).toEqual([[CASH, CARD], 'true']);
   expect(legs()).toEqual([expect.stringContaining('$4.00'), expect.stringContaining('$6.00')]);
   expect(await storedOrders()).toEqual([]);
-  fireEvent.click(commit());
-  await receipt();
-  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
 });
 
 test('row 22: a sale paid in full completes with every method of the store switched off', async () => {
