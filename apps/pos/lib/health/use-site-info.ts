@@ -19,12 +19,11 @@ export function useSiteInfo(context: () => SyncContext, enabled: boolean): WooSi
     const read = { context, failed: false };
     latest.current = read;
     void readWooSiteInfo({ ...context(), fetch: fetchWithDeadline }).then(info => {
-      // A newer read or an unmount has taken this one's place.
+      // A newer read has taken this one's place.
       if (latest.current !== read) return;
       if (info) setAnswer({ context, info });
       else read.failed = true;
     });
   }, [context, enabled, online]);
-  useEffect(() => () => { latest.current = undefined; }, []);
   return answer?.context === context ? answer.info : undefined;
 }

@@ -96,7 +96,7 @@ export function outboxSyncStats(sales: OutboxState, tillUpdates: OutboxState = I
 export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity, rows, verbose, sync, siteInfo, lastCheck }: {
   platform: string; connectivity: OnlineStatus;
   now: number; storeName: string; siteUrl: string; rows: LogRecord[]; verbose: boolean; sync: OutboxSyncStats;
-  siteInfo?: WooSiteInfo; lastCheck?: { atMs: number; status: string } | null;
+  siteInfo?: WooSiteInfo; lastCheck?: { atMs: number } | null;
 }): string {
   const { eventsToday, errorsToday } = logStats(rows, now);
   const errors = rows.filter(row => row.level === 'error').slice(0, RECENT_ERRORS_LIMIT);
@@ -112,7 +112,8 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
     `WCPOS: ${siteInfo?.wcpos ?? 'unknown'}`, ...(siteInfo?.wcposPro ? [`WCPOS Pro: ${siteInfo.wcposPro}`] : []),
     `Store: ${storeName}`, `Site: ${siteUrl}`,
     `Connectivity: ${connectivity}`,
-    `Last server check: ${lastCheck ? `${new Date(lastCheck.atMs).toISOString()} (${lastCheck.status})` : 'none yet'}`,
+    // Unlike v2's lane, the cadence only starts a check and never hears the store's answer, so no "(ok)" here.
+    `Last server check started: ${lastCheck ? new Date(lastCheck.atMs).toISOString() : 'none yet'}`,
     `Events today: ${eventsToday}`, `Errors today: ${errorsToday}`, `Stuck records: ${sync.stuck}`,
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,

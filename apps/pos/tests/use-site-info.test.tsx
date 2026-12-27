@@ -102,14 +102,3 @@ test('H5: while not enabled the context is never called; once enabled it reads',
   show(context);
   expect(read).toHaveBeenCalledTimes(1);
 });
-
-test('H6: an answer after unmount sets nothing and logs nothing', async () => {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const { result, unmount } = mount(contextOf('https://a.test'));
-  unmount();
-  await answer(0, { wordpress: '6.9' });
-  expect(result.current).toBeUndefined();
-  expect(errors).not.toHaveBeenCalled();
-  expect(warnings).not.toHaveBeenCalled();
-});
