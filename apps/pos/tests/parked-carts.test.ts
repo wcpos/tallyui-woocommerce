@@ -171,6 +171,92 @@ test('#626: a default customer that resolves late leaves the parked customer and
   expect(result.current.order.customer).toStrictEqual({ ...gee, taxIds });
 });
 
+type Customer = ParkedCart['customer'];
+
+/**
+ * Restores the fixture sale parked for `parkedFor`, with `late` as the till's default customer between the first step and the next.
+ * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all.
+ */
+function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxContextFor }: {
+  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
+} = {}) {
+  const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
+  const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: Customer }) => useSale({ currency: 'USD' }, {
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied }, defaultCustomer, taxContextFor,
+  }), {
+    initialProps: {},
+    wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
+  });
+  let calls = 0;
+  const given = (sale: ReturnType<typeof useSale>) => ({ ...sale, error: calls > accepted ? 'Not now' : sale.error,
+    setCustomer: (customer: Parameters<typeof sale.setCustomer>[0]) => { if (++calls <= accepted) sale.setCustomer(customer); } });
+  const { customer: _, ...cart } = parkCart(orderFixture());
+  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}) }, products, traits, 'USD');
+  act(() => { steps.next(given(result.current)); });
+  const before = result.current;
+  expect(before.order.customer).toStrictEqual(onSale(parkedFor));
+  if (late) {
+    // A guest sale has its first line by now, which keeps the default customer out: there the customer is put on by hand.
+    if (parkedFor) rerender({ defaultCustomer: late });
+    else act(() => result.current.setCustomer(late));
+    expect(result.current.order.customer).toStrictEqual(onSale(late));
+  }
+  let step!: IteratorResult<void, string[]>;
+  act(() => { step = steps.next(given(before)); });
+  while (!step.done) act(() => { step = steps.next(given(result.current)); });
+  const { order } = result.current;
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso', 'Cold Brew']);
+  return { order, problems: step.value, calls, expected: onSale(parkedFor) };
+}
+
+const otherIds = [{ type: 'eu_vat', value: 'FR12345678901', country: 'FR' }];
+const walkIn = { id: '9', name: 'Walk-in' };
+
+test.each<[string, Customer, Customer, true?]>([
+  ['row 1: the same customer with another tax id', { ...gee, taxIds }, { ...gee, taxIds: otherIds }],
+  ['row 1: the same, for a store that copies the ids', { ...gee, taxIds }, { ...gee, taxIds: otherIds }, true],
+  ['row 2: the same customer without tax ids', { ...gee, taxIds }, gee],
+  ['row 3: the same customer with tax ids the parked one lacks', gee, { ...gee, taxIds: otherIds }],
+  ['row 5: another customer', { ...gee, taxIds }, walkIn],
+  ['row 6: any customer on a guest sale', undefined, walkIn],
+])('#626: a late default customer leaves the parked one whole, %s', (_, parkedFor, late, customerTaxIdsCopied) => {
+  const { order, problems, expected } = resumeWithLateDefault(parkedFor, late, { customerTaxIdsCopied });
+  expect(problems).toEqual([]);
+  expect(order.customer).toStrictEqual(expected);
+});
+
+test('#626: row 4: a late default customer with another address leaves the parked address and its tax on the sale', () => {
+  const settings = { ...noTaxSettings, taxBasedOn: 'billing', baseTaxAddress: { country: 'US', state: 'CA', city: '', postcode: '' },
+    taxRateTable: [{ id: 1, country: 'US', state: 'CA', postcode: '', city: '', postcodes: [], cities: [], rate: '10.0000',
+      name: 'CA Tax', class: 'standard', priority: 1, compound: false, shipping: true, order: 0 }] } as StoreSettings;
+  const taxContextFor = saleTaxContexts(settings, { orderCreateVersion: 8 });
+  const parkedFor = { ...gee, billing: { address1: '1 Main St', city: 'Fresno', state: 'CA', postcode: '93650', country: 'US' } };
+  const { order, problems } = resumeWithLateDefault(parkedFor, { ...gee, billing: shipping }, { orderCreate: 8, taxContextFor });
+  expect(problems).toEqual([]);
+  expect(order.customer).toStrictEqual(parkedFor);
+  expect(order.totalMinor).toBe(1045); // 6.00 - 0.50 + 4.00 = 9.50, plus CA Tax 10% (0.95); Oregon has none
+});
+
+test.each<[string, NonNullable<Customer>]>([
+  ['keys in another order', { taxIds: [{ label: 'VAT', country: 'DE', value: 'DE123456789', type: 'eu_vat' }, taxIds[1]],
+    shipping: { country: 'US', postcode: '97201', state: 'OR', city: 'Portland', address1: '9 Dock Rd' }, billing, email: gee.email, name: gee.name, id: gee.id }],
+  ['an empty email and an empty list', { id: '7', name: 'Gee Four', email: '', taxIds: [] }],
+])('#626: row 8: an unchanged parked customer is set once in the whole restore, %s', (_, parkedFor) => {
+  const { order, problems, calls, expected } = resumeWithLateDefault(parkedFor, undefined, { customerTaxIdsCopied: true });
+  expect(problems).toEqual([]);
+  expect(order.customer).toEqual(expected);
+  expect(calls).toBe(1);
+});
+
+test.each<[string, Customer, Customer, string]>([
+  ['the parked customer', { ...gee, taxIds }, gee, 'Gee Four was refused: Not now.'],
+  ['a guest', undefined, walkIn, 'The customer could not be taken off this sale: Not now.'],
+])('#626: a sale that will not take %s back at the end says so once', (_, parkedFor, late, problem) => {
+  const { problems, calls } = resumeWithLateDefault(parkedFor, late, { accepted: 1 });
+  expect(calls).toBe(2);
+  expect(problems).toEqual([problem]);
+});
+
 test('#626: without the capability useSale refuses a customer with eleven tax ids, and takes them through saleTaxIds', () => {
   const raw = restore().result;
   act(() => raw.current.setCustomer({ ...gee, taxIds: elevenIds }));

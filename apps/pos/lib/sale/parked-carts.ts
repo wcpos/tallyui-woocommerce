@@ -2,6 +2,7 @@ import type { CustomerAddress, CustomerTaxId, ProductTraits } from '@tallyui/cor
 import type { Discount, Order, useSale } from '@tallyui/pos';
 import type { RxCollection, RxJsonSchema } from 'rxdb';
 import { catalogueEntries, CUSTOM_FACT_REFUSED } from '@tallyui/pos';
+import { deepEqual } from 'rxdb/plugins/utils';
 
 export interface ParkedLine {
   productId: string; variantId?: string; quantity: number; name: string; discounts: Discount[];
@@ -108,20 +109,22 @@ function discountFields({ type, value, label, couponCode }: Discount): Discount 
 // RxDB refuses undefined values.
 const definedFields = <T extends object>(fields: T): T => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 
+function parkedCustomer({ id, name, email, billing, shipping, taxIds }: NonNullable<Order['customer']>): NonNullable<ParkedCart['customer']> {
+  return {
+    id, name, ...(email ? { email } : {}),
+    // Whole, as the sale holds them: order.create 8 sends every address field with taxAddress (#623).
+    ...(billing ? { billing: definedFields(billing) } : {}), ...(shipping ? { shipping: definedFields(shipping) } : {}),
+    // Only the ids (#626). Their taxIdSource is not stored: setCustomer sets it again, and 'sale' comes only from setTaxIds, which
+    // this app never calls. The first caller of setTaxIds stores it here and adds the receipt's line for extrasNotSent's taxIdsRemoval.
+    ...(taxIds?.length ? { taxIds: taxIds.map(({ type, value, country, label }) => definedFields({ type, value, country, label })) } : {}),
+  };
+}
+
 // A cart keeps its first parking time as its place in the strip (v2 sorts open orders by date_created).
 export function parkCart(order: Order, now = new Date(), openedAt?: string): ParkedCart {
   return {
     id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
-    ...(order.customer ? { customer: {
-      id: order.customer.id, name: order.customer.name,
-      ...(order.customer.email ? { email: order.customer.email } : {}),
-      // Whole, as the sale holds them: order.create 8 sends every address field with taxAddress (#623).
-      ...(order.customer.billing ? { billing: definedFields(order.customer.billing) } : {}),
-      ...(order.customer.shipping ? { shipping: definedFields(order.customer.shipping) } : {}),
-      // Only the ids (#626). Their taxIdSource is not stored: setCustomer sets it again, and 'sale' comes only from setTaxIds, which
-      // this app never calls. The first caller of setTaxIds stores it here and adds the receipt's line for extrasNotSent's taxIdsRemoval.
-      ...(order.customer.taxIds?.length ? { taxIds: order.customer.taxIds.map(({ type, value, country, label }) => definedFields({ type, value, country, label })) } : {}),
-    } } : {}),
+    ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
       regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
@@ -166,14 +169,17 @@ export function* restoreCart(
   if (currencyChanged && parked.lines.some(line => line.price)) {
     problems.push("The store's currency has changed since this sale was parked: products are at today's prices.");
   }
+  const refusal = () => {
+    const reason = sale.error ?? 'choose the customer again.';
+    return reason.endsWith('.') ? reason : `${reason}.`;
+  };
   sale.setCustomer(parked.customer ?? null);
   // A customer whose addresses change the tax context rebuilds the sale's builder; add lines after that render (#623).
   if (parked.customer) sale = yield;
   const { customer } = sale.order;
   const customerRefused = parked.customer && (customer?.id !== parked.customer.id || (customer.email ?? '') !== (parked.customer.email ?? ''));
   if (parked.customer && customerRefused) {
-    const reason = sale.error ?? 'choose the customer again.';
-    problems.push(`${parked.customer.name} was refused: ${reason}${reason.endsWith('.') ? '' : '.'}`);
+    problems.push(`${parked.customer.name} was refused: ${refusal()}`);
     // A refusal leaves the till's default customer on the new sale: the parked sale comes back as Guest instead.
     sale.setCustomer(null);
     sale = yield;
@@ -273,10 +279,13 @@ export function* restoreCart(
   }
   // The till's default customer can resolve late, and useSale then puts it on the sale that has no line yet. Setting the right
   // one can rebuild the builder, so its render comes before the coupons, which must be checked on the rebuilt one.
+  // The whole customer is compared: the default can be the parked customer with other tax ids or another address (#626).
   const customerMeant = parked.customer && !customerRefused ? parked.customer : null;
-  if (sale.order.customer?.id !== customerMeant?.id) {
+  const customerDiffers = () => !deepEqual(sale.order.customer && parkedCustomer(sale.order.customer), customerMeant && parkedCustomer(customerMeant));
+  if (customerDiffers()) {
     sale.setCustomer(customerMeant);
-    yield;
+    sale = yield;
+    if (customerDiffers()) problems.push(`${customerMeant ? `${customerMeant.name} was refused` : 'The customer could not be taken off this sale'}: ${refusal()}`);
   }
   return problems;
 }
