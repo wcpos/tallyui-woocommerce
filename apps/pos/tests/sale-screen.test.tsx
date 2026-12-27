@@ -26,6 +26,7 @@ import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollect
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -750,6 +751,44 @@ test('wide: a tile counts its quantity in the cart and loses the badge when the 
   removeLine('Espresso');
   expect(screen.queryByTestId('in-cart-tile-80')).toBeNull();
 });
+
+test('Checkout waits for the order store, then starts in the open session on the next press', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => { await held; return create(params); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let register!: ReturnType<typeof useRegister>;
+  let outbox!: ReturnType<typeof useOutbox>;
+  function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+  </OutboxProvider></SessionProvider>);
+  expect(register.setting).toBe(true);
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  expect(warning()?.title).toBe('The till is still starting. Try again in a moment.');
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  release();
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
+  await waitFor(() => expect(register.session?.status).toBe('open'));
+  const sessionId = register.session!.id;
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
+  await takeCash(300);
+  await screen.findByTestId('receipt-order');
+  expect(warning()).toBeUndefined();
+  expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
+}, 20_000);
 
 test('with no order transport, Cash shows the payment placeholder and Back to cart keeps the cart', () => {
   const data = new Map<string, string>([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);

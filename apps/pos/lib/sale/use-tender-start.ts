@@ -6,6 +6,7 @@ import { LOCKED_COPY } from './till-lock';
 import { hasPaymentInProgress } from './use-park-and-resume';
 
 export interface TenderStartContext {
+  orderStore?: 'ready' | 'opening' | 'failed';
   register: ReturnType<typeof useRegister> | undefined;
   say(message: string | undefined): void;
 }
@@ -31,6 +32,12 @@ export function useTenderStart(sale: ReturnType<typeof useSale>, context: Tender
   }
 
   async function gatedStartTender(method: 'cash' | 'external') {
+    // Until the order store opens, the till cannot save a sale or tell whether it needs a register.
+    if (context.orderStore === 'opening' || context.orderStore === 'failed') {
+      context.say(context.orderStore === 'opening' ? 'The till is still starting. Try again in a moment.'
+        : "This till can't save sales right now. Reload the page before you take payment.");
+      return;
+    }
     // With no register the sale would belong to no session, and its cash would miss every closure.
     if (register?.unbound) { context.say(LOCKED_COPY.unbound); return; }
     if (!register?.enabled) { register?.setTenderInProgress(true); return beginTender(method); }
