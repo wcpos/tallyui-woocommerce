@@ -281,6 +281,7 @@ test.each([10, 20])('empty cart note at %i%%', async percent => {
   fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
   fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'To go' } });
   fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByTestId('cart-line-total'));
   fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
   expect(screen.getByTestId('cart-empty')).not.toBeNull();
   fireEvent.click(screen.getByTestId('open-sheet'));
