@@ -16,12 +16,14 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
     return true;
   });
   const removeTender = vi.fn(), cancelTender = vi.fn();
-  const sale = { saving: false, stage: { kind }, order, voidRefusal: () => undefined, voidTender, removeTender, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
+  const isEarlierCash = (id: string) => payments.some(p => p.id === id && p.sessionId === 'earlier' && p.method === 'cash');
+  const voidEarlierCash = vi.fn(async (_id: string) => true);
+  const sale = { isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, order, voidRefusal: () => undefined, voidTender, removeTender, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
   const { result } = renderHook(() => useTenderCancel(sale, context));
-  return { result, voidTender, removeTender, cancelTender, bulkInsert };
+  return { result, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -146,4 +148,42 @@ test('Cancel payments can run again after a failed journal write', async () => {
   expect(bulkInsert).toHaveBeenCalledTimes(2);
   expect(cancelTender).toHaveBeenCalledTimes(1);
   expect(result.current.voidError).toBeUndefined();
+});
+
+const earlier = { ...takenCash('a', 400), sessionId: 'earlier' };
+const today = [takenCash('b', 200), { ...takenCash('c', 100), method: 'external' }];
+test.each([
+  { row: '2', legs: [earlier], calls: ['return a', 'journal a', 'close'] },
+  { row: '13', legs: [earlier, ...today], calls: ['journal c', 'void c', 'journal b', 'void b', 'return a', 'journal a', 'close'] },
+  { row: '14', legs: [earlier, ...today], calls: ['journal c', 'void c', 'journal b', 'void b', 'return a'] },
+  { row: 'no earlier cash', legs: today, calls: ['journal b,c', 'void c', 'void b', 'close'] },
+])('confirm order $row', async ({ row, legs, calls }) => {
+  const { result, voidTender, voidEarlierCash, bulkInsert, cancelTender } = setup(legs);
+  const events: string[] = [];
+  bulkInsert.mockImplementation(async rows => {
+    events.push('journal ' + rows.map(r => r.paymentId).join());
+    expect(rows.every(r => r.reason === 'cancelled')).toBe(true);
+    return { success: rows, error: [] };
+  });
+  voidTender.mockImplementation(id => { events.push('void ' + id); return true; });
+  voidEarlierCash.mockImplementation(async id => { await Promise.resolve(); events.push('return ' + id); return row !== '14'; });
+  cancelTender.mockImplementation(() => { events.push('close'); });
+  act(() => result.current.requestCancel());
+  await act(async () => { await result.current.confirmCancel(); });
+  expect(events).toEqual(calls);
+  expect(result.current.cancelling).toBe(row === '14');
+});
+
+test('a refused return clears the old error and stops before the next payment', async () => {
+  const { result, voidTender, voidEarlierCash, bulkInsert } = setup([today[0], earlier]);
+  bulkInsert.mockRejectedValueOnce(new Error('disk full'));
+  await act(async () => { await result.current.removeLeg('b'); });
+  expect(result.current.voidError).toContain('disk full');
+  voidEarlierCash.mockResolvedValueOnce(false);
+  act(() => result.current.requestCancel());
+  await act(async () => { await result.current.confirmCancel(); });
+  expect(result.current.voidError).toBeUndefined();
+  expect(result.current.cancelling).toBe(true);
+  expect(voidTender).not.toHaveBeenCalled();
+  expect(bulkInsert).toHaveBeenCalledTimes(1);
 });

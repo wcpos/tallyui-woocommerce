@@ -181,6 +181,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     capabilities,
     taxContextFor,
     session: register?.saleSession,
+    earlierCash: register?.actions,
     onSaleCompleted: outbox.enabled ? outbox.record : undefined,
     isStored: outbox.enabled ? outbox.isStored : undefined,
     orders: outboxOrders,
