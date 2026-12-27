@@ -7,6 +7,7 @@ import type { JSX, ReactNode } from 'react';
 import { View } from 'react-native';
 import { Button, IconButton, Text } from '@tallyui/components';
 import { useSession } from '../lib/auth/session-context';
+import { cashierOptions } from '../lib/cashier/cashier-options';
 import { useIsWide } from '../lib/layout/wide';
 import { useIsOnline } from '../lib/online/online-status';
 import { useOutbox } from '../lib/sale/outbox-context';
@@ -57,7 +58,7 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   return <View testID={testID}>
     <CashierSheet name={session.tokens.user.displayName} storeName={session.site.name} adminUrl={`${session.site.home}/wp-admin`}
       signedInAt={session.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
-      cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
+      cashiers={cashierOptions(cashiers)}
       onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(startAddCashier); }}
       onRemove={removeCashier} onSignOut={() => { void change(leaveAndSignOut); }} />
   </View>;

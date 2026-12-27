@@ -4,15 +4,19 @@ import { PortalHost } from '@tallyui/primitives';
 import { AppRailShown } from '../components/app-rail';
 import { AreaToolbar } from '../components/area-header';
 import { TableCount, useCatalogueSync } from '../components/table-surface';
+import type { Session } from '../lib/auth/session';
+import { databaseName } from '../lib/catalogue/start-catalogue';
 import { clearBeforeLeave, setBeforeLeave } from '../lib/sale/before-leave';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import { memoryStorage } from './memory-storage';
 
 // The session and the catalogue are mocked here so the avatar's switch and the sync state can be driven directly.
 const state = vi.hoisted(() => ({ switchCashier: vi.fn(), startAddCashier: vi.fn(), leaveAndSignOut: vi.fn(), signOut: vi.fn(), status: 'idle' as string }));
+const ana = { site: { home: 'https://shop.example' }, tokens: { user: { id: 2, uuid: 'ana', displayName: 'Ana' } } } as Session;
 vi.mock('../lib/auth/session-context', () => ({
   useSession: () => ({
     session: { site: { name: 'Shop', home: 'https://shop.example' }, tokens: { user: { uuid: 'paul', displayName: 'Paul' } } },
-    cashiers: [{ tokens: { user: { uuid: 'ana', displayName: 'Ana' } } }],
+    cashiers: [ana],
     switchCashier: state.switchCashier, startAddCashier: state.startAddCashier, removeCashier: vi.fn(),
     signOut: state.signOut, leaveAndSignOut: state.leaveAndSignOut,
   }),
@@ -24,7 +28,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 const REFUSAL = 'Finish or cancel the payment first.';
 
 beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(null); });
-afterEach(() => { vi.useRealTimers(); cleanup(); dismissToast(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); dismissToast(); vi.unstubAllGlobals(); });
 
 function openAvatar() {
   render(<AppRailShown.Provider value={true}><AreaToolbar area="orders" title="Orders" onBack={vi.fn()} /><PortalHost /></AppRailShown.Provider>);
@@ -35,6 +39,13 @@ async function switchToAna() {
   fireEvent.click(await screen.findByTestId('user-sheet-user-ana'));
   await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
 }
+
+test("A1: the area avatar shows the count from the other cashier's database", async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  localStorage.setItem('tallywoo.open_carts.v1', JSON.stringify({ [databaseName(ana)]: 3 }));
+  openAvatar();
+  expect((await screen.findByTestId('user-sheet-user-ana-open-carts')).textContent).toBe('3 open carts');
+});
 
 test("the till's refusal of the area avatar's switch is toasted", async () => {
   state.switchCashier.mockResolvedValue(REFUSAL);
