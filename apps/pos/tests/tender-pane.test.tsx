@@ -6,10 +6,10 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { TAX_IDS_INVALID, type CommandTransport, type PosOrder } from '@tallyui/pos';
+import { initTenderState, TAX_IDS_INVALID, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
-import { useElapsed } from '../components/tender-pane';
+import { useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -58,6 +58,9 @@ function OrderStoreReady() {
   return <span>Order store ready</span>;
 }
 
+/** Draws `openCart`'s tree again: a changed window width takes effect only then. */
+let redraw: () => void;
+
 /** One Espresso ($3.00, or `price`) in the cart of a store that takes one payment per order. */
 async function openCart(status: OnlineStatus = 'online-website-available', multi = false, price?: string,
   defaultCustomer?: ComponentProps<typeof SaleScreen>['defaultCustomer']) {
@@ -66,20 +69,24 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
   const fakeTransport = { send };
-  render(
+  const storage = getRxStorageMemory();
+  const connector = createWooCommerceConnector();
+  const catalogue = price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products;
+  const tree = () => (
     <OnlineStatusContext.Provider value={{ status }}>
       <SessionProvider>
-        <OutboxProvider transportFor={() => fakeTransport} storage={getRxStorageMemory()}>
+        <OutboxProvider transportFor={() => fakeTransport} storage={storage}>
           <OrderStoreReady />
-          <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency}
-            products={price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products}
+          <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={catalogue}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
             multiplePayments={multi} defaultCustomer={defaultCustomer} />
           <PortalHost />
         </OutboxProvider>
       </SessionProvider>
-    </OnlineStatusContext.Provider>,
+    </OnlineStatusContext.Provider>
   );
+  const { rerender } = render(tree());
+  redraw = () => rerender(tree());
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   return send;
@@ -514,9 +521,10 @@ async function commitOffersRetry() {
   expect(screen.getByText(NOT_SAVED)).not.toBeNull();
   expect(await stored()).toEqual([]);
 }
-/** $3.00 in cash, taken, whose save failed: `insert` has the order of the first try. */
-async function failedSave(status?: OnlineStatus) {
+/** $3.00 in cash (`typed` on the keypad), taken, whose save failed: `insert` has the order of the first try. */
+async function failedSave(status?: OnlineStatus, typed = '') {
   const send = await startTender('Cash', status);
+  if (typed) press(...typed);
   const insert = vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
   commit();
   if (status === 'offline') fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
@@ -600,6 +608,115 @@ test('an error that stands while the first save runs does not offer Try again', 
   release();
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }, 20_000);
+
+/** The other layout (phone below 900): it draws the pane in another place, so the pane is mounted anew. */
+function changeLayout(width: number) {
+  const old = screen.getByTestId('checkout-tender');
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  redraw();
+  expect(screen.getByTestId('checkout-tender')).not.toBe(old);
+}
+function showsTenDollarsCash() {
+  expect(text('checkout-entry-hint')).toBe('Change $7.00');
+  expect(text('checkout-tendered-line')).toBe('Tendered $10.00');
+  expect(screen.getByTestId('checkout-method-pos_cash').getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByLabelText('Terminal reference')).toBeNull();
+}
+const tileStates = () => screen.getAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.getAttribute('aria-disabled'));
+
+test('$10.00 tendered stays shown through a failed save and a layout change, and Try again stores its change', async () => {
+  const { send, first } = await failedSave(undefined, '1000');
+  showsTenDollarsCash();
+  for (const width of [600, 900]) {
+    changeLayout(width);
+    showsTenDollarsCash();
+    await commitOffersRetry();
+  }
+  commit();
+  await sentPayments(send);
+  await storedOnce(first);
+  expect((await stored())[0].payments[0]).toMatchObject({ tenderedMinor: 1000, changeMinor: 700 });
+}, 20_000);
+
+test('the tiles and the keypad change nothing after a failed save, nor while the retry saves', async () => {
+  const { first } = await failedSave(undefined, '1000');
+  const nothingChanges = () => {
+    expect(tileStates()).toEqual(['true', 'true']);
+    fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+    press('clear');
+    showsTenDollarsCash();
+  };
+  nothingChanges();
+  const release = holdSave();
+  commit();
+  commitIsSaving();
+  nothingChanges();
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a card reference is read-only after a failed save, stays through a layout change and is stored', async () => {
+  await startTender('Card terminal');
+  const field = () => screen.getByLabelText<HTMLInputElement>('Terminal reference');
+  expect(field().readOnly).toBe(false);
+  fireEvent.change(field(), { target: { value: 'T-9' } });
+  vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  await commitOffersRetry();
+  expect([field().readOnly, field().value]).toEqual([true, 'T-9']);
+  changeLayout(600);
+  expect([field().readOnly, field().value]).toEqual([true, 'T-9']);
+  expect(screen.getByTestId('checkout-method-pos_card').getAttribute('aria-selected')).toBe('true');
+  commit();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  expect((await stored()).map(({ payments }) => payments)).toEqual([[expect.objectContaining({ method: 'external', amountMinor: 300, reference: 'T-9' })]]);
+}, 20_000);
+
+test('a layout change while the retry saves keeps Saving order… and starts no other save', async () => {
+  const { insert, first } = await failedSave(undefined, '1000');
+  const release = holdSave();
+  commit();
+  changeLayout(600);
+  commitIsSaving();
+  showsTenDollarsCash();
+  commit();
+  await act(async () => {});
+  // Read before the release: holdSave's own pass to the store counts as a call too.
+  expect(insert).toHaveBeenCalledTimes(2);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('the sale after a stored retry starts at its own balance with the tiles on', async () => {
+  await failedSave(undefined, '1000');
+  commit();
+  await screen.findByTestId('receipt-order');
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  fireEvent.click(await screen.findByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-keypad');
+  expect([text('checkout-entry'), text('checkout-entry-hint'), text('checkout-commit')]).toEqual(['$3.00', '', 'Take $3.00 in Cash']);
+  expect(disabled()).not.toBe('true');
+  expect(tileStates()).toEqual([null, null]);
+}, 20_000);
+
+test('useSingleSave: a save that never ends marks only its own sale, and one that ends late leaves the next mark', async () => {
+  const ends: (() => void)[] = [];
+  const saleOf = (id: string) => ({ order: { id }, saving: true, complete: () => new Promise<void>(resolve => { ends.push(resolve); }) }) as never;
+  const { result, rerender } = renderHook(({ id }) => useSingleSave(saleOf(id)), { initialProps: { id: 'a' } });
+  const entry = { state: initTenderState({ methodId: 'pos_card', balanceMinor: 300 }), reference: 'T-9' };
+  act(() => result.current.complete(entry));
+  expect(result.current).toMatchObject({ completing: true, kept: entry });
+  rerender({ id: 'b' });
+  expect(result.current).toMatchObject({ completing: false, kept: undefined });
+  act(() => result.current.complete(entry));
+  await act(async () => { ends[0](); });
+  expect(result.current.completing).toBe(true);
+  await act(async () => { ends[1](); });
+  expect(result.current.completing).toBe(false);
+});
 
 // In the pane a failed save keeps its error until success, which unmounts it, so the reset is read at the hook.
 test('useElapsed resets when active changes, so a second save waits the full delay again', () => {

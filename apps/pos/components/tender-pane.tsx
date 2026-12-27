@@ -6,7 +6,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
-import type { Order, TenderKey, useSale } from '@tallyui/pos';
+import type { Order, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
@@ -68,13 +68,29 @@ export function heldMinor(payments: Order['payments']): number {
   return payments.reduce((sum, p) => sum + (p.takenAt !== undefined && legStatus(p) !== 'voided' ? p.amountMinor : 0), 0);
 }
 
+/** The single pane's save. Called above the wide and the phone layout, so a layout change loses neither what was tendered nor a running save. */
+export function useSingleSave(sale: ReturnType<typeof useSale>) {
+  const { id } = sale.order;
+  const [last, setLast] = useState<{ orderId: string; state: TenderState; reference: string }>();
+  // `saving` and `error` both outlive a failed save, and an error can stand while a first save runs: only this tells the two apart.
+  const [running, setRunning] = useState<string>();
+  const complete = (entry: { state: TenderState; reference: string }) => {
+    setLast({ orderId: id, ...entry });
+    setRunning(id);
+    void sale.complete().finally(() => setRunning(now => now === id ? undefined : now));
+  };
+  return { kept: sale.saving && last?.orderId === id ? last : undefined, completing: running === id, complete };
+}
+
 /**
  * WCPOS v2's tender pane for a store that takes one payment at checkout: tiles, keypad, change or refusal hint, one commit.
  * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods, voiding }: {
+export function TenderPane({ sale, methods, voiding, singleSave }: {
   sale: ReturnType<typeof useSale>;
+  /** The caller's, which outlives this pane; without one the pane keeps its own. */
+  singleSave?: ReturnType<typeof useSingleSave>;
   voiding?: () => boolean;
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
   methods: readonly PaymentMethodDescriptor[];
@@ -82,19 +98,20 @@ export function TenderPane({ sale, methods, voiding }: {
   const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
   const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
   const [chosen, setChosen] = useState(opening.id);
+  const own = useSingleSave(sale);
   const [count, setCount] = useState(0);
   if (!tiles.some(m => m.id === chosen)) {
     setChosen(opening.id);
     setCount(count + 1);
     return null;
   }
-  return <PaymentEntry key={count} sale={sale} voiding={voiding} tiles={tiles} opening={opening} onPick={setChosen} />;
+  return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} tiles={tiles} opening={opening} onPick={setChosen} />;
 }
 
 type Tile = (typeof METHODS)[number] & { title: string };
-function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
+function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, tiles, opening, onPick }: {
   sale: ReturnType<typeof useSale>; voiding?: () => boolean;
-  tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
+  singleSave: ReturnType<typeof useSingleSave>; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
@@ -102,20 +119,18 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
   const paid = heldMinor(sale.order.payments);
   const balance = sale.order.totalMinor - paid;
   const settled = paid > 0 && balance <= 0;
+  const from = tiles.some(m => m.id === kept?.state.methodId) ? kept : undefined;
   const [state, dispatch] = useReducer(tenderReducer,
     { methodId: opening.id, balanceMinor: balance },
-    initTenderState);
-  const [reference, setReference] = useState('');
+    start => from?.state ?? initTenderState(start));
+  const [reference, setReference] = useState(from?.reference ?? '');
   /** What the offline question asked to take: method, amount and balance. */
   const [asking, setAsking] = useState<string | false>(false);
   const [cartChanged, setCartChanged] = useState(false);
   const online = useIsOnline();
   // WCPOS v2: tender-pane.tsx:106. Only a save in flight counts: a failed one already says so through Retry and its error.
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
-  // `saving` and `error` both outlive a failed save, and an error can stand while a first save runs: only this tells the two apart.
-  const [completing, setCompleting] = useState(false);
   const failed = sale.saving && sale.error !== null && !sale.canContinue && !completing;
-  const complete = () => { setCompleting(true); void sale.complete().finally(() => setCompleting(false)); };
   const taking = useRef(false);
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
@@ -155,7 +170,7 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
     if (taking.current || voiding?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
     // After a failed save the library still holds the finished sale and sends that same one again.
-    if (settled || failed) { complete(); return; }
+    if (settled || failed) { complete({ state, reference }); return; }
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
@@ -171,7 +186,7 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });
-    complete();
+    complete({ state, reference });
   }
 
   // WCPOS v2: tender-pane.tsx:363-374.
@@ -207,7 +222,7 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
     <View className="flex-row gap-2">
       {tiles.map(m => {
         const selected = m.id === state.methodId;
-        return <Pressable key={m.id} accessibilityRole="button" testID={`checkout-method-${m.id}`}
+        return <Pressable key={m.id} accessibilityRole="button" testID={`checkout-method-${m.id}`} disabled={sale.saving}
           aria-selected={selected} accessibilityState={{ selected }}
           className={`flex-1 items-center gap-1 rounded-lg border px-4 py-3 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
           onPress={() => {
@@ -254,7 +269,7 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
       </View>)}
     </View>
     {method.method === 'external' ? <TextInput accessibilityLabel="Terminal reference" placeholder="Terminal reference" maxLength={REFERENCE_MAX}
-      value={reference} onChangeText={setReference} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
+      value={reference} onChangeText={setReference} editable={!sale.saving} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
     <Button size="lg" testID="checkout-commit" disabled={!failed && (sale.saving || (!settled && (applied <= 0 || applied < balance || noChange)))} onPress={press}>
       {/* WCPOS v2: tender-pane.tsx:1055-1072 (loading while saving), button/index.tsx:258-266 (a Loader before the label). */}
       {sale.saving && !failed ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}

@@ -199,8 +199,9 @@ test('split: Complete sale after a failed save stores one order with one payment
   fireEvent.click(screen.getByTestId('tender-complete'));
   await screen.findByTestId('receipt-order');
   const rows = (await orders!.find().exec()).map(row => row.toJSON() as PosOrder);
-  expect(rows.map(row => row.id)).toEqual([(insert.mock.calls[0][0] as PosOrder).id]);
-  expect(rows[0].payments).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 600 })]);
+  const first = insert.mock.calls[0][0] as PosOrder;
+  expect(rows.map(row => row.id)).toEqual([first.id]);
+  expect(rows[0].payments).toEqual([expect.objectContaining({ id: first.payments[0].id, method: 'cash', amountMinor: 600 })]);
 }, 20_000);
 
 test('Keep taking payment closes the cancel view and keeps the leg', async () => {
