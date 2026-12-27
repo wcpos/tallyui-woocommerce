@@ -388,6 +388,57 @@ test('a switch whose cashier is removed while the sale is parked still answers t
   expect(loadSession()).toEqual(a);
 });
 
+test('a switch whose renewal fails while a sign-out parks the sale stays silent, and the sign-out goes on', async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  let parked!: () => void;
+  handler.mockImplementation(() => new Promise(resolve => { parked = () => resolve(null); }));
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    const left = result.current.leaveAndSignOut();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    renewals[0](500);
+    expect(await answer).toBeNull();
+    parked();
+    expect(await left).toBeNull();
+  });
+  expect(result.current.session).toBeNull();
+  expect(loadSession()).toBeNull();
+});
+
+test('a switch asked for while a sign-out parks the sale wins: nobody is signed out', async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  let parked!: () => void;
+  handler.mockImplementationOnce(() => new Promise(resolve => { parked = () => resolve(null); }));
+  let answer!: Promise<string | null>;
+  await act(async () => {
+    const left = result.current.leaveAndSignOut();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    answer = result.current.switchCashier(b.tokens.user.uuid);
+    parked();
+    expect(await left).toBeNull();
+  });
+  expect(result.current.session).toEqual(a);
+  expect(loadSession()).toEqual(a);
+  await act(async () => { renewals[0](); expect(await answer).toBeNull(); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+});
+
+test('another cashier signed in from the saved list while the renewal waits: the switch does nothing', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  let answer!: Promise<string | null>;
+  await act(async () => {
+    answer = result.current.switchCashier(b.tokens.user.uuid);
+    const signedIn = result.current.signInSaved(home, c.tokens.user.uuid);
+    renewals[1]();
+    await signedIn;
+  });
+  const before = state();
+  expect(before.session!.tokens.user).toEqual(c.tokens.user);
+  await act(async () => { renewals[0](); expect(await answer).toBeNull(); });
+  expect(handler).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
+});
+
 test('an overtaken switch whose renewal fails stays silent', async () => {
   const { result, renewals, handler } = await waitingSwitches();
   await act(async () => {

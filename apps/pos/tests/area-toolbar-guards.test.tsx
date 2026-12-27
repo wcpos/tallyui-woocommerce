@@ -74,6 +74,7 @@ test.each([
   ['fails', new Error('offline'), ['Could not switch cashier. Check the connection and try again.']],
 ])('the area avatar parks nothing itself when the switch %s', async (_name, failure, said) => {
   if (failure) state.switchCashier.mockRejectedValue(failure);
+  state.leaveAndSignOut.mockReset();
   const handler = vi.fn(async () => null);
   setBeforeLeave(handler);
   try {
@@ -81,6 +82,7 @@ test.each([
     await waitFor(() => expect(getToasts().map(t => t.title)).toEqual(said));
     expect(state.switchCashier).toHaveBeenCalledExactlyOnceWith('ana');
     expect(handler).not.toHaveBeenCalled();
+    expect(state.leaveAndSignOut).not.toHaveBeenCalled();
   } finally { clearBeforeLeave(handler); }
 });
 
