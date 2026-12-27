@@ -227,7 +227,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 120 | Download PDF | receipt | none | MISSING | behaviour | S | |
 | 121 | Email receipt and the offline queue | receipt/email-queue | W/components/receipt-email.tsx | MATCH | – | – | |
 | 122 | Sync order from the receipt | receipt | W/components/receipt-sync-order.tsx | MATCH | – | – | |
-| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store), and the time is the device's, not the store's zone |
+| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store); the time is in the store's zone |
 | 124 | Auto print | receipt/headless-auto-print.tsx | W/components/auto-print-setting.tsx | PARTIAL | behaviour | S | Opens the browser dialog; v2 prints silently to a printer |
 | 125 | Built-in receipt layout | packages/receipt-renderer | L/components/src/sale/receipt.tsx | PARTIAL | look | S | No logo or QR outside store templates |
 | 126 | Real printer output (network, USB, Bluetooth, ePOS, Star, cloud) | packages/printer | W/lib/receipts/print-receipt.ts:64; L/pos/src/print/escpos unused | MISSING | behaviour | L | Everything is `window.print`; the library's ESC/POS code is not used |

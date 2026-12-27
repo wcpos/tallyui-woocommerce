@@ -29,6 +29,7 @@ import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { dayLabel } from '../lib/orders/order-days';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
 import type { TableSort } from '../lib/table-sort';
@@ -186,9 +187,9 @@ export function gmtDayText(value: string | null | undefined, locale: string | un
 }
 
 /** v2 coupons/cells/date.tsx: `day` of the UTC instant (Today, Yesterday, else 'EEE d MMM'); '' when empty or unreadable. */
-function gmtDayWord(value: string | null | undefined, now: Date): string {
+function gmtDayWord(value: string | null | undefined, now: Date, zone?: string): string {
   const date = value ? utcDate(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? dayLabel(date.toISOString(), now) : '';
+  return date && !Number.isNaN(date.getTime()) ? dayLabel(date.toISOString(), now, zone) : '';
 }
 
 // v2's sortable coupon columns, those without `disableSort` (initial-settings.json `coupons.columns`), and its default
@@ -323,7 +324,7 @@ function ActiveBadge({ coupon, now }: { coupon: CouponDoc; now: Date }): JSX.Ele
 
 /** One body cell's content; the table draws its TableCell. */
 function couponContent(id: CouponsColumnId, c: CouponDoc, now: Date, currency: string, locale: string | undefined,
-  onFilter: (field: FilterKey, value: string) => void, formatMoney: FormatMoney): JSX.Element {
+  onFilter: (field: FilterKey, value: string) => void, formatMoney: FormatMoney, zone?: string): JSX.Element {
   switch (id) {
     case 'active': return <ActiveBadge coupon={c} now={now} />;
     case 'code': return <Text className="font-medium">{c.code}</Text>;
@@ -348,7 +349,7 @@ function couponContent(id: CouponsColumnId, c: CouponDoc, now: Date, currency: s
     }
     case 'date_created_gmt':
     case 'date_modified_gmt':
-      return <Text testID={`coupon-${id}-${c.code}`}>{gmtDayWord(c[id], now)}</Text>;
+      return <Text testID={`coupon-${id}-${c.code}`}>{gmtDayWord(c[id], now, zone)}</Text>;
   }
 }
 
@@ -374,6 +375,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   const sync = useCatalogueSync('coupons');
   const locale = storeLocale?.replaceAll('_', '-');
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
 
   useEffect(() => {
     const subscription = coupons.find().$.subscribe(docs => {
@@ -430,7 +432,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
               <Text testID={`coupon-row-code-${c.code}`} numberOfLines={1} className="font-semibold text-foreground">{c.code}</Text>
               {c.description ? <Text testID={`coupon-row-description-${c.code}`} numberOfLines={1} className="text-muted-foreground">{c.description}</Text> : null}
               <Text testID={`coupon-row-meta-${c.code}`} numberOfLines={1} className="text-muted-foreground">
-                {[typeLabel(c), couponAmount(c, currency, locale, formatMoney), c.date_expires_gmt ? `Expires ${gmtDayWord(c.date_expires_gmt, now)}` : null].filter(Boolean).join(' · ')}
+                {[typeLabel(c), couponAmount(c, currency, locale, formatMoney), c.date_expires_gmt ? `Expires ${gmtDayWord(c.date_expires_gmt, now, zone)}` : null].filter(Boolean).join(' · ')}
               </Text>
             </View>
             <ActiveBadge coupon={c} now={now} />
@@ -452,7 +454,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
           <TableBody>
             {shown.map(c => <TableRow key={c.uuid} testID={`coupons-row-${c.code}`}>
               {columns.map(({ id, className }) => <TableCell key={id} testID={`coupons-cell-${id}-${c.code}`} style={resize.style(id)}
-                className={classes(CELL, ALIGN[id], className)}>{couponContent(id, c, now, currency, locale, setFilter, formatMoney)}</TableCell>)}
+                className={classes(CELL, ALIGN[id], className)}>{couponContent(id, c, now, currency, locale, setFilter, formatMoney, zone)}</TableCell>)}
             </TableRow>)}
           </TableBody>
         </Table>}

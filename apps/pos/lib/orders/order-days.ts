@@ -2,6 +2,7 @@ import type { StoreOrder } from '@tallyui/core';
 import { orderReference } from '@tallyui/components';
 import type { PosOrder } from '@tallyui/pos';
 import { formatStoreMoney, type StoreMoney } from '../money/store-money';
+import { zoneParts } from '../time/store-zone';
 import { orderCustomerName } from './customer-name';
 import { wooStatusLabel } from './order-history';
 
@@ -26,36 +27,40 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** The device's local calendar day as `yyyy-MM-dd` (v2 uses the store's timezone; the app has none yet). */
-export function dayKey(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+export function dayKey(date: Date, zone?: string): string {
+  return zoneParts(date, zone).key;
 }
 
-function relative(key: string, now: Date): string | null {
-  if (key === dayKey(now)) return 'Today';
-  return key === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) ? 'Yesterday' : null;
+function relative(key: string, now: Date, zone?: string): string | null {
+  const today = dayKey(now, zone);
+  if (key === today) return 'Today';
+  const [y, m, d] = today.split('-').map(Number);
+  return key === new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10) ? 'Yesterday' : null;
 }
 
 /** v2's day heading (hooks/use-store-day-label.ts `heading`): Today, Yesterday, else 'EEEE, d MMM yyyy'. */
-export function dayHeading(key: string, now: Date): string {
+export function dayHeading(key: string, now: Date, zone?: string): string {
   const [y, m, d] = key.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return relative(key, now) ?? `${WEEKDAYS[date.getDay()]}, ${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+  const weekday = new Date(key).getUTCDay();
+  if (Number.isNaN(weekday)) return '';
+  return relative(key, now, zone) ?? `${WEEKDAYS[weekday]}, ${d} ${MONTHS[m - 1]} ${y}`;
 }
 
 /** v2's `day` (hooks/use-store-day-label.ts): 'Today', 'Yesterday', else 'EEE d MMM'; '' when the date is unreadable. */
-export function dayLabel(iso: string, now: Date): string {
+export function dayLabel(iso: string, now: Date, zone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return relative(dayKey(date), now) ?? `${WEEKDAYS[date.getDay()].slice(0, 3)} ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  const key = dayKey(date, zone);
+  const [, m, d] = key.split('-').map(Number);
+  return relative(key, now, zone) ?? `${WEEKDAYS[new Date(key).getUTCDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`;
 }
 
 /** v2's Date Created cell (`dateTime`): 'Today · 14:41', 'Yesterday · 09:05', else 'EEE d MMM · HH:mm'. */
-export function dateTimeLabel(iso: string, now: Date): string {
+export function dateTimeLabel(iso: string, now: Date, zone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const day = dayLabel(iso, now);
-  return `${day} · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const { hour, minute } = zoneParts(date, zone);
+  return `${dayLabel(iso, now, zone)} · ${pad(hour)}:${pad(minute)}`;
 }
 
 export type OrderTableRow = { kind: 'store'; order: StoreOrder } | { kind: 'local'; order: PosOrder };
@@ -69,7 +74,7 @@ const time = (row: OrderTableRow) => Date.parse(row.kind === 'store' ? row.order
  * v2's groupOrders (orders/day-heading.tsx): the store's orders and this till's sales the store does not
  * list yet (no store order's clientOrderId is theirs), newest first, with a day item before each new day.
  */
-export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date): OrderTableItem[] {
+export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date, zone?: string): OrderTableItem[] {
   const rows: OrderTableRow[] = [
     ...store.map(order => ({ kind: 'store' as const, order })),
     ...local.filter(order => !store.some(listed => listed.clientOrderId === order.id))
@@ -85,8 +90,8 @@ export function orderTableItems(local: readonly PosOrder[], store: readonly Stor
   let previous: string | undefined;
   for (const row of rows) {
     const at = time(row);
-    const day = Number.isNaN(at) ? undefined : dayKey(new Date(at));
-    if (day && day !== previous) items.push({ type: 'day', id: `day-${day}`, day, label: dayHeading(day, now) });
+    const day = Number.isNaN(at) ? undefined : dayKey(new Date(at), zone);
+    if (day && day !== previous) items.push({ type: 'day', id: `day-${day}`, day, label: dayHeading(day, now, zone) });
     items.push({ type: 'order', id: `${row.kind}-${row.order.id}`, ...row });
     previous = day;
   }
@@ -102,7 +107,7 @@ export interface OrderRowCells {
 }
 
 /** The v2 columns this connector can fill: Status, Order Number, Customer, Date Created, Date paid, Payment Method, Total; money in the store's format when given and the order is in the store's currency (else the order's own, as v2). */
-export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney): OrderRowCells {
+export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney, zone?: string): OrderRowCells {
   // v2 orders/row.tsx:47 names the customer with the same fallback as the order detail.
   const customer = orderCustomerName(row.order.customer);
   const total = formatStoreMoney({ amount: row.order.totalMinor, currency: row.order.currency }, store) ?? '';
@@ -110,16 +115,16 @@ export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney)
     const refunded = (row.order.refunds ?? []).reduce((sum, refund) => sum + Math.abs(refund.amountMinor), 0);
     const refunds = refunded > 0 ? `-${formatStoreMoney({ amount: refunded, currency: row.order.currency }, store) ?? ''}` : '';
     return { statusLabel: wooStatusLabel(row.order.status), tone: storeTone(row.order.status), number: row.order.reference,
-      day: dayLabel(row.order.placedAt, now),
-      datePaid: row.order.paidAt ? dateTimeLabel(row.order.paidAt, now) : '',
-      customer, date: dateTimeLabel(row.order.placedAt, now), payment: row.order.payments[0]?.title ?? '', total, refunds };
+      day: dayLabel(row.order.placedAt, now, zone),
+      datePaid: row.order.paidAt ? dateTimeLabel(row.order.paidAt, now, zone) : '',
+      customer, date: dateTimeLabel(row.order.placedAt, now, zone), payment: row.order.payments[0]?.title ?? '', total, refunds };
   }
   const status = LOCAL_STATUS[row.order.syncStatus];
   // The connector's rule for the order it sends: the largest payment names the method, Cash or Card.
   const primary = row.order.payments.reduce<PosOrder['payments'][number] | undefined>(
     (largest, payment) => (!largest || payment.amountMinor > largest.amountMinor ? payment : largest), undefined);
   return { statusLabel: status.label, tone: status.tone, number: orderReference(row.order), customer,
-    day: dayLabel(row.order.createdAt, now),
+    day: dayLabel(row.order.createdAt, now, zone),
     datePaid: '',
-    date: dateTimeLabel(row.order.createdAt, now), payment: primary ? (primary.method === 'cash' ? 'Cash' : 'Card') : '', total, refunds: '' };
+    date: dateTimeLabel(row.order.createdAt, now, zone), payment: primary ? (primary.method === 'cash' ? 'Cash' : 'Card') : '', total, refunds: '' };
 }

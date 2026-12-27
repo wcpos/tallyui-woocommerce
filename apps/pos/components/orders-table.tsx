@@ -4,6 +4,7 @@ import { Path, Polyline } from 'react-native-svg';
 import { createSvgIcon, GlobeIcon, HelpIcon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, WordpressIcon } from '@tallyui/components';
 import { type StoreOrder } from '@tallyui/core';
 import { useStoreMoney } from '../lib/money/store-money';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { PosOrder } from '@tallyui/pos';
 import type { AreaColumn } from '../lib/area-columns';
 import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
@@ -237,7 +238,8 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const touchRows = width < NARROW_WIDTH || pointer === 'coarse';
   const today = now();
   const storeMoney = useStoreMoney();
-  const items = orderTableItems(local, store, today);
+  const zone = useStoreZone();
+  const items = orderTableItems(local, store, today, zone);
   const rows = items.filter(item => item.type === 'order');
   const ids = rows.map(row => row.id);
   // On web the row's focus() already scrolls it into view inside the ScrollView (the browser's default
@@ -261,7 +263,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
             ))}
             {items.map(item => item.type === 'day' ? dayHeadingView(item) : (
               <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${item.kind === 'store' ? 'history' : 'order'}-keyrow-${item.order.id}`}>
-              <OrderPhoneRow item={item} cells={orderRowCells(item, today, storeMoney)}
+              <OrderPhoneRow item={item} cells={orderRowCells(item, today, storeMoney, zone)}
                 prefix={item.kind === 'store' ? 'history' : 'order'} onOpen={onOpen} />
               </KeyboardRow>
             ))}
@@ -280,7 +282,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
               </TableRow>)}
               {items.map(item => {
                 if (item.type === 'day') return dayHeadingView(item);
-                const cells = orderRowCells(item, today, storeMoney);
+                const cells = orderRowCells(item, today, storeMoney, zone);
                 const prefix = item.kind === 'store' ? 'history' : 'order';
                 return (
                   <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${prefix}-keyrow-${item.order.id}`}>
