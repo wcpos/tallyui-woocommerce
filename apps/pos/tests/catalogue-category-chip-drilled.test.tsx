@@ -48,8 +48,19 @@ test('with a variable product drilled in inside a category, there is no Category
   expect(chip('on_sale')).not.toBeNull();
   expect(chip('tags')).not.toBeNull();
   expect(disabled('stock_status')).toBe(false);
+  expect(disabled('featured')).toBe(true);
   expect(disabled('on_sale')).toBe(true);
   expect(disabled('tags')).toBe(true);
+});
+
+test('while a product is drilled in, a press on the Featured chip changes nothing', () => {
+  renderView();
+  fireEvent.click(screen.getByTestId('browse-term-27'));
+  fireEvent.click(screen.getByTestId('product-tile-102'));
+  expect(chip('featured')?.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(chip('featured')!);
+  expect(chip('featured')?.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByTestId('drill-back')).not.toBeNull();
 });
 
 test('with a category opened, there is no Category chip, and the others stay live', () => {

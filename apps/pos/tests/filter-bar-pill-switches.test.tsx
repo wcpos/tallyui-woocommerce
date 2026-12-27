@@ -36,8 +36,8 @@ const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products,
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
 };
-const PILLS = ['stock_status', 'on_sale', 'categories', 'tags'];
-const LABELS = ['Stock Status', 'On Sale', 'Categories', 'Tags'];
+const PILLS = ['stock_status', 'featured', 'on_sale', 'categories', 'tags'];
+const LABELS = ['Stock Status', 'Featured', 'On Sale', 'Categories', 'Tags'];
 
 function renderView() {
   return render(<><CatalogueView {...props} /><PortalHost /></>);

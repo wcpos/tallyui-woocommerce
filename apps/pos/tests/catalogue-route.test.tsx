@@ -31,8 +31,9 @@ vi.mock('expo-router', () => ({
   Redirect: () => <span data-testid="redirect" />,
 }));
 
-vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({
+vi.mock('../lib/auth/session-context', () => {
+  // The app keeps one session object between renders.
+  const value = {
     session: {
       site: {
         name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -50,20 +51,25 @@ vi.mock('../lib/auth/session-context', () => ({
     switchCashier: mocks.switchCashier,
     removeCashier: vi.fn(),
     startAddCashier: vi.fn(),
-  }),
-}));
+  };
+  return { useSession: () => value };
+});
 
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ products: [], status: undefined, notice: undefined, ...mocks.catalogueState }),
 }));
 
-vi.mock('../lib/sale/use-till-store-settings', () => ({
-  useTillStoreSettings: () => ({ state: 'ready', settings: {} }),
-}));
+vi.mock('../lib/sale/use-till-store-settings', () => {
+  const store = { state: 'ready', settings: {} };
+  return { useTillStoreSettings: () => store };
+});
 vi.mock('../components/sale-screen', () => ({
   SaleScreen: (props: SaleScreenProps) => { mocks.till = props; return null; },
 }));
-vi.mock('../lib/auth/request-context', () => ({ useRequestContext: () => ({}) }));
+vi.mock('../lib/auth/request-context', () => {
+  const context = {};
+  return { useRequestContext: () => context };
+});
 vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => null }));
 vi.mock('../lib/receipts/receipt-mailer', () => ({ receiptMailer: () => null }));
 

@@ -121,7 +121,8 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
       }
       if (saved.some(qf => isActive(qf, next))) return next;
 
-      const shown = new Set<keyof CatalogueFilters>(BUILT_IN_PILL_IDS.filter(id => !hiddenPills.includes(id)));
+      // A chip shows only `true`, so a `false` ("Not featured") counts as hidden.
+      const shown = new Set<keyof CatalogueFilters>(BUILT_IN_PILL_IDS.filter(id => !hiddenPills.includes(id) && next.filters[id] !== false));
       if (placeField) shown.add(placeField);
       if (next.place?.kind === 'shortcut') {
         for (const key of heldKeys(next.filters, next.place.quickFilter)) shown.add(key);

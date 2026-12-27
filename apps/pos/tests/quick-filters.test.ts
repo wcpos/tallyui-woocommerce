@@ -57,7 +57,7 @@ test('normalise drops malformed and invalid entries and keeps order', () => {
   expect(normalizeQuickFilters([
     first,
     { ...qf(), type: 'pill' },
-    { ...qf(), conditions: [{ field: 'featured', value: true }] },
+    { ...qf(), conditions: [{ field: 'brands', value: [1] }] },
     { ...qf(), conditions: [{ field: 'stock_status', value: 'lowstock' }] },
     { ...qf(), sort: { field: 'total_sales', dir: 'asc' } },
     qf({ label: '  ' }), 7, second,
@@ -194,6 +194,21 @@ test('on sale, stock status and type match exactly', () => {
   expect(matchesCatalogueFilters({ stock_status: 'lowstock' }, { stock_status: 'instock' })).toBe(false);
 });
 
+test('featured matches exactly, and a product without the field is not featured', () => {
+  expect(matchesCatalogueFilters({ featured: true }, { featured: true })).toBe(true);
+  expect(matchesCatalogueFilters({ featured: false }, { featured: true })).toBe(false);
+  expect(matchesCatalogueFilters({}, { featured: true })).toBe(false);
+  expect(matchesCatalogueFilters({ featured: false }, { featured: false })).toBe(true);
+  expect(matchesCatalogueFilters({}, { featured: false })).toBe(true);
+  expect(matchesCatalogueFilters({ featured: true }, { featured: false })).toBe(false);
+});
+
+test('normalise keeps a featured condition that is true or false and drops one that is text', () => {
+  const on = qf({ id: 'on', conditions: [{ field: 'featured', value: true }] });
+  const off = qf({ id: 'off', conditions: [{ field: 'featured', value: false }] });
+  expect(normalizeQuickFilters([on, { ...qf({ id: 'text' }), conditions: [{ field: 'featured', value: 'yes' }] }, off])).toEqual([on, off]);
+});
+
 test('empty filters match every product', () => {
   expect(matchesCatalogueFilters({}, {})).toBe(true);
   expect(matchesCatalogueFilters({ price: '', stock_status: 'lowstock' }, {})).toBe(true);
@@ -262,6 +277,14 @@ test('describes conditions and sort like v2', () => {
   }
 });
 
+test('describes Featured and Not featured at their place in the conditions', () => {
+  const describe = (featured: boolean) => describeQuickFilter(qf({ conditions: [
+    { field: 'on_sale', value: true }, { field: 'featured', value: featured }, { field: 'stock_status', value: 'instock' },
+  ] }), String);
+  expect(describe(true)).toBe('On Sale · Featured · In Stock');
+  expect(describe(false)).toBe('On Sale · Not featured · In Stock');
+});
+
 test('describes a price range and a price ceiling', () => {
   const formatPrice = (value: number) => '$' + value.toFixed(2);
   expect(describeQuickFilter(qf({ conditions: [{ field: 'price', value: { min: 5, max: 10 } }] }), formatPrice)).toBe('Price $5.00–$10.00');
@@ -304,6 +327,11 @@ test('captureQuickFilter: a changed filter becomes a condition', () => {
     { field: 'categories', value: [25] }, { field: 'on_sale', value: true }, { field: 'stock_status', value: 'outofstock' },
   ]);
   expect(capture({ stock_status: 'instock', on_sale: false }).conditions).toEqual([{ field: 'on_sale', value: false }]);
+});
+
+test('captureQuickFilter: On Sale comes before Featured', () => {
+  expect(capture({ stock_status: 'instock', featured: true, on_sale: true }).conditions)
+    .toEqual([{ field: 'on_sale', value: true }, { field: 'featured', value: true }]);
 });
 
 test('captureQuickFilter: an empty array is skipped', () => {

@@ -1,18 +1,18 @@
 // v2's always-visible catalogue filter chips (WCPOS monorepo
-// `packages/core/src/screens/main/pos/products/filter-bar/filter-bar.tsx`): Stock status, On Sale,
-// Category and Tag, in v2's `BUILT_IN_PILL_IDS` order without Featured and Brand, which need
+// `packages/core/src/screens/main/pos/products/filter-bar/filter-bar.tsx`): Stock status, Featured,
+// On Sale, Category and Tag, in v2's `BUILT_IN_PILL_IDS` order without Brand, which needs
 // connector data this app does not sync yet.
 import { Fragment, useRef, useState } from 'react';
 import type { ComponentType, JSX, ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import {
-  Combobox, ComboboxItem, ComboboxList, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select, SelectContent, SelectGroup,
+  Combobox, ComboboxItem, ComboboxList, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FeaturedIcon, Select, SelectContent, SelectGroup,
   SelectItem, SelectTrigger, Text, Tooltip, TooltipContent, TooltipTrigger, XIcon,
 } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
 import { Combobox as ComboboxPrimitive, Popover } from '@tallyui/primitives';
-import { BUILT_IN_PILL_IDS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
+import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
 import type { CatalogueFilters, QuickFilter, QuickFilterStockStatus } from '../lib/catalogue/quick-filters';
 import { FiltersIcon, FolderIcon } from './icons';
 
@@ -127,7 +127,7 @@ export function activeConditionLabels({ products, filters, order, hidden, placeF
     }
     if (hidden.includes(id) || id === placeField) return [];
     if (id === 'stock_status') return filters.stock_status === undefined ? [] : [STOCK_LABELS[filters.stock_status]];
-    if (id === 'on_sale') return filters.on_sale === true ? ['On Sale'] : [];
+    if (id === 'featured' || id === 'on_sale') return filters[id] === true ? [BUILT_IN_PILL_LABELS[id]] : [];
     if (id === 'categories' || id === 'tags') {
       const ids = filters[id] ?? [];
       if (ids.length === 0) return [];
@@ -259,7 +259,6 @@ export interface CatalogueFilterChipsProps {
 export function CatalogueFilterChips({ products, filters, onChange, dimmed = false, placeField, trailing, hidden = [], menu, order, renderOther }: CatalogueFilterChipsProps): JSX.Element {
   const stock = filters.stock_status;
   const stockLabel = stock !== undefined && stock in STOCK_LABELS ? STOCK_LABELS[stock] : undefined;
-  const onSale = filters.on_sale === true;
   /** v2's BarSlot: a long press opens the chip's menu; a dimmed chip opens nothing (filter-bar.tsx:147-149). */
   function slot(id: BuiltInPillId, chip: (onLongPress?: () => void) => JSX.Element): JSX.Element {
     if (!menu || (dimmed && id !== 'stock_status')) return chip();
@@ -281,21 +280,28 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
       selected={firstId === undefined ? undefined : { value: String(firstId), label }} options={options} emptyText={emptyText} search={TERM_SEARCH[field]}
       onChoose={value => onChange({ ...filters, [field]: [Number(value)] })} onRemove={() => onChange(without(filters, field))} onLongPress={onLongPress} />);
   }
-  const onSaleChip = (onLongPress?: () => void) => <Pressable testID="filter-pill-on_sale" role="button" aria-pressed={onSale} disabled={dimmed}
-    className={filterChipClassName(onSale, dimmed)} onLongPress={onLongPress}
-    onPress={() => onChange(onSale ? without(filters, 'on_sale') : { ...filters, on_sale: true })}>
-    <CurrencyIcon size={16} className={chipGlyphClassName(onSale)} />
-    <Text className={filterChipTextClassName(onSale)}>On Sale</Text>
-  </Pressable>;
+  /** v2's toggle pills: a press turns the field on, or takes its key off the filters. */
+  function toggleChip(field: 'featured' | 'on_sale', Icon: ComponentType<SvgIconProps>): JSX.Element {
+    const on = filters[field] === true;
+    const chip = (onLongPress?: () => void) => <Pressable testID={`filter-pill-${field}`} role="button" aria-pressed={on} disabled={dimmed}
+      className={filterChipClassName(on, dimmed)} onLongPress={onLongPress}
+      onPress={() => onChange(on ? without(filters, field) : { ...filters, [field]: true })}>
+      <Icon size={16} className={chipGlyphClassName(on)} />
+      <Text className={filterChipTextClassName(on)}>{BUILT_IN_PILL_LABELS[field]}</Text>
+    </Pressable>;
+    return dimmed ? <DimmedChipTooltip>{chip()}</DimmedChipTooltip> : slot(field, chip);
+  }
   function pill(id: BuiltInPillId): JSX.Element | null {
     if (id === 'stock_status') return slot('stock_status', onLongPress => <SelectChip field="stock_status" icon={WarehouseIcon} active={'stock_status' in filters} label={stockLabel ?? 'Stock Status'} extra={0}
       selected={stockLabel === undefined ? undefined : { value: stock!, label: stockLabel }}
       options={(Object.keys(STOCK_LABELS) as QuickFilterStockStatus[]).map(value => ({ value, label: STOCK_LABELS[value], testID: `stock-status-option-${value}` }))}
       onChoose={value => onChange({ ...filters, stock_status: value as QuickFilterStockStatus })}
       onRemove={() => onChange(without(filters, 'stock_status'))} onLongPress={onLongPress} />);
-    if (id === 'on_sale') return dimmed ? <DimmedChipTooltip>{onSaleChip()}</DimmedChipTooltip> : slot('on_sale', onSaleChip);
+    if (id === 'featured') return toggleChip('featured', FeaturedIcon);
+    if (id === 'on_sale') return toggleChip('on_sale', CurrencyIcon);
     if (id === 'categories') return termChip('categories', 'category', 'Category', 'No category found');
-    return termChip('tags', 'tag', 'Tag', 'No tag found');
+    if (id === 'tags') return termChip('tags', 'tag', 'Tag', 'No tag found');
+    return null;
   }
   // Both callers (the till's catalogue-chip-row, the Products screen's products-chip-row) draw it in v2's horizontal ChipRow.
   return <View testID="filter-chips" className="flex-row items-center gap-2">

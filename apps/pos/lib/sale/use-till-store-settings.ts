@@ -1,22 +1,45 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import { useStoreSettings, type StoreSettingsState } from '@tallyui/pos';
 import type { Session } from '../auth/session';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
 
-export function useTillStoreSettings(session: Session | null): StoreSettingsState {
+/** The store refused the sign-in itself (401). A 403 is not one: signing in again returns the same user. */
+export function isRefusedSignIn(error: unknown): boolean {
+  return error instanceof ConnectorUnauthorizedError && error.status === 401;
+}
+
+/** `hold` is told which access token the store refused, so the banner offers Log in; a later token asks again by itself. */
+export function useTillStoreSettings(session: Session | null, hold?: (accessToken: string) => void): StoreSettingsState {
   const latest = useRef(session);
   latest.current = session;
   const url = session?.site.wcposApiUrl;
   const connector = useMemo(() => createWooCommerceConnector(), [url]);
+  // The Authorization header of the last request the store refused: one read can outlive a renewal or a cashier switch,
+  // so only the request itself knows which token was refused.
+  const refusedHeader = useRef<string | null>(null);
   const context = useMemo<SyncContext>(() => ({
     connectorId: connector.id,
     baseUrl: url ?? '',
-    fetch: fetchWithDeadline,
+    fetch: async (input, init) => {
+      const response = await fetchWithDeadline(input, init);
+      if (response.status === 401) refusedHeader.current = new Headers(init?.headers).get('Authorization');
+      return response;
+    },
     get headers() {
       return { ...connector.auth.getHeaders({ token: latest.current?.tokens.accessToken ?? '' }) };
     },
   }), [connector, url]);
-  return useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {} });
+  const store = useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {} });
+  const token = session?.tokens.accessToken;
+  // `session` is a dependency because every new session object clears the hold, one with the same token string too.
+  useEffect(() => {
+    if (!token || store.state !== 'error' || !isRefusedSignIn(store.error)) return;
+    const refused = refusedHeader.current;
+    // With nothing recorded it holds: asking again could go on for ever.
+    if (refused === null || refused === connector.auth.getHeaders({ token }).Authorization) hold?.(token);
+    else store.retry();
+  }, [store, session, token, hold, connector]);
+  return store;
 }

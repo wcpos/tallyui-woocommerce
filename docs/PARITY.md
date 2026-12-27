@@ -143,8 +143,8 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
 | 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | PARTIAL | behaviour | M | Browse by Brands is listed but disabled: the connector stores no brands |
-| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | PARTIAL | behaviour | S | No Featured or Brands |
-| 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | PARTIAL | behaviour | S | No brand or featured conditions |
+| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | PARTIAL | behaviour | S | No Brands |
+| 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | PARTIAL | behaviour | S | No brand condition |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
 | 59 | Wedge scan detection and settings | use-barcode.ts | L scan-settings, wedge | MATCH | – | – | |
 | 60 | Scanner transports | hid, serial, BLE, camera | L app-scan-hub, camera scan | PARTIAL | behaviour | S | No BLE (iOS) |
@@ -291,7 +291,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
 | 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2, and Products, Coupons and Customers remember the choice. There is no Date created column, which the product schema does not sync |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
-| 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
+| 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
 | 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | Role, username and date modified remain open because the connector's `Customer` does not carry them. |
 | 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | MATCH | – | – | Loads 20 more near the end of the list; the store's count shows from the first page |

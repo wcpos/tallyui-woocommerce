@@ -94,6 +94,15 @@ test('lists parked carts oldest first, then the current sale, then the + cell', 
   expect(screen.queryByTestId('new-order-tab-label')).toBeNull();
 });
 
+test('S1: a parked sale shows its amount in the currency it was parked in (#704)', () => {
+  render(<OpenOrderTabs {...handlers()} currency="EUR" locale="en-US" now={() => NOW} current={order(['Espresso'], 500)}
+    parked={[{ ...cart('usd', '2026-11-10T10:00:00.000Z', ['Espresso'], 795), currency: 'USD' },
+      cart('older', '2026-11-10T10:05:00.000Z', ['Espresso'], 795)]} />);
+  expect(screen.getByTestId('open-order-tab-usd-amount').textContent).toBe('$7.95');
+  expect(screen.getByTestId('open-order-tab-older-amount').textContent).toBe('€7.95');
+  expect(screen.getByTestId('open-order-tab-current-amount').textContent).toBe('€5.00');
+});
+
 test('on a blank cart + is the selected New tab and pressing it does nothing', () => {
   const { onSelect, onNew, onError } = handlers();
   render(<OpenOrderTabs currency={currency} onSelect={onSelect} onNew={onNew} onError={onError}

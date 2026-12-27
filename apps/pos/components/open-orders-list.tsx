@@ -9,7 +9,7 @@ import { AGE_TICK_MS, STALE_AFTER_MS, stripCartIds } from './open-order-tabs';
 
 type Lines = readonly { name: string; quantity?: number | null }[]; type Named = readonly { name: string }[];
 export interface OpenOrdersListProps {
-  parked: readonly { id: string; parkedAt: string; totalMinor: number; lines: Lines; customer?: { name: string } | null; fees?: Named; shipping?: Named }[];
+  parked: readonly { id: string; parkedAt: string; totalMinor: number; currency?: string; lines: Lines; customer?: { name: string } | null; fees?: Named; shipping?: Named }[];
   current: { id: string; totalMinor: number; lineItems: Lines; customer: { name: string } | null; fees?: Named; shipping?: Named };
   /** When the current cart was first parked: its place in the list and the start of its age. */
   currentOpenedAt?: string;
@@ -38,7 +38,8 @@ export function OpenOrdersList({ parked, current, currentOpenedAt, currency, loc
   // The strip's carts in its order; the current cart's age starts at currentOpenedAt, a parked one's at parkedAt.
   const rows = stripCartIds(parked, current, currentOpenedAt).map(id => {
     const cart = parked.find(each => each.id === id);
-    return cart ? { ...cart, startedAt: cart.parkedAt as string | undefined, open: false } : { ...current, lines: current.lineItems, startedAt: currentOpenedAt, open: true };
+    // A parked sale reads in the currency it was parked in; one parked by an older version has none and reads in the store's.
+    return cart ? { ...cart, currency: cart.currency ?? currency, startedAt: cart.parkedAt as string | undefined, open: false } : { ...current, currency, lines: current.lineItems, startedAt: currentOpenedAt, open: true };
   });
   // The row is focused while its list is still sliding in: without `preventScroll` the browser scrolls the clipping
   // frame to bring it into view and the slide jumps (v2 cart/open-orders-list.tsx:112-121).
@@ -77,7 +78,7 @@ export function OpenOrdersList({ parked, current, currentOpenedAt, currency, loc
               <Text testID={`open-orders-row-${row.id}-items`} numberOfLines={1} className="text-sm text-muted-foreground">{cartContentsLine(row) || 'Empty'}</Text>
             </View>
             <View className="items-end gap-0.5">
-              <Text className="tabular-nums">{formatMoney({ amount: row.totalMinor, currency }, locale) ?? plainMoney({ amount: row.totalMinor, currency })}</Text>
+              <Text className="tabular-nums">{formatMoney({ amount: row.totalMinor, currency: row.currency }, locale) ?? plainMoney({ amount: row.totalMinor, currency: row.currency })}</Text>
               {/* From STALE_AFTER_MS the age turns the warning tone (v2 cart/open-orders-list.tsx). */}
               {Number.isNaN(span) ? null : <Text testID={`open-orders-row-${row.id}-age`}
                 className={span >= STALE_AFTER_MS ? 'text-sm font-semibold text-warning-text' : 'text-sm text-muted-foreground'}>{relativeAge(0, span)}</Text>}
