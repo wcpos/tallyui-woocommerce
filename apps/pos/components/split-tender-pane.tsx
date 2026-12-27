@@ -9,6 +9,7 @@ import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
+import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
@@ -98,8 +99,10 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const entries = remainderEntriesMinor(sale.order);
   const offered = useMemo(() => [...boundWriteOff(base, balance, entries)], [base, balance, entries]);
   const tenderMethods = useMemo(() => [...base], [base]);
-  const { state, dispatch } = useTender(sale, tenderMethods);
+  const { state, dispatch: send } = useTender(sale, tenderMethods);
   const [asking, setAsking] = useState<Asking | null>(null);
+  const { scanned, typed, dispatch } = useScanClearsAmount({ active: sale.stage.kind === 'tender', busy: sale.saving || asking !== null,
+    payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
   const autoComplete = useAutoComplete(sale, voiding);
   const onTaken = useCallback((paymentId: string) => {
@@ -153,6 +156,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
+      if (name.length === 1 && balance > 0 && state.view === 'amount' && !state.entryRefused) typed();
       dispatch({ type: 'key', key: name });
     },
   };
@@ -176,6 +180,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
+    {scanned && balance > 0 && <Text testID="checkout-scan-cleared" accessibilityRole="alert" className="text-center text-warning-text">{SCAN_CLEARED}</Text>}
     {/* The app handles Escape, Backspace and digits so Escape goes Back. */}
     <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
       beforeTake={beforeTake} onTaken={onTaken} offline={!online} />
