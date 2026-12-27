@@ -1320,3 +1320,33 @@ test.each(['stored', 'in memory'])('a cashier switch that fails while the catalo
     await db.remove();
   }
 }, 20_000);
+
+test('the first product of a sale asks the store for its payment list once more, a second product does not', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const read = vi.fn(async () => new Response(null, { status: 404 }));
+  const fetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <OrderStoreReady /><SaleScreen {...props} multiplePayments />
+  </OutboxProvider></SessionProvider>);
+  await screen.findByText('Order store ready');
+  const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 50); }); });
+  await settle();
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Espresso'));
+  await settle();
+  expect(queryCartItem('Espresso')).not.toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByText('Cold Brew'));
+  await settle();
+  expect(queryCartItem('Cold Brew')).not.toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+}, 20_000);
