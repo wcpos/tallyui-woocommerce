@@ -152,7 +152,7 @@ test('(b) Checkout opens the tender on Cash, and picking Card there takes a card
   await screen.findByTestId('checkout-keypad');
   expect(screen.getByTestId('checkout-method-pos_cash').getAttribute('aria-selected')).toBe('true');
   expect(text('checkout-commit')).toBe('Take $3.00 in Cash');
-  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  fireEvent.click(await screen.findByTestId('checkout-method-pos_card'));
   expect(text('checkout-commit')).toBe('Take $3.00 in Card');
   fireEvent.click(screen.getByTestId('checkout-commit'));
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
