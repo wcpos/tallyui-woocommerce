@@ -6,7 +6,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { TAX_IDS_INVALID, type CommandTransport } from '@tallyui/pos';
+import { TAX_IDS_INVALID, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { useElapsed } from '../components/tender-pane';
@@ -496,6 +496,109 @@ test("a failed save does not say the store isn't answering", async () => {
   await screen.findByText('The sale could not be saved: disk full');
   advance(4_000);
   expect(screen.queryByTestId('checkout-save-slow')).toBeNull();
+}, 20_000);
+
+// #763: the library keeps the finished sale after a failed save and sends that same one again.
+const NOT_SAVED = 'The sale could not be saved: disk full';
+const commit = () => { fireEvent.click(screen.getByTestId('checkout-commit')); };
+const stored = async () => (await orders!.find().exec()).map(row => row.toJSON() as PosOrder);
+function commitIsSaving() {
+  expect(text('checkout-commit')).toBe('Saving order…');
+  expect(disabled()).toBe('true');
+  expect(screen.queryByTestId('checkout-commit-spinner')).not.toBeNull();
+}
+async function commitOffersRetry() {
+  await waitFor(() => expect(text('checkout-commit')).toBe('Try again'));
+  expect(disabled()).not.toBe('true');
+  expect(screen.queryByTestId('checkout-commit-spinner')).toBeNull();
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  expect(await stored()).toEqual([]);
+}
+/** $3.00 in cash, taken, whose save failed: `insert` has the order of the first try. */
+async function failedSave(status?: OnlineStatus) {
+  const send = await startTender('Cash', status);
+  const insert = vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  if (status === 'offline') fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  await commitOffersRetry();
+  return { send, insert, first: insert.mock.calls[0][0] as PosOrder };
+}
+/** The one stored sale is the first try's: its id, and its one payment of $3.00. */
+async function storedOnce(first: PosOrder) {
+  expect((await stored()).map(({ id, payments }) => ({ id, payments: payments.map(p => [p.id, p.method, p.amountMinor]) })))
+    .toEqual([{ id: first.id, payments: [[first.payments[0].id, 'cash', 300]] }]);
+}
+
+test('a failed save can be tried again and stores one sale', async () => {
+  const { send, first } = await failedSave();
+  for (const id of ['checkout-keypad-key-1', 'checkout-quick-exact', 'checkout-close']) {
+    expect(screen.getByTestId(id).getAttribute('aria-disabled')).toBe('true');
+  }
+  commit();
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
+  await storedOnce(first);
+}, 20_000);
+
+test('Try again pressed twice quickly runs one save, and the commit reads Saving order… until it ends', async () => {
+  const { insert, first } = await failedSave();
+  const release = holdSave();
+  // One act for both presses: the second lands before the pane is drawn again.
+  act(() => { commit(); commit(); });
+  commitIsSaving();
+  await act(async () => {});
+  commitIsSaving();
+  expect(insert).toHaveBeenCalledTimes(2);
+  // Only complete() ran: a setTender on the finished sale would put its own refusal here.
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  expect(await stored()).toEqual([]);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a second save that fails too can be tried again', async () => {
+  const { insert, first } = await failedSave();
+  insert.mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  commitIsSaving();
+  await commitOffersRetry();
+  expect(insert).toHaveBeenCalledTimes(2);
+  commit();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('offline, Try again asks no second question', async () => {
+  const { first } = await failedSave('offline');
+  commit();
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a save that failed after the order was stored offers Continue, not Try again', async () => {
+  await startTender('Cash');
+  const insert = orders!.insert.bind(orders!);
+  const failing = vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await insert(doc); throw new Error('disk full'); });
+  commit();
+  await screen.findByRole('button', { name: 'Continue' });
+  await act(async () => {});
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  commitIsSaving();
+  await storedOnce(failing.mock.calls[0][0] as PosOrder);
+}, 20_000);
+
+test('an error that stands while the first save runs does not offer Try again', async () => {
+  await startTender('Card terminal');
+  // The library drops a reference with a NUL character, says so, and the sale is saved without it.
+  fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'T-9\0' } });
+  const release = holdSave();
+  commit();
+  expect(screen.getByText(/^The terminal's payment reference couldn't be kept/)).not.toBeNull();
+  commitIsSaving();
+  expect(await stored()).toEqual([]);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }, 20_000);
 
 // In the pane a failed save keeps its error until success, which unmounts it, so the reset is read at the hook.

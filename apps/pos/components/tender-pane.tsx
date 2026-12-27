@@ -112,6 +112,10 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
   const online = useIsOnline();
   // WCPOS v2: tender-pane.tsx:106. Only a save in flight counts: a failed one already says so through Retry and its error.
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
+  // `saving` and `error` both outlive a failed save, and an error can stand while a first save runs: only this tells the two apart.
+  const [completing, setCompleting] = useState(false);
+  const failed = sale.saving && sale.error !== null && !sale.canContinue && !completing;
+  const complete = () => { setCompleting(true); void sale.complete().finally(() => setCompleting(false)); };
   const taking = useRef(false);
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
@@ -150,7 +154,8 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
   function press() {
     if (taking.current || voiding?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
-    if (settled) { void sale.complete(); return; }
+    // After a failed save the library still holds the finished sale and sends that same one again.
+    if (settled || failed) { complete(); return; }
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
@@ -166,7 +171,7 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });
-    void sale.complete();
+    complete();
   }
 
   // WCPOS v2: tender-pane.tsx:363-374.
@@ -250,10 +255,10 @@ function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
     </View>
     {method.method === 'external' ? <TextInput accessibilityLabel="Terminal reference" placeholder="Terminal reference" maxLength={REFERENCE_MAX}
       value={reference} onChangeText={setReference} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
-    <Button size="lg" testID="checkout-commit" disabled={sale.saving || (!settled && (applied <= 0 || applied < balance || noChange))} onPress={press}>
+    <Button size="lg" testID="checkout-commit" disabled={!failed && (sale.saving || (!settled && (applied <= 0 || applied < balance || noChange)))} onPress={press}>
       {/* WCPOS v2: tender-pane.tsx:1055-1072 (loading while saving), button/index.tsx:258-266 (a Loader before the label). */}
-      {sale.saving ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}
-      <Text>{sale.saving ? 'Saving order…' : settled ? 'Complete sale' : `Take ${fmt(applied)} in ${method.title}`}</Text>
+      {sale.saving && !failed ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}
+      <Text>{failed ? 'Try again' : sale.saving ? 'Saving order…' : settled ? 'Complete sale' : `Take ${fmt(applied)} in ${method.title}`}</Text>
     </Button>
     {sale.error ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
     {cartChanged ? <Text accessibilityRole="alert" testID="checkout-cart-changed" className="text-destructive">The cart changed. Check the amount, then take the payment again.</Text> : null}
