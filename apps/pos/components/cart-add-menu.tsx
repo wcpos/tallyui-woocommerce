@@ -7,6 +7,7 @@ import { Path } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
 import { Cart, ChargeForm, createSvgIcon, Dialog, DialogContent, DialogHeader, DialogTitle, DiscountForm, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Text } from '@tallyui/components';
+import { CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION } from '@tallyui/pos';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { useChord } from '../lib/sale/use-search-chord';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
@@ -54,6 +55,8 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
   const onOpenChange = (open: boolean) => { if (!open) close(); };
   // The Cart's own rule for its Add charge control (chargesOffered), and the cashier's permission.
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= 5 && canAddCustomLines;
+  // The Cart's own rule for a custom item's Virtual and Downloadable rows (ADR-099): each only when the store records it.
+  const facts = (sale.capabilities?.orderCreate ?? 1) >= CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION ? sale.capabilities?.customLineFacts : undefined;
   return <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -95,9 +98,10 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
         {/* As the library Cart wires its ChargeForm (4.2.0), plus `sku` for v2's custom item SKU; v2 cart/add-fee.tsx, add-shipping.tsx, add-misc-product.tsx. */}
         <ChargeForm kind={dialog === 'misc-product' ? 'custom' : dialog} currency={sale.order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses}
           allowPercent pricesIncludeTax={sale.order.pricesIncludeTax} shippingNoTax={(sale.capabilities?.orderCreate ?? 0) >= 6} sku
+          virtual={facts?.virtual === true} downloadable={facts?.downloadable === true}
           shippingTaxFromStore={sale.capabilities?.taxRounding?.granularity === 'woocommerce'} onClose={close}
-          onApply={({ kind: chargeKind, name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent, sku }) => {
-            const result = chargeKind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass, sku })
+          onApply={({ kind: chargeKind, name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent, sku, virtual, downloadable }) => {
+            const result = chargeKind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass, sku, virtual, downloadable })
               : chargeKind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent })
                 : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax });
             if (typeof result !== 'string') cartLogger.info(chargeKind === 'fee' ? `Fee added: ${name}` : chargeKind === 'shipping' ? `Shipping added: ${name}` : `${name} added to cart`);
