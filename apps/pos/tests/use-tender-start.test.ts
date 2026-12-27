@@ -24,6 +24,51 @@ test('the register hears whether the sale is at tender', () => {
 });
 
 const taxed = ({ children }: { children?: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children });
+
+const opening = 'The till is still starting. Try again in a moment.';
+const failed = "This till can't save sales right now. Reload the page before you take payment.";
+test.each([
+  { row: 1, orderStore: 'opening', sessions: 'on', message: opening },
+  { row: 2, orderStore: 'opening', sessions: 'off', message: opening },
+  { row: 3, orderStore: 'failed', sessions: 'on', message: failed },
+  { row: 4, orderStore: 'failed', sessions: 'off', message: failed },
+  { row: 6, orderStore: 'ready', sessions: 'open', message: undefined },
+  { row: 7, orderStore: 'ready', sessions: 'closed', message: 'Open the register to take payment.' },
+  { row: 8, orderStore: 'ready', sessions: 'unbound', message: 'This device has no register yet. Choose a register to sell.' },
+  { row: 9, orderStore: 'ready', sessions: 'off', message: undefined },
+] as const)('Checkout row $row: store $orderStore, sessions $sessions', async ({ orderStore, sessions, message }) => {
+  const info = vi.spyOn(cartLogger, 'info');
+  const say = vi.fn();
+  const session = { id: 'at-checkout', sessions: {} };
+  const register = {
+    setting: sessions !== 'off', enabled: sessions === 'open' || sessions === 'closed', unbound: sessions === 'unbound',
+    setTenderInProgress: vi.fn(), requireSaleSession: vi.fn(async () => {
+      if (sessions === 'closed') throw new RegisterSessionRequiredError();
+      return session;
+    }),
+  };
+  const startTender = vi.fn();
+  const { result } = renderHook(() => {
+    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2' });
+    startTender.mockImplementation(sale.startTender);
+    return { sale, start: useTenderStart({ ...sale, startTender }, { register: register as never, orderStore, say }) };
+  }, { wrapper: taxed });
+  act(() => { result.current.sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
+  const cart = structuredClone(result.current.sale.order);
+  await act(async () => { await result.current.start('cash'); });
+  if (message) {
+    expect(say.mock.calls).toEqual([[message]]);
+    expect(startTender).not.toHaveBeenCalled();
+    expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
+    expect(info).not.toHaveBeenCalled();
+    expect(result.current.sale.order).toEqual(cart);
+    expect(result.current.sale.stage).toEqual({ kind: 'cart' });
+  } else {
+    expect(startTender.mock.calls).toEqual([['cash', sessions === 'open' ? { session } : undefined]]);
+    expect(result.current.sale.stage).toEqual({ kind: 'tender', method: 'cash' });
+  }
+});
+
 /** The real sale with a $3.00 bag on it, and the app's Checkout. */
 function realSale(defaultCustomer?: CustomerSummary) {
   const { result } = renderHook(() => {
