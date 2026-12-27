@@ -6,11 +6,12 @@ import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, SALE_PARTLY_PAID, TaxProvider, useSale } from '@tallyui/pos';
+import { catalogueEntries, createOrderBuilder, orderDraftSchema, SALE_PARTLY_PAID, TaxProvider, useSale } from '@tallyui/pos';
 import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
+import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { memoryStorage } from './memory-storage';
 import products from './fixtures/products.json';
 
@@ -544,3 +545,97 @@ test('P25: a new sale started while a coupon is checked hears of the product and
   coupon.resolve('the sale has changed');
   expect(await answer()).toBe(`${GONE} ${NOT_REMOVED}`);
 });
+
+/** A $10 sale the library parked, `more` beside it; `payments` is what it holds. */
+function draftOf(id: string, more: object = {}) {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
+  for (const { productId, variantId, name, quantity, price } of parkedSale.lines) {
+    builder.addLine({ productId, variantId, name, quantity, unitPrice: { amount: price!.unitMinor, currency: 'USD' } });
+  }
+  return { id, data: JSON.stringify({ ...builder.getSnapshot(), id, ...more }), parkedAt: parkedSale.parkedAt };
+}
+const four = { id: 'four', method: 'cash', amountMinor: 400, tenderedMinor: 400, changeMinor: 0, currency: 'USD', takenAt: parkedSale.parkedAt };
+const HELD = { payments: [four] };
+const ENTERED = { enteredPayment: { paymentId: 'four', method: 'cash', amountMinor: 400, at: parkedSale.parkedAt } };
+const PAYING = 'Finish or cancel the payment first.';
+
+/** The till with the library's drafts beside the stored carts. */
+async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true) {
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  await drafts.bulkInsert(rows);
+  const { result } = renderHook(() => {
+    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts });
+    const store = useParkedCarts(collection);
+    const cartRestore = useCartRestore(sale, products, traits, 'USD');
+    return { sale, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: () => {},
+      drafts: { collection: drafts, parked: useParkedDrafts(drafts) } }) };
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }) });
+  await waitFor(() => expect(result.current.parked).toHaveLength(rows.length));
+  return { result, drafts,
+    draftIds: async () => (await drafts.find().exec()).map(doc => doc.id).sort(),
+    addColdBrew: () => act(() => { result.current.sale.add(catalogueEntries([products.find(({ id }) => id === 84)!], traits, { currency: 'USD' })[0], traits); }),
+    lines: () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]) };
+}
+
+test('D1: a parked draft comes back into an empty cart with its payment, before the catalogue is ready', async () => {
+  const { result, lines, draftIds } = await setupDrafts([draftOf('draft', HELD)], false);
+  expect(result.current.summaries).toMatchObject([{ id: 'draft', itemCount: 3, totalMinor: 1000 }]);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(result.current.sale.order.payments.map(p => p.amountMinor)).toEqual([400]);
+  expect([result.current.parked, result.current.currentOpenedAt, await draftIds()]).toEqual([[], parkedSale.parkedAt, []]);
+});
+
+test('D2: a parked draft takes the place of the open sale, which is parked', async () => {
+  const { result, lines, addColdBrew, draftIds } = await setupDrafts([draftOf('draft')]);
+  addColdBrew();
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  await waitFor(() => expect(result.current.parked).toMatchObject([{ totalMinor: 400 }]));
+  expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], []]);
+});
+
+test('D3: the refusal of a draft is the answer, and both sales are kept', async () => {
+  const { result, addColdBrew, draftIds } = await setupDrafts([draftOf('draft', { currency: 'EUR' })]);
+  addColdBrew();
+  expect(await press(() => result.current.resume('draft'))()).toBe('That parked sale is in another currency');
+  await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
+  expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
+});
+
+test.each([['held', HELD], ['entered', ENTERED]])('D4: with a payment %s, the open sale is never parked, held or replaced', async (_kind, more) => {
+  const { result, lines, draftIds } = await setupDrafts([draftOf('draft', more), draftOf('waiting')]);
+  await collection.insert(otherSale);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await waitFor(() => expect(result.current.parked).toHaveLength(2));
+  for (const leave of [() => result.current.park(), () => result.current.hold(), () => result.current.resume('waiting'),
+    () => result.current.resume('other')]) {
+    expect(await press<unknown>(leave)()).toBe(PAYING);
+  }
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect([await stored(), await draftIds()]).toEqual([[otherSale], ['waiting']]);
+});
+
+test('D5: the open sale is not listed as parked, and hold() answers once its draft is gone', async () => {
+  const { result, drafts, addColdBrew } = await setupDrafts([]);
+  addColdBrew();
+  const { id } = result.current.sale.order;
+  await act(async () => { await drafts.bulkInsert([draftOf(id), draftOf('waiting')]); });
+  await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['waiting']));
+  const answered = vi.fn();
+  const answer = press(() => result.current.hold().then(held => { answered(); return held; }));
+  await waitFor(() => expect(result.current.sale.order.lineItems).toEqual([]));
+  expect(await stored()).toHaveLength(1);
+  expect(answered).not.toHaveBeenCalled();
+  await act(async () => { await drafts.findOne(id).remove(); });
+  expect(await answer()).toMatchObject({ totalMinor: 400 });
+});
+
+test('D6: hold() waits two seconds at most for a draft that stays', async () => {
+  const { result, drafts, addColdBrew } = await setupDrafts([]);
+  addColdBrew();
+  await act(async () => { await drafts.insert(draftOf(result.current.sale.order.id)); });
+  const started = performance.now();
+  expect(await new Promise(resolve => { act(() => { void result.current.hold().then(resolve); }); })).toMatchObject({ totalMinor: 400 });
+  expect(performance.now() - started).toBeGreaterThan(1_900);
+}, 4_500);

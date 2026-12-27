@@ -30,6 +30,7 @@ import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
+import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { useTillPaymentMethods } from '../lib/sale/till-payment-methods';
@@ -69,7 +70,7 @@ import { ReceiptStoreLine } from './receipt-store-line';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
-import { CheckoutColumn } from './checkout-column';
+import { CheckoutColumn, leaveCheckout } from './checkout-column';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
 import { CouponRows } from './coupon-entry';
@@ -166,6 +167,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     && !!discountCodes && discountCodes.supports({ capabilities, rounding });
   // Adding or removing a coupon also takes the cashier's permission; an applied one shows and counts without it.
   const couponsAllowed = couponsOffered && selling.canApplyCoupons;
+  // The library keeps the open sale here through a page change or a reload.
+  const draftCollection = outboxOrders?.database.collections.drafts;
+  // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
+  const [filling, setFilling] = useState(false);
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -173,6 +178,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     session: register?.saleSession,
     onSaleCompleted: outbox.enabled ? outbox.record : undefined,
     isStored: outbox.enabled ? outbox.isStored : undefined,
+    orders: outboxOrders,
+    drafts: filling ? undefined : draftCollection,
     discountCodes,
     defaultCustomer: props.defaultCustomer,
   });
@@ -209,13 +216,14 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
-  useCheckoutBack(() => { if (outbox.enabled && props.multiplePayments === true) requestCancel(); else sale.cancelTender(); },
+  useCheckoutBack(() => leaveCheckout(sale, outbox.enabled && props.multiplePayments === true, requestCancel),
     { enabled: sale.stage.kind === 'tender' && !cancelling });
   const [message, setMessage] = useState<string>();
-  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency);
+  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
+  const parkedDrafts = useParkedDrafts(draftCollection);
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
-    store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
+    store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: setMessage,
   });
   const startTender = useTenderStart(sale, { register, multiPayment: outbox.enabled && props.multiplePayments === true, say: setMessage });
@@ -438,7 +446,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
             notice={<CartConditionsNotice unmet={unmet}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} />}
-            taxLabel={taxLabel}
+            taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
             // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
             couponDiscountMinor={couponsOffered && props.couponCollections

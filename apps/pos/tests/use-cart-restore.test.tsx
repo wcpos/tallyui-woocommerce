@@ -3,7 +3,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, createOrderBuilder, TaxProvider, useSale } from '@tallyui/pos';
+import { createRxDatabase, type RxCollection } from 'rxdb';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { catalogueEntries, createOrderBuilder, orderDraftSchema, TaxProvider, useSale } from '@tallyui/pos';
 import { parkCart, restoreCart } from '../lib/sale/parked-carts';
 import { useCartRestore, type CartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import products from './fixtures/products.json';
@@ -36,17 +38,17 @@ const linesBack = async () => {};
 type Till = Pick<CartRestore, 'restoring'> & { sale: ReturnType<typeof useSale>; setDefaultCustomer(customer: typeof walkIn): void };
 
 // `afterStep` runs after the restore's own effect of each render, so what it does arrives with the next step.
-function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, afterStep }: {
+function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, afterStep, drafts, onFilling }: {
   defaultCustomer?: { id: string; name: string }; productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>;
-  afterStep?: (till: Till) => void;
+  afterStep?: (till: Till) => void; drafts?: RxCollection; onFilling?: (filling: boolean) => void;
 } = {}) {
   const { result } = renderHook(() => {
     const [defaultCustomer, setDefaultCustomer] = useState(firstDefault);
     const real = useSale({ currency: 'USD' }, {
-      registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer,
+      registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer, drafts,
     });
     const sale = applyCoupon ? { ...real, applyCoupon } : real;
-    const till = { sale, setDefaultCustomer, ...useCartRestore(sale, catalogue, productTraits, 'USD') };
+    const till = { sale, setDefaultCustomer, ...useCartRestore(sale, catalogue, productTraits, 'USD', onFilling) };
     useEffect(() => { afterStep?.(till); });
     return till;
   }, {
@@ -212,4 +214,25 @@ test('C6: restoreCart ends a sale parked as Guest without the customer it finds 
   expect(problems).toEqual([]);
   expect(result.current.sale.order.customer).toBeNull();
   expect(result.current.sale.order.lineItems).toHaveLength(2);
+});
+
+test('C7: a sale the library puts back meanwhile is kept, not cleared or filled', async () => {
+  const db = await createRxDatabase({ name: `restore_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  const draft = orderFixture();
+  await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const onFilling = vi.fn();
+  let asked: Promise<string | null> | undefined;
+  // The first step only sets the customer, so the cart is still empty when the library starts to put the draft into it.
+  const { result } = setup(products, { drafts, onFilling, afterStep: till => {
+    if (till.restoring && !asked) asked = till.sale.resume(draft.id);
+  } });
+  let pending!: Promise<RestoreResult>;
+  act(() => { pending = result.current.restore({ ...parkCart(orderFixture()), customer: gee }, linesBack); });
+  await act(async () => { expect(await pending).toEqual({ restored: false, message: 'The sale could not be resumed: another sale was started.' }); });
+  expect(await asked).toBeNull();
+  expect([result.current.sale.order.id, result.current.sale.order.lineItems.length]).toEqual([draft.id, 2]);
+  expect(result.current.restoring).toBeUndefined();
+  expect(onFilling).toHaveBeenLastCalledWith(false);
+  await db.close();
 });
