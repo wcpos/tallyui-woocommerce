@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import type { useOrderOutbox } from '@tallyui/pos';
 import type { ContextType } from 'react';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -7,7 +7,7 @@ import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
-import { OutboxProvider } from '../lib/sale/outbox-context';
+import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import stores from './fixtures/stores.json';
 
 let captured: Parameters<typeof useOrderOutbox>[0] | undefined;
@@ -78,4 +78,40 @@ test('without the capability the outbox gets a function that returns undefined',
 test('with no catalogue yet the function returns undefined', () => {
   render(harness({ catalogue: null, products: [], productsLoaded: false, status: 'idle' }));
   expect(captured?.getCustomLineFacts?.()).toBeUndefined();
+});
+
+test('keeps the order across a keyed remount', async () => {
+  const storage = getRxStorageMemory();
+  let orders!: ReturnType<typeof useOrderOutbox>['orders'];
+  function Probe() {
+    const outbox = useOutbox();
+    orders = outbox.enabled ? outbox.orders : null;
+    return null;
+  }
+  const provider = (key: number) => (
+    <SessionProvider>
+      <OutboxProvider key={key} transportFor={() => ({ send: vi.fn() })} storage={storage}>
+        <Probe />
+      </OutboxProvider>
+    </SessionProvider>
+  );
+  const { rerender, unmount } = render(provider(1));
+  await waitFor(() => expect(orders).not.toBeNull());
+  const first = orders!;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await act(async () => {
+    await first.insert({
+      id, commandId: crypto.randomUUID(), createdAt: now, updatedAt: now, syncStatus: 'applied',
+      currency: 'EUR', pricesIncludeTax: false, lines: [], payments: [], customer: null,
+      subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 0,
+      taxRounding: { granularity: 'per_line_items', mode: 'half_up' },
+    });
+  });
+  rerender(provider(2));
+  await waitFor(() => expect(orders).not.toBeNull());
+  expect(orders).not.toBe(first);
+  expect((await orders!.findOne(id).exec())?.id).toBe(id);
+  unmount();
+  await waitFor(() => expect(orders!.database.closed).toBe(true));
 });
