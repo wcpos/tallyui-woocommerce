@@ -1309,7 +1309,7 @@ test.each(['stored', 'in memory'])('a cashier switch that fails while the catalo
     fireEvent.click(screen.getByTestId('register-bar-avatar'));
     fireEvent.click(screen.getByTestId('user-sheet-user-b'));
     await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
-    expect(await screen.findByText(STILL_SYNCING)).not.toBeNull();
+    expect(await screen.findByText(`Could not switch cashier. ${STILL_SYNCING}`)).not.toBeNull();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
     openParkedList();
     expect(rowContents(parkedRow()).items).toBe('Espresso');

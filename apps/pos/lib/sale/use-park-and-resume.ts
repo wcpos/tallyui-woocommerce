@@ -17,7 +17,8 @@ export interface ParkAndResume {
   /** Resumes the parked cart with this id once the catalogue is ready; resolves null, or the message. */
   resume(id: string): Promise<string | null>;
   /** Restores `cart` out of the parked list, parking a non-empty open cart in its place; while not ready, keeps it parked.
-   *  It stays out of the list once every line is back, even if deletion fails. A broken restore puts it back. Resolves null, or the message. */
+   *  It stays out of the list once every line is back, even if deletion fails. A broken restore puts it back.
+   *  Resolves null, or one message with everything that went wrong. */
   resumeCart(cart: ParkedCart): Promise<string | null>;
   /** Parks a non-empty open cart and records it under heldCartKey so it comes back after a redirect.
    *  Resolves the parked cart, undefined for an empty cart, or the failure message. */
@@ -126,7 +127,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Both sales are stored until every line of `selected` is back; only then its record goes.
   async function swapIn(selected: ParkedCart, held: boolean) {
     const { store, cartRestore } = latest.current;
-    let notRemoved: string | null = null;
+    const notRemoved: string[] = [];
     try {
       if (!held && !store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       const open = currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
@@ -134,18 +135,23 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       if (open && !copy) return 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
       // The till could not leave the open sale (a payment on it, or a newSale that threw): its copy would be the same sale twice.
       const dropCopy = async () => { if (copy && latestOrder.current.id === open.id) await store.retire(copy.id); };
-      const broken = await cartRestore.restore(selected, async () => {
+      const result = await cartRestore.restore(selected, async () => {
         if (currentOrder.current) setOpened({ id: currentOrder.current.id, at: selected.parkedAt });
         await store.retire(selected.id).catch(error => {
           const reason = error instanceof Error ? error.message : String(error);
-          notRemoved = `The parked copy of the resumed sale could not be removed: ${reason.replace(/\.$/, '')}. The till tries again by itself.`;
+          notRemoved.push(`The parked copy of the resumed sale could not be removed: ${reason.replace(/\.$/, '')}. The till tries again by itself.`);
         });
       }).catch(async (error: unknown) => {
         await dropCopy().catch(() => {});
         throw error;
       });
-      if (broken !== null) await dropCopy();
-      return broken === null ? notRemoved : `${broken} It is still in the parked sales.`;
+      if (!result.restored) {
+        await dropCopy();
+        return `${result.message} It is still in the parked sales.`;
+      }
+      // An older message goes before this resolves: the caller says the answer after it, and must not have it cleared.
+      latest.current.say(undefined);
+      return [...result.problems, ...notRemoved].join(' ') || null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }

@@ -2,21 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProductTraits } from '@tallyui/core';
 import type { useSale } from '@tallyui/pos';
 import { restoreCart, type ParkedCart } from './parked-carts';
+/** How a restore ended: finished, with what could not come back, or broken. */
+export type RestoreResult = { restored: true; problems: string[] } | { restored: false; message: string };
 export interface CartRestore {
   /** The parked cart being restored, until its last line and coupon are back. */
   restoring: ParkedCart | undefined;
-  /** Clears the sale and restores `cart` into it; resolves null once done, or a message when it broke and left an empty new sale,
+  /** Clears the sale and restores `cart` into it; resolves its problems once done, or a message when it broke and left an empty new sale,
    *  or when another sale was started or the open one could not be left, which stays. `onLinesBack` (must not reject) runs once, when every line and charge is back
-   *  and the sale can be paid. Coupon checks start immediately, but onDone and resolution wait for both. */
-  restore(cart: ParkedCart, onLinesBack: () => Promise<void>): Promise<string | null>;
+   *  and the sale can be paid. Coupon checks start immediately, but resolution waits for both. */
+  restore(cart: ParkedCart, onLinesBack: () => Promise<void>): Promise<RestoreResult>;
 }
 /** Restores a parked cart one step per render. */
-export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[], traits: ProductTraits<any>, currency: string, onDone: (message: string | undefined) => void): CartRestore {
+export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[], traits: ProductTraits<any>, currency: string): CartRestore {
   const [restoring, setRestoring] = useState<ParkedCart>();
   // Counts the steps: one the sale refuses leaves sale.order as it was, so waiting for a new order would never end.
   const [stepCount, setStepCount] = useState(0);
   const restoreSteps = useRef<ReturnType<typeof restoreCart> | null>(null);
-  const restoreResolve = useRef<((result: string | null) => void) | null>(null);
+  const restoreResolve = useRef<((result: RestoreResult) => void) | null>(null);
   const linesBack = useRef<() => Promise<void>>(async () => {});
   const openId = useRef(sale.order.id);
   openId.current = sale.order.id;
@@ -29,7 +31,7 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
     if (!restoreSteps.current && sale.order.lineItems.length) {
       // newSale() was refused, which it says only in sale.error: the open sale still has its lines and must get no others.
       setRestoring(undefined);
-      restoreResolve.current?.(`The sale could not be resumed: ${sale.error ?? 'the open sale could not be left.'}`);
+      restoreResolve.current?.({ restored: false, message: `The sale could not be resumed: ${sale.error ?? 'the open sale could not be left.'}` });
       return;
     }
     if (sale.order.lineItems.length) filledId.current = sale.order.id;
@@ -42,7 +44,7 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
       restoreSteps.current = null;
       setRestoring(undefined);
       // Resolved before newSale, whose throw would leave it hanging. A sale started meanwhile is the cashier's and stays.
-      restoreResolve.current?.(`The sale could not be resumed: ${error instanceof Error ? error.message : String(error)}.`);
+      restoreResolve.current?.({ restored: false, message: `The sale could not be resumed: ${error instanceof Error ? error.message : String(error)}.` });
       if (!replaced) sale.newSale();
       return;
     }
@@ -63,12 +65,12 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
           if (refusal !== null) problems.push(`Coupon ${code} was removed: ${refusal}.`);
         }
         await back;
-        onDone((openId.current === id ? problems : lineProblems).join(' ') || undefined);
-        resolve?.(null);
+        // A coupon's sentence would be about a sale that is no longer open.
+        resolve?.({ restored: true, problems: openId.current === id ? problems : lineProblems });
       })();
     } else setStepCount(count => count + 1);
   }, [restoring, stepCount]);
-  return { restoring, restore: (cart, onLinesBack) => new Promise<string | null>(resolve => {
+  return { restoring, restore: (cart, onLinesBack) => new Promise<RestoreResult>(resolve => {
     restoreResolve.current = resolve;
     linesBack.current = onLinesBack;
     filledId.current = undefined;

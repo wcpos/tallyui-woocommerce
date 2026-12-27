@@ -34,7 +34,9 @@ export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTil
     if (typeof error === 'string') {
       context.say(error);
       if (held) {
-        context.say(await context.unhold(held) ?? error);
+        // The resume may have cleared the switch's message, so it is said again, before the resume's own.
+        const resumed = await context.unhold(held);
+        context.say(resumed ? `${error} ${resumed}` : error);
       }
     }
   }
