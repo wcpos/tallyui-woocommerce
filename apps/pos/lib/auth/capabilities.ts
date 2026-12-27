@@ -11,7 +11,6 @@ export interface UserCapabilities {
   canEditProducts: boolean;
   canDeleteProducts: boolean;
   canEditVariations: boolean;
-  canEditStock: boolean;
   canCreateProducts: boolean;
   canDeleteVariations: boolean;
   canEditCoupons: boolean;
@@ -99,6 +98,11 @@ export function deriveSellingCapabilities(cashier: CashierCapabilities): Selling
   };
 }
 
+/** v2's canEditStock (user-capabilities.ts:135): only a plugin with the registry has this permission; unread stays closed there (ADR 0006). */
+export function canEditStock(cashier: CashierCapabilities): boolean {
+  return cashier.registry !== true || (cashier.known && cashier.granted.includes('edit_woocommerce_pos_stock'));
+}
+
 export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabilities {
   const granted = new Set(cashier.known ? cashier.granted : []);
   // Unknown fails closed by ADR 0006, where v2 fails open.
@@ -109,7 +113,6 @@ export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabi
     canEditProducts,
     canDeleteProducts,
     canEditVariations: canEditProducts && has('edit_product'),
-    canEditStock: has('edit_woocommerce_pos_stock'),
     canCreateProducts: has('publish_products') && has('edit_products'),
     canDeleteVariations: canDeleteProducts && has('delete_product'),
     canEditCoupons: has('edit_shop_coupons') && has('edit_others_shop_coupons') && has('edit_published_shop_coupons'),

@@ -79,6 +79,16 @@ test('S1: a count typed on a simple product is sent once when the field is left,
   expect(price.querySelector('input')).toBeNull();
 });
 
+test('S1: when a sale came between, the row shows the store\'s count and not the typed one', async () => {
+  update.mockResolvedValue({ status: 'saved', snapshot: snapshot(6) });
+  const rerender = renderScreen();
+  await type(80, '7');
+  await leave(80);
+  expect(update.mock.calls.map(([, ...sent]) => sent)).toEqual([[{ productId: '80' }, change]]);
+  rerender([{ ...espresso, stock_quantity: 6 }, shirt]);
+  expect(field(80).value).toBe('6');
+});
+
 test.each(['inline', 'drill'])('S2: a variation is sent with its parent (%s style)', async style => {
   if (style === 'inline') inline();
   renderScreen();

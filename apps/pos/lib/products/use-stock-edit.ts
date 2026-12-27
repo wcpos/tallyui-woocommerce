@@ -1,10 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import type { ProductEdit } from '@tallyui/core';
+import type { ProductEdit, SyncContext, TallyConnector } from '@tallyui/core';
 import { useProductEdit, type ProductEditController } from '@tallyui/pos';
-import { deriveUserCapabilities, EDIT_PRODUCTS_DENIED } from '../auth/capabilities';
+import { canEditStock, deriveUserCapabilities, EDIT_PRODUCTS_DENIED, type CashierCapabilities } from '../auth/capabilities';
 import type { Session } from '../auth/session';
 import type { Catalogue } from '../catalogue/start-catalogue';
-import { useReportContext } from '../reports/store-read';
 
 // WooCommerce moves the parent product's modified time only after it has answered a variation's save, so the pull sent
 // at once can miss the change; this second one finds it.
@@ -39,19 +38,38 @@ function pullAfterUpdate(catalogue: Catalogue): ProductEdit | undefined {
   };
 }
 
+/** One context object per connector, site and cashier. A save takes the headers again for its write, so they read the
+ *  newest token of the cashier who made it, never that of another who has taken the till since. */
+function useCashierContext(connector: TallyConnector | undefined, session: Session | null): SyncContext | null {
+  const url = session?.site.wcposApiUrl;
+  const userId = session?.tokens.user.id;
+  const own = useMemo(() => {
+    if (!connector || !session) return null;
+    const holder: { session: Session; context: SyncContext } = { session, context: {
+      connectorId: connector.id, baseUrl: session.site.wcposApiUrl,
+      get headers() { return { ...connector.auth.getHeaders({ token: holder.session.tokens.accessToken }) }; },
+    } };
+    return holder;
+  }, [connector, url, userId]);
+  // After a switch or a sign-out the old holder is no longer reached, so it keeps its own cashier's last token.
+  if (own && session) own.session = session;
+  return own?.context ?? null;
+}
+
 /** Stock edits through the store's API for the Products table. Unknown permissions stay closed (ADR 0006). */
 export function useStockEdit(catalogue: Catalogue | null | undefined, session: Session | null): StockEdit {
-  const { canEditStock, canEditProducts, canEditVariations } = deriveUserCapabilities(catalogue?.cashier ?? { known: false, reason: '' });
+  const permissions: CashierCapabilities = catalogue?.cashier ?? { known: false, reason: '' };
+  const { canEditProducts, canEditVariations } = deriveUserCapabilities(permissions);
   // useProductEdit starts over when one of these changes identity, so each is stable between renders.
   const productEdit = useMemo(() => catalogue ? pullAfterUpdate(catalogue) : undefined, [catalogue]);
-  const context = useReportContext(catalogue?.connector, session);
+  const context = useCashierContext(catalogue?.connector, session);
   const targetOf = useCallback((doc: unknown) => {
     const { id, variationOf } = doc as { id: number; variationOf?: unknown };
     if (typeof variationOf !== 'number') return { productId: String(id) };
     return canEditVariations ? { productId: String(variationOf), variantId: String(id) } : null;
   }, [canEditVariations]);
   const user = session?.tokens.user;
-  const cashier = user && catalogue && canEditStock && canEditProducts
+  const cashier = user && catalogue && canEditStock(permissions) && canEditProducts
     ? { id: String(user.id), name: user.displayName, permissions: ['editProducts' as const] } : null;
   const edit = useProductEdit({ productEdit, context, cashier, targetOf });
   // As v2, the hint is for a record the cashier may not edit; one who lacks only the stock permission gets none.
