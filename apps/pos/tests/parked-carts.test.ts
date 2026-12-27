@@ -115,13 +115,13 @@ test("parkCart keeps the customer's billing and shipping whole, and neither key 
 // test, or a parked sale loses its tax ids.
 test.todo('#626: a parked sale resumes with its customer\'s taxIds; the next schema version stores them and migrates the one before unchanged');
 
-test.each([undefined, gee, { ...gee, billing, shipping }])('the v5 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }])('the v6 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(5);
+    expect(parkedCartSchema.version).toBe(6);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
