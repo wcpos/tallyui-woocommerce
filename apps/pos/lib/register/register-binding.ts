@@ -21,10 +21,14 @@ export function chooseRegister({ bound, registers, unfinished }: {
   return listed.id === bound?.id && listed.name === bound.name ? 'keep' : { bind: { id: listed.id, name: listed.name } };
 }
 
+/** Another till took the session over, or the cashier chose another register: the library never goes on with it here. */
+const OVER: readonly string[] = ['superseded', 'abandoned'];
+
 /** The register of the newest unfinished session that is not at one of `registerIds`. A closed session with no closure
  *  is unfinished too: its close still has to be written. An unfinished session at the bound register comes first: the
  *  answer is then `boundId`, or null when the store lists it. A session whose closure is written but still reserved in the
- *  register document, not applied, is unfinished as well: its totals still have to be added. */
+ *  register document, not applied, is unfinished as well, whatever its status: its totals still have to be added.
+ *  Without one, a session that is `OVER` is finished. A status this build does not know is unfinished. */
 export async function unfinishedOutside(
   sessions: RegisterSessionCollection, closures: ClosureCollection, storeKey: string, registerIds: readonly string[], boundId: string | null,
 ): Promise<string | null> {
@@ -34,7 +38,7 @@ export async function unfinishedOutside(
   const written = new Set((await readFresh(closures, { selector: {} })).map(row => row.session_id));
   const buckets = Object.values((await readRegister(sessions))?.stores[storeKey]?.registers ?? {});
   const reserved = new Set(buckets.flatMap(({ closure_reservation: held }) => held && !held.applied ? [held.row.session_id] : []));
-  const unfinished = rows.filter(row => row.status !== 'closed' || !written.has(row.id) || reserved.has(row.id))
+  const unfinished = rows.filter(row => reserved.has(row.id) || (!OVER.includes(row.status) && (row.status !== 'closed' || !written.has(row.id))))
     .sort((a, b) => b.opened_at_gmt.localeCompare(a.opened_at_gmt));
   const first = unfinished.find(row => row.register_id === boundId) ?? unfinished.find(isOutside);
   return first && isOutside(first) ? first.register_id : null;

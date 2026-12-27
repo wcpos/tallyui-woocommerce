@@ -279,6 +279,15 @@ test('T9: a bound register removed at the store gives way to the one left', asyn
   expect(await storedBinding()).toEqual(FRONT);
 });
 
+test.each(['superseded', 'abandoned'] as const)('#797: a removed register whose last session is %s gives way to the one left', async status => {
+  await bindTo(GONE);
+  await seedSession('over', GONE.id, status);
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+});
+
 test('T9: with several registers left the cashier chooses, and the old binding is gone', async () => {
   await bindTo(GONE);
   const app = start(lists(FRONT, BACK));
@@ -1076,6 +1085,17 @@ test.each([
   fireEvent.click(front);
   await openWithFloat(app);
   await expectOpenAt(FRONT, app);
+}, 20_000);
+
+test.each(['superseded', 'abandoned'] as const)('#797: a till refused at a register whose last session is %s can choose another', async status => {
+  await bindTo(BACK);
+  await seedSession('over', BACK.id, status);
+  const app = start(lists(FRONT, BACK_OTHER));
+  expect(await screen.findByTestId('open-register-refused')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('open-register-choose'));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app, { others: [expect.objectContaining({ id: 'over', status, register_id: BACK.id })] });
 }, 20_000);
 
 test('C5: a session open at a register in another currency goes on, and is counted and closed there', async () => {
