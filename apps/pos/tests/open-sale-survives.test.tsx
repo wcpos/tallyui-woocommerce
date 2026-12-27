@@ -19,6 +19,7 @@ import { RegisterProvider, useRegister } from '../lib/register/register-context'
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { dismissToast } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
@@ -577,12 +578,16 @@ test('row 22: a sale paid in full completes with every method of the store switc
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
 });
 
-const type = (keys: string) => { for (const key of keys) fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key }); };
+/** Types without a pause, and lets the burst end: only then does what was typed stand in the amount (#802). */
+async function type(keys: string) {
+  for (const key of keys) fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key });
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, WEDGE_END_OF_SCAN_MS + 50); }));
+}
 
 test('#793 row 1: a sale paid in full takes no typed amount and shows no change', async () => {
   await reloadWithFourHeld({}, draft => { draft.payments[0].amountMinor = 1000; });
   await openCheckout();
-  type('1000');
+  await type('1000');
   expect(screen.queryByText(/^Change/)).toBeNull();
   for (const id of ['checkout-tendered-line', 'checkout-entry-hint', 'checkout-keypad', 'checkout-helpers']) expect(screen.queryByTestId(id)).toBeNull();
   expect(tiles()).toEqual([]);
@@ -598,10 +603,10 @@ test('#793 row 1: a sale paid in full takes no typed amount and shows no change'
 test('#793 row 8: once the held $10 is removed the keypad is back, without what was typed before', async () => {
   await reloadWithFourHeld({}, draft => { draft.payments[0].amountMinor = 1000; });
   await openCheckout();
-  type('7');
+  await type('7');
   fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
   await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
-  type('1000');
+  await type('1000');
   expect(screen.getByTestId('checkout-keypad')).not.toBeNull();
   expect(screen.getByTestId('checkout-entry').textContent).toBe('$10.00');
   expect(screen.queryByText(/^Change/)).toBeNull();
@@ -631,7 +636,7 @@ function toPhone(page: Awaited<ReturnType<typeof openPage>>) {
 test.each([1, 2])('#763 a sale paid in full keeps no entry through %i failed save(s) and a layout change', async failures => {
   const page = await reloadWithFourHeld({}, draft => { draft.payments[0].amountMinor = 1000; });
   await openCheckout();
-  type('1000');
+  await type('1000');
   const insert = vi.spyOn(orders(), 'insert');
   expect(commit().textContent).toBe('Complete sale');
   for (let time = 1; time <= failures; time++) await saveFails(insert, time);

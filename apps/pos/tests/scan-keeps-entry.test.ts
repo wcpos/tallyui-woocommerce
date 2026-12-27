@@ -1,78 +1,111 @@
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { initTenderState, tenderReducer, type TenderAction, type TenderKey, type TenderState } from '@tallyui/pos';
-import { entryBackTo, useScanKeepsEntry } from '../lib/sale/scan-keeps-entry';
+import type { TenderKey } from '@tallyui/pos';
+import { useHeldDigits } from '../lib/sale/scan-keeps-entry';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const run = (state: TenderState, actions: TenderAction[]) => actions.reduce(tenderReducer, state);
-const keys = (digits: string) => [...digits].map((key): TenderAction => ({ type: 'key', key: key as TenderKey }));
-const untouched = initTenderState({ methodId: 'pos_cash', balanceMinor: 1200 });
-const percent: TenderAction = { type: 'set-entry-mode', mode: 'percent' };
-
-const ENTRIES: [string, TenderAction[]][] = [
-  ['untouched money', []],
-  ['untouched money on a reader', [{ type: 'pick-method', methodId: 'card', prefillMinor: 1200, readerId: 'r1', transport: 'usb' }]],
-  ['typed money', keys('1000')],
-  ['typed 0', [{ type: 'key', key: 'clear' }]],
-  ['a cash chip', [{ type: 'set-entry', minor: 2000 }]],
-  ['row 14: the chip of a method without change', [{ type: 'set-entry', minor: 1200, share: true }]],
-  ['row 13: percent, nothing typed', [percent]],
-  ['row 13: percent, 50 typed', [percent, ...keys('50')]],
-  ['row 13: percent, 100 typed', [percent, ...keys('100')]],
-  ['row 13: percent, 0 typed', [percent, ...keys('0')]],
-  ['row 13: percent, the 50 % chip', [percent, { type: 'set-entry', minor: 50 }]],
-];
-test.each(ENTRIES.flatMap(([name, actions]) => ['4711471147114', '00001234'].map(code => ({ name, actions, code }))))(
-  'entryBackTo: $name, after the digits of $code', ({ actions, code }) => {
-    const before = run(untouched, actions);
-    const after = run(run(before, keys(code)), entryBackTo(before));
-    expect(after).toEqual(before);
-    expect(run(after, keys('7'))).toEqual(run(before, keys('7')));
-  });
-
-test('entryBackTo does nothing where digits change nothing', () => {
-  expect(entryBackTo(run(untouched, keys('1000000000')))).toEqual([]);
-  expect(entryBackTo(initTenderState({ methodId: null, balanceMinor: 1200 }))).toEqual([]);
-  expect(entryBackTo(run(untouched, [{ type: 'request-cancel' }]))).toEqual([]);
-});
-
-/** The hook under a pane that takes every digit. `press` gives the key's own time stamp, and the clock when its handler runs. */
+/**
+ * The hook under a pane that hands over every digit and Backspace. `press` gives the key's own time stamp, and the clock
+ * when its handler runs. `entered` is what reached the amount so far.
+ */
 function mountHook() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: 0 });
-  const dispatch = vi.fn<(action: TenderAction) => void>();
-  const hook = renderHook(() => useScanKeepsEntry(action => dispatch(action)));
-  const press = (key: string, stamp: number, clock = stamp) => {
-    vi.advanceTimersByTime(clock - Date.now());
-    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  const entered: string[] = [];
+  const hook = renderHook(({ name }) => useHeldDigits(key => entered.push(name + key)), { initialProps: { name: '' } });
+  const until = (clock: number) => { vi.advanceTimersByTime(clock - Date.now()); };
+  const press = (key: string, stamp: number, { clock = stamp, repeat = false } = {}) => {
+    until(clock);
+    const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
     Object.defineProperty(event, 'timeStamp', { value: stamp });
     document.body.dispatchEvent(event);
-    if (/^[0-9]$/.test(key)) hook.result.current(untouched, key as TenderKey);
+    if (/^([0-9]|Backspace)$/.test(key)) hook.result.current(key.toLowerCase() as TenderKey, repeat);
     return event;
   };
-  return { ...hook, dispatch, press };
+  return { ...hook, entered, until, press };
 }
 
-test('a slow redraw after the first digit does not make that digit a hand\'s', () => {
-  const { dispatch, press } = mountHook();
-  // Nine digits: the eight after the first are a whole code by themselves.
-  [...'000012345'].forEach((key, i) => press(key, i * 5, i === 0 ? 0 : 80 + i * 5));
-  expect(press('Enter', 45, 125).defaultPrevented).toBe(true);
-  expect(dispatch.mock.calls.map(([action]) => action)).toEqual(entryBackTo(untouched));
+test('a digit with 50 ms after it is a hand\'s; with 49 ms before the next, both wait for the end of the burst', () => {
+  const { entered, until, press } = mountHook();
+  press('5', 0);
+  until(49);
+  expect(entered).toEqual([]);
+  until(50);
+  expect(entered).toEqual(['5']);
+  press('1', 1000);
+  press('2', 1049);
+  until(1049 + WEDGE_END_OF_SCAN_MS - 1);
+  expect(entered).toEqual(['5']);
+  until(1049 + WEDGE_END_OF_SCAN_MS);
+  expect(entered).toEqual(['5', '1', '2']);
 });
 
-test('one listener per mount, the same function every render, and an unmount during a scan leaves no timer', () => {
+test('the gap is the one between the time stamps, not between the handlers', () => {
+  const { entered, press } = mountHook();
+  press('5', 0, { clock: 30 });
+  press('6', 60);
+  expect(entered).toEqual(['5']);
+});
+
+test.each([
+  { name: 'eight digits', code: '00001234', prevented: true, after: [] },
+  { name: 'eight letters, no digit held', code: 'ABCDEFGH', prevented: true, after: [] },
+  { name: 'seven digits', code: '0001234', prevented: false, after: [...'0001234'] },
+])('Enter after $name 5 ms apart', ({ code, prevented, after }) => {
+  const { entered, until, press } = mountHook();
+  [...code].forEach((key, i) => press(key, i * 5));
+  expect(entered).toEqual([]);
+  expect(press('Enter', 40).defaultPrevented).toBe(prevented);
+  expect(entered).toEqual(after);
+  until(1000);
+  expect(entered).toEqual(after);
+});
+
+test('a Backspace and a repeated key let the held digits in first, in order and at once', () => {
+  const { entered, press } = mountHook();
+  press('1', 0);
+  press('2', 10);
+  press('Backspace', 20);
+  expect(entered).toEqual(['1', '2', 'backspace']);
+  press('3', 30);
+  expect(entered).toHaveLength(3);
+  press('3', 40, { repeat: true });
+  expect(entered).toEqual(['1', '2', 'backspace', '3', '3']);
+});
+
+test('a scanner set slower than a hand: the threshold is how long a digit waits', () => {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ threshold: 120 }) });
+  const { entered, until, press } = mountHook();
+  [...'00001234'].forEach((key, i) => press(key, i * 100));
+  until(1000);
+  expect(entered).toEqual([]);
+  press('5', 2000);
+  until(2119);
+  expect(entered).toEqual([]);
+  until(2120);
+  expect(entered).toEqual(['5']);
+});
+
+test('one listener per mount, the same function every render, and the latest `enter`', () => {
   const add = vi.spyOn(window, 'addEventListener');
-  const { result, rerender, unmount, dispatch, press } = mountHook();
+  const { result, rerender, entered, until, press } = mountHook();
   const first = result.current;
-  rerender();
+  press('5', 0);
+  rerender({ name: 'new ' });
   expect(result.current).toBe(first);
   expect(add.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1);
   add.mockRestore();
-  [...'00001234'].forEach((key, i) => press(key, i * 5));
-  expect(vi.getTimerCount()).toBe(1);
+  until(50);
+  expect(entered).toEqual(['new 5']);
+});
+
+test.each(['5', '0001234'])('an unmount after %s leaves no timer and lets nothing in', digits => {
+  const { entered, unmount, press } = mountHook();
+  [...digits].forEach((key, i) => press(key, i * 5));
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
   unmount();
   expect(vi.getTimerCount()).toBe(0);
   vi.advanceTimersByTime(1000);
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(entered).toEqual([]);
 });

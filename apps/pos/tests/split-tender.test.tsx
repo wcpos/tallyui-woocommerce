@@ -462,21 +462,19 @@ function typeKeys(keys: Iterable<string>, gap: number): boolean {
 const figures = () => ({ entry: text('tender-entry-amount'), hint: text('tender-entry-hint'), take: text('tender-take'),
   tendered: screen.queryByTestId('tender-tendered-line')?.textContent, refused: screen.queryByTestId('tender-entry-refused') !== null,
   off: screen.getByTestId('tender-take').getAttribute('aria-disabled') === 'true' });
+/** `typeKeys`, with a look at the figures after every single key: they stay `still`. */
+function typeUnseen(keys: string, gap: number, still: ReturnType<typeof figures>) {
+  for (const key of keys) {
+    typeKeys([key], gap);
+    expect(figures(), `after ${key} of ${keys}`).toEqual(still);
+  }
+}
 const due = (entry: string) => ({ entry, hint: '', take: `Take ${entry} in Cash`, tendered: undefined, refused: false, off: false });
 const TYPED = { ...due('$3.00'), entry: '$10.00', hint: 'Change $7.00', tendered: 'Tendered $10.00' };
 const FIVE_CENTS = { ...due('$0.05'), hint: 'Part payment · $2.95 left after this' };
 
-// #802. `next` is the amount after a 7 typed once the scan has ended.
-test.each([
-  { row: '1 untouched', before: due('$3.00'), next: '$0.07' },
-  { row: '3 untouched, 13 digits', code: '4711471147114', before: due('$3.00'), next: '$0.07' },
-  { row: '4 $10.00 typed by hand', hand: '1000', before: TYPED, next: '$100.07' },
-  { row: '7 no Enter', end: [], before: due('$3.00'), next: '$0.07' },
-  { row: '10 a 5 by hand 100 ms before the scan', hand: '5', handGap: 100, before: FIVE_CENTS, next: '$0.57' },
-  { row: '12 focus on the keypad\'s 5', focus: 'tender-keypad-key-5', before: due('$3.00'), next: '$0.07' },
-  { row: '12 focus on the Card tile', focus: 'tender-method-pos_card', before: due('$3.00'), next: '$0.07' },
-  { row: '15 the scan adds an Espresso', code: '2000000000015', before: due('$3.00'), after: due('$6.00'), next: '$0.07' },
-])('#802 split, row $row', async ({ hand = '', handGap = 200, code = '00001234', end = ['Enter'], focus, before, after = before, next }) => {
+/** The split pane with one Espresso ($3.00). */
+async function openSplit() {
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={getRxStorageMemory()}>
@@ -491,12 +489,31 @@ test.each([
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('tender-keypad');
+}
+
+// #802. `next` is the amount after a 7 typed once the scan has ended.
+test.each([
+  { row: '1 untouched', before: due('$3.00'), next: '$0.07' },
+  { row: '3 untouched, 13 digits', code: '4711471147114', before: due('$3.00'), next: '$0.07' },
+  { row: '4 $10.00 typed by hand', hand: '1000', before: TYPED, next: '$100.07' },
+  { row: '7 no Enter', end: [], before: due('$3.00'), next: '$0.07' },
+  { row: '10 a 5 by hand 100 ms before the scan', hand: '5', handGap: 100, before: FIVE_CENTS, next: '$0.57' },
+  { row: '12 focus on the keypad\'s 5', focus: 'tender-keypad-key-5', before: due('$3.00'), next: '$0.07' },
+  { row: '12 focus on the Card tile', focus: 'tender-method-pos_card', before: due('$3.00'), next: '$0.07' },
+  { row: '17 one code with a pause of 60 ms', pause: 60, more: '00005678', before: due('$3.00'), next: '$0.07' },
+  { row: '18 two codes without Enter, 100 ms apart', pause: 100, more: '00005678', end: [], before: due('$3.00'), next: '$0.07' },
+  { row: '15 the scan adds an Espresso', code: '2000000000015', before: due('$3.00'), after: due('$6.00'), next: '$0.07' },
+])('#802 split, row $row', async ({ hand = '', handGap = 200, code = '00001234', pause = 5, more = '', end = ['Enter'], focus, before, after = before, next }) => {
+  await openSplit();
   if (focus) (await screen.findByTestId(focus)).focus();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
     typeKeys(hand, handGap);
     expect(figures()).toEqual(before);
-    const allowed = typeKeys([...code, ...end], 5);
+    typeUnseen(code, 5, before);
+    advance(pause - 5);
+    typeUnseen(more, 5, before);
+    const allowed = end.length > 0 && typeKeys(end, 5);
     // A browser turns an unprevented Enter on a button into its click; jsdom does not.
     if (allowed && focus) fireEvent.click(screen.getByTestId(focus));
     expect(allowed).toBe(false);
@@ -504,6 +521,49 @@ test.each([
     expect(figures()).toEqual(after);
     typeKeys('7', 200);
     expect(text('tender-entry-amount')).toBe(next);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+const CARD = { ...due('$3.00'), take: 'Take $3.00 in Card' };
+test.each([
+  { row: '22 the Card tile', hand: '', button: 'tender-method-pos_card' },
+  { row: '23 the balance chip', hand: '1000', button: 'tender-quick-balance' },
+])('#802 split, row $row pressed before the burst ends stands', async ({ hand, button }) => {
+  await openSplit();
+  const card = await screen.findByTestId('tender-method-pos_card');
+  // Only a method without change has the balance chip.
+  if (hand) fireEvent.click(card);
+  screen.getByTestId('tender-pane').focus();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    typeKeys(hand, 200);
+    const before = figures();
+    expect(before.entry).toBe(hand ? '$10.00' : '$3.00');
+    typeUnseen('00001234', 5, before);
+    fireEvent.click(screen.getByTestId(button));
+    expect(figures()).toEqual(CARD);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(figures()).toEqual(CARD);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+test('#802 split, row 24: a scan leaves the opened Split strip open', async () => {
+  await openSplit();
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const before = figures();
+    typeUnseen('00001234', 5, before);
+    expect(typeKeys(['Enter'], 5)).toBe(false);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(figures()).toEqual(before);
+    expect(screen.getByTestId('tender-split-heading')).not.toBeNull();
   } finally {
     cleanup();
     vi.useRealTimers();

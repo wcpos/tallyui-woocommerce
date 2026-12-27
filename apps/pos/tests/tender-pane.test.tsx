@@ -20,6 +20,7 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
 import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
@@ -184,6 +185,7 @@ test.each([
   tile.focus();
   fakeClock();
   typeKeys(digits, 40);
+  advance(WEDGE_END_OF_SCAN_MS);
   expect(refused()).toBe(digits !== '25');
   if (after === 'C button') {
     fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
@@ -203,18 +205,22 @@ test.each([
 
 test('web: the tender pane takes focus and typed digits, Backspace and Clear drive the keypad', async () => {
   await startTender('Cash');
+  fakeClock();
   const pane = screen.getByTestId('checkout-tender');
   expect(document.activeElement).toBe(pane);
   expect(fireEvent.keyDown(pane, { key: 'Clear' })).toBe(false);
   expect(text('checkout-entry')).toBe('$0.00');
   expect(fireEvent.keyDown(pane, { key: '2' })).toBe(false);
   expect(fireEvent.keyDown(pane, { key: '5' })).toBe(false);
+  advance(WEDGE_END_OF_SCAN_MS);
   expect(text('checkout-entry')).toBe('$0.25');
   expect(fireEvent.keyDown(pane, { key: 'Backspace' })).toBe(false);
   expect(text('checkout-entry')).toBe('$0.02');
   expect(fireEvent.keyDown(screen.getByTestId('checkout-entry'), { key: '5' })).toBe(false);
+  advance(WEDGE_END_OF_SCAN_MS);
   expect(text('checkout-entry')).toBe('$0.25');
   expect(fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key: '0' })).toBe(false);
+  advance(WEDGE_END_OF_SCAN_MS);
   expect(text('checkout-entry')).toBe('$2.50');
 }, 20_000);
 
@@ -474,6 +480,13 @@ function typeKeys(keys: Iterable<string>, gap: number): boolean {
   return allowed;
 }
 
+/** `typeKeys`, with a look at the figures after every single key: they stay `still`. */
+function typeUnseen(keys: string, gap: number, still: ReturnType<typeof figures>) {
+  for (const key of keys) {
+    typeKeys([key], gap);
+    expect(figures(), `after ${key} of ${keys}`).toEqual(still);
+  }
+}
 const figures = () => ({ entry: text('checkout-entry'), hint: text('checkout-entry-hint'),
   tendered: screen.queryByTestId('checkout-tendered-line')?.textContent, take: text('checkout-commit'), off: disabled() === 'true' });
 const WHOLE = { entry: '$12.00', hint: '', tendered: undefined, take: 'Take $12.00 in Cash', off: false };
@@ -492,23 +505,40 @@ test.each([
   { row: '4 $10.00 typed by hand', hand: [...'1000'], before: TYPED, after: TYPED, next: '$100.07' },
   { row: '5 C pressed', hand: ['Clear'], before: CLEARED, after: CLEARED, next: '$0.07' },
   { row: '6 refused by hand', hand: [...'1000000000'], before: REFUSED, after: REFUSED, next: '$0.00' },
+  { row: '7 no Enter', end: [], before: WHOLE, after: WHOLE, next: '$0.07' },
   { row: '8 seven digits are no scan', code: '0001234', before: WHOLE, after: CHANGE, next: '$123.47', enterFree: true },
   { row: '9 eight digits typed 40 ms apart are no scan', gap: 40, end: [], before: WHOLE, after: CHANGE, next: '$123.47' },
   { row: '10 a 5 by hand 100 ms before the scan', hand: ['5'], handGap: 100, before: FIVE_CENTS, after: FIVE_CENTS, next: '$0.57' },
   { row: '11 a code with letters', code: 'AB12345678', before: WHOLE, after: WHOLE, next: '$0.07' },
   { row: '12 focus on the keypad\'s 5', focus: 'checkout-keypad-key-5', before: WHOLE, after: WHOLE, next: '$0.07' },
   { row: '12 focus on the Card tile', focus: 'checkout-method-pos_card', before: WHOLE, after: WHOLE, next: '$0.07' },
-])('#802 single, row $row', async ({ width = 900, hand = [], handGap = 200, code = '00001234', gap = 5, end = ['Enter'], focus, before, after, next, enterFree = false }) => {
+  { row: '17 one code with a pause of 60 ms', pause: 60, more: '00005678', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '18 two codes without Enter, 100 ms apart', pause: 100, more: '00005678', end: [], before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '19 a 5 by hand, taken off with Backspace', hand: ['5'], handGap: 60, erase: 'Backspace', before: CLEARED, after: CLEARED, next: '$0.07' },
+  { row: '20 a 5 by hand, taken off with the drawn C', hand: ['5'], handGap: 60, erase: 'C button', before: CLEARED, after: CLEARED, next: '$0.07' },
+  { row: '27 a scanner set as slow as 120 ms', threshold: 120, gap: 100, end: [], before: WHOLE, after: WHOLE, next: '$0.07' },
+])('#802 single, row $row', async ({ width = 900, threshold, hand = [], handGap = 200, erase, code = '00001234', gap = 5, pause = gap, more = '', end = ['Enter'], focus, before, after, next, enterFree = false }) => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  if (threshold) localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify({ threshold }));
   await startTender('Cash', undefined, false, '12.00');
   if (focus) (await screen.findByTestId(focus)).focus();
   fakeClock();
   typeKeys(hand, handGap);
+  if (erase === 'C button') { press('clear'); advance(20); } else if (erase) typeKeys([erase], 20);
   expect(figures()).toEqual(before);
-  const allowed = typeKeys([...code, ...end], gap);
-  // A browser turns an unprevented Enter on a button into its click; jsdom does not.
-  if (allowed && focus) fireEvent.click(screen.getByTestId(focus));
-  expect(allowed).toBe(enterFree);
+  typeUnseen(code, gap, before);
+  advance(pause - gap);
+  typeUnseen(more, gap, before);
+  if (end.length > 0) {
+    const allowed = typeKeys(end, 5);
+    // A browser turns an unprevented Enter on a button into its click; jsdom does not.
+    if (allowed && focus) fireEvent.click(screen.getByTestId(focus));
+    expect(allowed).toBe(enterFree);
+  } else {
+    advance(WEDGE_END_OF_SCAN_MS - gap - 1);
+    expect(figures()).toEqual(before);
+    advance(1);
+  }
   expect(figures()).toEqual(after);
   advance(WEDGE_END_OF_SCAN_MS);
   expect(figures()).toEqual(after);
@@ -516,16 +546,79 @@ test.each([
   expect(text('checkout-entry')).toBe(next);
 }, 20_000);
 
-test('#802 single, row 7: a scan without Enter leaves the amount 150 ms after its last digit', async () => {
+test('#802 single, row 16: a digit typed by hand is there 50 ms later', async () => {
   await startTender('Cash', undefined, false, '12.00');
   fakeClock();
-  typeKeys('00001234', 5);
-  advance(WEDGE_END_OF_SCAN_MS - 6);
-  expect(figures()).toEqual(CHANGE);
-  advance(1);
+  typeKeys('5', 49);
   expect(figures()).toEqual(WHOLE);
-  typeKeys('7', 200);
-  expect(text('checkout-entry')).toBe('$0.07');
+  advance(1);
+  expect(figures()).toEqual(FIVE_CENTS);
+}, 20_000);
+
+test.each([
+  { row: '21 a scan\'s digits', digits: '00001234', gap: 5 },
+  { row: '26 25 typed fast', digits: '25', gap: 40 },
+])('#802 single, row $row, then Take before the burst ends: the whole balance is taken', async ({ digits, gap }) => {
+  const send = await startTender('Cash', undefined, false, '12.00');
+  const release = holdSave();
+  fakeClock();
+  typeUnseen(digits.slice(0, -1), gap, WHOLE);
+  typeUnseen(digits.slice(-1), 0, WHOLE);
+  commit();
+  const saving = { ...WHOLE, take: 'Saving order…', off: true };
+  expect(figures()).toEqual(saving);
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(figures()).toEqual(saving);
+  vi.useRealTimers();
+  release();
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 1200, tenderedMinor: 1200, changeMinor: 0 })]);
+}, 20_000);
+
+test('#802 split, row 21: a scan\'s digits, then Take before the burst ends: the whole balance is taken', async () => {
+  const send = await startTender('Cash', undefined, true);
+  const release = holdSave();
+  fakeClock();
+  for (const key of '00001234') {
+    typeKeys([key], 5);
+    expect([text('tender-entry-amount'), text('tender-take')]).toEqual(['$3.00', 'Take $3.00 in Cash']);
+  }
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
+  await act(async () => {});
+  const taken = text('checkout-scroll');
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(text('checkout-scroll')).toBe(taken);
+  vi.useRealTimers();
+  release();
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300, tenderedMinor: 300, changeMinor: 0 })]);
+}, 20_000);
+
+test.each([
+  { row: '22 the Card tile', hand: '', before: WHOLE, button: 'checkout-method-pos_card', after: { ...WHOLE, take: 'Take $12.00 in Card' } },
+  { row: '23 the Exact chip', hand: '1000', before: TYPED, button: 'checkout-quick-exact', after: WHOLE },
+])('#802 single, row $row pressed before the burst ends stands', async ({ hand, before, button, after }) => {
+  await startTender('Cash', undefined, false, '12.00');
+  await screen.findByTestId(button);
+  fakeClock();
+  typeKeys(hand, 200);
+  typeUnseen('00001234', 5, before);
+  fireEvent.click(screen.getByTestId(button));
+  expect(figures()).toEqual(after);
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(figures()).toEqual(after);
+}, 20_000);
+
+test('#802 single, row 25: a key held down types at once', async () => {
+  await startTender('Cash', undefined, false, '12.00');
+  fakeClock();
+  typeKeys('5', 400);
+  for (const entry of ['$0.55', '$5.55', '$55.55', '$555.55', '$5,555.55']) {
+    fireEvent.keyDown(document.activeElement!, { key: '5', repeat: true });
+    expect(text('checkout-entry')).toBe(entry);
+    advance(20);
+  }
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(text('checkout-entry')).toBe('$5,555.55');
 }, 20_000);
 
 test("a save held past 4 s says the store isn't answering, and the line goes with the save", async () => {
@@ -966,7 +1059,9 @@ test('#793 row 4: a $0.00 sale takes no typed amount and shows no change', async
   await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
-  for (const key of '1000') fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key });
+  fakeClock();
+  screen.getByTestId('checkout-tender').focus();
+  typeKeys('1000', 200);
   expect(screen.queryByText(/^Change/)).toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
   expect(tiles()).toEqual([]);

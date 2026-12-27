@@ -8,7 +8,7 @@ import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedD
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
-import { useScanKeepsEntry } from '../lib/sale/scan-keeps-entry';
+import { useHeldDigits } from '../lib/sale/scan-keeps-entry';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
@@ -146,17 +146,16 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
     }
   });
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
-  const beforeKey = useScanKeepsEntry(dispatch);
+  const holdDigit = useHeldDigits(key => { if (!sale.saving && !asking) dispatch({ type: 'key', key }); });
   if (!tender) return null;
   // WCPOS v2: tender-pane.tsx:363-374.
   const keys: ViewProps & Record<'onKeyDown' | 'onKeyDownCapture', (event: KeyboardEvent<HTMLElement>) => void> = {
     tabIndex: -1, onKeyDownCapture, onKeyDown: event => {
-      const { key, metaKey, ctrlKey, altKey, target } = event;
+      const { key, metaKey, ctrlKey, altKey, target, repeat } = event;
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
-      beforeKey(state, name);
-      dispatch({ type: 'key', key: name });
+      holdDigit(name, repeat);
     },
   };
   // The plan strip reads the legs the pane's plan counts (its `before` ids, else `from`).
