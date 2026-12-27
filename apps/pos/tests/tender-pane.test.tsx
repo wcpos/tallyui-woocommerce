@@ -894,6 +894,19 @@ test('row 46: a $0.00 sale without a payment offers disabled Take $0.00 in Cash'
   expect(disabled()).toBe('true');
 });
 
+test('#793 row 4: a $0.00 sale takes no typed amount and shows no change', async () => {
+  storeSends([cashRow]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  for (const key of '1000') fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key });
+  expect(screen.queryByText(/^Change/)).toBeNull();
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  expect(tiles()).toEqual([]);
+  expect([text('checkout-entry'), text('checkout-commit'), disabled()]).toEqual(['$0.00', 'Take $0.00 in Cash', 'true']);
+});
+
 test('row 47: a $0.00 sale without a payment or methods shows the message and no tile', async () => {
   storeSends([off(cashRow), off(cardRow)]);
   await openCart(undefined, false, '0.00');

@@ -120,6 +120,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   const paid = heldMinor(sale.order.payments);
   const balance = sale.order.totalMinor - paid;
   const settled = paid > 0 && balance <= 0;
+  /** Then there is no money entry: only the button and Close. */
+  const nothingDue = balance <= 0;
   const from = tiles.some(m => m.id === kept?.state.methodId) ? kept : undefined;
   const [state, dispatch] = useReducer(tenderReducer,
     { methodId: opening.id, balanceMinor: balance },
@@ -152,7 +154,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   if (stage.kind !== 'tender') return null;
 
   const method = tiles.find(m => m.id === state.methodId)!;
-  const entry = state.entryMinor;
+  const entry = nothingDue ? balance : state.entryMinor;
   const applied = appliedMinor(entry, balance);
   const dp = minorUnitDigits(sale.order.currency);
   const quick = method.givesChange ? quickTenderedAmounts(applied, QUICK_TENDER_STEPS.map(step => step * 10 ** dp)) : [];
@@ -197,7 +199,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       const name = physicalKey(key);
       if (sale.saving || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
-      dispatch({ type: 'key', key: name });
+      // Digits typed now would stand in the entry once a held payment is removed.
+      if (!nothingDue) dispatch({ type: 'key', key: name });
     },
   };
   return <View ref={pane} dataSet={{ print: 'hide' }} testID="checkout-tender" className="gap-4 p-4 web:outline-none"
@@ -217,8 +220,9 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
         {sale.order.totalMinor !== balance ? ` · Total ${fmt(sale.order.totalMinor)}` : ''}</Text>
     </> : <>
       <Text testID="checkout-entry" className={`text-center text-4xl font-semibold tabular-nums text-foreground ${state.entryDirty ? '' : 'opacity-70'}`}>{fmt(entry)}</Text>
-      <Text testID="checkout-entry-hint" className={`min-h-6 text-center ${noChange ? 'text-warning-text' : 'text-muted-foreground'}`}>{hint}</Text>
+      {!nothingDue && <Text testID="checkout-entry-hint" className={`min-h-6 text-center ${noChange ? 'text-warning-text' : 'text-muted-foreground'}`}>{hint}</Text>}
     </>}
+    {!nothingDue && <>
     {/* WCPOS v2: tender-pane.tsx:475-483 draws the method tiles under the figure and its hint, before the quick amounts. */}
     <View className="flex-row gap-2">
       {tiles.map(m => {
@@ -258,8 +262,10 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
         </Text>
       </Pressable>
     </View>
+    </>}
     {/* WCPOS v2: tender-pane.tsx:587-591, core.json pos_checkout.store_not_answering; v2's text-warning-text; v2's pane centres it (:383); v2's copy also says "or go back to the cart", dropped here because Back is refused while the save is in flight (front desk ruling, 18 Nov). */}
     {slow ? <Text testID="checkout-save-slow" className="text-center text-sm text-warning-text">The store isn't answering. Keep waiting.</Text> : null}
+    {!nothingDue && <>
     <View testID="checkout-keypad" className="gap-2">
       {KEY_ROWS.map(row => <View key={row.join()} className="flex-row gap-2">
         {row.map(key => <Pressable key={key} accessibilityRole="button" testID={`checkout-keypad-key-${key}`} disabled={sale.saving}
@@ -271,6 +277,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     </View>
     {method.method === 'external' ? <TextInput accessibilityLabel="Terminal reference" placeholder="Terminal reference" maxLength={REFERENCE_MAX}
       value={reference} onChangeText={setReference} editable={!sale.saving} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
+    </>}
     <Button size="lg" testID="checkout-commit" disabled={!failed && (sale.saving || (!settled && (applied <= 0 || applied < balance || noChange)))} onPress={press}>
       {/* WCPOS v2: tender-pane.tsx:1055-1072 (loading while saving), button/index.tsx:258-266 (a Loader before the label). */}
       {sale.saving && !failed ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}
