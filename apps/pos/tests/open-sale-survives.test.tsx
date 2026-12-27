@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { EARLIER_CASH_NOT_SET_UP, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { EARLIER_CASH_UNKNOWN_SESSION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
@@ -617,11 +617,14 @@ test.each([[31, 'Remove'], [31, 'Cancel'], [32, 'Cancel both']] as const)(
       leave.Close();
       fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
     }
-    const error = await screen.findByTestId('tender-void-error');
-    expect(await voids()).toBe(0);
-    expect(error.textContent).toBe(`The payment was kept: ${EARLIER_CASH_NOT_SET_UP}`);
+    await waitFor(() => expect(screen.queryAllByText(EARLIER_CASH_UNKNOWN_SESSION)).toHaveLength(1));
+    expect(await voids()).toBe(row === 32 ? 1 : 0);
+    if (row === 32) {
+      expect(await orders().database.collections.tender_voids.find().exec()).toMatchObject([{ amountMinor: 200 }]);
+      expect((await drafts())[0].payments[1]).toMatchObject({ amountMinor: 200, sessionId: register.session!.id, status: 'voided' });
+    }
     const held = (await drafts())[0].payments.filter(p => p.takenAt && p.status !== 'voided');
-    expect(held.map(p => [p.amountMinor, p.sessionId])).toEqual(row === 32 ? [[400, 'earlier'], [200, register.session!.id]] : [[400, 'earlier']]);
+    expect(held.map(p => [p.amountMinor, p.sessionId])).toEqual([[400, 'earlier']]);
     if (action !== 'Remove') fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
     expect(legs()).toHaveLength(row === 32 ? 2 : 1);
     if (row === 31) {

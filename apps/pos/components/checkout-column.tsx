@@ -45,8 +45,9 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   problem: 'unread' | 'none' | undefined; reading: boolean; retry: () => void;
 }): JSX.Element {
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
-  const voidLine = voidError ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{voidError}</Text> : null;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
+  const error = voidError || (multi || (cancelling && live.length > 0) ? sale.error : null);
+  const voidLine = error ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null;
   // A sale paid in full takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
   const held = heldMinor(sale.order.payments);
   const tiles = singleMethods.length === 0 && held > 0 && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
