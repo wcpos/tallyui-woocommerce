@@ -12,13 +12,26 @@ import { LedgerPane } from './ledger-pane';
 import { SplitTenderPane } from './split-tender-pane';
 import { TenderPane } from './tender-pane';
 
+/** In place of the tender when the till has no payment method to show. */
+function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none'; reading: boolean; retry: () => void }): JSX.Element {
+  return <View className="gap-2 p-4">
+    <Text testID="tender-methods-problem" accessibilityRole="alert" className="text-center">
+      {problem === 'unread' ? 'The payment methods could not be read from the store.'
+        : "This store has no payment method the till can use. Switch one on in the store's POS settings."}
+    </Text>
+    <Button variant="outline" testID="tender-methods-retry" disabled={reading} onPress={retry}><Text>Try again</Text></Button>
+  </View>;
+}
+
 /**
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, methods, methodsReady, problem, reading, retry }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleMethods, methods, methodsReady, problem, reading, retry }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
   cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
+  /** The single path's descriptors (`useSinglePaymentMethods`): empty when the store has none switched on that it can take. */
+  singleMethods: readonly PaymentMethodDescriptor[];
   /** The split path's descriptors, and whether a connector has answered for them (ADR-094 D5). */
   methods: readonly PaymentMethodDescriptor[]; methodsReady: boolean;
   problem: 'unread' | 'none' | undefined; reading: boolean; retry: () => void;
@@ -33,7 +46,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
       {!multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => sale.cancelTender()} />
-        <TenderPane sale={sale} />
+        {singleMethods.length > 0 ? <TenderPane sale={sale} methods={singleMethods} />
+          : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : cancelling && live.length > 0 ? <>
         {voidLine}
         <CancelPaymentView payments={live} currency={sale.order.currency} onKeep={keepPayments} onConfirm={confirmCancel} />
@@ -45,13 +59,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
         </CheckoutTitleBar>
         {voidLine}
         {methodsReady ? <SplitTenderPane sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
-          : problem ? <View className="gap-2 p-4">
-            <Text testID="tender-methods-problem" accessibilityRole="alert" className="text-center">
-              {problem === 'unread' ? 'The payment methods could not be read from the store.'
-                : "This store has no payment method the till can use. Switch one on in the store's POS settings."}
-            </Text>
-            <Button variant="outline" testID="tender-methods-retry" disabled={reading} onPress={retry}><Text>Try again</Text></Button>
-          </View>
+          : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
         {!wide ? <LedgerPane order={sale.order} recordedOffline={offlineLegs.ids} onRemove={sale.saving ? undefined : id => { void removeLeg(id); }} />

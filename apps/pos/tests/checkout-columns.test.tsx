@@ -52,7 +52,7 @@ function OrderStoreReady() {
 }
 
 /** Two Espresso ($6.00) and a Cold Brew ($4.00), then Checkout. */
-async function checkout({ multi = true, width = 1024, position = 'left', offline = false, problem = false } = {}) {
+async function checkout({ multi = true, width = 1024, position = 'left', offline = false, problem = false, loading = false } = {}) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', position }));
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
@@ -75,7 +75,7 @@ async function checkout({ multi = true, width = 1024, position = 'left', offline
   setLineQuantity('Espresso', 2);
   if (width >= 900) expect(within(screen.getByTestId('pos-cart-panel')).queryAllByTestId('quantity-popover-trigger')).toHaveLength(2);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId(problem ? 'tender-methods-problem' : multi ? 'tender-keypad' : 'checkout-keypad');
+  await screen.findByTestId(problem ? 'tender-methods-problem' : loading ? 'tender-methods-loading' : multi ? 'tender-keypad' : 'checkout-keypad');
 }
 
 test.each([
@@ -102,6 +102,16 @@ test.each([
   expect(read).toHaveBeenCalledTimes(3);
   expect(retry.getAttribute('aria-disabled') === 'true' || retry.hasAttribute('disabled')).toBe(true);
   await screen.findByTestId('tender-method-pos_cash');
+}, 20_000);
+
+test.each([true, false])('while the list is read, only the split path shows the loading line (multi %s)', async multi => {
+  const fetch = globalThis.fetch;
+  const read = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
+  await checkout({ multi, loading: multi });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('tender-methods-loading')?.textContent).toBe(multi ? 'Loading payment methods…' : undefined);
+  expect(screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/)).toHaveLength(multi ? 0 : 2);
 }, 20_000);
 
 const cart = () => within(screen.getByTestId('pos-cart-panel'));

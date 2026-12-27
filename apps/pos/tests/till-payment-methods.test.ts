@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { APP_PAYMENT_METHODS, tillPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import forkList from './fixtures/fork-payment-methods.json';
 import { memoryStorage } from './memory-storage';
 
@@ -527,4 +527,83 @@ test.each(['answer', 'failure'])('S13: an unmount during the read ignores its %s
   expect(stored()).toEqual(kept);
   expect(warn).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+// PARITY 95: what the single payment pane offers.
+const kontant = { ...cashRow, title: 'Kontant' };
+const cod = { ...cardRow, id: 'cod', title: 'Cash on delivery', kind: 'other' };
+/** The pane's tiles for one answer of the store, before and after it came. */
+async function singleTiles(answer: () => Response) {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => String(input).endsWith('/stores') ? Response.json([{ currency: 'EUR' }]) : answer());
+  const connector = createWooCommerceConnector();
+  const { result } = renderHook(() => useSinglePaymentMethods(useTillPaymentMethods(connector, context), false));
+  const loading = result.current;
+  await advance();
+  return { loading, tiles: result.current };
+}
+
+test.each([
+  { row: 'both on', answer: rows([kontant, cardRow]), titles: ['Kontant', 'Card'] },
+  { row: 'Card before Cash', answer: rows([{ ...cardRow, order: 0 }, { ...cashRow, order: 1 }]), titles: ['Cash', 'Card'] },
+  { row: 'only pos_cash', answer: rows([cashRow, switchedOff(cardRow), cod]), titles: ['Cash'] },
+  { row: 'only pos_card', answer: rows([switchedOff(cashRow), cardRow]), titles: ['Card'] },
+  { row: 'only cod', answer: rows([switchedOff(cashRow), switchedOff(cardRow), cod]), titles: [] },
+  { row: 'only readers', answer: readersOnly, titles: [] },
+  { row: 'everything off', answer: allOff, titles: [] },
+  { row: 'a 404', answer: notFound, titles: ['Cash', 'Card'] },
+  { row: 'offline', answer: offline, titles: ['Cash', 'Card'] },
+  { row: 'a 500', answer: serverError, titles: ['Cash', 'Card'] },
+  { row: 'unreadable rows', answer: rows(unreadable), titles: ['Cash', 'Card'] },
+])('P1: $row gives the single pane $titles, and both while it loads', async ({ answer, titles }) => {
+  const { loading, tiles } = await singleTiles(answer);
+  expect(loading).toBe(APP_PAYMENT_METHODS);
+  expect(tiles.map(method => method.title)).toEqual(titles);
+});
+
+test.each([
+  { row: 'a 404', answer: notFound }, { row: 'offline', answer: offline },
+  { row: 'a 500', answer: serverError }, { row: 'unreadable rows', answer: rows(unreadable) },
+])('P2: $row with a stored list without Card gives the single pane Cash, and both while it loads', async ({ answer }) => {
+  seed();
+  const { loading, tiles } = await singleTiles(answer);
+  expect(loading).toBe(APP_PAYMENT_METHODS);
+  expect(tiles).toEqual(cashOnly);
+});
+
+type List = Parameters<typeof useSinglePaymentMethods>[0];
+const answered = (...methods: PaymentMethodDescriptor[]): List => ({ methods, ready: true, problem: undefined });
+const [appCash, appCard] = APP_PAYMENT_METHODS;
+const mountSingle = (list: List, open: boolean) =>
+  renderHook(props => useSinglePaymentMethods(props.list, props.open), { initialProps: { list, open } });
+
+test('P3: the single pane has Cash first and leaves out a method the store cannot use now', () => {
+  const { result, rerender } = mountSingle(answered(appCard, appCash), false);
+  expect(result.current).toEqual([appCash, appCard]);
+  rerender({ list: answered(appCash, { ...appCard, unavailable: { message: 'Not set up' } }), open: false });
+  expect(result.current).toEqual([appCash]);
+});
+
+test.each([
+  { row: 'both answered', first: answered(appCash, appCard) },
+  { row: 'still loading', first: { methods: [], ready: false, problem: undefined } },
+])('P4: a payment opened with both tiles ($row) keeps them until it closes', ({ first }) => {
+  const { result, rerender } = mountSingle(first, true);
+  for (const list of [answered(appCash), { methods: [], ready: false, problem: 'none' } as const]) {
+    rerender({ list, open: true });
+    expect(result.current).toEqual([appCash, appCard]);
+  }
+  rerender({ list: answered(appCash), open: false });
+  expect(result.current).toEqual([appCash]);
+  rerender({ list: answered(appCard), open: true });
+  expect(result.current).toEqual([appCard]);
+});
+
+test('P5: a payment opened with no tiles takes the first ones that come, and keeps those', () => {
+  const { result, rerender } = mountSingle({ methods: [], ready: false, problem: 'none' }, true);
+  expect(result.current).toEqual([]);
+  rerender({ list: answered(appCash), open: true });
+  expect(result.current).toEqual([appCash]);
+  rerender({ list: answered(appCash, appCard), open: true });
+  expect(result.current).toEqual([appCash]);
 });

@@ -3,7 +3,7 @@ import type { JSX, KeyboardEvent } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 import type { ViewProps } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Loader, Text } from '@tallyui/components';
-import { minorUnitDigits } from '@tallyui/core';
+import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { TenderKey, useSale } from '@tallyui/pos';
@@ -11,10 +11,10 @@ import { useIsOnline } from '../lib/online/online-status';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
 
-/** The single-payment path's two tiles: the connector maps cash to pos_cash and external to pos_card. */
+/** What the app knows of the single-payment path's two tiles; the title is the store's. The connector maps cash to pos_cash and external to pos_card. */
 const METHODS = [
-  { id: 'pos_cash', method: 'cash', title: 'Cash', givesChange: true },
-  { id: 'pos_card', method: 'external', title: 'Card', givesChange: false },
+  { id: 'pos_cash', method: 'cash', givesChange: true },
+  { id: 'pos_card', method: 'external', givesChange: false },
 ] as const;
 /** WCPOS v2's keypad: no decimal key, digits shift in from the right in minor units. */
 const KEY_ROWS: TenderKey[][] = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['clear', '0', 'backspace']];
@@ -67,10 +67,16 @@ export function useElapsed(active: boolean, ms: number): boolean {
  * WCPOS v2's tender pane for a store that takes one payment per order: tiles, keypad, change or refusal hint, one commit.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.Element | null {
+export function TenderPane({ sale, methods }: {
+  sale: ReturnType<typeof useSale>;
+  /** `useSinglePaymentMethods`' rows, never empty. */
+  methods: readonly PaymentMethodDescriptor[];
+}): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
+  const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
+  const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
   const [state, dispatch] = useReducer(tenderReducer,
-    { methodId: sale.stage.kind === 'tender' && sale.stage.method === 'cash' ? 'pos_cash' : 'pos_card', balanceMinor: sale.order.totalMinor },
+    { methodId: opening.id, balanceMinor: sale.order.totalMinor },
     initTenderState);
   const [reference, setReference] = useState('');
   const [asking, setAsking] = useState(false);
@@ -81,6 +87,10 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
+  // Tiles that came with Try again may not have the method the tender started with: start it with theirs, as a tile press does.
+  useEffect(() => {
+    if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) sale.startTender(opening.method);
+  }, []);
   // WCPOS v2: tender-pane.tsx:207-213.
   useEffect(() => {
     if (Platform.OS !== 'web' || !tender) return;
@@ -94,7 +104,7 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
 
   // One payment per order: the total is the balance (balanceDueMinor is 0 once card presets its payment).
   const balance = sale.order.totalMinor;
-  const method = METHODS.find(m => m.id === state.methodId)!;
+  const method = tiles.find(m => m.id === state.methodId)!;
   const entry = state.entryMinor;
   const applied = appliedMinor(entry, balance);
   const dp = minorUnitDigits(sale.order.currency);
@@ -156,7 +166,7 @@ export function TenderPane({ sale }: { sale: ReturnType<typeof useSale> }): JSX.
     </>}
     {/* WCPOS v2: tender-pane.tsx:475-483 draws the method tiles under the figure and its hint, before the quick amounts. */}
     <View className="flex-row gap-2">
-      {METHODS.map(m => {
+      {tiles.map(m => {
         const selected = m.id === state.methodId;
         return <Pressable key={m.id} accessibilityRole="button" testID={`checkout-method-${m.id}`}
           aria-selected={selected} accessibilityState={{ selected }}
