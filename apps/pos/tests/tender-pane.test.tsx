@@ -661,6 +661,26 @@ function emptyLedger() {
   expect(text('checkout-ledger-remaining')).toBe('$3.00');
 }
 
+test('row 46: a $0.00 sale without a payment offers disabled Take $0.00 in Cash', async () => {
+  storeSends([cashRow]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  expect(text('checkout-commit')).toBe('Take $0.00 in Cash');
+  expect(disabled()).toBe('true');
+});
+
+test('row 47: a $0.00 sale without a payment or methods shows the message and no tile', async () => {
+  storeSends([off(cashRow), off(cardRow)]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  expect(tiles()).toEqual([]);
+  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+});
+
 test('only pos_card switched on: Card is the one tile, selected at once, and Take sends one external payment', async () => {
   const { send, started } = await checkoutWith([off(cashRow), cardRow]);
   expect(tiles()).toEqual([CARD_TILE]);

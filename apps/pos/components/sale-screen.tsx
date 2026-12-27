@@ -3,7 +3,7 @@ import type { JSX } from 'react';
 import { Platform, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Receipt, SyncStatus, Text } from '@tallyui/components';
-import { catalogueEntries, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
+import { catalogueEntries, legStatus, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
@@ -30,6 +30,7 @@ import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
+import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
@@ -71,7 +72,7 @@ import { ReceiptNotSent } from './receipt-not-sent';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
-import { CheckoutColumn } from './checkout-column';
+import { CheckoutColumn, leaveCheckout } from './checkout-column';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
 import { CouponRows } from './coupon-entry';
@@ -168,6 +169,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     && !!discountCodes && discountCodes.supports({ capabilities, rounding });
   // Adding or removing a coupon also takes the cashier's permission; an applied one shows and counts without it.
   const couponsAllowed = couponsOffered && selling.canApplyCoupons;
+  // The library keeps the open sale here through a page change or a reload.
+  const draftCollection = outboxOrders?.database.collections.drafts;
+  // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
+  const [filling, setFilling] = useState(false);
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -175,6 +180,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     session: register?.saleSession,
     onSaleCompleted: outbox.enabled ? outbox.record : undefined,
     isStored: outbox.enabled ? outbox.isStored : undefined,
+    orders: outboxOrders,
+    drafts: filling ? undefined : draftCollection,
     discountCodes,
     defaultCustomer: props.defaultCustomer,
   });
@@ -206,23 +213,27 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }));
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
-  // The single path keeps its own tiles once a payment is on the sale: a list held here would hide from Try again what the store switched on.
+  // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.length > 0);
+  // Only a payment being taken keeps them: one a restored sale holds (`takenAt`) would freeze the tiles for the whole sale.
+  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => p.takenAt === undefined && legStatus(p) !== 'voided'));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
-  useCheckoutBack(() => { if (outbox.enabled && props.multiplePayments === true) requestCancel(); else sale.cancelTender(); },
+  useCheckoutBack(() => leaveCheckout(sale, outbox.enabled && props.multiplePayments === true, requestCancel),
     { enabled: sale.stage.kind === 'tender' && !cancelling });
-  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency);
+  const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
+  const parkedDrafts = useParkedDrafts(draftCollection);
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
-    store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
+    store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   const startTender = useTenderStart(sale, { register, say: sayAtTill });
   function startTenderChecked(method: 'cash' | 'external') {
+    // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
+    if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);
     // The catalogue has not emitted yet, so stock cannot be checked.
     if (props.storeSettings.preventOverselling === true && props.productsLoaded === false) {
       cartLogger.info('Checkout blocked, stock not loaded');
@@ -444,7 +455,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
             notice={<CartConditionsNotice unmet={unmet}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} />}
-            taxLabel={taxLabel}
+            taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
             // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
             couponDiscountMinor={couponsOffered && props.couponCollections

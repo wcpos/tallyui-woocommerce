@@ -12,7 +12,7 @@ afterEach(() => vi.restoreAllMocks());
 
 test('the register hears whether the sale is at tender', () => {
   const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
-  const sale = { stage: { kind: 'tender' }, startTender: vi.fn(), setTender: vi.fn() };
+  const sale = { stage: { kind: 'tender' }, order: { payments: [] }, startTender: vi.fn(), setTender: vi.fn() };
   const say = vi.fn();
   const { rerender } = renderHook(({ kind }) => useTenderStart(
     { ...sale, stage: { kind } } as never, { register: register as never, say },
@@ -80,7 +80,7 @@ test.each([
 test('starting a tender logs the checkout with the total and line count', async () => {
   const info = vi.spyOn(cartLogger, 'info');
   const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
-  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { payments: [], totalMinor: 1234, lineItems: [{}, {}] } };
   const { result } = renderHook(() => useTenderStart(
     sale as never, { register: register as never, say: vi.fn() },
   ));
@@ -94,7 +94,7 @@ test('a tender refused for want of an open register logs nothing', async () => {
   const info = vi.spyOn(cartLogger, 'info');
   const register = { enabled: true, setTenderInProgress: vi.fn(),
     requireSaleSession: vi.fn().mockRejectedValue(new RegisterSessionRequiredError()) };
-  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { payments: [], totalMinor: 1234, lineItems: [{}, {}] } };
   const say = vi.fn();
   const { result } = renderHook(() => useTenderStart(
     sale as never, { register: register as never, say },
@@ -109,7 +109,7 @@ test('a tender refused for want of an open register logs nothing', async () => {
 test('N4: a till with no register starts no tender, says to choose one and logs nothing', async () => {
   const info = vi.spyOn(cartLogger, 'info');
   const register = { enabled: false, unbound: true, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
-  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { payments: [], totalMinor: 1234, lineItems: [{}, {}] } };
   const say = vi.fn();
   const { result } = renderHook(() => useTenderStart(
     sale as never, { register: register as never, say },

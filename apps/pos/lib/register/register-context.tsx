@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
-import { bindRegister, ensureRegister, readBoundRegister, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
 import { NO_CATALOGUE, useCatalogue } from '../catalogue/catalogue-context';
@@ -172,7 +172,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const hookResult = useRegisterSession({
     sessions: host, movements: collections?.cash_movements ?? null,
     closures: collections?.closures ?? null, orders, register: host, storeKey,
-    drafts: null,
+    drafts: collections?.drafts ?? null,
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
     registerId: boundRegisterId, enabled,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
@@ -189,8 +189,16 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     if ((stored?.id ?? null) !== boundRegisterId) throw new Error('The register has changed. Open it again.');
     return hookResult.actions.openSession(input);
   });
+  const rethrow = (error: unknown): never => {
+    if (error instanceof RegisterTenderInProgressError) {
+      error.message = 'Finish the open sale or cancel its payment first.';
+    }
+    throw error;
+  };
+  const startCounting: typeof hookResult.actions.startCounting = () => hookResult.actions.startCounting().catch(rethrow);
+  const closeSession: typeof hookResult.actions.closeSession = input => hookResult.actions.closeSession(input).catch(rethrow);
   return <RegisterContext.Provider value={{
-    ...hookResult, actions: { ...hookResult.actions, openSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
+    ...hookResult, actions: { ...hookResult.actions, openSession, startCounting, closeSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
     registers, registerList, unbound, pickRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
     configuredFloatMinor: registers.find(register => register.id === boundRegisterId)?.defaultFloatMinor ?? null,
   }}>{children}</RegisterContext.Provider>;

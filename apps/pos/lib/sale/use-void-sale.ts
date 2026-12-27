@@ -4,7 +4,7 @@ import { parkCart, type ParkedCart } from './parked-carts';
 import { toast } from '../toast/toast';
 
 export interface VoidSale {
-  /** Void is offered while the cart has lines and no live (unvoided) payment. */
+  /** Void is offered while the cart has lines, no live (unvoided) payment and no entered one. */
   offered: boolean;
   /** Clears the cart at once and offers Undo, as v2's use-void-order.ts. */
   voidSale(): void;
@@ -18,6 +18,7 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
   function voidSale() {
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
+    if (sale.registerView().saleId === sale.order.id) return;
     context.say(undefined);
     toast({ type: 'success', title: 'Order removed', action: { label: 'Undo', onPress: () => { void undoVoid(voided); } } });
   }
@@ -31,5 +32,5 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
     if (typeof result === 'string') context.say(result);
   }
 
-  return { offered: sale.order.lineItems.length > 0 && !sale.order.payments.some(payment => legStatus(payment) !== 'voided'), voidSale };
+  return { offered: sale.order.lineItems.length > 0 && !sale.enteredPayment && !sale.order.payments.some(payment => legStatus(payment) !== 'voided'), voidSale };
 }
