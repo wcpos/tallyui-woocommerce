@@ -2,7 +2,7 @@ import { createElement, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SessionExpiredError } from '../lib/auth/session';
+import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { memoryStorage } from './memory-storage';
@@ -131,6 +131,30 @@ test('switching to a cashier whose sign-in expired forgets them', async () => {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WCPOS': '1' },
     body: JSON.stringify({ refresh_token: b.tokens.refreshToken }), signal: expect.any(AbortSignal),
   });
+});
+
+// 't1 ' far from its expiry: only the stored token's form asks for the renewal.
+const padded = { ...b, tokens: { ...b.tokens, accessToken: 't1 ' } };
+const dueB = { ...b, tokens: { ...b.tokens, expiresAt: now + 300 } };
+test.each([
+  { answer: 'the token "t2 "', stored: padded, response: () => Response.json({ access_token: 't2 ', expires_in: 3600 }), error: UnusableTokenError, saved: [padded] },
+  { answer: 'an empty token', stored: dueB, response: () => Response.json({ access_token: '', expires_in: 3600 }), error: UnusableTokenError, saved: [dueB] },
+  { answer: 'a 401', stored: padded, response: () => new Response(null, { status: 401 }), error: SessionExpiredError, saved: [] },
+])('a switch whose renewal answers $answer leaves $saved.length saved and the active cashier signed in', async ({ stored, response, error, saved }) => {
+  saveSession(a);
+  saveCashiers({ [home]: [stored] });
+  vi.mocked(fetch).mockResolvedValue(response());
+  const { result } = renderHook(useSession, { wrapper });
+  await act(async () => {});
+  await act(async () => {
+    await expect(result.current.switchCashier(b.tokens.user.uuid)).rejects.toBeInstanceOf(error);
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(loadCashiers()[home]).toEqual(saved);
+  expect(result.current.cashiers).toEqual(saved);
+  expect(result.current.session).toEqual(a);
+  expect(loadSession()).toEqual(a);
+  expect(result.current.held).toBe(false);
 });
 
 test('a switch that fails for another reason changes nothing', async () => {

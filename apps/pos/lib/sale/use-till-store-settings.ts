@@ -29,7 +29,10 @@ export function useTillStoreSettings(session: Session | null, hold?: (accessToke
       return response;
     },
     get headers() {
-      return { ...connector.auth.getHeaders({ token: latest.current?.tokens.accessToken ?? '' }) };
+      const token = latest.current?.tokens.accessToken ?? '';
+      // The connector refuses an empty token before any request: remembered here, so that a later token is asked with.
+      if (token === '') refusedHeader.current = '';
+      return { ...connector.auth.getHeaders({ token }) };
     },
   }), [connector, url]);
   const store = useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {} });

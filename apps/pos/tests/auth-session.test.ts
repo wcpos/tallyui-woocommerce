@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { clearSession, loadSession, REFRESH_WINDOW_SECONDS, refreshSession, saveSession, SESSION_KEY, SessionExpiredError } from '../lib/auth/session';
+import { clearSession, loadSession, REFRESH_WINDOW_SECONDS, refreshSession, saveSession, SESSION_KEY, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { memoryStorage } from './memory-storage';
@@ -84,9 +84,11 @@ test('treats an HTTP 200 invalid_grant response as an expired session', async ()
   await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBeInstanceOf(SessionExpiredError);
 });
 
-test.each(['', ' ', 't2 ', 't 2', 't2\n'])('treats the renewed token %j, which no request can carry, as an expired session', async token => {
+test.each(['', ' ', 't2 ', 't 2', 't2\n'])('treats the renewed token %j, which no request can carry, as a broken answer and not an expired session', async token => {
   const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ access_token: token, expires_in: 1800 }));
-  await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBeInstanceOf(SessionExpiredError);
+  const error = await refreshSession(session, fetchImpl as unknown as typeof fetch, now).catch(error => error);
+  expect(error).toBeInstanceOf(UnusableTokenError);
+  expect(error).not.toBeInstanceOf(SessionExpiredError);
 });
 
 test.each(['', ' ', 't2 ', 't 2', 't2\n'])('renews the stored token %j, which no request can carry, far from its expiry', async accessToken => {

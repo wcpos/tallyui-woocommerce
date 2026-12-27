@@ -45,6 +45,8 @@ export function saveCashiers(cashiers: Record<string, Session[]>, storage?: Stor
 }
 
 export class SessionExpiredError extends Error {}
+/** A renewal answered with a token no request can carry: the store's answer is broken, the sign-in has not ended. */
+export class UnusableTokenError extends Error {}
 
 export async function refreshSession(
   session: Session, fetchImpl: typeof fetch = fetchWithDeadline, nowSeconds = Math.floor(Date.now() / 1000),
@@ -63,7 +65,9 @@ export async function refreshSession(
   } catch {
     throw new Error('refresh failed: bad body');
   }
-  if (!usableToken(body?.access_token)) throw new SessionExpiredError();
+  // No token at all is a refusal: WCPOS can answer invalid_grant with a 200.
+  if (typeof body?.access_token !== 'string') throw new SessionExpiredError();
+  if (!usableToken(body.access_token)) throw new UnusableTokenError();
   return {
     ...session,
     tokens: {

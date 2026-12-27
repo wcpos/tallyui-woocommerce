@@ -263,17 +263,52 @@ test('an empty token, which the connector itself refuses, tells the session to h
   expect(asked).toEqual([]);
 });
 
+test.each([
+  { accessToken: '', asks: [] },
+  // The settings' refusal of `Bearer t1` is what the later token is compared with.
+  { accessToken: 't1 ', asks: ['Bearer t1'] },
+])('a stored token "$accessToken", which no request can carry, gives way to a good renewed one, and the till opens by itself', async ({ accessToken, asks }) => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  storeAnswers(auth => auth === 'Bearer t2' ? Response.json([]) : new Response(null, { status: 401 }));
+  renderTill();
+  await screen.findByText(REFUSED);
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  await pass(RENEWAL_MS);
+  await screen.findByTestId('sale');
+  await pass(1000);
+  expect(askedFor('/taxes/classes')).toEqual([...asks, 'Bearer t2']);
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  expect(screen.queryByTestId('session-hold-banner')).toBeNull();
+  expect(loadSession()!.tokens.accessToken).toBe('t2');
+});
+
 test('a renewed token no request can carry is never asked with, and Log in stays', async () => {
   storeAnswers(() => new Response(null, { status: 401 }), { renewed: 't2 ' });
   renderTill();
   await screen.findByText(REFUSED);
   await pass(RENEWAL_MS);
+  // Without this the test would pass with the unusable token stored: the settings hook holds that one too.
+  expect(loadSession()!.tokens.accessToken).toBe('t1');
   expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
   const requests = asked.length;
   await pass(60_000);
   expect(asked).toHaveLength(requests);
   expect(asked.filter(({ auth }) => auth?.includes('t2'))).toEqual([]);
   expect(screen.getByTestId('session-hold-login')).toBeTruthy();
+});
+
+test.each(['t1', 't1 '])('a renewal that brings a token no request can carry holds the session stored with %j and leaves its token', async accessToken => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  // The settings are never refused, so only the renewal can hold.
+  storeAnswers(() => Response.json([]), { renewed: 't2 ' });
+  renderTill();
+  await screen.findByTestId('sale');
+  await pass(RENEWAL_MS);
+  expect(screen.getByTestId('held').textContent).toBe('true');
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  expect(loadSession()!.tokens.accessToken).toBe(accessToken);
 });
 
 test.each([
