@@ -62,6 +62,12 @@ export const ORDERS_COLUMNS: readonly AreaColumn<OrdersColumnId>[] = [
 ];
 const DEFAULT_COLUMNS = ORDERS_COLUMNS.filter(column => column.visible).map(column => column.id);
 
+export function useOrdersResize(visible: readonly OrdersColumnId[]) {
+  const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
+  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'created_via'));
+  return { columns, resize };
+}
+
 /** The status cell's tone dot and label (v2 cells/status.tsx), in the table and on the phone row. */
 function OrderStatus({ cells }: { cells: OrderRowCells }) {
   return <View className="flex-row items-center gap-1.5">
@@ -208,7 +214,8 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
 }
 
 /** v2's orders table (screens/main/orders/index.tsx): grouped by day, newest first; the chevron opens the order. */
-export function OrdersTable({ local, store, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+export function OrdersTable({ local, store, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+  resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
   /** Total's Payment Method display line is on: the table's Total cell shows the payment title (v2 cells/total.tsx:25). */
@@ -247,8 +254,8 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const keyboard = useRowKeyboard(ids, id => { const row = rows.find(r => r.id === id); if (row) onOpen(row); }, () => {});
   const webProps: ViewProps & { onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void } = Platform.OS === 'web'
     ? { tabIndex: 0, onKeyDown: keyboard.onKeyDown } : {};
-  const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
-  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'created_via'));
+  const tableResize = useOrdersResize(screenResize ? [] : visible);
+  const { columns, resize } = screenResize ?? tableResize;
   const frame = (
     <>
       <TableSurface testID="orders-table-surface">

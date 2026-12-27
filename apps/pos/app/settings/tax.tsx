@@ -9,13 +9,14 @@ export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-bou
 export default function TaxSettingsRoute() {
   const { session, ready } = useSession();
   const store = useTillStoreSettingsState();
-  // The basis and Enable Taxes come from /stores with the catalogue; they read the dash until it is up.
   const { catalogue } = useCatalogue();
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   return (
     <StoreSettingsGate store={store}>
-      {settings => <TaxSettings settings={settings} store={catalogue?.store} siteHome={session.site.home} />}
+      {settings => <TaxSettings settings={settings} store={catalogue ? { ...catalogue.store,
+        calcTaxes: settings.taxBasedOn !== undefined, taxBasedOn: settings.taxBasedOn ?? catalogue.store.taxBasedOn,
+      } : undefined} siteHome={session.site.home} />}
     </StoreSettingsGate>
   );
 }

@@ -4,13 +4,21 @@ import { Button, Text } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
-import { TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
 import { LedgerPane } from './ledger-pane';
 import { SplitTenderPane } from './split-tender-pane';
-import { TenderPane } from './tender-pane';
+import { heldMinor, TenderPane } from './tender-pane';
+
+/** Close and Escape: a tender with a held payment asks first; an untaken Card preset goes, so only held payments are listed and voided. */
+export function leaveCheckout(sale: ReturnType<typeof useSale>, multi: boolean, requestCancel: () => void): void {
+  if (multi) return requestCancel();
+  if (heldMinor(sale.order.payments) === 0) return sale.cancelTender();
+  if (!sale.saving) sale.setTender(null);
+  requestCancel();
+}
 
 /** In place of the tender when the till has no payment method to show. */
 function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none'; reading: boolean; retry: () => void }): JSX.Element {
@@ -39,18 +47,22 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const voidLine = voidError ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{voidError}</Text> : null;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
+  // A sale paid in full takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
+  const held = heldMinor(sale.order.payments);
+  const tiles = singleMethods.length === 0 && held > 0 && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
   const body = outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
     // a height (checkout/LEDGER.md:49), so on a phone a tall pane scrolls to the commit button.
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
-      {!multi ? <>
-        <CheckoutTitleBar disabled={sale.saving} onClose={() => sale.cancelTender()} />
-        {singleMethods.length > 0 ? <TenderPane key={singleMethods.map(method => method.id).join()} sale={sale} methods={singleMethods} />
-          : <MethodsProblem problem="none" reading={reading} retry={retry} />}
-      </> : cancelling && live.length > 0 ? <>
+      {cancelling && live.length > 0 ? <>
         {voidLine}
         <CancelPaymentView payments={live} currency={sale.order.currency} onKeep={keepPayments} onConfirm={confirmCancel} />
+      </> : !multi ? <>
+        <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
+        {voidLine}
+        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} />
+          : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>
           {/* v2's CancelPaymentButton (checkout-body-view.tsx:87-101): outline-destructive (button/index.tsx:53-54), sm beside

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, legStatus, SALE_FINISHED } from '@tallyui/pos';
+import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, EARLIER_CASH_NOT_SET_UP, legStatus, SALE_FINISHED } from '@tallyui/pos';
 import type { Payment, TenderVoid, useSale } from '@tallyui/pos';
 import { recordTenderVoids, type TenderVoidCollection } from './tender-voids';
 import { REGISTER_ID } from '../register/register-id';
@@ -12,6 +12,7 @@ function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string 
   if (sale.stage.kind === 'receipt') return SALE_FINISHED;
   if (sale.order.afterClose?.payments.some(leg => leg.id === payment.id)) return AFTER_CLOSE_PAYMENTS_CHANGED;
   if (payment.locked) return 'The store already holds this payment.';
+  if (payment.takenAt !== undefined && sale.voidRefusal(payment.id) === 'earlier_session') return EARLIER_CASH_NOT_SET_UP;
   return undefined;
 }
 

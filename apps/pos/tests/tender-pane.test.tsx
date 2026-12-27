@@ -13,7 +13,7 @@ import { useElapsed } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
-import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import * as TenderStart from '../lib/sale/use-tender-start';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import forkList from './fixtures/fork-payment-methods.json';
@@ -661,6 +661,26 @@ function emptyLedger() {
   expect(text('checkout-ledger-remaining')).toBe('$3.00');
 }
 
+test('row 46: a $0.00 sale without a payment offers disabled Take $0.00 in Cash', async () => {
+  storeSends([cashRow]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  expect(text('checkout-commit')).toBe('Take $0.00 in Cash');
+  expect(disabled()).toBe('true');
+});
+
+test('row 47: a $0.00 sale without a payment or methods shows the message and no tile', async () => {
+  storeSends([off(cashRow), off(cardRow)]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  expect(tiles()).toEqual([]);
+  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+});
+
 test('only pos_card switched on: Card is the one tile, selected at once, and Take sends one external payment', async () => {
   const { send, started } = await checkoutWith([off(cashRow), cardRow]);
   expect(tiles()).toEqual([CARD_TILE]);
@@ -756,12 +776,12 @@ test.each([
 }, 20_000);
 
 /** Checkout before the store has answered; `answer` lets these rows (null: a 404) in. `cardShown` is true once a Card tile was ever on the page. */
-async function checkoutBeforeAnswer(rows: object[] | null) {
+async function checkoutBeforeAnswer(rows: object[] | null, status?: OnlineStatus) {
   let letIn!: () => void;
   let cardShown = false;
   new MutationObserver(() => { cardShown ||= document.querySelector(`[data-testid="${CARD_TILE}"]`) !== null; })
     .observe(document.body, { childList: true, subtree: true });
-  const till = await checkoutWith(rows, undefined, false, new Promise<void>(resolve => { letIn = resolve; }));
+  const till = await checkoutWith(rows, status, false, new Promise<void>(resolve => { letIn = resolve; }));
   return { ...till, answer: () => act(async () => { letIn(); await new Promise(resolve => setTimeout(resolve, 50)); }), cardShown: () => cardShown };
 }
 const reader = { ...cardRow, capture: { mode: 'reader' } };
@@ -820,6 +840,144 @@ test('an answer without Card during an open payment takes the Card tile away, an
   emptyLedger();
   fireEvent.click(screen.getByTestId('checkout-commit'));
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
+}, 20_000);
+
+test.each([
+  { name: '1 Cash keeps $10 when Card goes', addCard: false },
+  { name: '2 Cash keeps $10 when Card appears', addCard: true },
+])('#773 $name', async ({ addCard }) => {
+  const kept = addCard ? [APP_PAYMENT_METHODS[0]] : APP_PAYMENT_METHODS;
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: kept }));
+  const { send, answer } = await checkoutBeforeAnswer(addCard ? [cashRow, cardRow] : [cashRow]);
+  expect(tiles()).toEqual(addCard ? [CASH_TILE] : [CASH_TILE, CARD_TILE]);
+  press(...'1000');
+  await answer();
+  expect(tiles()).toEqual(addCard ? [CASH_TILE, CARD_TILE] : [CASH_TILE]);
+  expect(screen.getByTestId(CASH_TILE).getAttribute('aria-selected')).toBe('true');
+  expect(text('checkout-entry')).toBe('$10.00');
+  expect(text('checkout-entry-hint')).toBe('Change $7.00');
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300, tenderedMinor: 1000, changeMinor: 700 })]);
+}, 20_000);
+
+test.each([
+  { name: '3 Cash keeps the part payment', digits: '200', amount: '$2.00', hint: 'Part payment · $1.00 left after this' },
+  { name: '4 untouched Cash stays exact', digits: '', amount: '$3.00', hint: '' },
+  { name: '5 Cash stays refused until C', digits: '1000000000', amount: '$0.00', hint: 'That number is too large. Clear it to type an amount.' },
+])('#773 $name', async ({ digits, amount, hint }) => {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const { answer } = await checkoutBeforeAnswer([cashRow]);
+  expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  press(...digits);
+  expect(text('checkout-entry-hint')).toBe(hint);
+  await answer();
+  expect(tiles()).toEqual([CASH_TILE]);
+  expect(screen.getByTestId(CASH_TILE).getAttribute('aria-selected')).toBe('true');
+  expect(text('checkout-entry-hint')).toBe(hint);
+  expect(text('checkout-entry')).toBe(amount);
+  if (digits) expect(disabled()).toBe('true');
+  if (amount === '$0.00') {
+    press('2');
+    expect(text('checkout-entry')).toBe('$0.00');
+    expect(text('checkout-entry-hint')).toBe(hint);
+    press('clear', '2');
+    expect(text('checkout-entry')).toBe('$0.02');
+  }
+}, 20_000);
+
+test.each([
+  { name: '6 Card keeps AB12', tile: CARD_TILE },
+  { name: '8 Cash drops AB12', tile: CASH_TILE },
+])('#773 $name', async ({ tile }) => {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const card = tile === CARD_TILE;
+  const { send, stage, answer } = await checkoutBeforeAnswer([card ? cardRow : cashRow]);
+  expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  fireEvent.click(screen.getByTestId(CARD_TILE));
+  fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'AB12' } });
+  await answer();
+  expect(tiles()).toEqual([tile]);
+  expect(screen.getByTestId(tile).getAttribute('aria-selected')).toBe('true');
+  expect(stage()).toEqual({ kind: 'tender', method: card ? 'external' : 'cash' });
+  expect(text('checkout-entry')).toBe('$3.00');
+  expect(text('checkout-entry-hint')).toBe('');
+  if (card) expect((screen.getByLabelText('Terminal reference') as HTMLInputElement).value).toBe('AB12');
+  else expect(screen.queryByLabelText('Terminal reference')).toBeNull();
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  const payments = await sentPayments(send);
+  expect(payments).toEqual([expect.objectContaining({ method: card ? 'external' : 'cash', amountMinor: 300 })]);
+  expect(payments[0].reference).toBe(card ? 'AB12' : undefined);
+}, 20_000);
+
+test.each([
+  { name: '7 Card starts again at $3', again: false },
+  { name: '9 Card stays selected when Cash returns', again: true },
+])('#773 $name', async ({ again }) => {
+  const baseUrl = `${home}/wp-json/wcpos/v2`;
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [baseUrl]: APP_PAYMENT_METHODS }));
+  const { send, stage, answer, change } = await checkoutBeforeAnswer([cardRow]);
+  expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  press(...'1000');
+  await answer();
+  expect(tiles()).toEqual([CARD_TILE]);
+  expect(stage()).toEqual({ kind: 'tender', method: 'external' });
+  if (again) {
+    change([cashRow, cardRow]);
+    const connector = createWooCommerceConnector();
+    const context = () => ({ connectorId: 'woo', baseUrl, headers: {} });
+    renderHook(() => useTillPaymentMethods(connector, context));
+    await screen.findByTestId(CASH_TILE);
+    expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  }
+  expect(screen.getByTestId(CARD_TILE).getAttribute('aria-selected')).toBe('true');
+  expect(text('checkout-entry')).toBe('$3.00');
+  expect(text('checkout-entry-hint')).toBe('');
+  expect((screen.getByLabelText('Terminal reference') as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
+}, 20_000);
+
+test('#773 10 Cash starts again after no tiles', async () => {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const { answer, change } = await checkoutBeforeAnswer([off(cashRow), off(cardRow)]);
+  expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  press(...'1000');
+  await answer();
+  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+  expect(tiles()).toEqual([]);
+  change([cashRow]);
+  fireEvent.click(screen.getByTestId('tender-methods-retry'));
+  expect((await screen.findByTestId(CASH_TILE)).getAttribute('aria-selected')).toBe('true');
+  expect(tiles()).toEqual([CASH_TILE]);
+  expect(text('checkout-entry')).toBe('$3.00');
+  expect(text('checkout-entry-hint')).toBe('');
+}, 20_000);
+
+test.each([
+  { name: '11 Cash keeps the offline question', cash: true },
+  { name: '12 Card dismisses the Cash question', cash: false },
+])('#773 $name', async ({ cash }) => {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const { send, answer } = await checkoutBeforeAnswer([cash ? cashRow : cardRow], 'offline');
+  expect(tiles()).toEqual([CASH_TILE, CARD_TILE]);
+  press(...'1000');
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(text('checkout-offline-confirm')).toBe('Take $3.00 in Cash');
+  await answer();
+  const tile = cash ? CASH_TILE : CARD_TILE;
+  expect(tiles()).toEqual([tile]);
+  expect(screen.getByTestId(tile).getAttribute('aria-selected')).toBe('true');
+  expect(!!screen.queryByTestId('checkout-offline-dialog')).toBe(cash);
+  expect(text('checkout-entry')).toBe(cash ? '$10.00' : '$3.00');
+  expect(text('checkout-entry-hint')).toBe(cash ? 'Change $7.00' : '');
+  emptyLedger();
+  expect(send).not.toHaveBeenCalled();
+  if (!cash) fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(text('checkout-offline-confirm')).toBe(cash ? 'Take $3.00 in Cash' : 'Take $3.00 in Card');
+  fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  expect(await sentPayments(send)).toEqual([expect.objectContaining(cash
+    ? { method: 'cash', amountMinor: 300, tenderedMinor: 1000, changeMinor: 700 }
+    : { method: 'external', amountMinor: 300 })]);
 }, 20_000);
 
 test.each(['is saving', 'could not be saved'])('an answer without Cash while the cash taken %s leaves the tiles and the method', async state => {

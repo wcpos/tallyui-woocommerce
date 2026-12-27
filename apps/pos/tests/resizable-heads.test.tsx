@@ -5,12 +5,18 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { Customer, StoreOrder } from '@tallyui/core';
 import { createTallyDatabase } from '@tallyui/database';
+import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
 import { CouponsScreen } from '../components/coupons-screen';
 import { CustomersScreen } from '../components/customers-screen';
+import { OrdersScreen } from '../components/orders-screen';
 import { OrdersTable } from '../components/orders-table';
 import { ProductsScreen } from '../components/products-screen';
+import { saveSession } from '../lib/auth/session';
+import { SessionProvider } from '../lib/auth/session-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import type { OrderHistorySource } from '../lib/orders/order-history';
+import { OutboxProvider } from '../lib/sale/outbox-context';
 import { memoryStorage } from './memory-storage';
 import products from './fixtures/products.json';
 import variations from './fixtures/variations.json';
@@ -23,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -68,6 +75,54 @@ const store: StoreOrder[] = ['901', '902'].map((id, i) => ({
   discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 0,
 }));
 const orderWidths = [160, 110, 125, 130, null, 140, 150, 155, null];
+
+async function widenOrderNumber() {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000,
+      user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const list = vi.fn<OrderHistorySource['list']>(async (_, search) => ({ orders: search ? [] : store, hasMore: false }));
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={getRxStorageMemory()}>
+        <OrdersScreen onBack={vi.fn()} history={{ list }} storeName={stores[0].name} cashierName="Paul" />
+        <PortalHost />
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await screen.findByTestId('history-row-901');
+  measure(orderWidths);
+  widen('orders-resize-number', 'Order Number');
+  expect(screen.getByTestId('orders-head-number').style.width).toBe('126px');
+}
+
+test('OrdersScreen keeps Order Number wide after clearing a search with no results', async () => {
+  await widenOrderNumber();
+  fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: 'nope' } });
+  expect(await screen.findByText('No orders match these filters')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('no-data-message-action'));
+  await screen.findByTestId('history-row-901');
+  measure(orderWidths);
+  expect(screen.getByTestId('orders-head-number').style.width).toBe('126px');
+  expect(screen.getByTestId('history-901-number').style.width).toBe('126px');
+});
+
+test('OrdersScreen keeps Order Number wide after returning from a receipt', async () => {
+  await widenOrderNumber();
+  fireEvent.click(screen.getByTestId('history-open-901'));
+  fireEvent.click(screen.getByTestId('order-modal-receipt'));
+  expect(screen.getByTestId('receipt-order').textContent).toBe('Order 901');
+  expect(screen.queryByTestId('orders-table')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Back' }).find(button => button.dataset.testid !== 'orders-back')!);
+  fireEvent.click(screen.getByTestId('order-modal-close'));
+  measure(orderWidths);
+  expect(screen.getByTestId('orders-head-number').style.width).toBe('126px');
+  expect(screen.getByTestId('history-901-number').style.width).toBe('126px');
+});
 
 test('Orders keeps class widths until resized, then aligns all rows and placeholders with the heads', () => {
   const onOpen = vi.fn();
@@ -180,4 +235,31 @@ test('the till table resizes without changing the sort', () => {
   render(<CatalogueView connector={connector} currency={stores[0].currency} products={products}
     storeName={stores[0].name} cashierName="Paul" status="ready" onSignOut={vi.fn()} />);
   resizeProductName(true);
+});
+
+test('the till keeps the cart column fixed and widens Product Name in the head and first row', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', view: 'table' }));
+  render(<CatalogueView connector={connector} currency={stores[0].currency} products={products}
+    storeName={stores[0].name} cashierName="Paul" status="ready" onSignOut={vi.fn()} inCartCounts={new Map()} onSelect={vi.fn()} />);
+  const cart = screen.getByTestId('product-table-head-in_cart');
+  expect(cart.style.width).toBe('92px');
+  expect(within(cart).queryByRole('separator')).toBeNull();
+  expect(within(screen.getByTestId('product-table-head-category')).queryByRole('separator')).toBeNull();
+  measure([150, 150, 150, 150, null], screen.getAllByTestId(/^product-table-head-/));
+  fireEvent.keyDown(screen.getByTestId('product-table-resize-name'), { key: 'ArrowRight' });
+  expect(screen.getByTestId('product-table-head-name').style.width).toBe('166px');
+  const first = screen.getAllByTestId(/^product-row-/)[0];
+  expect(within(first).getAllByRole('cell')[0].style.width).toBe('166px');
+});
+
+test('the till keeps the drill column fixed while widening Product Name without cart counts', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', view: 'table' }));
+  render(<CatalogueView connector={connector} currency={stores[0].currency} products={products}
+    storeName={stores[0].name} cashierName="Paul" status="ready" onSignOut={vi.fn()} onAddEntry={vi.fn()} />);
+  const drill = screen.getByTestId('product-table-head-drill');
+  expect(drill.style.width).toBe('68px');
+  expect(within(drill).queryByRole('separator')).toBeNull();
+  measure([150, 150, 150, 150, null], screen.getAllByTestId(/^product-table-head-/));
+  fireEvent.keyDown(screen.getByTestId('product-table-resize-name'), { key: 'ArrowRight' });
+  expect(screen.getByTestId('product-table-head-name').style.width).toBe('166px');
 });

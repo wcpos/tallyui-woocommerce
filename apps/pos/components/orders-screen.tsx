@@ -14,7 +14,7 @@ import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, toHistory
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { useSearchTerm } from '../lib/search-term';
-import { ORDERS_COLUMNS, OrdersTable } from './orders-table';
+import { ORDERS_COLUMNS, OrdersTable, useOrdersResize } from './orders-table';
 import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
 import { ListErrorBoundary } from './inline-error-boundary';
@@ -23,6 +23,7 @@ import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
+import { ReceiptNotSent } from './receipt-not-sent';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -92,6 +93,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [syncing, setSyncing] = useState(false);
   const { term, query: search, type, set } = useSearchTerm();
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
+  const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
   // v2's page gutter (ground.ts:46-72): the bar, the table card (OrdersTable) and this page's notes; the receipt keeps 16.
   const gutter = useAreaGutter();
   const request = useRef(0);
@@ -103,14 +105,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const liveOpened = opened?.posOrder && ((outbox.enabled && outbox.recent.find(o => o.id === opened.posOrder!.id)) || opened.posOrder);
   // The queue row's id for an opened store order: the local sale's when this till rang it, so the sale has one row.
   const localOrders = outbox.enabled ? outbox.orders : null;
-  const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string } | null>(null);
+  const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string; sale?: PosOrder } | null>(null);
   useEffect(() => {
     if (!opened?.storeOrder || !localOrders) return;
     const { id, clientOrderId } = opened.storeOrder;
     let active = true;
     void (async () => {
       const sale = clientOrderId ? await localOrders.findOne(clientOrderId).exec() : null;
-      if (active) setEmailRow({ opened, id: sale ? sale.id : id });
+      if (active) setEmailRow({ opened, id: sale ? sale.id : id, sale: sale?.toMutableJSON() });
     })();
     return () => { active = false; };
   }, [opened, localOrders]);
@@ -217,7 +219,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
               formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
-              footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} /></ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
+              footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} />
+            <ReceiptNotSent order={liveOpened ?? (emailRow?.opened === opened ? emailRow.sale : undefined)} />
+            </ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
             <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(liveOpened ?? opened.storeOrder)?.customer?.email ?? ''}
@@ -231,7 +235,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               placeholder={loading && local.length === 0 && orders.length === 0}
               // v2's guard (useGuardedExtendLimit): none while a page loads, when exhausted, or after a failure until Try again.
               onEndReached={() => { if (hasMore && !loading && !failed) void loadPage(page + 1, search); }}
-              visible={columns.filter(column => column.visible).map(column => column.id)}
+              resize={resize}
               showPayment={areaDisplayShown(columns, 'total', 'payment_method')}
               onSync={history ? () => { void loadPage(1, search); } : undefined}
               // v2's cell taps (status-filter-cell.tsx:29, order/customer.tsx:39) set the bar's filter, so only where it shows.

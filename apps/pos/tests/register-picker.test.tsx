@@ -435,7 +435,7 @@ test('N3: Alt+P on a sale with lines opens no checkout while the till has no reg
   await act(async () => pressChord('KeyP'));
   expect(screen.queryByTestId('checkout-method-pos_cash')).toBeNull();
   expect(screen.queryByTestId('checkout-tender')).toBeNull();
-  expect(screen.getByText(NO_REGISTER)).not.toBeNull();
+  expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-till-message', title: NO_REGISTER }));
   expect(espressoInCart()).toBe('1');
 });
 

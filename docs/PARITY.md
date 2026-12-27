@@ -73,9 +73,9 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 3 | Cloudflare bot-challenge handling | auth/hooks/bot-challenge.ts | none | MISSING | behaviour | S | A store behind a challenge just fails to connect |
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker. Sites with several Pro stores are not supported yet: orders do not say which store they were sold in, so WCPOS taxes them at the site's base address and they are missing from every store's reports (TallyUI/tallyui#3339; read in the code of plugin 2.0.11, not yet seen on a store). Sites with one store are not affected |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
-| 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:199 | MISSING | behaviour | M | "One store, no Switch"; the library sheet has the rows, the app does not mount it |
+| 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store, switch register and desktop app are still missing. |
 | 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
-| 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No server versions, licence status or release-notes link |
+| 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No licence status or release-notes link (WCPOS product facts) |
 
 ### Shell and layouts
 
@@ -103,7 +103,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 23 | Online, offline and unreachable toasts and pill | core/components/online-status | W/lib/online/online-status-logger.tsx | MATCH | – | – | |
 | 24 | Session hold banner | core/components/session-hold-banner | W/components/session-hold-banner.tsx | MATCH | – | – | |
 | 25 | App-too-old gate | core/update-required.tsx | W/components/update-required.tsx | MATCH | – | – | |
-| 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | none | MISSING | behaviour | M | No "update the plugin to continue" |
+| 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | W/components/upgrade-required.tsx | MATCH | behaviour | M | Checked when the till cannot start; the minimum is 1.10, not v2's 2.0 |
 | 27 | Root error screen with reset and unsent count | root error | W/components/root-error-screen.tsx | MATCH | behaviour | M | Try again remounts; reset counts unsent and asks first (v2 root-error.tsx) |
 | 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | MATCH | behaviour | S | The till, Products, Coupons, Customers, Orders and Reports have the route error screen. The four lists also have the inline bar around the list and any filter row; on Reports the hero, each card, an open table and the closures list each have their own. Settings and Store health pages have the inline bar. Not caught inline, on purpose: a damaged order in the figures above the markup shows the route error screen. |
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
@@ -312,7 +312,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands or Refunds cards |
 | 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
-| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | PARTIAL | look | S | A Select for classes, not tabs; sync icon disabled |
+| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
 

@@ -123,28 +123,42 @@ function OrderStoreReady() {
 }
 
 // The receipt stage needs a session (for the templates) and the order outbox (for a tender), as tender-receipt.test.
-async function sellEspresso(receiptTemplates: () => Promise<ReceiptTemplate[]>, storeTax: StoreReceiptTax | undefined = undefined) {
+async function sellEspresso(receiptTemplates: () => Promise<ReceiptTemplate[]>, storeTax: StoreReceiptTax | undefined = undefined,
+  settings = noTaxSettings, changed?: SaleScreenProps['storeSettings']) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async () => ({ kind: 'retry', reason: 'network' }));
-  render(
+  const connector = { ...createWooCommerceConnector(), receiptTemplates };
+  const till = (storeSettings: SaleScreenProps['storeSettings']) =>
+    <SaleScreen {...props} storeSettings={storeSettings} storeTax={storeTax} connector={connector} />;
+  const { rerender } = render(till(settings), { wrapper: ({ children }) => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
         <OrderStoreReady />
-        <SaleScreen {...props} storeTax={storeTax} connector={{ ...createWooCommerceConnector(), receiptTemplates }} />
+        {children}
         <PortalHost />
       </OutboxProvider>
-    </SessionProvider>,
-  );
+    </SessionProvider>
+  ) });
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
+  if (changed) rerender(till(changed));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await takeCash(300);
 }
 
 test("the receipt stage passes the store's tax display to the store template", async () => {
   const t = html('tax', '<p>TAX:{{tax.breakdown}}:{{tax.display}}</p>');
-  await sellEspresso(async () => [t], { taxTotalDisplay: 'single', taxDisplayCart: 'incl', calcTaxes: true });
+  await sellEspresso(async () => [t], { taxTotalDisplay: 'single', taxDisplayCart: 'incl', calcTaxes: true },
+    { ...noTaxSettings, taxBasedOn: 'base' });
   const frame = await screen.findByTestId('store-receipt-frame');
   expect(frame.getAttribute('srcdoc')).toContain('TAX:single:incl');
+}, 20_000);
+
+test('store template keeps exclusive prices through payment', async () => {
+  const t = html('tax', '<p>TAX:{{tax.breakdown}}:{{tax.display}}</p>');
+  await sellEspresso(async () => [t], { taxTotalDisplay: 'single', calcTaxes: false },
+    { ...noTaxSettings, taxBasedOn: 'base' }, { ...noTaxSettings, pricesIncludeTax: true });
+  const frame = await screen.findByTestId('store-receipt-frame');
+  expect(frame.getAttribute('srcdoc')).toContain('TAX:single:excl');
 }, 20_000);
 
 test("the receipt stage shows the store's template in a sandboxed frame, and its done button starts a new sale", async () => {
