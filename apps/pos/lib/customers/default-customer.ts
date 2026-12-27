@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CustomerSummary } from '@tallyui/pos';
 import type { StoreInfo } from '../catalogue/store-info';
+import { saleTaxIds } from './sale-tax-ids';
 
 // v2's default_customer / default_customer_is_cashier: v2 writes an edit to its local store record only, never to
 // the server, so here it is per-device. Customer ids belong to one site: the stored object is keyed by site home URL.
@@ -49,7 +50,7 @@ export function effectiveDefaultCustomerSetting(store: Store, stored: DefaultCus
   return stored ?? { customerId: store.defaultCustomerId ?? 0, isCashier: store.defaultCustomerIsCashier ?? false };
 }
 
-const summary = ({ id, name, email }: CustomerSummary): CustomerSummary => ({ id, name, ...(email ? { email } : {}) });
+const summary = ({ id, name, email, taxIds }: CustomerSummary): CustomerSummary => ({ id, name, ...(email ? { email } : {}), ...saleTaxIds(taxIds) });
 
 /** v2's use-default-customer-id: the signed-in user when isCashier, else the chosen customer; null is Guest. */
 export async function resolveDefaultCustomer(

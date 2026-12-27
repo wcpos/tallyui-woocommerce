@@ -5,6 +5,7 @@ import type { Customer } from '@tallyui/core';
 import type { CustomerSummary } from '@tallyui/pos';
 import { CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@tallyui/components';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { saleTaxIds } from '../lib/customers/sale-tax-ids';
 import { customerInitials } from '../lib/customers/customer-table';
 import { UserIcon } from './icons';
 import { ChevronDownIcon } from './select-chevron';
@@ -72,7 +73,8 @@ export function CustomerPicker({ source, customer, onChange, face = 'chip', labe
 
   function pick(selected: Customer) {
     onChange({ id: selected.id, name: selected.name, ...(selected.email ? { email: selected.email } : {}),
-      ...(selected.billing ? { billing: selected.billing } : {}), ...(selected.shipping ? { shipping: selected.shipping } : {}) });
+      ...(selected.billing ? { billing: selected.billing } : {}), ...(selected.shipping ? { shipping: selected.shipping } : {}),
+      ...saleTaxIds(selected.taxIds) });
     close();
   }
 

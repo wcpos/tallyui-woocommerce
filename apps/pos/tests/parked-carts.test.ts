@@ -9,7 +9,8 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
-import { catalogueEntries, createOrderBuilder, saleTaxContexts, TaxProvider, useSale } from '@tallyui/pos';
+import { catalogueEntries, createOrderBuilder, saleTaxContexts, TAX_IDS_INVALID, TaxProvider, useSale } from '@tallyui/pos';
+import { saleTaxIds } from '../lib/customers/sale-tax-ids';
 import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, restoreCart } from '../lib/sale/parked-carts';
 import type { ParkedCart } from '../lib/sale/parked-carts';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -45,9 +46,10 @@ function orderFixture(withOrderDiscount = false) {
 }
 
 function restore(parked?: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>,
-  { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD', customLineFacts = undefined as ServerCapabilities['customLineFacts'] } = {}) {
+  { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD', customLineFacts = undefined as ServerCapabilities['customLineFacts'],
+    customerTaxIdsCopied = undefined as ServerCapabilities['customerTaxIdsCopied'] } = {}) {
   const { result } = renderHook(() => useSale({ currency, preventOverselling }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts }, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts, customerTaxIdsCopied }, taxContextFor,
     stockFor: preventOverselling ? id => traits.getStock(catalogue.find(product => String(product.id) === id)!) : undefined,
   }), {
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, {
@@ -109,19 +111,170 @@ test("parkCart keeps the customer's billing and shipping whole, and neither key 
   expect(Object.keys(parkCart({ ...orderFixture(), customer: gee }).customer!)).toEqual(['id', 'name', 'email']);
 });
 
-// #626, parked by the front desk (23 Nov): nothing puts tax ids on a sale's customer yet (the connector does not read
-// `tax_ids`, nothing calls `useSale().setTaxIds`, and no customer passed to setCustomer carries them). The first PR that
-// adds such a path also adds the next parked-cart schema version with an optional `taxIds` array and turns this todo into a
-// test, or a parked sale loses its tax ids.
-test.todo('#626: a parked sale resumes with its customer\'s taxIds; the next schema version stores them and migrates the one before unchanged');
+const taxIds = [{ type: 'eu_vat', value: 'DE123456789', country: 'DE', label: 'VAT' }, { type: 'au_abn', value: '51824753556' }];
+const elevenIds = Array.from({ length: 11 }, (_, index) => ({ type: 'eu_vat', value: `DE${index}` }));
 
-test.each([undefined, gee, { ...gee, billing, shipping }])('the v6 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, true] as const)("#626: a parked sale resumes with its customer's tax ids and total (customerTaxIdsCopied: %s)", async customerTaxIdsCopied => {
+  const options = { rate: 100000, customerTaxIdsCopied };
+  const onSale = { ...gee, taxIds, ...(customerTaxIdsCopied ? { taxIdSource: 'customer' } : {}) };
+  const { result } = restore(undefined, products, 2, { ...gee, taxIds }, undefined, options);
+  act(() => result.current.add(espressoEntry, traits));
+  expect(result.current.order.customer).toStrictEqual(onSale);
+  const parked = parkCart(result.current.order);
+  expect(parked.customer).toStrictEqual({ ...gee, taxIds });
+  const db = await createRxDatabase({
+    name: `parked_tax_ids_${crypto.randomUUID()}`, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    await parked_carts.insert(parked);
+    const stored = (await parked_carts.findOne(parked.id).exec())!.toJSON() as ParkedCart;
+    expect(stored).toStrictEqual(parked);
+    const { order, problems } = restore(stored, products, 2, undefined, undefined, options);
+    expect(problems).toEqual([]);
+    expect(order.customer).toStrictEqual(onSale);
+    expect(order.totalMinor).toBe(parked.totalMinor);
+    expect(order.totalMinor).toBe(330); // 3.00 plus 10%
+  } finally {
+    await db.remove();
+  }
+});
+
+test('#626: a tax id parks without its undefined fields, and an empty list without the key', () => {
+  const parkedIds = parkCart({ ...orderFixture(), customer: { ...gee, taxIds: [{ ...taxIds[1], country: undefined, label: undefined }] } });
+  expect(parkedIds.customer!.taxIds).toStrictEqual([taxIds[1]]);
+  expect(parkCart({ ...orderFixture(), customer: { ...gee, taxIds: [] } }).customer).not.toHaveProperty('taxIds');
+});
+
+test('#626: a default customer that resolves late leaves the parked customer and their tax ids on the sale', () => {
+  const walkIn = { id: '9', name: 'Walk-in' };
+  const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: typeof walkIn }) => useSale({ currency: 'USD' }, {
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer,
+  }), {
+    initialProps: {},
+    wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
+  });
+  const steps = restoreCart(result.current, { ...parkCart(orderFixture()), customer: { ...gee, taxIds } }, products, traits, 'USD');
+  act(() => { steps.next(result.current); });
+  // The step after the customer still has the sale of the render before the default customer, as in useCartRestore.
+  const before = result.current;
+  expect(before.order.customer).toStrictEqual({ ...gee, taxIds });
+  rerender({ defaultCustomer: walkIn });
+  expect(result.current.order.customer).toEqual(walkIn);
+  let step!: IteratorResult<void, string[]>;
+  act(() => { step = steps.next(before); });
+  while (!step.done) act(() => { step = steps.next(result.current); });
+  expect(step.value).toEqual([]);
+  expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Espresso', 'Cold Brew']);
+  expect(result.current.order.customer).toStrictEqual({ ...gee, taxIds });
+});
+
+type Customer = ParkedCart['customer'];
+
+/**
+ * Restores the fixture sale parked for `parkedFor`, with `late` as the till's default customer between the first step and the next.
+ * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all.
+ */
+function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxContextFor }: {
+  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
+} = {}) {
+  const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
+  const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: Customer }) => useSale({ currency: 'USD' }, {
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied }, defaultCustomer, taxContextFor,
+  }), {
+    initialProps: {},
+    wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
+  });
+  let calls = 0;
+  const given = (sale: ReturnType<typeof useSale>) => ({ ...sale, error: calls > accepted ? 'Not now' : sale.error,
+    setCustomer: (customer: Parameters<typeof sale.setCustomer>[0]) => { if (++calls <= accepted) sale.setCustomer(customer); } });
+  const { customer: _, ...cart } = parkCart(orderFixture());
+  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}) }, products, traits, 'USD');
+  act(() => { steps.next(given(result.current)); });
+  const before = result.current;
+  expect(before.order.customer).toStrictEqual(onSale(parkedFor));
+  if (late) {
+    // A guest sale has its first line by now, which keeps the default customer out: there the customer is put on by hand.
+    if (parkedFor) rerender({ defaultCustomer: late });
+    else act(() => result.current.setCustomer(late));
+    expect(result.current.order.customer).toStrictEqual(onSale(late));
+  }
+  let step!: IteratorResult<void, string[]>;
+  act(() => { step = steps.next(given(before)); });
+  while (!step.done) act(() => { step = steps.next(given(result.current)); });
+  const { order } = result.current;
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso', 'Cold Brew']);
+  return { order, problems: step.value, calls, expected: onSale(parkedFor) };
+}
+
+const otherIds = [{ type: 'eu_vat', value: 'FR12345678901', country: 'FR' }];
+const walkIn = { id: '9', name: 'Walk-in' };
+
+test.each<[string, Customer, Customer, true?]>([
+  ['row 1: the same customer with another tax id', { ...gee, taxIds }, { ...gee, taxIds: otherIds }],
+  ['row 1: the same, for a store that copies the ids', { ...gee, taxIds }, { ...gee, taxIds: otherIds }, true],
+  ['row 2: the same customer without tax ids', { ...gee, taxIds }, gee],
+  ['row 3: the same customer with tax ids the parked one lacks', gee, { ...gee, taxIds: otherIds }],
+  ['row 5: another customer', { ...gee, taxIds }, walkIn],
+  ['row 6: any customer on a guest sale', undefined, walkIn],
+])('#626: a late default customer leaves the parked one whole, %s', (_, parkedFor, late, customerTaxIdsCopied) => {
+  const { order, problems, expected } = resumeWithLateDefault(parkedFor, late, { customerTaxIdsCopied });
+  expect(problems).toEqual([]);
+  expect(order.customer).toStrictEqual(expected);
+});
+
+test('#626: row 4: a late default customer with another address leaves the parked address and its tax on the sale', () => {
+  const settings = { ...noTaxSettings, taxBasedOn: 'billing', baseTaxAddress: { country: 'US', state: 'CA', city: '', postcode: '' },
+    taxRateTable: [{ id: 1, country: 'US', state: 'CA', postcode: '', city: '', postcodes: [], cities: [], rate: '10.0000',
+      name: 'CA Tax', class: 'standard', priority: 1, compound: false, shipping: true, order: 0 }] } as StoreSettings;
+  const taxContextFor = saleTaxContexts(settings, { orderCreateVersion: 8 });
+  const parkedFor = { ...gee, billing: { address1: '1 Main St', city: 'Fresno', state: 'CA', postcode: '93650', country: 'US' } };
+  const { order, problems } = resumeWithLateDefault(parkedFor, { ...gee, billing: shipping }, { orderCreate: 8, taxContextFor });
+  expect(problems).toEqual([]);
+  expect(order.customer).toStrictEqual(parkedFor);
+  expect(order.totalMinor).toBe(1045); // 6.00 - 0.50 + 4.00 = 9.50, plus CA Tax 10% (0.95); Oregon has none
+});
+
+test.each<[string, NonNullable<Customer>]>([
+  ['keys in another order', { taxIds: [{ label: 'VAT', country: 'DE', value: 'DE123456789', type: 'eu_vat' }, taxIds[1]],
+    shipping: { country: 'US', postcode: '97201', state: 'OR', city: 'Portland', address1: '9 Dock Rd' }, billing, email: gee.email, name: gee.name, id: gee.id }],
+  ['an empty email and an empty list', { id: '7', name: 'Gee Four', email: '', taxIds: [] }],
+])('#626: row 8: an unchanged parked customer is set once in the whole restore, %s', (_, parkedFor) => {
+  const { order, problems, calls, expected } = resumeWithLateDefault(parkedFor, undefined, { customerTaxIdsCopied: true });
+  expect(problems).toEqual([]);
+  expect(order.customer).toEqual(expected);
+  expect(calls).toBe(1);
+});
+
+test.each<[string, Customer, Customer, string]>([
+  ['the parked customer', { ...gee, taxIds }, gee, 'Gee Four was refused: Not now.'],
+  ['a guest', undefined, walkIn, 'The customer could not be taken off this sale: Not now.'],
+])('#626: a sale that will not take %s back at the end says so once', (_, parkedFor, late, problem) => {
+  const { problems, calls } = resumeWithLateDefault(parkedFor, late, { accepted: 1 });
+  expect(calls).toBe(2);
+  expect(problems).toEqual([problem]);
+});
+
+test('#626: without the capability useSale refuses a customer with eleven tax ids, and takes them through saleTaxIds', () => {
+  const raw = restore().result;
+  act(() => raw.current.setCustomer({ ...gee, taxIds: elevenIds }));
+  expect(raw.current.order.customer).toBeNull();
+  expect(raw.current.error).toBe(TAX_IDS_INVALID);
+  const { result } = restore();
+  act(() => result.current.setCustomer({ ...gee, ...saleTaxIds(elevenIds) }));
+  expect(result.current.order.customer).toStrictEqual(gee);
+  expect(result.current.error).toBeNull();
+});
+
+test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v7 schema (#626) stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(6);
+    expect(parkedCartSchema.version).toBe(7);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -778,7 +931,7 @@ test('a flagged item the sale will not put back is reported, and the next line f
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
 });
 
-test('a v5 cart with a custom line migrates to v6 unchanged', async () => {
+test('a v5 cart with a custom line migrates to v7 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
   delete v5Schema.properties.lines.items.properties.custom.properties.virtual;
@@ -798,9 +951,40 @@ test('a v5 cart with a custom line migrates to v6 unchanged', async () => {
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(6);
+    expect(parked_carts.schema.version).toBe(7);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
+  } finally {
+    await db.remove();
+  }
+});
+
+test('#626: a v6 cart whose customer has addresses migrates to v7 unchanged and restores', async () => {
+  const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v6Schema.version = 6;
+  delete v6Schema.properties.customer.properties.taxIds;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_tax_ids_migration', multiInstance: false, storage };
+  const parked = parkCart({ ...orderFixture(), customer: { ...gee, billing, shipping } });
+  const identity = (doc: any) => doc;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({
+    parked_carts: { schema: v6Schema, migrationStrategies: { 1: identity, 2: identity, 3: identity, 4: identity, 5: identity, 6: identity } },
+  });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    expect(parked_carts.schema.version).toBe(7);
+    const carts = await parked_carts.find().exec();
+    expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
+    const { order, problems } = restore(carts[0].toJSON() as ParkedCart);
+    expect(problems).toEqual([]);
+    expect(order.customer).toStrictEqual({ ...gee, billing, shipping });
+    expect(order.totalMinor).toBe(950);
   } finally {
     await db.remove();
   }
