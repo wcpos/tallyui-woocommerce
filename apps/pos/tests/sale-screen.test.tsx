@@ -790,6 +790,50 @@ test('Checkout waits for the order store, then starts in the open session on the
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
 }, 20_000);
 
+test('Checkout says to reload when the order store has been opening for 20 seconds, and starts once it opens (#799)', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => { await held; return create(params); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let register!: ReturnType<typeof useRegister>;
+  function Probe() { register = useRegister(); return null; }
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+      <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+    </OutboxProvider></SessionProvider>);
+    act(() => { vi.advanceTimersByTime(19_999); });
+    fireEvent.click(screen.getByText('Espresso'));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()?.title).toBe('The till is still starting. Try again in a moment.');
+    expect(screen.queryByTestId('checkout-tender')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()?.title).toBe("This till can't save sales right now. Reload the page before you take payment.");
+    expect(screen.queryByTestId('checkout-tender')).toBeNull();
+    // The toast's own timer is a fake one, so it would never close by itself.
+    act(() => dismissToast());
+  } finally {
+    vi.useRealTimers();
+  }
+  release();
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
+  await waitFor(() => expect(register.session?.status).toBe('open'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
+  expect(warning()).toBeUndefined();
+}, 20_000);
+
 test('Checkout says the till cannot save sales when the order store failed to open', async () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const home = `https://shop.example/${crypto.randomUUID()}`;

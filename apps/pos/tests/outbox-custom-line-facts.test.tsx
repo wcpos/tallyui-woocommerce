@@ -128,6 +128,38 @@ test('openFailed follows the cashier from A to B and back to A', async () => {
   expect(log.mock.calls).toEqual([['Order store could not open', { error: error.message }]]);
 });
 
+test('openFailed turns true after 20 seconds of opening, for the cashier whose store it is (#799)', async () => {
+  const a = loadSession()!;
+  saveCashiers({ [a.site.home]: [{ ...a, tokens: { ...a.tokens, user: { id: 3, uuid: 'b', displayName: 'Sam' } } }] });
+  const storage = getRxStorageMemory();
+  storage.createStorageInstance = () => new Promise(() => {});
+  let auth!: ReturnType<typeof useSession>;
+  let failed: boolean | undefined;
+  function Probe() {
+    auth = useSession();
+    const outbox = useOutbox();
+    failed = outbox.enabled ? outbox.openFailed : undefined;
+    return null;
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    render(<SessionProvider><OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={storage}>
+      <Probe />
+    </OutboxProvider></SessionProvider>);
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(failed).toBe(true);
+    await act(async () => { await auth.switchCashier('b'); });
+    expect(auth.session?.tokens.user.uuid).toBe('b');
+    expect(failed).toBe(false);
+    act(() => { vi.advanceTimersByTime(19_999); });
+    expect(failed).toBe(false);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(failed).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('keeps the order across a keyed remount', async () => {
   const storage = getRxStorageMemory();
   let orders!: ReturnType<typeof useOrderOutbox>['orders'];
