@@ -115,10 +115,11 @@ function mountHttp(...answers: (() => Response)[]) {
     return answers[Math.min(reads++, answers.length - 1)]();
   });
   const connector = createWooCommerceConnector();
-  const { result } = renderHook(() => useTillPaymentMethods(connector, context));
+  const { result, rerender, unmount } = renderHook(({ saleId, hold }: { saleId?: string; hold?: boolean }) =>
+    useTillPaymentMethods(connector, context, hold, saleId), { initialProps: {} });
   // The connector warns about unreadable rows itself.
   const warnings = () => warn.mock.calls.filter(([text]) => text === 'till payment methods:').length;
-  return { result, reads: () => reads, warn, warnings };
+  return { result, rerender, unmount, reads: () => reads, warn, warnings };
 }
 
 test.each([null, JSON.stringify({ 'https://other.example': cashOnly })])(
@@ -187,7 +188,7 @@ test.each([
   const { result, reads } = mountHttp(rows(sent));
   await advance(60_000);
   expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
-  expect(reads()).toBe(1);
+  expect(reads()).toBe(2);
   expect(stored()).toEqual({ [baseUrl]: kept });
 });
 
@@ -209,7 +210,7 @@ test('L18: rows only for readers are an answer, not a failed read', async () => 
   expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
   expect(stored()).toEqual({ [baseUrl]: cardList });
   expect(stored()[baseUrl][0].capture.mode).toBe('reader');
-  expect(reads()).toBe(1);
+  expect(reads()).toBe(2);
 });
 
 test('L19: a stored empty list and a 404 leave no tiles and ask again after 60 seconds', async () => {
@@ -289,16 +290,16 @@ test.each([
   { methods: [], hold: true }, { methods: readers, hold: true },
 ])('L7: an unusable list is stored and can be retried ($methods, hold $hold)', async ({ methods, hold }) => {
   seed();
-  const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(methods).mockResolvedValue(cashOnly) };
+  const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(methods).mockResolvedValueOnce(methods).mockResolvedValue(cashOnly) };
   const { result } = renderHook(() => useTillPaymentMethods(connector, context, hold));
   await advance(60_000);
-  expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
   expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
   expect(stored()).toEqual({ [baseUrl]: methods });
   act(() => { result.current.retry(); result.current.retry(); });
   expect(result.current.reading).toBe(true);
   await advance();
-  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(3);
   expect(result.current.methods).toEqual(cashOnly);
   expect(result.current.problem).toBeUndefined();
 });
@@ -340,4 +341,190 @@ test.each([
   await advance();
   expect(result.current).toMatchObject({ ready: false, problem: 'unread', methods: [] });
   expect(localStorage.getItem(key)).toBe(raw);
+});
+
+// #739: the list is read again for each sale.
+const switchedOff = <T extends object>(row: T) => ({ ...row, pos_enabled: false });
+const both = rows([cashRow, cardRow]);
+const cashSwitchedOn = rows([cashRow, switchedOff(cardRow)]);
+const allOff = rows([switchedOff(cashRow), switchedOff(cardRow)]);
+const readersOnly = rows([{ ...cardRow, capture: { ...cardRow.capture, mode: 'reader' } }]);
+const offline = (): Response => { throw new TypeError('offline'); };
+const serverError = () => new Response(null, { status: 500 });
+const CASH = ['pos_cash'];
+const BOTH = ['pos_cash', 'pos_card'];
+
+test.each([
+  { row: 'Card switched off', first: both, then: cashSwitchedOn, before: BOTH, after: CASH },
+  { row: 'Card switched on', first: cashSwitchedOn, then: both, before: CASH, after: BOTH },
+  { row: 'a usable list after a failed read', first: serverError, then: both, before: [], after: BOTH },
+  { row: 'a usable list after an empty one', first: rows([]), then: both, before: [], after: BOTH },
+  { row: 'a usable list after all switched off', first: allOff, then: both, before: [], after: BOTH },
+])('S1: a new sale reads $row', async ({ first, then, before, after }) => {
+  const { result, rerender, reads } = mountHttp(first, then);
+  await advance();
+  expect(result.current.methods.map(m => m.id)).toEqual(before);
+  rerender({ saleId: 'sale-1' });
+  await advance();
+  expect(reads()).toBe(2);
+  expect(result.current).toMatchObject({ ready: true, problem: undefined });
+  expect(result.current.methods.map(m => m.id)).toEqual(after);
+  await advance(120_000);
+  expect(reads()).toBe(2);
+});
+
+test.each([
+  { row: 'offline', then: offline }, { row: 'a 500', then: serverError }, { row: 'unreadable rows', then: rows(unreadable) },
+  { row: 'a 404 with a stored list', then: notFound },
+])('S2: a new sale and $row keep the list the till has', async ({ then }) => {
+  const { result, rerender, reads } = mountHttp(both, then);
+  await advance();
+  const kept = stored();
+  rerender({ saleId: 'sale-1' });
+  await advance();
+  expect(reads()).toBe(2);
+  expect(result.current).toMatchObject({ ready: true, problem: undefined });
+  expect(result.current.methods.map(m => m.id)).toEqual(BOTH);
+  expect(stored()).toEqual(kept);
+  await advance(59_999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(3);
+});
+
+test.each([
+  { row: 'offline', then: offline }, { row: 'a 500', then: serverError }, { row: 'unreadable rows', then: rows(unreadable) },
+])('S3: a new sale and $row keep the till\'s own Cash and Card', async ({ then }) => {
+  const { result, rerender, reads } = mountHttp(notFound, then);
+  await advance();
+  rerender({ saleId: 'sale-1' });
+  await advance();
+  expect(result.current).toMatchObject({ ready: true, problem: undefined });
+  expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+  expect(localStorage.getItem(key)).toBeNull();
+  await advance(60_000);
+  expect(reads()).toBe(3);
+});
+
+test('S4: a new sale offline after everything was switched off still has no tiles', async () => {
+  seed();
+  const { result, rerender, reads } = mountHttp(allOff, offline);
+  await advance();
+  rerender({ saleId: 'sale-1' });
+  await advance();
+  expect(reads()).toBe(2);
+  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+});
+
+test.each([
+  { row: 'an empty list', first: rows([]) }, { row: 'every method switched off', first: allOff },
+  { row: 'only readers', first: readersOnly },
+])('S5: $row is asked again after 60 seconds, and a usable list ends it', async ({ first }) => {
+  seed();
+  const { result, reads, warnings } = mountHttp(first, both);
+  await advance(59_999);
+  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(reads()).toBe(1);
+  await advance(1);
+  expect(reads()).toBe(2);
+  expect(result.current.methods.map(m => m.id)).toEqual(BOTH);
+  await advance(120_000);
+  expect(reads()).toBe(2);
+  expect(warnings()).toBe(0);
+});
+
+test.each([
+  { row: 'Try again', first: rows([]), again: 'retry' }, { row: 'a new sale', first: rows([]), again: 'sale' },
+  { row: 'a new sale after a failure', first: serverError, again: 'sale' },
+])('S6: $row during the wait restarts the 60 seconds', async ({ first, again }) => {
+  const { result, rerender, reads } = mountHttp(first);
+  await advance(30_000);
+  if (again === 'sale') rerender({ saleId: 'sale-1' });
+  else act(() => { result.current.retry(); });
+  await advance(59_999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(3);
+});
+
+test('S7: an unmount during the wait after an empty list reads nothing more', async () => {
+  const { unmount, reads } = mountHttp(rows([]));
+  await advance(30_000);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
+  await advance(60_000);
+  expect(reads()).toBe(1);
+});
+
+test('S8: only a new sale reads again, never the same one or none', async () => {
+  const { rerender, reads } = mountHttp(both);
+  await advance();
+  for (const [saleId, expected] of [['sale-1', 2], ['sale-1', 2], [undefined, 2], [undefined, 2], ['sale-2', 3]] as const) {
+    rerender({ saleId });
+    await advance();
+    expect(reads()).toBe(expected);
+  }
+});
+
+test('S9: a sale already there on mount does not double the first read', async () => {
+  const connector = { paymentMethods: vi.fn().mockResolvedValue(cashOnly) };
+  renderHook(() => useTillPaymentMethods(connector, context, false, 'sale-1'));
+  await advance();
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(1);
+});
+
+test('S10: without a connector a sale reads nothing', async () => {
+  const request = vi.fn(context);
+  const { result } = renderHook(() => useTillPaymentMethods(undefined, request, false, 'sale-1'));
+  await advance(60_000);
+  expect(request).not.toHaveBeenCalled();
+  expect(result.current.methods).toBe(APP_PAYMENT_METHODS);
+});
+
+/** A till with Cash and Card and a sale begun, whose read the test answers itself. */
+async function mountPending() {
+  let answer!: (methods: readonly PaymentMethodDescriptor[]) => void;
+  let fail!: (error: Error) => void;
+  const connector = { paymentMethods: vi.fn().mockResolvedValueOnce(APP_PAYMENT_METHODS)
+    .mockReturnValueOnce(new Promise((resolve, reject) => { answer = resolve; fail = reject; })) };
+  const hook = renderHook(({ saleId, hold }: { saleId?: string; hold?: boolean }) =>
+    useTillPaymentMethods(connector, context, hold, saleId), { initialProps: {} });
+  await advance();
+  hook.rerender({ saleId: 'sale-1' });
+  await advance();
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  return { ...hook, connector, answer, fail };
+}
+
+test('S11: the list stays up while the read runs, and a second sale adds no request', async () => {
+  const { result, rerender, connector, answer } = await mountPending();
+  expect(result.current).toMatchObject({ ready: true, reading: true, methods: APP_PAYMENT_METHODS });
+  rerender({ saleId: 'sale-2' });
+  await advance();
+  expect(connector.paymentMethods).toHaveBeenCalledTimes(2);
+  answer(cashOnly);
+  await advance();
+  expect(result.current).toMatchObject({ ready: true, reading: false, methods: cashOnly });
+});
+
+test('S12: an answer during an open payment waits until it closes', async () => {
+  const { result, rerender, answer } = await mountPending();
+  rerender({ saleId: 'sale-1', hold: true });
+  answer(cashOnly);
+  await advance();
+  expect(result.current.methods).toEqual(APP_PAYMENT_METHODS);
+  rerender({ saleId: 'sale-1', hold: false });
+  expect(result.current.methods).toEqual(cashOnly);
+});
+
+test.each(['answer', 'failure'])('S13: an unmount during the read ignores its %s', async kind => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { unmount, answer, fail } = await mountPending();
+  const kept = stored();
+  unmount();
+  if (kind === 'answer') answer(cashOnly); else fail(new Error('offline'));
+  await advance();
+  expect(stored()).toEqual(kept);
+  expect(warn).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });
