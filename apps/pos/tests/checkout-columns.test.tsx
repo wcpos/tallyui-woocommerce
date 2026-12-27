@@ -82,11 +82,14 @@ test.each([
   ['unread', 'The payment methods could not be read from the store.'],
   ['none', "This store has no payment method the till can use. Switch one on in the store's POS settings."],
 ])('%s: checkout shows an alert, Retry and Cancel without payment tiles', async (problem, message) => {
-  const read = vi.fn().mockResolvedValueOnce(problem === 'unread' ? new Response(null, { status: 500 })
-    : Response.json({ schema: 1, contract: '1.3', methods: [] })).mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const failing = async () => problem === 'unread' ? new Response(null, { status: 500 })
+    : Response.json({ schema: 1, contract: '1.3', methods: [] });
+  // The till reads when it opens and again at the first product of the sale.
+  const read = vi.fn().mockImplementationOnce(failing).mockImplementationOnce(failing).mockResolvedValueOnce(new Response(null, { status: 404 }));
   const fetch = globalThis.fetch;
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
   await checkout({ problem: true });
+  expect(read).toHaveBeenCalledTimes(2);
   const alert = screen.getByTestId('tender-methods-problem');
   expect(alert.getAttribute('role')).toBe('alert');
   expect(alert.textContent).toBe(message);
@@ -96,7 +99,7 @@ test.each([
   const retry = screen.getByTestId('tender-methods-retry');
   expect(retry.textContent).toBe('Try again');
   fireEvent.click(retry);
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
   expect(retry.getAttribute('aria-disabled') === 'true' || retry.hasAttribute('disabled')).toBe(true);
   await screen.findByTestId('tender-method-pos_cash');
 }, 20_000);

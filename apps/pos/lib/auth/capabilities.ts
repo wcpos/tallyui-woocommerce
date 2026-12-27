@@ -103,6 +103,11 @@ export function canEditStock(cashier: CashierCapabilities): boolean {
   return cashier.registry !== true || (cashier.known && cashier.granted.includes('edit_woocommerce_pos_stock'));
 }
 
+/** Whether the cashier may see other cashiers' sales (v2 user-capabilities.ts:118); an unread list fails closed (ADR 0006). */
+export function canViewOthersSales(cashier: CashierCapabilities): boolean {
+  return cashier.registry !== true || (cashier.known && cashier.granted.includes('view_others_woocommerce_pos_sales'));
+}
+
 export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabilities {
   const granted = new Set(cashier.known ? cashier.granted : []);
   // Unknown fails closed by ADR 0006, where v2 fails open.

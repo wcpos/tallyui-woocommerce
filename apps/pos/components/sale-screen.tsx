@@ -203,7 +203,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   }));
   // ADR-094 D5: the split path's payment-method descriptors; it mounts the pane only once a connector has answered.
   const splitConnector = outbox.enabled && props.multiplePayments === true && auth?.session ? connector : undefined;
-  const tillMethods = useTillPaymentMethods(splitConnector, requestContext, sale.stage.kind === 'tender');
+  const tillMethods = useTillPaymentMethods(splitConnector, requestContext, sale.stage.kind === 'tender',
+    sale.order.lineItems.length > 0 ? sale.order.id : undefined);
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.

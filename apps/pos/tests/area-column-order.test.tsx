@@ -70,22 +70,22 @@ async function renderCustomers() {
 
 test('Orders: Move up on Total draws it before Payment Method, stores it, keeps it over a remount, and Restore undoes it', async () => {
   await renderOrders();
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Payment Method', 'Total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
   expect(cells('history-row-901').slice(-2)).toEqual(['Cash', '$6.00']);
-  const moved = ['Status', 'Order Number', 'Customer', 'Date Created', 'Total', 'Payment Method'];
+  const moved = ['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Total', 'Payment Method'];
   open('orders');
   move('orders', 'total', 'up');
   expect(headers()).toEqual(moved);
   expect(cells('history-row-901').slice(-2)).toEqual(['$6.00', 'Cash']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'total', 'payment_method']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'total', 'payment_method']);
 
   cleanup();
   await renderOrders();
   expect(headers()).toEqual(moved);
   open('orders');
   fireEvent.click(screen.getByTestId('orders-display-restore'));
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Payment Method', 'Total']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method', 'total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total']);
 });
 
 test('Customers: Move down on First Name puts Last Name first, in the header and the cells', async () => {

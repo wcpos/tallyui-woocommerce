@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -142,4 +142,15 @@ test.each<{ name: string; reply: () => Response; registry: boolean }>([
   const fetchImpl = vi.fn<typeof fetch>(async () => reply());
   expect(await fetchPermissionRegistry(session, headers, fetchImpl as unknown as typeof fetch)).toBe(registry);
   expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${session.site.wcposApiUrl}/site`, { headers });
+});
+
+const VIEW_OTHERS = 'view_others_woocommerce_pos_sales';
+test.each<{ name: string; cashier: CashierCapabilities; allowed: boolean }>([
+  { name: 'no registry, nothing granted', cashier: { known: true, granted: [] }, allowed: true },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: false }, allowed: true },
+  { name: 'registry, granted', cashier: { known: true, granted: [VIEW_OTHERS], registry: true }, allowed: true },
+  { name: 'registry, not granted', cashier: { known: true, granted: ['void_woocommerce_pos_sales'], registry: true }, allowed: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, allowed: false },
+])("others' sales: $name gives $allowed", ({ cashier, allowed }) => {
+  expect(canViewOthersSales(cashier)).toBe(allowed);
 });

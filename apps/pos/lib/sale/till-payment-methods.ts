@@ -41,8 +41,10 @@ export function useTillPaymentMethods(
   connector: Pick<TallyConnector, 'paymentMethods'> | undefined,
   context: () => SyncContext,
   hold = false,
+  /** The sale that has something in it. A new one reads the list again (#739). */
+  saleId?: string,
 ) {
-  // undefined while loading, null after a failure without a stored list.
+  // undefined while loading, null after a failure with no list to fall back on.
   const [answer, setAnswer] = useState<{ connector: typeof connector; methods: readonly PaymentMethodDescriptor[] | null }>();
   const result = answer?.connector === connector ? answer?.methods : undefined;
   const [held, setHeld] = useState<readonly PaymentMethodDescriptor[]>();
@@ -89,6 +91,8 @@ export function useTillPaymentMethods(
           throw new Error('The store sent no usable payment list.');
         }
         setAnswer({ connector, methods: tiles });
+        // Nothing to take a payment with is an answer, but the till cannot sell on it: ask again, as after a failure.
+        if (tiles.length === 0) timer = setTimeout(read, 60_000);
         // Only an answer with a readable row replaces the stored list.
         if (builtIn || empty) return;
         const lists = storedLists();
@@ -98,7 +102,9 @@ export function useTillPaymentMethods(
         if (cancelled) return;
         if (!warned.current) console.warn('till payment methods:', error);
         warned.current = true;
-        setAnswer({ connector, methods: request ? storedMethods(request.baseUrl) : null });
+        // A failed read never takes away the list the till has in memory.
+        const kept = request ? storedMethods(request.baseUrl) : null;
+        setAnswer(now => ({ connector, methods: kept ?? (now?.connector === connector ? now?.methods : null) ?? null }));
         timer = setTimeout(read, 60_000);
       } finally {
         running = false;
@@ -109,6 +115,8 @@ export function useTillPaymentMethods(
     void read();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [connector, context]);
+  // After the effect above: on mount its first read is already running, so this adds none.
+  useEffect(() => { if (saleId) retry.current(); }, [saleId]);
 
   // Keep the first usable tiles in an open payment, never its loading or problem message.
   useEffect(() => {
