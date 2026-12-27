@@ -15,15 +15,21 @@ import { OpenSaleReceipt } from '../components/open-sale-receipt';
 import { OrderDetailView } from '../components/order-detail';
 import { OrdersScreen } from '../components/orders-screen';
 import { ReceiptCopyLine } from '../components/receipt-identity';
+import { SaleScreen } from '../components/sale-screen';
 import { areaColumnsKey } from '../lib/area-columns';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
+import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { dateTimeLabel, dayHeading, dayKey, dayLabel, orderRowCells, orderTableItems } from '../lib/orders/order-days';
 import type { OrderHistorySource } from '../lib/orders/order-history';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { StoreSettingsProvider, useStoreZone } from '../lib/sale/store-settings-context';
+import { textPropsOf } from './classes-of';
+import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
+import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
+import { takeCash } from './tender-helpers';
 
 const tokyo = 'Asia/Tokyo';
 const now = new Date('2026-11-10T16:40Z');
@@ -293,3 +299,80 @@ test('the order identity shows the Tokyo day and time', async () => {
   render(<OrderDetailView order={order} onReceipt={vi.fn()} onClose={vi.fn()} />, { wrapper: Providers });
   await waitFor(() => expect(screen.getByTestId('order-modal-identity').textContent).toContain('Today · 01:30'));
 });
+
+test('a phone coupon that expired a minute before Tokyo midnight reads Expires Yesterday', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 });
+  const db = await createTallyDatabase({ connector: createWooCommerceConnector(), name: `coupons_zone_${crypto.randomUUID()}`, storage: getRxStorageMemory() });
+  try {
+    await db.coupons.bulkInsert([{ uuid: 'c-1', id: 1, code: 'before', discount_type: 'percent', amount: '5',
+      date_expires_gmt: '2026-11-10T14:59:00', used_by: [], status: 'publish' }]);
+    render(<CouponsScreen coupons={db.coupons} currency="USD" locale="en-GB" onBack={vi.fn()} />, { wrapper: Providers });
+    await waitFor(() => expect(screen.getByTestId('coupon-row-meta-before').textContent).toContain('Expires Yesterday'));
+  } finally {
+    cleanup();
+    await db.close();
+  }
+});
+
+test('the coupon expiry filter opens on the Tokyo today, and its calendar marks and takes that day', async () => {
+  const db = await createTallyDatabase({ connector: createWooCommerceConnector(), name: `coupons_zone_${crypto.randomUUID()}`, storage: getRxStorageMemory() });
+  try {
+    const base = { discount_type: 'percent', amount: '5', used_by: [], status: 'publish' };
+    await db.coupons.bulkInsert([
+      { ...base, uuid: 'c-1', id: 1, code: 'before', date_expires_gmt: '2026-11-10T14:59:00' },
+      { ...base, uuid: 'c-2', id: 2, code: 'midnight', date_expires_gmt: '2026-11-10T15:00:00' },
+    ]);
+    render(<CouponsScreen coupons={db.coupons} currency="USD" locale="en-GB" onBack={vi.fn()} />, { wrapper: Providers });
+    // Midnight falls between these two in Tokyo and not on the test machines, so the store's zone has arrived.
+    await waitFor(() => {
+      expect(screen.getByTestId('coupon-expiry-before').textContent).toBe('10 Nov 2026');
+      expect(screen.getByTestId('coupon-expiry-midnight').textContent).toBe('11 Nov 2026');
+    });
+    const pill = screen.getByTestId('filter-pill-date_expires_gmt');
+    const doneShowsToday = () => {
+      fireEvent.click(screen.getByTestId('coupons-expires-done'));
+      expect(pill.textContent).toBe('Today');
+      expect(screen.getByTestId('coupons-row-midnight')).not.toBeNull();
+      expect(screen.queryByTestId('coupons-row-before')).toBeNull();
+    };
+    fireEvent.click(pill);
+    doneShowsToday();
+    // The chosen day is drawn as chosen, not as today: choose another day first.
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByTestId('coupon-filter-expires-yesterday'));
+    const day = screen.getByTestId('coupons-expires-calendar-day-2026-11-11');
+    expect(textPropsOf(within(day).getByText('11')).classes).toEqual(expect.arrayContaining(['font-medium', 'text-primary']));
+    fireEvent.click(day);
+    doneShowsToday();
+  } finally {
+    cleanup();
+    await db.close();
+  }
+});
+
+test('the receipt of a store order shows the Tokyo date and time', async () => {
+  await showOrders();
+  fireEvent.click(screen.getByTestId('history-open-901'));
+  fireEvent.click(await screen.findByTestId('order-modal-receipt'));
+  const receipt = within(await screen.findByTestId('receipt-print-area'));
+  expect(await receipt.findByText(/^Nov 11, 2026, 1:30\sAM$/u)).not.toBeNull();
+});
+
+test('the receipt of a finished sale shows the Tokyo date and time', async () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  render(<OutboxProvider storage={wrappedValidateAjvStorage({ storage: getRxStorageMemory() })}
+    transportFor={() => ({ send: async () => ({ kind: 'retry', reason: 'network' }) })}>
+    <OrderStoreReady />
+    <SaleScreen storeSettings={noTaxSettings} connector={{ ...createWooCommerceConnector(), receiptTemplates: async () => [] }}
+      currency={stores[0].currency} products={products} storeName={stores[0].name} cashierName="Paul" cashierRef="2"
+      status="ready" onSignOut={vi.fn()} />
+  </OutboxProvider>, { wrapper: Providers });
+  await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await screen.findByTestId('receipt-order');
+  const receipt = within(screen.getByTestId('receipt-print-area'));
+  expect(await receipt.findByText(/^Nov 11, 2026, 1:40\sAM$/u)).not.toBeNull();
+}, 20_000);
