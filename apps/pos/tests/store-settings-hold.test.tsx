@@ -1,12 +1,13 @@
 // #728: the store refuses only the tax settings. The session is held, and a new token asks for them again by itself.
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { SessionHoldBanner } from '../components/session-hold-banner';
 import { StoreSettingsGate } from '../components/store-settings-gate';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
+import { useTillStoreSettings } from '../lib/sale/use-till-store-settings';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 
@@ -249,7 +250,17 @@ test.each(['', 't1 '])('a stored token %j, which no request can carry, offers Lo
   await pass(60_000);
   expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
   // The connector sends nothing at all with an empty token.
-  if (accessToken !== '') expect(askedFor('/taxes/classes')).toEqual(['Bearer t1']);
+  expect(askedFor('/taxes/classes')).toEqual(accessToken === '' ? [] : ['Bearer t1']);
+});
+
+test('an empty token, which the connector itself refuses, tells the session to hold', async () => {
+  const stored = loadSession()!;
+  const session = { ...stored, tokens: { ...stored.tokens, accessToken: '' } };
+  const hold = vi.fn();
+  storeAnswers(() => new Response(null, { status: 401 }));
+  renderHook(() => useTillStoreSettings(session, hold));
+  await waitFor(() => expect(hold).toHaveBeenCalledWith(''));
+  expect(asked).toEqual([]);
 });
 
 test('a renewed token no request can carry is never asked with, and Log in stays', async () => {
