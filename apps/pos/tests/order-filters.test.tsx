@@ -46,15 +46,20 @@ async function setup(fields: OrderHistorySource['fields'] = ['status', 'customer
   row: StoreOrder = order, paymentMethods?: readonly PaymentMethodDescriptor[], canViewOthersSales?: boolean) {
   const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
   const onCustomerSearch = vi.fn().mockResolvedValue([{ id: '7', name: 'Ada Lovelace' }]);
-  render(<SessionProvider><OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
+  // The same history and providers for every render, so a rerender changes the right alone.
+  const history = { fields, list };
+  const storage = getRxStorageMemory();
+  const transportFor = () => ({ send: async () => ({ kind: 'results' as const, results: [] }) });
+  const ui = (allowed?: boolean) => <SessionProvider><OutboxProvider storage={storage} transportFor={transportFor}>
     <OrderStoreReady />
-    <OrdersScreen onBack={() => {}} history={{ fields, list }} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch}
-      paymentMethods={paymentMethods} canViewOthersSales={canViewOthersSales} />
+    <OrdersScreen onBack={() => {}} history={history} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch}
+      paymentMethods={paymentMethods} canViewOthersSales={allowed} />
     <PortalHost />
-  </OutboxProvider></SessionProvider>);
+  </OutboxProvider></SessionProvider>;
+  const { rerender } = render(ui(canViewOthersSales));
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
   await screen.findByTestId('history-row-901');
-  return { list, onCustomerSearch };
+  return { list, onCustomerSearch, setRight: (allowed: boolean) => rerender(ui(allowed)) };
 }
 
 test('resting scope shows only supported pills and does not count as a filter', async () => {
@@ -204,4 +209,38 @@ test.each<{ name: string; fields?: OrderHistorySource['fields']; allowed?: boole
   expect(chip.getAttribute('role')).toBeNull();
   fireEvent.click(chip);
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+test("a picked cashier and the filter on them go with the right to see others' sales; the other filters stay", async () => {
+  const { list, setRight } = await setup(undefined, { ...order, cashierId: '7' }, undefined, true);
+  fireEvent.click(screen.getByTestId('order-filter-status'));
+  fireEvent.click(await screen.findByTestId('order-filter-status-processing'));
+  fireEvent.click(await screen.findByTestId('history-901-cashier-chip'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, cashierId: '7', status: 'processing' }));
+  setRight(false);
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, status: 'processing' }));
+  expect(screen.getByTestId('order-filter-status').textContent).toContain('Processing');
+  expect(screen.getByTestId('order-filter-cashier').textContent).toContain('Paul');
+  fireEvent.click(screen.getByTestId('order-filter-cashier'));
+  expect(await screen.findByTestId('order-filter-cashier-2')).not.toBeNull();
+  expect(screen.queryByTestId('order-filter-cashier-7')).toBeNull();
+});
+
+test.each([
+  { name: 'no cashier', take: () => fireEvent.click(screen.getByTestId('order-filter-cashier-remove')), query: { createdVia: 'woocommerce-pos' } },
+  { name: 'the signed-in cashier', take: async () => {
+    fireEvent.click(screen.getByTestId('order-filter-cashier'));
+    fireEvent.click(await screen.findByTestId('order-filter-cashier-2'));
+  }, query: scope },
+])('a picked cashier stays on offer after a change to $name, which losing the right leaves alone', async ({ take, query }) => {
+  const { list, setRight } = await setup(undefined, { ...order, cashierId: '7' }, undefined, true);
+  fireEvent.click(screen.getByTestId('history-901-cashier-chip'));
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await take();
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, query));
+  fireEvent.click(screen.getByTestId('order-filter-cashier'));
+  expect((await screen.findByTestId('order-filter-cashier-7')).textContent).toContain('Cashier #7');
+  setRight(false);
+  await vi.waitFor(() => expect(screen.queryByTestId('order-filter-cashier-7')).toBeNull());
+  expect(list).toHaveBeenCalledTimes(3);
 });

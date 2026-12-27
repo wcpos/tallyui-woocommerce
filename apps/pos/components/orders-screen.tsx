@@ -60,6 +60,11 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
   // Cashiers picked from a row's chip: the bar's Cashier options start with the signed-in one alone.
   const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
+  // They go with the right to see others' sales, and so does a filter on one of them: no name or list outlives the right.
+  if (!canViewOthersSales && picked.length > 0) {
+    setPicked([]);
+    if (picked.some(o => o.value === value.cashierId)) setValue({ ...value, cashierId: initial.cashierId });
+  }
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.

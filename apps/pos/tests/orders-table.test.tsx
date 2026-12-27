@@ -8,7 +8,7 @@ import { CARD_CLASSES, classesOf } from './classes-of';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
 import { dateTimeLabel, dayHeading, dayLabel, orderRowCells, orderTableItems, storeTone } from '../lib/orders/order-days';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const setWidth = (width: number) => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 844, scale: 1, fontScale: 1 });
 // jsdom's window is narrower than NARROW_WIDTH, so every test starts on the wide table; the phone tests set 390.
@@ -412,6 +412,11 @@ test("Created Via is a muted icon labelled with the order's origin, in the Order
   expect(cell.querySelector('svg')).not.toBeNull();
   // An image, not a control: no button to press and no tab stop of its own.
   expect(cell.querySelector('[role="button"], button, [tabindex="0"]')).toBeNull();
+  const icon = within(cell).getByRole('img', { name: 'Online Store' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.pointerEnter(icon);
+  act(() => { vi.advanceTimersByTime(150); });
+  expect(screen.getByRole('tooltip').textContent).toBe('Online Store');
   for (const id of ['orders-head-created_via', 'history-v0-created-via']) {
     expect(classesOf(id), id).toEqual(expect.arrayContaining(['w-[46px]', 'flex-none']));
     expect(classesOf(id), id).not.toContain('flex-1');
