@@ -10,6 +10,7 @@ export default function Connect() {
   // v2 connect.tsx:57-58: the open form folds the sites; expanding one closes it.
   return <ConnectForm startSignIn={startSignIn} signInError={error}
     saved={savedSites.length > 0 ? fold => <SavedSites {...fold} sites={savedSites}
-      onOpenPos={async (home, uuid) => { await signInSaved(home, uuid); router.replace('/catalogue'); }}
+      // Not replace: a till still mounted under the signed-out page would get a second one on top of it (#750).
+      onOpenPos={async (home, uuid) => { await signInSaved(home, uuid); router.dismissTo('/catalogue'); }}
       onSignInAt={startSignInAt} onRemoveUser={removeSaved} onRemoveSite={removeSavedSite} /> : undefined} />;
 }
