@@ -1,10 +1,23 @@
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useVoidSale } from '../lib/sale/use-void-sale';
-import { getToasts } from '../lib/toast/toast';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { createOrderBuilder } from '@tallyui/pos';
 
 afterEach(cleanup);
+afterEach(() => dismissToast());
+
+test('Void closes the till message and offers Undo', () => {
+  const say = vi.fn();
+  const sale = {
+    stage: { kind: 'cart' }, newSale: vi.fn(),
+    order: { lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
+  };
+  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say }));
+  act(() => result.current.voidSale());
+  expect(say).toHaveBeenCalledExactlyOnceWith(undefined);
+  expect(getToasts()).toMatchObject([{ title: 'Order removed', action: { label: 'Undo' } }]);
+});
 
 test('row 30: refused Void offers no Undo', () => {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });

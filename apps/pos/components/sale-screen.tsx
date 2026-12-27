@@ -48,6 +48,7 @@ import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, li
 import { unmetStock } from '../lib/stock/conditions';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
+import { sayAboutCashier, sayAtTill } from '../lib/toast/till-message';
 import { withRemovedToasts } from '../lib/toast/removed-from-cart-toast';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import type { ParkedCartCollection } from '../lib/sale/parked-carts';
@@ -67,6 +68,7 @@ import { StoreReceipt } from './store-receipt';
 import { ReceiptTemplateRow } from './receipt-template-row';
 import { ReceiptPaidMoment } from './receipt-paid-moment';
 import { ReceiptStoreLine } from './receipt-store-line';
+import { ReceiptNotSent } from './receipt-not-sent';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
@@ -221,15 +223,14 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
   useCheckoutBack(() => leaveCheckout(sale, outbox.enabled && props.multiplePayments === true, requestCancel),
     { enabled: sale.stage.kind === 'tender' && !cancelling });
-  const [message, setMessage] = useState<string>();
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
   const parkedDrafts = useParkedDrafts(draftCollection);
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
-    catalogueReady: props.status === 'ready', say: setMessage,
+    catalogueReady: props.status === 'ready', say: sayAtTill,
   });
-  const startTender = useTenderStart(sale, { register, say: setMessage });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill });
   function startTenderChecked(method: 'cash' | 'external') {
     // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
     if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);
@@ -248,6 +249,11 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [listOpen, setListOpen] = useState(false);
   // Leaving the cart stage unmounts the strip, which uncovers the cart: coming back never finds the list open (v2 cart/tabs.tsx:109-114).
   useEffect(() => { if (sale.stage.kind !== 'cart') setListOpen(false); }, [sale.stage.kind]);
+  useEffect(() => { if (sale.stage.kind === 'receipt') sayAtTill(undefined); }, [sale.stage.kind]);
+  useEffect(() => () => {
+    sayAtTill(undefined);
+    sayAboutCashier(undefined);
+  }, []);
   const [variants, setVariants] = useState<CatalogueEntry<any>[]>();
   // v2's autoShowReceipt off (use-complete-order-flow.ts): with no auto print either, a finished sale goes straight
   // back to an empty till, once per order. With auto print on, the receipt stage renders so the print area exists.
@@ -260,16 +266,15 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
-  const voiding = useVoidSale(sale, { resumeCart, say: setMessage, openedAt: currentOpenedAt });
+  const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt });
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
     hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
-    // The till stays usable while a switch waits: its answer goes behind a message that appeared meanwhile. Two asks
-    // can share one refusal: a text already shown is not added again.
-    say: text => setMessage(shown => !text || !shown ? text : shown.includes(text) ? shown : `${shown} ${text}`),
+    // Its own toast: a refused switch may not close what a resumed sale lost.
+    say: sayAboutCashier,
   });
-  // Not in the message state: adding a product clears that one, and the switch still waits.
-  const messageLine = [message, switching && 'Switching cashier…'].filter(Boolean).join(' ') || undefined;
+  // A line, not a toast: it stands for as long as the switch waits, up to 30 s.
+  const messageLine = switching ? 'Switching cashier…' : undefined;
   const checkout = {
     onCheckout: () => { void startTenderChecked(props.multiplePayments !== true && singleMethods[0]?.id === 'pos_card' ? 'external' : 'cash'); },
     actions: [{ label: 'Order details', onPress: () => setDetailsOpen(true) }],
@@ -287,8 +292,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const runChord = (action: () => Promise<string | null>) => {
     if (chordBusy.current) return;
     chordBusy.current = true;
-    action().then(result => { if (typeof result === 'string') setMessage(result); },
-      error => setMessage(error instanceof Error ? error.message : String(error)))
+    action().then(result => { if (typeof result === 'string') sayAtTill(result); },
+      error => sayAtTill(error instanceof Error ? error.message : String(error)))
       .finally(() => { chordBusy.current = false; });
   };
   // v2 provider.tsx:57-75 selectOrder: the strip's carts wrap at both ends; the blank cart sits past the last one.
@@ -315,16 +320,16 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     try {
       const entries = catalogueEntries([doc], connector.traits.product, { currency });
       if (!entries.length) {
-        setMessage(`${connector.traits.product.getName(doc)} has no options to sell`);
+        sayAtTill(`${connector.traits.product.getName(doc)} has no options to sell`);
         return;
       }
       // v2 variable-actions.tsx:44-57 opens the variations popover for every variable product: a lone variation
       // that leaves an attribute open ("Any") waits on the cashier's pick; any other lone entry adds at once.
       const groups = connector.traits.product.getVariantOptions?.(doc) ?? [];
       if (entries.length === 1 && !needsAnyPick(groups, [entries[0].variant])) onAdd(entries[0]);
-      else { setVariants(entries); setMessage(undefined); }
+      else setVariants(entries);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      sayAtTill(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -351,10 +356,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       if (typeof result !== 'string') cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
       if (typeof result !== 'string' && stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
       setVariants(undefined);
-      setMessage(undefined);
       return true;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      sayAtTill(error instanceof Error ? error.message : String(error));
       return false;
     }
   }
@@ -465,10 +469,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}
             // v2 cart/tabs.tsx: the count toggles the list (:352); a tab press (:280-284) and + (:438-445) close it.
             openOrders={<OpenOrderTabs parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
-              onSelect={id => { setListOpen(false); return resume(id); }} onNew={() => { setListOpen(false); return park(); }} onError={setMessage}
+              onSelect={id => { setListOpen(false); return resume(id); }} onNew={() => { setListOpen(false); return park(); }} onError={sayAtTill}
               onOpenList={() => setListOpen(open => !open)} listOpen={listOpen} compact={phoneLayout} />}
             openOrdersList={<OpenOrdersList parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
-              onSelect={resume} onClose={() => setListOpen(false)} onError={setMessage} leaving={!listOpen} />} listOpen={listOpen} />
+              onSelect={resume} onClose={() => setListOpen(false)} onError={sayAtTill} leaving={!listOpen} />} listOpen={listOpen} />
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}
             note={sale.order.note} onNoteChange={sale.setNote} onVoid={voidOffered ? voiding.voidSale : undefined}
             onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined} />
@@ -529,6 +533,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             copies: printCount,
           })} />
           </>}
+          <ReceiptNotSent order={receiptOrder} />
           </ReceiptPrintSheet>
           </ReceiptZoom>
           {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}

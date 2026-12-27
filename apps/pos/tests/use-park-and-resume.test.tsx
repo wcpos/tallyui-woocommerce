@@ -12,6 +12,8 @@ import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
+import { sayAtTill } from '../lib/toast/till-message';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { memoryStorage } from './memory-storage';
 import products from './fixtures/products.json';
 
@@ -48,6 +50,7 @@ beforeEach(async () => {
   collection = parked_carts;
 });
 afterEach(async () => {
+  dismissToast();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -60,7 +63,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
   const parkedRenders: ParkedCart[][] = [];
-  const say = vi.fn();
+  const say = vi.fn(sayAtTill);
   const { result, unmount } = renderHook(() => {
     const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } });
     const sale = { ...real, ...(applyCoupon ? { applyCoupon } : {}), ...(newSale ? { newSale } : {}) };
@@ -127,6 +130,21 @@ function holdInsert() {
 const stored = async () => (await collection.find().exec()).map(doc => doc.toJSON() as ParkedCart);
 
 const ESPRESSO_AND_COLD_BREW = [['80', 2], ['84', 1]];
+
+test('a successful park closes the till message', async () => {
+  const { result, openLine, say } = await setup([]);
+  openLine();
+  expect(await press(() => result.current.park())()).toBeNull();
+  expect(say).toHaveBeenCalledExactlyOnceWith(undefined);
+});
+
+test('a failed park returns the failure without closing the till message', async () => {
+  const { result, openLine, say } = await setup([]);
+  openLine();
+  vi.spyOn(collection, 'insert').mockRejectedValue(new Error('disk full'));
+  expect(await press(() => result.current.park())()).toBe('disk full');
+  expect(say).not.toHaveBeenCalledWith(undefined);
+});
 
 test('P1: a resume that breaks leaves the parked sale stored beside the open one', async () => {
   const { result, openLine, lines } = await setup([parkedSale], { productTraits: brokenTraits });
@@ -530,6 +548,7 @@ test('P24: a held sale that comes back by itself says both troubles in one messa
   deletion.reject(new Error('disk full'));
   await waitFor(() => expect(say).toHaveBeenCalledTimes(2));
   expect(say.mock.calls).toEqual([[undefined], [`${TEN_REMOVED} ${NOT_REMOVED}`]]);
+  expect(getToasts()).toMatchObject([{ title: `${TEN_REMOVED} ${NOT_REMOVED}` }]);
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
 });
 

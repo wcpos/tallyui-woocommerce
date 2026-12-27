@@ -1,5 +1,5 @@
 import { noTaxSettings } from './fixtures/store-settings';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -8,11 +8,13 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import { getBoundRegisterId, readRegister, RegisterSaleSavingError, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { REGISTER_SESSIONS_DEFAULT, REGISTER_SESSIONS_KEY, useRegisterSessionsSetting } from '../lib/register/register-setting';
+import { dismissToast } from '../lib/toast/toast';
 import { sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -42,7 +44,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function setup(options: { multiplePayments?: boolean } = {}) {
   let register!: ReturnType<typeof useRegister>;
@@ -60,6 +62,7 @@ async function setup(options: { multiplePayments?: boolean } = {}) {
             multiplePayments={options.multiplePayments}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
           <PortalHost />
+          <Toaster />
         </RegisterProvider>
       </OutboxProvider>
     </SessionProvider>,
@@ -101,7 +104,7 @@ test('sessions on: Cash refuses without an open session and stays in the cart', 
   act(() => app.register.setSetting(true));
   expect(app.register.enabled).toBe(true);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  expect(await screen.findByText('Open the register to take payment.')).not.toBeNull();
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
   expect(screen.getByTestId('cart-checkout')).not.toBeNull();
   expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
