@@ -64,8 +64,8 @@ export function useTillPaymentMethods(
       let request: SyncContext | undefined;
       let notFound = false;
       let empty = false;
-      let switchedOn = false;
-      // The connector gives one result for a 404 and unreadable rows, and one for no rows, rows switched off and unreadable limits.
+      let notSwitchedOff = false;
+      // The connector gives one result for a 404 and unreadable rows, and one for no rows, rows switched off and unreadable switches or limits.
       const notingFetch: typeof fetch = async (input, init) => {
         const response = await fetchWithDeadline(input, init);
         if (!String(input).endsWith('/payment-methods')) return response;
@@ -74,7 +74,7 @@ export function useTillPaymentMethods(
         const body = response.ok ? await response.clone().json().catch(() => undefined) : undefined;
         const sent: unknown[] = Array.isArray(body?.methods) ? body.methods : [];
         empty = Array.isArray(body?.methods) && sent.length === 0;
-        switchedOn = sent.some(row => (row as { pos_enabled?: unknown } | null)?.pos_enabled === true);
+        notSwitchedOff = sent.some(row => (row as { pos_enabled?: unknown } | null)?.pos_enabled !== false);
         return response;
       };
       try {
@@ -84,8 +84,8 @@ export function useTillPaymentMethods(
         const tiles = tillPaymentMethods(methods);
         const builtIn = tiles === APP_PAYMENT_METHODS && methods !== tiles;
         // A plugin update answers 404 for some seconds: with a stored list that is a failed read, not an old plugin.
-        // Rows switched on and none left is one too: the connector could not read them.
-        if ((builtIn && (!notFound || storedMethods(request.baseUrl))) || (switchedOn && methods.length === 0)) {
+        // Rows not switched off and none left is one too: the connector could not read them.
+        if ((builtIn && (!notFound || storedMethods(request.baseUrl))) || (notSwitchedOff && methods.length === 0)) {
           throw new Error('The store sent no usable payment list.');
         }
         setAnswer({ connector, methods: tiles });

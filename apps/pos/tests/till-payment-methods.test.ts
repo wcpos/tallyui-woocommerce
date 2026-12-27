@@ -100,6 +100,9 @@ const unreadable = [{ ...cashRow, schema: 2 }, { ...cardRow, capture: null }];
 const badLimit = (row: typeof cashRow | typeof cardRow) => ({
   ...row, capabilities: { ...row.capabilities, amount: { ...row.capabilities.amount, max: 'lots' } },
 });
+// JSON leaves an undefined field out.
+const noSwitch = { ...cashRow, pos_enabled: undefined };
+const textSwitch = { ...cashRow, pos_enabled: 'true' };
 const notFound = () => new Response(null, { status: 404 });
 const rows = (methods: unknown[]) => () => Response.json({ ...forkList, methods });
 const cardList = [expect.objectContaining({ id: 'pos_card', title: 'Card' })];
@@ -135,6 +138,8 @@ test.each([
   { row: 'a 404', answer: notFound }, { row: 'only unreadable rows', answer: rows(unreadable) },
   { row: 'only unreadable limits', answer: rows([badLimit(cashRow), badLimit(cardRow)]) },
   { row: 'an unreadable row beside a row switched off', answer: rows([unreadable[0], { ...cardRow, pos_enabled: false }]) },
+  { row: 'only a row without a switch', answer: rows([noSwitch]) },
+  { row: 'only a row with a text switch', answer: rows([textSwitch]) },
 ])('L12: $row keeps the stored list and asks again after 60 seconds', async ({ answer }) => {
   seed();
   const { result, reads, warnings } = mountHttp(answer, rows([cardRow]));
@@ -154,6 +159,7 @@ test.each([
 
 test.each([
   { row: 'rows', sent: unreadable }, { row: 'limits', sent: [badLimit(cashRow), badLimit(cardRow)] },
+  { row: 'switches (missing)', sent: [noSwitch] }, { row: 'switches (text)', sent: [textSwitch] },
 ])('L13: only unreadable $row without a stored list leave no tiles and ask again', async ({ sent }) => {
   const { result, reads } = mountHttp(rows(sent));
   await advance();
@@ -185,9 +191,11 @@ test.each([
   expect(stored()).toEqual({ [baseUrl]: kept });
 });
 
-test('L17: a row with an unreadable limit does not hold back the usable one', async () => {
+test.each([
+  { row: 'an unreadable limit', beside: badLimit(cashRow) }, { row: 'no switch', beside: noSwitch },
+])('L17: a row with $row does not hold back the usable one', async ({ beside }) => {
   seed();
-  const { result, reads } = mountHttp(rows([badLimit(cashRow), cardRow]));
+  const { result, reads } = mountHttp(rows([beside, cardRow]));
   await advance(60_000);
   expect(result.current).toMatchObject({ ready: true, problem: undefined, methods: cardList });
   expect(stored()).toEqual({ [baseUrl]: cardList });
@@ -200,7 +208,22 @@ test('L18: rows only for readers are an answer, not a failed read', async () => 
   await advance(60_000);
   expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
   expect(stored()).toEqual({ [baseUrl]: cardList });
+  expect(stored()[baseUrl][0].capture.mode).toBe('reader');
   expect(reads()).toBe(1);
+});
+
+test('L19: a stored empty list and a 404 leave no tiles and ask again after 60 seconds', async () => {
+  localStorage.setItem(key, JSON.stringify({ [baseUrl]: [] }));
+  const { result, reads } = mountHttp(notFound, rows([cardRow]));
+  await advance();
+  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(stored()).toEqual({ [baseUrl]: [] });
+  await advance(59_999);
+  expect(reads()).toBe(1);
+  await advance(1);
+  expect(reads()).toBe(2);
+  expect(result.current).toMatchObject({ ready: true, problem: undefined, methods: cardList });
+  expect(stored()).toEqual({ [baseUrl]: cardList });
 });
 
 test('L16: Try again restarts the 60 seconds instead of adding a second timer', async () => {
