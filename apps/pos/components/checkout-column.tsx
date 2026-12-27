@@ -64,7 +64,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}
-        {tiles.length > 0 ? <TenderPane key={tiles.map(method => method.id).join()} sale={sale} methods={tiles} voiding={voiding} />
+        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} />
           : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>
