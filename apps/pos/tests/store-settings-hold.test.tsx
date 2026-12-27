@@ -1,4 +1,5 @@
 // #728: the store refuses only the tax settings. The session is held, and a new token asks for them again by itself.
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -16,6 +17,8 @@ const FAILED = "Could not load the store's tax settings.";
 const RENEWAL_MS = 5 * 60 * 1000;
 let asked: { path: string; auth: string | undefined }[];
 let heldSeen: boolean[];
+let sessionsSeen: ReturnType<typeof useSession>['session'][];
+let statesSeen: ReturnType<typeof useTillStoreSettingsState>[];
 let switchCashier: (uuid: string) => Promise<void>;
 
 beforeEach(() => {
@@ -23,6 +26,8 @@ beforeEach(() => {
   for (const key of ['localStorage', 'sessionStorage']) vi.stubGlobal(key, memoryStorage());
   asked = [];
   heldSeen = [];
+  sessionsSeen = [];
+  statesSeen = [];
   const home = 'https://shop.example';
   saveSession({
     site: { name: 'Store', home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
@@ -66,11 +71,14 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 function Till() {
   const { held, ...session } = useSession();
+  const store = useTillStoreSettingsState();
   heldSeen.push(held);
+  sessionsSeen.push(session.session);
+  statesSeen.push(store);
   switchCashier = session.switchCashier;
   return <>
     <span data-testid="held">{String(held)}</span>
-    <StoreSettingsGate store={useTillStoreSettingsState()}>{() => <span data-testid="sale" />}</StoreSettingsGate>
+    <StoreSettingsGate store={store}>{() => <span data-testid="sale" />}</StoreSettingsGate>
   </>;
 }
 const renderTill = () => render(<SessionProvider><StoreSettingsProvider><Till /><SessionHoldBanner /></StoreSettingsProvider></SessionProvider>);
@@ -230,4 +238,44 @@ test('a renewal that answers with the refused token again brings the banner back
   expect(screen.getByTestId('held').textContent).toBe('true');
   expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
   expect(askedFor('/taxes/classes')).toEqual(['Bearer t1']);
+});
+
+test.each([
+  { answer: 'everything', classes: () => Response.json([]), shown: () => screen.findByTestId('sale'), held: 'false' },
+  { answer: 'a refusal', classes: () => new Response(null, { status: 401 }), shown: () => screen.findByText(REFUSED), held: 'true' },
+])('a parent that renders again hands out the same session and asks the store for nothing ($answer)', async ({ classes, shown, held }) => {
+  let renderAgain!: () => void;
+  let changeUnrelated!: () => void;
+  const Unrelated = ({ count }: { count: number }) => <span data-testid="unrelated">{count}</span>;
+  // The tree is made inside the parent, so each render of it makes new elements and renders the session provider again.
+  function Parent() {
+    const [, setRenders] = useState(0);
+    const [unrelated, setUnrelated] = useState(0);
+    renderAgain = () => setRenders(count => count + 1);
+    changeUnrelated = () => setUnrelated(count => count + 1);
+    return <>
+      <SessionProvider><StoreSettingsProvider><Till /><SessionHoldBanner /></StoreSettingsProvider></SessionProvider>
+      <Unrelated count={unrelated} />
+    </>;
+  }
+  storeAnswers(classes);
+  render(<Parent />);
+  await shown();
+  await pass(1000);
+  expect(screen.getByTestId('held').textContent).toBe(held);
+  const requests = asked.length;
+  const renders = sessionsSeen.length;
+  const session = sessionsSeen.at(-1);
+  const state = statesSeen.at(-1);
+
+  for (let i = 0; i < 5; i++) await act(async () => { renderAgain(); });
+  await act(async () => { changeUnrelated(); });
+  await pass(1000);
+  expect(asked).toHaveLength(requests);
+  const sessionsSince = sessionsSeen.slice(renders);
+  expect(sessionsSince.length).toBeGreaterThan(0);
+  // No loop: at most two renders for each of the six changes.
+  expect(sessionsSince.length).toBeLessThanOrEqual(12);
+  for (const seen of sessionsSince) expect(seen).toBe(session);
+  for (const seen of statesSeen.slice(renders)) expect(seen).toBe(state);
 });
