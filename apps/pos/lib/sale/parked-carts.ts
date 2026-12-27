@@ -146,7 +146,8 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 }
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
-  'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote'>;
+  'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote' |
+  'capabilities' | 'removal' | 'remove' | 'restore'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -178,7 +179,15 @@ export function* restoreCart(
       let added = sale.addCustomLine(item);
       if (added === CUSTOM_FACT_REFUSED) {
         added = sale.addCustomLine({ ...item, virtual: false, downloadable: false });
-        if (typeof added !== 'string') problems.push(`${line.name} is no longer marked virtual or downloadable: this store does not record it.`);
+        // Below 5 counts as unread: a failed status read gives 3, and no store below 5 takes a custom item, so nothing is lost by
+        // keeping the flags. addCustomLine refuses them, so the line goes off and back on with them, as the cart's Undo does it.
+        const unread = (sale.capabilities?.orderCreate ?? 0) < 5;
+        const removal = unread && typeof added !== 'string' ? sale.removal('line', added.id) : null;
+        if (removal) {
+          const { virtual, downloadable } = line.custom;
+          sale.remove(removal.id);
+          added = sale.restore({ ...removal, item: { ...removal.item, ...(virtual ? { virtual } : {}), ...(downloadable ? { downloadable } : {}) } }) ?? added;
+        } else if (typeof added !== 'string') problems.push(`${line.name} is no longer marked virtual or downloadable: this store does not record it.`);
       }
       if (typeof added === 'string') { problems.push(`${line.name} was refused: ${added}.`); continue; }
       sale = yield;

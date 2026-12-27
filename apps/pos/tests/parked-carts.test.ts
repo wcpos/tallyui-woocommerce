@@ -719,6 +719,65 @@ test('a store that no longer records the facts gets the line back without the fl
   expect(order.totalMinor).toBe(950);
 });
 
+const BOTH = { virtual: true, downloadable: true } as const;
+
+test('a flagged item reopened while the store status is unread keeps both flags, its discount and its total', () => {
+  const { order, problems } = restore(parkedGiftCards(BOTH), products, 3);
+  expect(problems).toEqual([]);
+  expect(order.lineItems).toHaveLength(1);
+  expect(order.lineItems[0]).toMatchObject({ custom: true, name: 'Gift card', unitPriceMinor: 500, quantity: 2, discounts: [lineDiscount], ...BOTH });
+  expect(order.totalMinor).toBe(950);
+});
+
+test('flags kept through an unread status are parked again and come back on a store that records them', () => {
+  const again = parkCart(restore(parkedGiftCards(BOTH), products, 3).order);
+  expect(again.lines[0].custom).toStrictEqual({ priceMinor: 500, taxStatus: 'none', ...BOTH });
+  const { order, problems } = restore(again, products, 14, undefined, undefined, FACTS);
+  expect(problems).toEqual([]);
+  expect(order.lineItems).toMatchObject([{ name: 'Gift card', discounts: [lineDiscount], ...BOTH }]);
+  expect(order.totalMinor).toBe(950);
+});
+
+// 5 is the lowest version that counts as read.
+test.each([5, 14])('flags kept through an unread status go, with the message, once the store is read at %i without the facts', orderCreate => {
+  const again = parkCart(restore(parkedGiftCards(BOTH), products, 3).order);
+  const { order, problems } = restore(again, products, orderCreate);
+  expect(problems).toEqual(['Gift card is no longer marked virtual or downloadable: this store does not record it.']);
+  expect(order.lineItems).toHaveLength(1);
+  expect(order.lineItems[0]).not.toHaveProperty('virtual');
+  expect(order.lineItems[0]).not.toHaveProperty('downloadable');
+  expect(order.totalMinor).toBe(950);
+});
+
+test('a flagged item reopened while the status is unread keeps its place between two products', () => {
+  const parked = parkedGiftCards(BOTH);
+  const [espresso, coldBrew] = parkCart(orderFixture()).lines;
+  const { order, problems } = restore({ ...parked, lines: [espresso, ...parked.lines, coldBrew] }, products, 3);
+  expect(problems).toEqual([]);
+  expect(order.lineItems.map(({ name, virtual, downloadable }) => [name, virtual, downloadable])).toEqual([
+    ['Espresso', undefined, undefined], ['Gift card', true, true], ['Cold Brew', undefined, undefined],
+  ]);
+  expect(order.totalMinor).toBe(1900); // 5.50 + 9.50 + 4.00
+});
+
+test.each([['virtual', 'downloadable'], ['downloadable', 'virtual']])('an item with only %s keeps it while the status is unread, and gets no %s key', (kept, absent) => {
+  const { order, problems } = restore(parkedGiftCards({ [kept]: true }), products, 3);
+  expect(problems).toEqual([]);
+  expect(order.lineItems[0]).toHaveProperty(kept, true);
+  expect(order.lineItems[0]).not.toHaveProperty(absent);
+});
+
+test('a flagged item the sale will not put back is reported, and the next line follows', () => {
+  const parked = parkedGiftCards(BOTH);
+  const { result } = restore(undefined, products, 3);
+  const refusing = () => ({ ...result.current, restore: () => 'Not now' });
+  const steps = restoreCart(refusing(), { ...parked, lines: [...parked.lines, parkCart(orderFixture()).lines[1]] }, products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(refusing()); }); while (!step!.done);
+  expect(step!.value).toEqual(['Gift card was refused: Not now.']);
+  expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
+});
+
 test('a v5 cart with a custom line migrates to v6 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
