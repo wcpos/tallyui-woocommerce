@@ -19,6 +19,7 @@ import { StoreSettingsProvider, useHoldStoreSettings, useStoreSettingsSync, useT
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
+import { openAddMenuItem } from './cart-head-helpers';
 import { takeCash } from './tender-helpers';
 
 const mocks = vi.hoisted(() => ({ session: null as unknown, storeSettings: vi.fn() }));
@@ -123,11 +124,13 @@ test('S2: during a sale the new rate waits, the sheet says so, and it applies wh
   expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
 });
 
-const EMPTY = { lineItems: [], payments: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'note'>;
+const EMPTY = { lineItems: [], payments: [], discounts: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'discounts' | 'coupons' | 'note'>;
 const one = [{ id: '1' }] as never;
 test.each([
   ['an empty cart', 'cart', EMPTY, false],
   ['only a note', 'cart', { ...EMPTY, note: 'To go' }, true],
+  ['only an order discount', 'cart', { ...EMPTY, discounts: one }, true],
+  ['only a coupon', 'cart', { ...EMPTY, coupons: one }, true],
   ['an empty cart with empty lists', 'cart', { ...EMPTY, fees: [], shipping: [] }, false],
   ['a product', 'cart', { ...EMPTY, lineItems: one }, true],
   ['only a fee', 'cart', { ...EMPTY, fees: one }, true],
@@ -297,6 +300,50 @@ test.each([10, 20])('empty cart note at %i%%', async percent => {
   fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
   expect((screen.getByLabelText('Customer note') as HTMLTextAreaElement).value).toBe('To go');
 });
+
+test.each([
+  { percent: 20, removed: false },
+  { percent: 10, removed: false },
+  { percent: 20, removed: true },
+])('empty cart discount at $percent%, removed=$removed', async ({ percent, removed }) => {
+  await renderTill();
+  openAddMenuItem('discount');
+  const dialog = within(screen.getByTestId('add-discount-dialog'));
+  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '10' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
+  if (removed) {
+    fireEvent.click(screen.getByText('Espresso'));
+    fireEvent.click(screen.getByRole('button', { name: /^Remove discount Order discount 10%/ }));
+    fireEvent.click(screen.getByTestId('cart-line-total'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+    expect(screen.getByTestId('cart-empty')).not.toBeNull();
+  }
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  mocks.storeSettings.mockResolvedValue(taxed(percent));
+  sync();
+  await synced(2);
+  const held = screen.queryByTestId('tax-rates-held')?.textContent;
+  fireEvent.click(screen.getByTestId('tax-rates-close'));
+  if (!removed) {
+    fireEvent.click(screen.getByText('Espresso'));
+    const footer = within(screen.getByTestId('cart-footer'));
+    expect(within(footer.getByText('Total').parentElement!).getByText(/^\$/).textContent).toBe('$2.97');
+    expect(within(footer.getByText('Discount').parentElement!).getByText('−$0.30')).not.toBeNull();
+    expect(cartTax()).toEqual(['$0.27']);
+    expect(held).toBe(percent === 10 ? undefined : 'Store settings changed; this applies after the current sale');
+    if (percent === 10) return;
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    await takeCash(1000);
+    const receipt = within((await screen.findByTestId('receipt-order')).parentElement!);
+    fireEvent.click(receipt.getByRole('button', { name: 'New sale' }));
+  }
+  fireEvent.click(await screen.findByText('Espresso'));
+  const footer = within(screen.getByTestId('cart-footer'));
+  expect(footer.queryByText('Discount')).toBeNull();
+  expect(cartTax()).toEqual(['$0.60']);
+  expect(within(footer.getByText('Total').parentElement!).getByText('$3.60')).not.toBeNull();
+}, 20_000);
 
 const zero = { ...taxed(20), moneyFormat: { decimals: 0 } };
 test('decimals change on receipt', async () => {
