@@ -8,7 +8,7 @@ import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { StoreSettings } from '@tallyui/core';
+import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import { catalogueEntries, createOrderBuilder, saleTaxContexts, TaxProvider, useSale } from '@tallyui/pos';
 import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, restoreCart } from '../lib/sale/parked-carts';
 import type { ParkedCart } from '../lib/sale/parked-carts';
@@ -45,9 +45,9 @@ function orderFixture(withOrderDiscount = false) {
 }
 
 function restore(parked?: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>,
-  { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD' } = {}) {
+  { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD', customLineFacts = undefined as ServerCapabilities['customLineFacts'] } = {}) {
   const { result } = renderHook(() => useSale({ currency, preventOverselling }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate }, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts }, taxContextFor,
     stockFor: preventOverselling ? id => traits.getStock(catalogue.find(product => String(product.id) === id)!) : undefined,
   }), {
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, {
@@ -111,9 +111,9 @@ test("parkCart keeps the customer's billing and shipping whole, and neither key 
 
 // #626, parked by the front desk (23 Nov): nothing puts tax ids on a sale's customer yet (the connector does not read
 // `tax_ids`, nothing calls `useSale().setTaxIds`, and no customer passed to setCustomer carries them). The first PR that
-// adds such a path also adds parked-cart schema v6 with an optional `taxIds` array and turns this todo into a test, or a
-// parked sale loses its tax ids.
-test.todo('#626: a parked sale resumes with its customer\'s taxIds; schema v6 stores them and migrates v5 unchanged');
+// adds such a path also adds the next parked-cart schema version with an optional `taxIds` array and turns this todo into a
+// test, or a parked sale loses its tax ids.
+test.todo('#626: a parked sale resumes with its customer\'s taxIds; the next schema version stores them and migrates the one before unchanged');
 
 test.each([undefined, gee, { ...gee, billing, shipping }])('the v5 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
@@ -668,6 +668,83 @@ test('a sale with only a custom line keeps its number in another store currency,
   const { order, problems } = restore(parkCart(result.current.order), products, 5, undefined, undefined, { currency: 'EUR' });
   expect(problems).toEqual([]);
   expect(order.lineItems).toMatchObject([{ custom: true, name: 'Gift wrap', unitPriceMinor: 300 }]);
+});
+
+const FACTS = { customLineFacts: { virtual: true, downloadable: true } } as const;
+
+/** Two Gift cards at $5.00 less a $0.50 line discount, marked with `facts`, as they are parked. */
+function parkedGiftCards(facts: { virtual?: boolean; downloadable?: boolean }) {
+  const { result } = restore(undefined, products, 14, undefined, undefined, FACTS);
+  act(() => {
+    const added = result.current.addCustomLine({ name: 'Gift card', priceMinor: 500, quantity: 2, taxStatus: 'none', ...facts });
+    result.current.applyDiscount((added as { id: string }).id, lineDiscount);
+  });
+  return parkCart(result.current.order);
+}
+
+test('a virtual and downloadable custom line is stored and comes back with both flags and the same total', async () => {
+  const parked = parkedGiftCards({ virtual: true, downloadable: true });
+  expect(parked.lines[0].custom).toStrictEqual({ priceMinor: 500, taxStatus: 'none', virtual: true, downloadable: true });
+  const db = await createRxDatabase({
+    name: 'parked_custom_facts', multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    await parked_carts.insert(parked);
+    const stored = (await parked_carts.findOne(parked.id).exec())!.toJSON();
+    expect(stored).toStrictEqual(parked);
+    const { order, problems } = restore(stored, products, 14, undefined, undefined, FACTS);
+    expect(problems).toEqual([]);
+    expect(order.lineItems).toMatchObject([{ custom: true, name: 'Gift card', virtual: true, downloadable: true }]);
+    expect(order.totalMinor).toBe(parked.totalMinor);
+    expect(order.totalMinor).toBe(950);
+  } finally {
+    await db.remove();
+  }
+});
+
+test('a custom line with neither flag parks neither key', () => {
+  expect(Object.keys(parkedGiftCards({}).lines[0].custom!)).toEqual(['priceMinor', 'taxStatus']);
+});
+
+test('a store that no longer records the facts gets the line back without the flags, and says so', () => {
+  const { order, problems } = restore(parkedGiftCards({ virtual: true, downloadable: true }), products, 14);
+  expect(problems).toEqual(['Gift card is no longer marked virtual or downloadable: this store does not record it.']);
+  expect(order.lineItems).toHaveLength(1);
+  expect(order.lineItems[0]).toMatchObject({ custom: true, name: 'Gift card', unitPriceMinor: 500, quantity: 2, discounts: [lineDiscount] });
+  expect(order.lineItems[0]).not.toHaveProperty('virtual');
+  expect(order.lineItems[0]).not.toHaveProperty('downloadable');
+  expect(order.totalMinor).toBe(950);
+});
+
+test('a v5 cart with a custom line migrates to v6 unchanged', async () => {
+  const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v5Schema.version = 5;
+  delete v5Schema.properties.lines.items.properties.custom.properties.virtual;
+  delete v5Schema.properties.lines.items.properties.custom.properties.downloadable;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_custom_facts_migration', multiInstance: false, storage };
+  const parked = parkedGiftCards({});
+  const identity = (doc: any) => doc;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({
+    parked_carts: { schema: v5Schema, migrationStrategies: { 1: identity, 2: identity, 3: identity, 4: identity, 5: identity } },
+  });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    expect(parked_carts.schema.version).toBe(6);
+    const carts = await parked_carts.find().exec();
+    expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
+  } finally {
+    await db.remove();
+  }
 });
 
 test.each([0, 1])('reports a refused add or quantity with stock %i and restores the following line', stock_quantity => {

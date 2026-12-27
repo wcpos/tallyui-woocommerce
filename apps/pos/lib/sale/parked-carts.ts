@@ -1,13 +1,14 @@
 import type { CustomerAddress, ProductTraits } from '@tallyui/core';
 import type { Discount, Order, useSale } from '@tallyui/pos';
 import type { RxCollection, RxJsonSchema } from 'rxdb';
-import { catalogueEntries } from '@tallyui/pos';
+import { catalogueEntries, CUSTOM_FACT_REFUSED } from '@tallyui/pos';
 
 export interface ParkedLine {
   productId: string; variantId?: string; quantity: number; name: string; discounts: Discount[];
   sku?: string; picks?: Record<string, string>;
   price?: { unitMinor: number; regularMinor?: number; taxInclusive: boolean };
-  custom?: { priceMinor: number; sku?: string; taxClass?: string; taxStatus: 'taxable' | 'none' };
+  custom?: { priceMinor: number; sku?: string; taxClass?: string; taxStatus: 'taxable' | 'none';
+    virtual?: true; downloadable?: true };
 }
 export interface ParkedCharge {
   name: string; amountMinor: number; taxStatus: 'taxable' | 'none'; taxClass?: string;
@@ -26,7 +27,7 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 5, primaryKey: 'id', type: 'object',
+  version: 6, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
@@ -47,6 +48,7 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
         custom: { type: 'object', properties: {
           priceMinor: { type: 'integer' }, sku: { type: 'string' }, taxClass: { type: 'string' },
           taxStatus: { type: 'string', enum: ['taxable', 'none'] },
+          virtual: { type: 'boolean' }, downloadable: { type: 'boolean' },
         }, required: ['priceMinor', 'taxStatus'], additionalProperties: false },
         discounts: { type: 'array', items: {
           type: 'object', properties: {
@@ -89,7 +91,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v2 carts have no coupons.
 // v3 customers have no addresses, and they restore taxed on the shop base.
 // v4 carts have no currency and their catalogue lines no parked prices, and they restore at today's catalogue prices.
-export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc };
+// v5 custom lines have no virtual or downloadable flag.
+export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
+  6: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -109,14 +113,15 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
       ...(order.customer.billing ? { billing: definedFields(order.customer.billing) } : {}),
       ...(order.customer.shipping ? { shipping: definedFields(order.customer.shipping) } : {}),
       // No taxIds yet (#626): the first PR that puts them on the sale's customer (setTaxIds, a connector read, or a
-      // customer passed to setCustomer with them) adds them here with schema v6, and turns the #626 test.todo into a test.
+      // customer passed to setCustomer with them) adds them here with the next schema version, and turns the #626 test.todo into a test.
     } } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
-      regularUnitPriceMinor, taxInclusive, anyAttributes, attributes }) => ({
+      regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
       productId, ...(custom ? { custom: {
         priceMinor: unitPriceMinor, taxStatus: taxStatus ?? 'taxable',
         ...(sku ? { sku } : {}), ...(taxClass !== undefined ? { taxClass } : {}),
+        ...(virtual === true ? { virtual } : {}), ...(downloadable === true ? { downloadable } : {}),
       } } : {
         ...(variantId !== undefined ? { variantId } : {}), ...(sku ? { sku } : {}),
         price: { unitMinor: unitPriceMinor, taxInclusive, ...(regularUnitPriceMinor !== undefined ? { regularMinor: regularUnitPriceMinor } : {}) },
@@ -169,7 +174,12 @@ export function* restoreCart(
   const rename: { lineId: string; name: string }[] = [];
   for (const line of parked.lines) {
     if (line.custom) {
-      const added = sale.addCustomLine({ name: line.name, quantity: line.quantity, ...line.custom });
+      const item = { name: line.name, quantity: line.quantity, ...line.custom };
+      let added = sale.addCustomLine(item);
+      if (added === CUSTOM_FACT_REFUSED) {
+        added = sale.addCustomLine({ ...item, virtual: false, downloadable: false });
+        if (typeof added !== 'string') problems.push(`${line.name} is no longer marked virtual or downloadable: this store does not record it.`);
+      }
       if (typeof added === 'string') { problems.push(`${line.name} was refused: ${added}.`); continue; }
       sale = yield;
       for (const discount of line.discounts) {
