@@ -66,6 +66,7 @@ import { StoreReceipt } from './store-receipt';
 import { ReceiptTemplateRow } from './receipt-template-row';
 import { ReceiptPaidMoment } from './receipt-paid-moment';
 import { ReceiptStoreLine } from './receipt-store-line';
+import { ReceiptNotSent } from './receipt-not-sent';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
@@ -518,6 +519,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             copies: printCount,
           })} />
           </>}
+          <ReceiptNotSent order={receiptOrder} />
           </ReceiptPrintSheet>
           </ReceiptZoom>
           {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
