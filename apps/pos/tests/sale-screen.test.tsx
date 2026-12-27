@@ -790,7 +790,7 @@ test('Checkout waits for the order store, then starts in the open session on the
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
 }, 20_000);
 
-test('Checkout says to reload when the order store has been opening for 15 seconds, and starts once it opens (#799)', async () => {
+test('Checkout says to reload when the order store has been opening for 20 seconds, and starts once it opens (#799)', async () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const home = `https://shop.example/${crypto.randomUUID()}`;
   saveSession({
@@ -811,7 +811,7 @@ test('Checkout says to reload when the order store has been opening for 15 secon
     render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
       <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
     </OutboxProvider></SessionProvider>);
-    act(() => { vi.advanceTimersByTime(14_999); });
+    act(() => { vi.advanceTimersByTime(19_999); });
     fireEvent.click(screen.getByText('Espresso'));
     fireEvent.click(screen.getByTestId('cart-checkout'));
     expect(warning()?.title).toBe('The till is still starting. Try again in a moment.');

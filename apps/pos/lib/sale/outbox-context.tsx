@@ -13,7 +13,8 @@ import { orderTransport, ownerToken } from './order-transport';
 // The key this device's id is kept under in web storage, sent on every order command (getDeviceId)
 const DEVICE_ID_KEY = 'tallywoo.device_id';
 // An order store still opening after this long counts as failed, so the cashier is told to reload; a late open still makes the till ready.
-const ORDER_STORE_OPEN_LIMIT_MS = 15_000;
+// Kept apart from the register list's 15 s wait: tests tell the two timers apart by their delay.
+const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
 
 type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean }) | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
