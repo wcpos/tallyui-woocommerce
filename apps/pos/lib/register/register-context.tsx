@@ -189,9 +189,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
   const chooseAnotherRegister = () => {
-    if (!host || !hookResult.registerRefused) return;
+    if (!host || !collections || !hookResult.registerRefused) return;
     void inTurn(host, async () => {
       if ((await readBoundRegister(host, storeKey))?.id !== boundRegisterId) return;
+      // A session stored a moment ago may not be in the snapshot yet: its drawer is never left behind.
+      if (await unfinishedOutside(host, collections.closures, storeKey, [], boundRegisterId) === boundRegisterId) return;
       await unbindRegister(host, storeKey);
       if (latestHost.current === host) setBinding(null);
     }).catch(saveFailed);

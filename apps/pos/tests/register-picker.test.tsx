@@ -1034,6 +1034,7 @@ test('C1, C2: a register in another currency says so and cannot be picked; the o
   const app = start(lists(FRONT, BACK_OTHER));
   const row = await screen.findByTestId(`register-picker-row-${BACK.id}`);
   expect(screen.getByTestId(`register-picker-row-${BACK.id}-status`).textContent).toBe('Another store\'s currency');
+  expect(row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('disabled')).toBe(true);
   fireEvent.click(row);
   await settle();
   expect(await runningBinding(app)).toBeNull();
@@ -1093,8 +1094,13 @@ test('C5: a session open at a register in another currency goes on, and is count
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
   expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  await act(async () => {
+    await expect(app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 })).rejects.toMatchObject({ name: 'RegisterOtherCurrencyError' });
+  });
   app.stop();
   expect(await storedBinding()).toEqual(BACK);
+  const closures = await atRest(collections => readFresh(collections.closures, { selector: {} }));
+  expect(closures).toEqual([expect.objectContaining({ session_id: 'open-there', register_id: BACK.id })]);
 }, 20_000);
 
 test('C6: a register whose currency is unknown is bound without asking and opens', async () => {
@@ -1103,3 +1109,32 @@ test('C6: a register whose currency is unknown is bound without asking and opens
   await openWithFloat(app);
   await expectOpenAt(FRONT, app);
 });
+
+test('C7: Choose does not leave a register whose session was stored but is not drawn yet', async () => {
+  const { app, answer } = await waitingAt(BACK);
+  const snapshot = holdReads(app.collections.cash_movements);
+  await pressOpen();
+  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
+  await settle();
+  expect(app.register.session).toBeNull();
+  answer(FRONT, BACK_OTHER);
+  fireEvent.click(await screen.findByTestId('open-register-choose'));
+  await settle();
+  expect(await runningBinding(app)).toEqual(BACK);
+  await act(async () => snapshot.release());
+  await expectOpenAt(BACK, app);
+}, 20_000);
+
+test('C9: nor one whose session was closed without its closure', async () => {
+  const { app, answer } = await waitingAt(BACK);
+  const snapshot = holdReads(app.collections.cash_movements);
+  await app.collections.register_sessions.insert({ id: 'half-closed', closure_id: 'half-closed', register_id: BACK.id, store_key: ordersDatabaseName(loadSession()!),
+    status: 'closed', opened_at_gmt: '2026-12-01T09:00:00Z', counted_float_minor: 10000 });
+  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
+  answer(FRONT, BACK_OTHER);
+  fireEvent.click(await screen.findByTestId('open-register-choose'));
+  await settle();
+  expect(await runningBinding(app)).toEqual(BACK);
+  await act(async () => snapshot.release());
+  expect(await screen.findByTestId('register-column-finish-close-button')).not.toBeNull();
+}, 20_000);
