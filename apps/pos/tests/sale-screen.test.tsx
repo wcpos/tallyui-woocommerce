@@ -935,17 +935,17 @@ test('a parked cart stays parked while syncing and resumes once the catalogue is
       id: crypto.randomUUID(), parkedAt: new Date().toISOString(), itemCount: 2, totalMinor: 600,
       lines: [{ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, discounts: [] }], orderDiscounts: [],
     });
-    const view = render(<SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" />);
+    const view = render(<><SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" /><Toaster /></>);
     openCartTab();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
-    // A refused resume shows its message on the screen's message line and closes the list, as v2's does.
+    // A refused resume shows its message in a toast and closes the list, as v2's does.
     await resumeFromList();
-    expect(await cartPane().findByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
     await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
     expect((await parkedCarts.find().exec()).map(doc => doc.toJSON())).toEqual([cart.toJSON()]);
     expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
 
-    view.rerender(<SaleScreen {...props} parkedCarts={parkedCarts} status="ready" />);
+    view.rerender(<><SaleScreen {...props} parkedCarts={parkedCarts} status="ready" /><Toaster /></>);
     await resumeFromList();
     await waitFor(() => expect(cartLine('Espresso')).toEqual({ quantity: '2', unitPrice: undefined, total: '$6.00' }));
     await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());

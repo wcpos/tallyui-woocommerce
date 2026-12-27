@@ -47,7 +47,7 @@ import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, li
 import { unmetStock } from '../lib/stock/conditions';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
-import { sayAtTill } from '../lib/toast/till-message';
+import { sayAboutCashier, sayAtTill } from '../lib/toast/till-message';
 import { withRemovedToasts } from '../lib/toast/removed-from-cart-toast';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import type { ParkedCartCollection } from '../lib/sale/parked-carts';
@@ -253,7 +253,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
     hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
-    say: sayAtTill,
+    // Its own toast: a refused switch may not close what a resumed sale lost.
+    say: sayAboutCashier,
   });
   // A line, not a toast: it stands for as long as the switch waits, up to 30 s.
   const messageLine = switching ? 'Switching cashier…' : undefined;
