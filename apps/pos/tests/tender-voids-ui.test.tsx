@@ -6,7 +6,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import type { CommandTransport } from '@tallyui/pos';
+import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
@@ -188,6 +188,20 @@ test('a failed save hides Remove and records no void', async () => {
   expect(screen.queryAllByTestId(/^checkout-remove-leg-/)).toHaveLength(0);
   expect(screen.getByTestId(/^checkout-leg-/)).not.toBeNull();
   expect(await collection.find().exec()).toHaveLength(0);
+}, 20_000);
+
+test('split: Complete sale after a failed save stores one order with one payment', async () => {
+  await renderSale(true);
+  const insert = vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  await takeLeg(600);
+  await screen.findByText('The sale could not be saved: disk full');
+  expect(await orders!.find().exec()).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('tender-complete'));
+  await screen.findByTestId('receipt-order');
+  const rows = (await orders!.find().exec()).map(row => row.toJSON() as PosOrder);
+  const first = insert.mock.calls[0][0] as PosOrder;
+  expect(rows.map(row => row.id)).toEqual([first.id]);
+  expect(rows[0].payments).toEqual([expect.objectContaining({ id: first.payments[0].id, method: 'cash', amountMinor: 600 })]);
 }, 20_000);
 
 test('Keep taking payment closes the cancel view and keeps the leg', async () => {
