@@ -1,15 +1,19 @@
-import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { MoneyFormatProvider, minorUnitDigits } from '@tallyui/core';
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MoneyFormatProvider, minorUnitDigits, type StoreSettings } from '@tallyui/core';
 import type { StoreSettingsState } from '@tallyui/pos';
 import { useSession } from '../auth/session-context';
 import { StoreMoneyContext, type StoreMoney } from '../money/store-money';
 import type { Session } from '../auth/session';
-import { useTillStoreSettings } from './use-till-store-settings';
+import { toast } from '../toast/toast';
+import { settingsInUse, settingsWaiting } from './settings-in-use';
+import { isRefusedSignIn, useTillStoreSettings } from './use-till-store-settings';
 
 // No session: nothing is fetched. `loading` is the only StoreSettingsState member that claims nothing about a store.
 const NO_STORE: StoreSettingsState = { state: 'loading' };
 
-const StoreSettingsContext = createContext<StoreSettingsState | null>(null);
+const StoreSettingsContext = createContext<(StoreSettingsState & { waiting?: ReturnType<typeof settingsWaiting> }) | null>(null);
+// Hands the provider whether a sale is open. Its own context with a stable function, so the sale screen never renders for it.
+const SaleOpenContext = createContext<((sale: StoreSettings | null) => void) | null>(null);
 
 // The state the fetcher last handed up, tagged with the site it belongs to.
 interface Held { url: string; store: StoreSettingsState }
@@ -23,6 +27,10 @@ const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, hold, onS
   session: Session; hold: (accessToken: string) => void; onState: (held: Held | undefined) => void;
 }) {
   const store = useTillStoreSettings(session, hold);
+  const failed = store.state === 'ready' ? store.refreshError : undefined;
+  useEffect(() => {
+    if (failed !== undefined && !isRefusedSignIn(failed)) toast({ title: 'Could not refresh the tax rates. Try again.', type: 'error' });
+  }, [failed]);
   const url = session.site.wcposApiUrl;
   useEffect(() => { onState({ url, store }); }, [url, store, onState]);
   useEffect(() => () => { onState(undefined); }, [onState]);
@@ -37,8 +45,18 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   const { session, hold, ready } = useSession();
   const url = session?.site.wcposApiUrl;
   const [held, setHeld] = useState<Held | undefined>(undefined);
+  // An open sale belongs to one store: at a site change it is dropped before the new site's fetch first renders.
+  const [sale, setSaleOpen] = useState<StoreSettings | null>(null);
+  const [used, setUsed] = useState<StoreSettings>();
+  const [saleUrl, setSaleUrl] = useState(url);
+  if (saleUrl !== url) { setSaleUrl(url); setSaleOpen(null); }
   // A state handed up for another site (or before sign-out) is never shown, even for the commit before it clears.
-  const store = url !== undefined && held?.url === url ? held.store : NO_STORE;
+  const fetched = url !== undefined && held?.url === url ? held.store : NO_STORE;
+  const read = fetched.state === 'ready' ? fetched.settings : undefined;
+  const settings = settingsInUse(used, read, sale);
+  if (settings !== used) setUsed(settings);
+  const store = useMemo(() => fetched.state === 'ready' && settings
+    ? { ...fetched, settings, waiting: settingsWaiting(settings, read) } : fetched, [fetched, settings, read]);
   const money = store.state === 'ready' ? store.settings.moneyFormat : undefined;
   const currency = store.state === 'ready' ? store.settings.currency : undefined;
   // One object while the store's format reads the same, so a settings refresh doesn't re-render every money display:
@@ -62,7 +80,9 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
       <StoreSettingsContext.Provider value={store}>
         {/* The same clamped format for the @tallyui/components displays, so they agree with the app's own. */}
         <MoneyFormatProvider format={storeMoney?.format}>
-          <StoreMoneyContext.Provider value={storeMoney}>{children}</StoreMoneyContext.Provider>
+          <StoreMoneyContext.Provider value={storeMoney}>
+            <SaleOpenContext.Provider value={setSaleOpen}>{children}</SaleOpenContext.Provider>
+          </StoreMoneyContext.Provider>
         </MoneyFormatProvider>
       </StoreSettingsContext.Provider>
     </>
@@ -79,4 +99,25 @@ export function useTillStoreSettingsState(): StoreSettingsState {
   const store = useContext(StoreSettingsContext);
   if (!store) throw new Error('useTillStoreSettingsState needs a StoreSettingsProvider above it');
   return store;
+}
+
+/** A sale can open in the render that brings new settings. Keep the last closed cart's settings through its receipt. */
+export function useHoldStoreSettings(open: boolean, settings: StoreSettings): StoreSettings {
+  const setSaleOpen = useContext(SaleOpenContext);
+  const closed = useRef(settings);
+  const sale = useRef(settings);
+  useLayoutEffect(() => {
+    if (open) sale.current = closed.current;
+    else closed.current = settings;
+  }, [open, settings]);
+  useLayoutEffect(() => { setSaleOpen?.(open ? closed.current : null); return () => { setSaleOpen?.(null); }; }, [open, setSaleOpen]);
+  return open ? closed.current : sale.current;
+}
+
+/** Reading the store's settings again, for a Sync button; undefined without a provider and until the settings are ready.
+ *  `waiting` says why newer settings are not in use yet. */
+export function useStoreSettingsSync(): { active: boolean; sync(): void; waiting: ReturnType<typeof settingsWaiting> } | undefined {
+  const store = useContext(StoreSettingsContext);
+  if (store?.state !== 'ready') return undefined;
+  return { active: store.refreshing === true, sync: store.refresh, waiting: store.waiting };
 }

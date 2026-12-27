@@ -312,7 +312,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands or Refunds cards |
 | 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
-| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | PARTIAL | look | S | A Select for classes, not tabs; sync icon disabled |
+| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
 
