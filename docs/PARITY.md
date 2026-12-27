@@ -129,7 +129,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 44 | Products display options | core/pos/products/ui-settings-form.tsx | W/components/catalogue-display-options.tsx | PARTIAL | look | S | No meta-data keys field |
 | 45 | Cart display options | core/pos/cart ui-settings-form | W/components/cart-settings.tsx | PARTIAL | behaviour | S | Auto-show and auto-print receipt are there. Missing: "Open the cash drawer for Paid in and Paid out" with its drawer line, which needs a printer that can kick a drawer |
 | 46 | Column switches with "Restore default settings" | core/components/ui-settings | W/components/area-display-options.tsx | MATCH | – | – | |
-| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | PARTIAL | look | S | Order moves by buttons, not by drag; no resize in any table |
+| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts, W/components/resizable-heads.tsx | PARTIAL | look | S | Order moves by buttons, not by drag; widths change by drag or arrow keys |
 
 ### Catalogue, search, barcode, variations
 
@@ -194,7 +194,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | tender-pane.tsx:16-20 | MISSING | behaviour | L | `pos_cash` and `pos_card` only |
+| 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | W/lib/sale/till-payment-methods.ts, tender-pane.tsx | PARTIAL | behaviour | L | Tiles follow the store's list; no per-method fields |
 | 96 | Order-pay webview (Legacy tab) | PaymentWebview | none | MISSING | behaviour | L | |
 | 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | NOT PLANNED | look | S | No Legacy tab, so no tabs: the store's payment methods (row 95) replace it (ruled 26 Dec 2026) |
 | 98 | Cash keypad | tender/tender-pane.tsx | tender-pane.tsx | MATCH | – | – | |
@@ -312,7 +312,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands or Refunds cards |
 | 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
-| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | PARTIAL | look | S | A Select for classes, not tabs; sync icon disabled |
+| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
 

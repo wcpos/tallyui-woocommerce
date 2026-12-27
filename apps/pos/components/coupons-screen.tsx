@@ -40,6 +40,7 @@ import {
 } from './catalogue-filter-chips';
 import { EmptyState } from './empty-state';
 import { ChevronRightIcon, InfoIcon } from './icons';
+import { useResizableHeads } from './resizable-heads';
 import { SortHead } from './sort-head';
 import { StatusDot } from './status-dot';
 import type { StatusTone } from './status-dot';
@@ -400,6 +401,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   const total = all?.length ?? 0;
   // The columns the display options leave on, in the area's order.
   const columns = visibleAreaColumns(COUPONS_COLUMNS, settings);
+  const resize = useResizableHeads(columns.map(({ id }) => id));
 
   // v2's syncing rows (data-table/index.tsx:198-200, :402-407), in products-screen's pattern: mid-sync an empty list is
   // rows in flight, not "No coupons yet". No header with no rows, so bars only.
@@ -436,19 +438,20 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
                 A mark only: this app has no coupon edit to open. */}
             <ChevronRightIcon testID={`coupons-row-chevron-${c.code}`} size={18} className="text-muted-foreground" />
           </View>
-        )) : <Table>
+        )) : <Table className={resize.className}>
           <TableHeader><TableRow>
             {columns.map(({ id, label, className }) => (
-              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)}>
+              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)} {...resize.head(id, label)}>
                 {sortable(id)
                   ? <SortHead id={id} label={label} sort={sort} chevronTestID="coupons-sort-chevron" onSort={() => sortBy(id)} />
                   : <Text testID={`coupons-header-${id}`}>{label}</Text>}
+                {resize.handle('coupons', id, label)}
               </TableHead>
             ))}
           </TableRow></TableHeader>
           <TableBody>
             {shown.map(c => <TableRow key={c.uuid} testID={`coupons-row-${c.code}`}>
-              {columns.map(({ id, className }) => <TableCell key={id} testID={`coupons-cell-${id}-${c.code}`}
+              {columns.map(({ id, className }) => <TableCell key={id} testID={`coupons-cell-${id}-${c.code}`} style={resize.style(id)}
                 className={classes(CELL, ALIGN[id], className)}>{couponContent(id, c, now, currency, locale, setFilter, formatMoney)}</TableCell>)}
             </TableRow>)}
           </TableBody>
