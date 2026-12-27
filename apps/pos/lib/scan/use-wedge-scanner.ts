@@ -11,8 +11,10 @@ const owners: symbol[] = [];
 
 // A scan's keys also reach an open library keypad (cart line, product cell). Escape is the key that closes it
 // without writing. With no keypad open the same Escape would close this app's own menus and dialogs, so none is sent.
+// A closed keypad fades out for a moment, takes no pointer and no longer listens, so it does not count as open.
 function dropKeypadEntry() {
-  if (!document.querySelector('[data-testid$="-popover-keypad"], [data-testid^="product-edit-"][data-testid$="-keypad"]')) return;
+  const keypads = document.querySelectorAll('[data-testid$="-popover-keypad"], [data-testid^="product-edit-"][data-testid$="-keypad"]');
+  if (!Array.from(keypads).some(keypad => getComputedStyle(keypad).pointerEvents !== 'none')) return;
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 }
 
@@ -37,7 +39,8 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
       if (owners[owners.length - 1] === token) latestOnScan.current(event.code);
     });
     const detector = createWedgeDetector(code => {
-      dropKeypadEntry();
+      // Another scanner can claim the scans before the timer ends a scan without Enter.
+      if (owners[owners.length - 1] === token) dropKeypadEntry();
       wedge$.next({ code, source: { kind: 'wedge' }, timestamp: detector.startedAtMs });
     }, {
       getSettings: readScanSettings,

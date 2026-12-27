@@ -167,7 +167,7 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
   // The keypad has to go before the screen acts on the code: an Escape after it could close what the scan opened.
   const toastsAtEscape: number[] = [];
   const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') toastsAtEscape.push(getToasts().length); };
-  document.addEventListener('keydown', listen);
+  document.addEventListener('keydown', listen, true);
   vi.useFakeTimers();
   try {
     for (const key of [...'4711', 'Enter']) {
@@ -178,7 +178,7 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
     }
   } finally {
     vi.useRealTimers();
-    document.removeEventListener('keydown', listen);
+    document.removeEventListener('keydown', listen, true);
   }
   expect(toastsAtEscape).toEqual([0]);
   expect(screen.queryByTestId('product-edit-basePrice-keypad')).toBeNull();

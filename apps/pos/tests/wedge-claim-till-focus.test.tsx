@@ -240,3 +240,48 @@ test('a quantity typed by hand on the open keypad still applies with Enter (#794
   expect(screen.queryByTestId('quantity-popover-keypad')).toBeNull();
   expect(quantities()).toEqual([['Edit quantity of Cold Brew', '4711']]);
 });
+
+const FADING_KEYPAD = <div style={{ pointerEvents: 'none' }}><div data-testid="quantity-popover-keypad" /></div>;
+const OPEN_KEYPAD = <div><div data-testid="price-popover-keypad" /></div>;
+
+/** What happened during `run`, in order: every Escape on the page, and what `run` logs itself. */
+function logWithEscapes(run: (log: string[]) => void) {
+  const log: string[] = [];
+  const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') log.push('Escape'); };
+  // An open library keypad stops its Escape in the capture phase.
+  document.addEventListener('keydown', listen, true);
+  try {
+    run(log);
+  } finally {
+    document.removeEventListener('keydown', listen, true);
+  }
+  return log;
+}
+
+test.each([
+  { page: 'only a keypad that is fading out', keypads: FADING_KEYPAD, expected: [ESPRESSO] },
+  { page: 'a keypad fading out and another one open', keypads: <>{FADING_KEYPAD}{OPEN_KEYPAD}</>, expected: ['Escape', ESPRESSO] },
+])('a scan with $page sends Escape only to an open keypad (#794)', ({ keypads, expected }) => {
+  expect(logWithEscapes(log => {
+    render(<>{keypads}<Area onScan={code => log.push(code)} /></>);
+    wedge(ESPRESSO);
+  })).toEqual(expected);
+});
+
+test('a scan whose scanner lost the claim before the scan ended sends no Escape (#794)', () => {
+  const next = vi.fn();
+  vi.useFakeTimers();
+  expect(logWithEscapes(log => {
+    const first = <Area onScan={code => log.push(code)} />;
+    const view = render(<>{OPEN_KEYPAD}{first}</>);
+    act(() => {
+      for (const key of ESPRESSO) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        vi.advanceTimersByTime(5);
+      }
+    });
+    view.rerender(<>{OPEN_KEYPAD}{first}<Area onScan={next} /></>);
+    act(() => { vi.advanceTimersByTime(200); });
+  })).toEqual([]);
+  expect(next).not.toHaveBeenCalled();
+});
