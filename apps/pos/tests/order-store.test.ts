@@ -138,11 +138,11 @@ test('closes after a collection fails', async () => {
   await second.close();
 });
 
-test('opens pos_orders at schema version 35', async () => {
+test('opens pos_orders at schema version 36', async () => {
   const name = `tallywoo_orders_${crypto.randomUUID()}`;
   const store = await openOrderStore(name, getRxStorageMemory());
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
   } finally {
     await store.close();
   }
@@ -218,7 +218,7 @@ test("keeps a till's version-9 orders byte for byte when the store opens at the 
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === pending.id)?.syncStatus).toBe(pending.syncStatus);
@@ -298,7 +298,7 @@ test("keeps a till's version-11 orders byte for byte when the store opens at the
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === synced.id)?.sentVersion).toBe(7);

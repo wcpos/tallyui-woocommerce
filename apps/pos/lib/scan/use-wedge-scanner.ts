@@ -42,9 +42,10 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
       )) return;
       if (detector.key(event.key)) event.preventDefault();
     }
-    document.addEventListener('keydown', onKeyDown);
+    // The cart keypad stops a scanner's keys at the window, in the capture phase: listen there too.
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       owners.splice(owners.indexOf(token), 1);
       claim.current = null;
       detector.reset();

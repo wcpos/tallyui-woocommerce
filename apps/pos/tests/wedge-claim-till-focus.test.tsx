@@ -13,6 +13,7 @@ import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { openLineQuantity } from './cart-line-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { cartTabCount } from './phone-tabs-helpers';
@@ -135,4 +136,28 @@ test('returning to the till gives it the wedge back once the pushed screen unmou
   wedge(ESPRESSO);
   expect(area).not.toHaveBeenCalled();
   expect(cartTabCount()).toBe('1');
+});
+
+test('a scan while a cart line\'s quantity keypad is open rings up once and types nothing into the line', () => {
+  width(1000);
+  render(<><SaleScreen {...props} scanActive={true} /><PortalHost /></>);
+  fireEvent.click(screen.getByText('Cold Brew'));
+  openLineQuantity('Cold Brew');
+  expect(screen.getByTestId('quantity-popover').contains(document.activeElement)).toBe(true);
+  vi.useFakeTimers();
+  try {
+    // One act per key: the keypad closes partway through the code, and the focus moves with it.
+    for (const key of [...ESPRESSO, 'Enter']) {
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        vi.advanceTimersByTime(5);
+      });
+    }
+    // The keypad swallows the rest of a burst until 150 ms after its last key.
+    act(() => { vi.advanceTimersByTime(200); });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(screen.getAllByLabelText(/^Edit quantity of /).map(line => [line.getAttribute('aria-label'), line.textContent]))
+    .toEqual([['Edit quantity of Espresso', '1'], ['Edit quantity of Cold Brew', '1']]);
 });

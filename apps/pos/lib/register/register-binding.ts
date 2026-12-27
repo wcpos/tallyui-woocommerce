@@ -13,7 +13,10 @@ export function chooseRegister({ bound, registers, unfinished }: {
 }): BindingChoice {
   if (unfinished) return unfinished.id === bound?.id ? 'keep' : { bind: unfinished };
   if (registers.length === 0) return 'keep';
-  const listed = registers.find(register => register.id === bound?.id) ?? (registers.length === 1 ? registers[0] : null);
+  // A register in another currency is never bound for being the only one. A till already bound to one keeps it: the
+  // library refuses its next opening, and a session still open there is closed there.
+  const only = registers.length === 1 && registers[0].currencyMismatch !== 'other' ? registers[0] : null;
+  const listed = registers.find(register => register.id === bound?.id) ?? only;
   if (!listed) return 'choose';
   return listed.id === bound?.id && listed.name === bound.name ? 'keep' : { bind: { id: listed.id, name: listed.name } };
 }
