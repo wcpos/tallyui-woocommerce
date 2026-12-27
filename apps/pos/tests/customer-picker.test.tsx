@@ -170,6 +170,20 @@ test('picking a customer preserves billing and shipping addresses', async () => 
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...summary, billing, shipping });
 });
 
+test('#626: picking a customer passes on their tax ids, and eleven are left out with the customer still picked', async () => {
+  const taxIds = Array.from({ length: 11 }, (_, index) => ({ type: 'eu_vat', value: `DE${index}`, country: 'DE' }));
+  search.mockResolvedValue([{ ...gee, taxIds: taxIds.slice(1) }]);
+  openPicker();
+  fireEvent.click(await screen.findByLabelText(geeLabel));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...summary, taxIds: taxIds.slice(1) });
+  cleanup();
+  onChange.mockReset();
+  search.mockResolvedValue([{ ...gee, taxIds }]);
+  openPicker();
+  fireEvent.click(await screen.findByLabelText(geeLabel));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(summary);
+});
+
 test('opening lists the default customers under Guest, and picking one attaches it', async () => {
   openPicker();
   expect(search).toHaveBeenCalledExactlyOnceWith('');

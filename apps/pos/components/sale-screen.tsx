@@ -77,6 +77,7 @@ import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
 import { CheckoutColumn, leaveCheckout } from './checkout-column';
+import { useSingleSave } from './tender-pane';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
 import { CouponRows } from './coupon-entry';
@@ -183,6 +184,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     capabilities,
     taxContextFor,
     session: register?.saleSession,
+    earlierCash: register?.actions,
     onSaleCompleted: outbox.enabled ? outbox.record : undefined,
     isStored: outbox.enabled ? outbox.isStored : undefined,
     orders: outboxOrders,
@@ -217,6 +219,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     collection: () => (outbox.enabled && outbox.orders!.database.collections.tender_voids) as TenderVoidCollection,
     sessionId: register?.saleSession?.id, cashierRef: props.cashierRef,
   }));
+  const singleSave = useSingleSave(sale);
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
   // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
@@ -236,7 +239,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: sayAtTill,
   });
-  const startTender = useTenderStart(sale, { register, say: sayAtTill });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill,
+    orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
   function startTenderChecked(method: 'cash' | 'external') {
     // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
     if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);
@@ -446,7 +450,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     viewState={viewState} onViewStateChange={setViewState} cashierControl={cashierControl} />;
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
-    wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleMethods={singleMethods} methods={tillMethods.methods}
+    wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} singleMethods={singleMethods} methods={tillMethods.methods}
     methodsReady={props.multiplePayments === true && methodsConnector !== undefined && tillMethods.ready} problem={tillMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and

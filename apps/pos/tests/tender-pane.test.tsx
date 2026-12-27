@@ -6,10 +6,10 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { TAX_IDS_INVALID, type CommandTransport } from '@tallyui/pos';
+import { initTenderState, TAX_IDS_INVALID, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
-import { useElapsed } from '../components/tender-pane';
+import { useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -20,6 +20,7 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
 let home: string;
@@ -58,6 +59,9 @@ function OrderStoreReady() {
   return <span>Order store ready</span>;
 }
 
+/** Draws `openCart`'s tree again: a changed window width takes effect only then. */
+let redraw: () => void;
+
 /** One Espresso ($3.00, or `price`) in the cart of a store that takes one payment per order. */
 async function openCart(status: OnlineStatus = 'online-website-available', multi = false, price?: string,
   defaultCustomer?: ComponentProps<typeof SaleScreen>['defaultCustomer']) {
@@ -66,20 +70,24 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
   const fakeTransport = { send };
-  render(
+  const storage = getRxStorageMemory();
+  const connector = createWooCommerceConnector();
+  const catalogue = price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products;
+  const tree = () => (
     <OnlineStatusContext.Provider value={{ status }}>
       <SessionProvider>
-        <OutboxProvider transportFor={() => fakeTransport} storage={getRxStorageMemory()}>
+        <OutboxProvider transportFor={() => fakeTransport} storage={storage}>
           <OrderStoreReady />
-          <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency}
-            products={price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products}
+          <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={catalogue}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
             multiplePayments={multi} defaultCustomer={defaultCustomer} />
           <PortalHost />
         </OutboxProvider>
       </SessionProvider>
-    </OnlineStatusContext.Provider>,
+    </OnlineStatusContext.Provider>
   );
+  const { rerender } = render(tree());
+  redraw = () => rerender(tree());
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   return send;
@@ -178,6 +186,8 @@ test.each([
   expect(refused()).toBe(digits !== '25');
   if (after === 'C button') {
     fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
+    // A person's Enter comes after the burst of digits has ended; sooner, it is a scanner's.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, WEDGE_END_OF_SCAN_MS + 50)); });
     tile.focus();
   } else if (after) fireEvent.keyDown(tile, { key: after });
   expect(document.activeElement).toBe(tile);
@@ -498,6 +508,219 @@ test("a failed save does not say the store isn't answering", async () => {
   expect(screen.queryByTestId('checkout-save-slow')).toBeNull();
 }, 20_000);
 
+// #763: the library keeps the finished sale after a failed save and sends that same one again.
+const NOT_SAVED = 'The sale could not be saved: disk full';
+const commit = () => { fireEvent.click(screen.getByTestId('checkout-commit')); };
+const stored = async () => (await orders!.find().exec()).map(row => row.toJSON() as PosOrder);
+function commitIsSaving() {
+  expect(text('checkout-commit')).toBe('Saving order…');
+  expect(disabled()).toBe('true');
+  expect(screen.queryByTestId('checkout-commit-spinner')).not.toBeNull();
+}
+async function commitOffersRetry() {
+  await waitFor(() => expect(text('checkout-commit')).toBe('Try again'));
+  expect(disabled()).not.toBe('true');
+  expect(screen.queryByTestId('checkout-commit-spinner')).toBeNull();
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  expect(await stored()).toEqual([]);
+}
+/** $3.00 in cash (`typed` on the keypad), taken, whose save failed: `insert` has the order of the first try. */
+async function failedSave(status?: OnlineStatus, typed = '') {
+  const send = await startTender('Cash', status);
+  if (typed) press(...typed);
+  const insert = vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  if (status === 'offline') fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  await commitOffersRetry();
+  return { send, insert, first: insert.mock.calls[0][0] as PosOrder };
+}
+/** The one stored sale is the first try's: its id, and its one payment of $3.00. */
+async function storedOnce(first: PosOrder) {
+  expect((await stored()).map(({ id, payments }) => ({ id, payments: payments.map(p => [p.id, p.method, p.amountMinor]) })))
+    .toEqual([{ id: first.id, payments: [[first.payments[0].id, 'cash', 300]] }]);
+}
+
+test('a failed save can be tried again and stores one sale', async () => {
+  const { send, first } = await failedSave();
+  for (const id of ['checkout-keypad-key-1', 'checkout-quick-exact', 'checkout-close']) {
+    expect(screen.getByTestId(id).getAttribute('aria-disabled')).toBe('true');
+  }
+  commit();
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
+  await storedOnce(first);
+}, 20_000);
+
+test('Try again pressed twice quickly runs one save, and the commit reads Saving order… until it ends', async () => {
+  const { insert, first } = await failedSave();
+  const release = holdSave();
+  // One act for both presses: the second lands before the pane is drawn again.
+  act(() => { commit(); commit(); });
+  commitIsSaving();
+  await act(async () => {});
+  commitIsSaving();
+  expect(insert).toHaveBeenCalledTimes(2);
+  // Only complete() ran: a setTender on the finished sale would put its own refusal here.
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  expect(await stored()).toEqual([]);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a second save that fails too can be tried again', async () => {
+  const { insert, first } = await failedSave();
+  insert.mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  commitIsSaving();
+  await commitOffersRetry();
+  expect(insert).toHaveBeenCalledTimes(2);
+  commit();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('offline, Try again asks no second question', async () => {
+  const { first } = await failedSave('offline');
+  commit();
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a save that failed after the order was stored offers Continue, not Try again', async () => {
+  await startTender('Cash');
+  const insert = orders!.insert.bind(orders!);
+  const failing = vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await insert(doc); throw new Error('disk full'); });
+  commit();
+  await screen.findByRole('button', { name: 'Continue' });
+  await act(async () => {});
+  expect(screen.getByText(NOT_SAVED)).not.toBeNull();
+  commitIsSaving();
+  await storedOnce(failing.mock.calls[0][0] as PosOrder);
+}, 20_000);
+
+test('an error that stands while the first save runs does not offer Try again', async () => {
+  await startTender('Card terminal');
+  // The library drops a reference with a NUL character, says so, and the sale is saved without it.
+  fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'T-9\0' } });
+  const release = holdSave();
+  commit();
+  expect(screen.getByText(/^The terminal's payment reference couldn't be kept/)).not.toBeNull();
+  commitIsSaving();
+  expect(await stored()).toEqual([]);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+}, 20_000);
+
+/** The other layout (phone below 900): it draws the pane in another place, so the pane is mounted anew. */
+function changeLayout(width: number) {
+  const old = screen.getByTestId('checkout-tender');
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  redraw();
+  expect(screen.getByTestId('checkout-tender')).not.toBe(old);
+}
+function showsTenDollarsCash() {
+  expect(text('checkout-entry-hint')).toBe('Change $7.00');
+  expect(text('checkout-tendered-line')).toBe('Tendered $10.00');
+  expect(screen.getByTestId('checkout-method-pos_cash').getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByLabelText('Terminal reference')).toBeNull();
+}
+const tileStates = () => screen.getAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.getAttribute('aria-disabled'));
+
+test('$10.00 tendered stays shown through a failed save and a layout change, and Try again stores its change', async () => {
+  const { send, first } = await failedSave(undefined, '1000');
+  showsTenDollarsCash();
+  for (const width of [600, 900]) {
+    changeLayout(width);
+    showsTenDollarsCash();
+    await commitOffersRetry();
+  }
+  commit();
+  await sentPayments(send);
+  await storedOnce(first);
+  expect((await stored())[0].payments[0]).toMatchObject({ tenderedMinor: 1000, changeMinor: 700 });
+}, 20_000);
+
+test('the tiles and the keypad change nothing after a failed save, nor while the retry saves', async () => {
+  const { first } = await failedSave(undefined, '1000');
+  const nothingChanges = () => {
+    expect(tileStates()).toEqual(['true', 'true']);
+    fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+    press('clear');
+    showsTenDollarsCash();
+  };
+  nothingChanges();
+  const release = holdSave();
+  commit();
+  commitIsSaving();
+  nothingChanges();
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('a card reference is read-only after a failed save, stays through a layout change and is stored', async () => {
+  await startTender('Card terminal');
+  const field = () => screen.getByLabelText<HTMLInputElement>('Terminal reference');
+  expect(field().readOnly).toBe(false);
+  fireEvent.change(field(), { target: { value: 'T-9' } });
+  vi.spyOn(orders!, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  commit();
+  await commitOffersRetry();
+  expect([field().readOnly, field().value]).toEqual([true, 'T-9']);
+  changeLayout(600);
+  expect([field().readOnly, field().value]).toEqual([true, 'T-9']);
+  expect(screen.getByTestId('checkout-method-pos_card').getAttribute('aria-selected')).toBe('true');
+  commit();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  expect((await stored()).map(({ payments }) => payments)).toEqual([[expect.objectContaining({ method: 'external', amountMinor: 300, reference: 'T-9' })]]);
+}, 20_000);
+
+test('a layout change while the retry saves keeps Saving order… and starts no other save', async () => {
+  const { insert, first } = await failedSave(undefined, '1000');
+  const release = holdSave();
+  commit();
+  changeLayout(600);
+  commitIsSaving();
+  showsTenDollarsCash();
+  commit();
+  await act(async () => {});
+  // Read before the release: holdSave's own pass to the store counts as a call too.
+  expect(insert).toHaveBeenCalledTimes(2);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await storedOnce(first);
+}, 20_000);
+
+test('the sale after a stored retry starts at its own balance with the tiles on', async () => {
+  await failedSave(undefined, '1000');
+  commit();
+  await screen.findByTestId('receipt-order');
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  fireEvent.click(await screen.findByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-keypad');
+  expect([text('checkout-entry'), text('checkout-entry-hint'), text('checkout-commit')]).toEqual(['$3.00', '', 'Take $3.00 in Cash']);
+  expect(disabled()).not.toBe('true');
+  expect(tileStates()).toEqual([null, null]);
+}, 20_000);
+
+test('useSingleSave: a save that never ends marks only its own sale, and one that ends late leaves the next mark', async () => {
+  const ends: (() => void)[] = [];
+  const saleOf = (id: string) => ({ order: { id }, saving: true, complete: () => new Promise<void>(resolve => { ends.push(resolve); }) }) as never;
+  const { result, rerender } = renderHook(({ id }) => useSingleSave(saleOf(id)), { initialProps: { id: 'a' } });
+  const entry = { state: initTenderState({ methodId: 'pos_card', balanceMinor: 300 }), reference: 'T-9' };
+  act(() => result.current.complete(entry));
+  expect(result.current).toMatchObject({ completing: true, kept: entry });
+  rerender({ id: 'b' });
+  expect(result.current).toMatchObject({ completing: false, kept: undefined });
+  act(() => result.current.complete(entry));
+  await act(async () => { ends[0](); });
+  expect(result.current.completing).toBe(true);
+  await act(async () => { ends[1](); });
+  expect(result.current.completing).toBe(false);
+});
+
 // In the pane a failed save keeps its error until success, which unmounts it, so the reset is read at the hook.
 test('useElapsed resets when active changes, so a second save waits the full delay again', () => {
   vi.useFakeTimers();
@@ -669,6 +892,19 @@ test('row 46: a $0.00 sale without a payment offers disabled Take $0.00 in Cash'
   await screen.findByTestId('checkout-title-bar');
   expect(text('checkout-commit')).toBe('Take $0.00 in Cash');
   expect(disabled()).toBe('true');
+});
+
+test('#793 row 4: a $0.00 sale takes no typed amount and shows no change', async () => {
+  storeSends([cashRow]);
+  await openCart(undefined, false, '0.00');
+  await listRead();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  for (const key of '1000') fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key });
+  expect(screen.queryByText(/^Change/)).toBeNull();
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  expect(tiles()).toEqual([]);
+  expect([text('checkout-entry'), text('checkout-commit'), disabled()]).toEqual(['$0.00', 'Take $0.00 in Cash', 'true']);
 });
 
 test('row 47: a $0.00 sale without a payment or methods shows the message and no tile', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, EARLIER_CASH_NOT_SET_UP, legStatus, SALE_FINISHED } from '@tallyui/pos';
+import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, legStatus, SALE_FINISHED } from '@tallyui/pos';
 import type { Payment, TenderVoid, useSale } from '@tallyui/pos';
 import { recordTenderVoids, type TenderVoidCollection } from './tender-voids';
 import { REGISTER_ID } from '../register/register-id';
@@ -12,7 +12,6 @@ function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string 
   if (sale.stage.kind === 'receipt') return SALE_FINISHED;
   if (sale.order.afterClose?.payments.some(leg => leg.id === payment.id)) return AFTER_CLOSE_PAYMENTS_CHANGED;
   if (payment.locked) return 'The store already holds this payment.';
-  if (payment.takenAt !== undefined && sale.voidRefusal(payment.id) === 'earlier_session') return EARLIER_CASH_NOT_SET_UP;
   return undefined;
 }
 
@@ -25,9 +24,9 @@ export interface TenderCancel {
   requestCancel(): void;
   /** Keep payments: closes the void view. */
   keepPayments(): void;
-  /** Cancel payments: journals all live legs, then voids them latest first. A tap while one runs does nothing. */
+  /** Cancel payments: voids live legs latest first. A tap while one runs does nothing. */
   confirmCancel(): Promise<void>;
-  /** Journals one leg, then voids it if taken or removes it if untaken. */
+  /** Voids one taken leg or removes an untaken one. */
   removeLeg(id: string): Promise<void>;
 }
 export interface TenderCancelContext {
@@ -36,7 +35,7 @@ export interface TenderCancelContext {
   sessionId: string | undefined;
   cashierRef: string;
 }
-/** The multi-payment tender's cancel-and-void flow: a leg leaves the sale only once its void is journalled. */
+/** Earlier cash is recorded as paid out before the void. Other legs are journalled first. */
 export function useTenderCancel(sale: ReturnType<typeof useSale>, context: TenderCancelContext): TenderCancel {
   const [cancelling, setCancelling] = useState(false);
   const [voidError, setVoidError] = useState<string>();
@@ -46,7 +45,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     if (sale.stage.kind !== 'tender') { setCancelling(false); setVoidError(undefined); }
   }, [sale.stage.kind]);
 
-  async function voidTenders(payments: readonly Payment[], reason: TenderVoid['reason']): Promise<boolean> {
+  async function voidTenders(payments: readonly Payment[], reason: TenderVoid['reason'], paidOut = false): Promise<boolean> {
     try {
       const collection = context.collection();
       await recordTenderVoids(collection, payments, {
@@ -59,9 +58,24 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setVoidError(`The void was not recorded, so the payment was kept: ${message}`);
+      setVoidError(paidOut
+        ? `The cash was recorded as paid out and the payment cancelled, but the void was not noted: ${message}`
+        : `The void was not recorded, so the payment was kept: ${message}`);
       return false;
     }
+  }
+
+  async function removePayment(payment: Payment, reason: TenderVoid['reason']): Promise<boolean> {
+    const { id } = payment;
+    if (sale.isEarlierCash(id)) {
+      if (!(await sale.voidEarlierCash(id))) { setVoidError(undefined); return false; }
+      await voidTenders([payment], reason, true);
+      return true;
+    }
+    if (!(await voidTenders([payment], reason))) return false;
+    if (payment.takenAt === undefined) sale.removeTender(id);
+    else if (!sale.voidTender(id)) { setVoidError(VOID_RECORDED_KEPT); return false; }
+    return true;
   }
 
   async function removeLeg(id: string) {
@@ -73,10 +87,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
     removing.current.add(id);
     try {
-      if (!(await voidTenders([payment], 'removed'))) return;
-      if (payment.takenAt !== undefined) {
-        if (!sale.voidTender(id)) setVoidError(VOID_RECORDED_KEPT);
-      } else sale.removeTender(id);
+      await removePayment(payment, 'removed');
     } finally { removing.current.delete(id); }
   }
 
@@ -96,6 +107,13 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       for (const leg of live) {
         const reason = legRefusal(sale, leg);
         if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
+      }
+      if (live.some(leg => sale.isEarlierCash(leg.id))) {
+        for (const leg of [...live].reverse()) {
+          if (!(await removePayment(leg, 'cancelled'))) return;
+        }
+        setCancelling(false); sale.cancelTender();
+        return;
       }
       if (!(await voidTenders(live, 'cancelled'))) return;
       for (const leg of [...live].reverse()) {
