@@ -20,6 +20,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeCash, takeLeg } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
@@ -445,4 +446,66 @@ test.each([
   const scroll = within(screen.getByTestId('checkout-scroll'));
   expect(scroll.getByTestId(multiplePayments ? 'tender-pane' : 'checkout-tender')).not.toBeNull();
   if (multiplePayments) expect(scroll.getByTestId('checkout-ledger-pane')).not.toBeNull();
+}, 20_000);
+
+const text = (testId: string) => screen.getByTestId(testId).textContent;
+const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+/** Presses each key on the focused element, `gap` ms apart. False when the last one was prevented. */
+function typeKeys(keys: Iterable<string>, gap: number): boolean {
+  let allowed = true;
+  for (const key of keys) {
+    allowed = fireEvent.keyDown(document.activeElement!, { key });
+    advance(gap);
+  }
+  return allowed;
+}
+const figures = () => ({ entry: text('tender-entry-amount'), hint: text('tender-entry-hint'), take: text('tender-take'),
+  tendered: screen.queryByTestId('tender-tendered-line')?.textContent, refused: screen.queryByTestId('tender-entry-refused') !== null,
+  off: screen.getByTestId('tender-take').getAttribute('aria-disabled') === 'true' });
+const due = (entry: string) => ({ entry, hint: '', take: `Take ${entry} in Cash`, tendered: undefined, refused: false, off: false });
+const TYPED = { ...due('$3.00'), entry: '$10.00', hint: 'Change $7.00', tendered: 'Tendered $10.00' };
+const FIVE_CENTS = { ...due('$0.05'), hint: 'Part payment · $2.95 left after this' };
+
+// #802. `next` is the amount after a 7 typed once the scan has ended.
+test.each([
+  { row: '1 untouched', before: due('$3.00'), next: '$0.07' },
+  { row: '3 untouched, 13 digits', code: '4711471147114', before: due('$3.00'), next: '$0.07' },
+  { row: '4 $10.00 typed by hand', hand: '1000', before: TYPED, next: '$100.07' },
+  { row: '7 no Enter', end: [], before: due('$3.00'), next: '$0.07' },
+  { row: '10 a 5 by hand 100 ms before the scan', hand: '5', handGap: 100, before: FIVE_CENTS, next: '$0.57' },
+  { row: '12 focus on the keypad\'s 5', focus: 'tender-keypad-key-5', before: due('$3.00'), next: '$0.07' },
+  { row: '12 focus on the Card tile', focus: 'tender-method-pos_card', before: due('$3.00'), next: '$0.07' },
+  { row: '15 the scan adds an Espresso', code: '2000000000015', before: due('$3.00'), after: due('$6.00'), next: '$0.07' },
+])('#802 split, row $row', async ({ hand = '', handGap = 200, code = '00001234', end = ['Enter'], focus, before, after = before, next }) => {
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={getRxStorageMemory()}>
+        <OrderStoreReady />
+        <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={true} />
+        <PortalHost />
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('tender-keypad');
+  if (focus) (await screen.findByTestId(focus)).focus();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    typeKeys(hand, handGap);
+    expect(figures()).toEqual(before);
+    const allowed = typeKeys([...code, ...end], 5);
+    // A browser turns an unprevented Enter on a button into its click; jsdom does not.
+    if (allowed && focus) fireEvent.click(screen.getByTestId(focus));
+    expect(allowed).toBe(false);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(figures()).toEqual(after);
+    typeKeys('7', 200);
+    expect(text('tender-entry-amount')).toBe(next);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 }, 20_000);

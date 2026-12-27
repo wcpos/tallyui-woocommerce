@@ -8,6 +8,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { Order, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
+import { useScanKeepsEntry } from '../lib/sale/scan-keeps-entry';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
 
@@ -150,6 +151,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
   }, [tender]);
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
+  const beforeKey = useScanKeepsEntry(dispatch);
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
@@ -200,7 +202,9 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       if (sale.saving || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
       // Digits typed now would stand in the entry once a held payment is removed.
-      if (!nothingDue) dispatch({ type: 'key', key: name });
+      if (nothingDue) return;
+      beforeKey(state, name);
+      dispatch({ type: 'key', key: name });
     },
   };
   return <View ref={pane} dataSet={{ print: 'hide' }} testID="checkout-tender" className="gap-4 p-4 web:outline-none"

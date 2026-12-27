@@ -8,6 +8,7 @@ import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedD
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
+import { useScanKeepsEntry } from '../lib/sale/scan-keeps-entry';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
@@ -145,6 +146,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
     }
   });
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
+  const beforeKey = useScanKeepsEntry(dispatch);
   if (!tender) return null;
   // WCPOS v2: tender-pane.tsx:363-374.
   const keys: ViewProps & Record<'onKeyDown' | 'onKeyDownCapture', (event: KeyboardEvent<HTMLElement>) => void> = {
@@ -153,6 +155,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
+      beforeKey(state, name);
       dispatch({ type: 'key', key: name });
     },
   };

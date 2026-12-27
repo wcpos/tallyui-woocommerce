@@ -182,12 +182,13 @@ test.each([
   const take = multi ? 'tender-take' : 'checkout-commit';
   const refused = () => multi ? screen.queryByTestId('tender-entry-refused') !== null : text('checkout-entry-hint')?.includes('too large');
   tile.focus();
-  for (const key of digits) fireEvent.keyDown(tile, { key });
+  fakeClock();
+  typeKeys(digits, 40);
   expect(refused()).toBe(digits !== '25');
   if (after === 'C button') {
     fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
     // A person's Enter comes after the burst of digits has ended; sooner, it is a scanner's.
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, WEDGE_END_OF_SCAN_MS + 50)); });
+    advance(WEDGE_END_OF_SCAN_MS + 50);
     tile.focus();
   } else if (after) fireEvent.keyDown(tile, { key: after });
   expect(document.activeElement).toBe(tile);
@@ -461,6 +462,71 @@ const SLOW = "The store isn't answering. Keep waiting.";
 /** Only setTimeout is faked, from before the press, so the pane's slow-save timer is the one these tests move. */
 const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+/** Also the clock: the scan detector and jsdom's event time stamps read it. */
+const fakeClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+/** Presses each key on the focused element, `gap` ms apart. False when the last one was prevented. */
+function typeKeys(keys: Iterable<string>, gap: number): boolean {
+  let allowed = true;
+  for (const key of keys) {
+    allowed = fireEvent.keyDown(document.activeElement!, { key });
+    advance(gap);
+  }
+  return allowed;
+}
+
+const figures = () => ({ entry: text('checkout-entry'), hint: text('checkout-entry-hint'),
+  tendered: screen.queryByTestId('checkout-tendered-line')?.textContent, take: text('checkout-commit'), off: disabled() === 'true' });
+const WHOLE = { entry: '$12.00', hint: '', tendered: undefined, take: 'Take $12.00 in Cash', off: false };
+const CLEARED = { entry: '$0.00', hint: '', tendered: undefined, take: 'Take $0.00 in Cash', off: true };
+const TYPED = { entry: '$10.00', hint: 'Part payment · $2.00 left after this', tendered: undefined, take: 'Take $10.00 in Cash', off: true };
+const REFUSED = { ...CLEARED, hint: 'That number is too large. Clear it to type an amount.' };
+const CHANGE = { entry: '$12.34', hint: 'Change $0.34', tendered: 'Tendered $12.34', take: 'Take $12.00 in Cash', off: false };
+const FIVE_CENTS = { entry: '$0.05', hint: 'Part payment · $11.95 left after this', tendered: undefined, take: 'Take $0.05 in Cash', off: true };
+
+// #802. `next` is the amount after a 7 typed once the scan has ended.
+test.each([
+  { row: '1 untouched, 00001234', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '1 on a phone, beside the catalogue\'s scanner', width: 390, before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '2 untouched, 47114711', code: '47114711', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '3 untouched, 13 digits', code: '4711471147114', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '4 $10.00 typed by hand', hand: [...'1000'], before: TYPED, after: TYPED, next: '$100.07' },
+  { row: '5 C pressed', hand: ['Clear'], before: CLEARED, after: CLEARED, next: '$0.07' },
+  { row: '6 refused by hand', hand: [...'1000000000'], before: REFUSED, after: REFUSED, next: '$0.00' },
+  { row: '8 seven digits are no scan', code: '0001234', before: WHOLE, after: CHANGE, next: '$123.47', enterFree: true },
+  { row: '9 eight digits typed 40 ms apart are no scan', gap: 40, end: [], before: WHOLE, after: CHANGE, next: '$123.47' },
+  { row: '10 a 5 by hand 100 ms before the scan', hand: ['5'], handGap: 100, before: FIVE_CENTS, after: FIVE_CENTS, next: '$0.57' },
+  { row: '11 a code with letters', code: 'AB12345678', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '12 focus on the keypad\'s 5', focus: 'checkout-keypad-key-5', before: WHOLE, after: WHOLE, next: '$0.07' },
+  { row: '12 focus on the Card tile', focus: 'checkout-method-pos_card', before: WHOLE, after: WHOLE, next: '$0.07' },
+])('#802 single, row $row', async ({ width = 900, hand = [], handGap = 200, code = '00001234', gap = 5, end = ['Enter'], focus, before, after, next, enterFree = false }) => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  await startTender('Cash', undefined, false, '12.00');
+  if (focus) (await screen.findByTestId(focus)).focus();
+  fakeClock();
+  typeKeys(hand, handGap);
+  expect(figures()).toEqual(before);
+  const allowed = typeKeys([...code, ...end], gap);
+  // A browser turns an unprevented Enter on a button into its click; jsdom does not.
+  if (allowed && focus) fireEvent.click(screen.getByTestId(focus));
+  expect(allowed).toBe(enterFree);
+  expect(figures()).toEqual(after);
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(figures()).toEqual(after);
+  typeKeys('7', 200);
+  expect(text('checkout-entry')).toBe(next);
+}, 20_000);
+
+test('#802 single, row 7: a scan without Enter leaves the amount 150 ms after its last digit', async () => {
+  await startTender('Cash', undefined, false, '12.00');
+  fakeClock();
+  typeKeys('00001234', 5);
+  advance(WEDGE_END_OF_SCAN_MS - 6);
+  expect(figures()).toEqual(CHANGE);
+  advance(1);
+  expect(figures()).toEqual(WHOLE);
+  typeKeys('7', 200);
+  expect(text('checkout-entry')).toBe('$0.07');
+}, 20_000);
 
 test("a save held past 4 s says the store isn't answering, and the line goes with the save", async () => {
   await startTender('Cash');
