@@ -18,6 +18,7 @@ import { SaleScreen as SaleScreenWithoutHost, syncLineShown } from '../component
 import { Toaster } from '../components/toaster';
 import { VariantChooser } from '../components/variant-chooser';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import { TILL_CASHIER_TOAST_ID, TILL_MESSAGE_TOAST_ID } from '../lib/toast/till-message';
 import { ADDED_TO_CART_TOAST_ID } from '../lib/toast/added-to-cart-toast';
 import { PortalHost } from '@tallyui/primitives';
 import type { SaleScreenProps } from '../components/sale-screen';
@@ -34,6 +35,7 @@ import { cartPane, cartTabCount, openCartTab, openProductsTab, paneShown, produc
 import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
 import { installFakeAudio, tones } from './fake-audio-context';
 import { openAddMenuItem } from './cart-head-helpers';
+import { takeCash } from './tender-helpers';
 
 function SaleScreen(props: SaleScreenProps) {
   return <><SaleScreenWithoutHost {...props} /><PortalHost /></>;
@@ -876,6 +878,65 @@ test('on a phone, resuming reports a missing product in a toast, not in either p
   expect(cartPane().queryByText(/no longer in the catalogue/)).toBeNull();
   expect(productsPane().queryByText(/no longer in the catalogue/)).toBeNull();
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+}, 20_000);
+
+test.each(['empty cart', 'open sale', 'unmount', 'New order', 'receipt'])('missing product after resume: %s', async scenario => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  if (scenario === 'receipt') {
+    const home = `https://shop.example/${crypto.randomUUID()}`;
+    saveSession({
+      site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+      tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+    });
+  }
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = getRxStorageMemory();
+  const till = (catalogue: typeof products) => {
+    const sale = <SaleScreen {...props} products={catalogue} cashiers={[{ uuid: 'b', name: 'Sam' }]}
+      onSwitchCashier={async () => 'Could not switch cashier.'} />;
+    return scenario === 'receipt' ? <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+      <OrderStoreReady />{sale}
+    </OutboxProvider></SessionProvider> : sale;
+  };
+  const view = render(till(products));
+  if (scenario === 'receipt') await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await act(async () => {});
+  view.rerender(till(products.slice(1)));
+  if (scenario === 'open sale') fireEvent.click(screen.getByText('Cold Brew'));
+  openParkedList();
+  fireEvent.click(parkedRow());
+  await act(async () => {});
+  await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
+  expect(parkedTabs()).toHaveLength(scenario === 'open sale' ? 1 : 0);
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  expect(warning()).toMatchObject({ title: 'Espresso is no longer in the catalogue.', duration: 4000 });
+  if (scenario === 'empty cart' || scenario === 'open sale') return;
+  fireEvent.click(screen.getByText('Cold Brew'));
+  expect(warning()?.title).toBe('Espresso is no longer in the catalogue.');
+  if (scenario === 'unmount') {
+    fireEvent.click(screen.getByTestId('register-bar-avatar'));
+    fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+    fireEvent.click(screen.getByTestId('switch-confirm-confirm'));
+    await act(async () => {});
+    expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_CASHIER_TOAST_ID, title: 'Could not switch cashier.' }));
+    expect(warning()).toBeDefined();
+    view.unmount();
+    expect(getToasts().map(item => item.id)).not.toContain(TILL_CASHIER_TOAST_ID);
+  } else if (scenario === 'New order') {
+    fireEvent.click(screen.getByTestId('new-order-tab'));
+    await act(async () => {});
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    expect(parkedTabs()).toHaveLength(1);
+  } else {
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()).toBeDefined();
+    await takeCash(400);
+    await screen.findByTestId('receipt-order');
+  }
+  expect(warning()).toBeUndefined();
 }, 20_000);
 
 // #731: v2's add closes no other toast, so what a resumed sale lost stays until its own time is up.

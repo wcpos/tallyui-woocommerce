@@ -24,9 +24,9 @@ test('a message is one warning toast, the next one replaces it, and it closes af
 
 test('a message of 81 characters stays for 10 s, one of 80 for 4 s', () => {
   sayAtTill('x'.repeat(81));
-  vi.advanceTimersByTime(9900);
+  vi.advanceTimersByTime(9999);
   expect(titles()).toEqual(['x'.repeat(81)]);
-  vi.advanceTimersByTime(LONG_MESSAGE_DURATION - 9900);
+  vi.advanceTimersByTime(10_000 - 9999);
   expect(titles()).toEqual([]);
   sayAtTill('x'.repeat(80));
   vi.advanceTimersByTime(3999);

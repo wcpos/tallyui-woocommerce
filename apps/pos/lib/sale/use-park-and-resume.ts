@@ -94,6 +94,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
+    context.say(undefined);
     sale.newSale();
     return null;
   }

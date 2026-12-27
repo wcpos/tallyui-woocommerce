@@ -237,6 +237,11 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [listOpen, setListOpen] = useState(false);
   // Leaving the cart stage unmounts the strip, which uncovers the cart: coming back never finds the list open (v2 cart/tabs.tsx:109-114).
   useEffect(() => { if (sale.stage.kind !== 'cart') setListOpen(false); }, [sale.stage.kind]);
+  useEffect(() => { if (sale.stage.kind === 'receipt') sayAtTill(undefined); }, [sale.stage.kind]);
+  useEffect(() => () => {
+    sayAtTill(undefined);
+    sayAboutCashier(undefined);
+  }, []);
   const [variants, setVariants] = useState<CatalogueEntry<any>[]>();
   // v2's autoShowReceipt off (use-complete-order-flow.ts): with no auto print either, a finished sale goes straight
   // back to an empty till, once per order. With auto print on, the receipt stage renders so the print area exists.
