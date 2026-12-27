@@ -56,6 +56,18 @@ test.each([
   expect(state.signOut).not.toHaveBeenCalled();
 });
 
+test('two asks on the area avatar refused with the same text give one toast', async () => {
+  state.leaveAndSignOut.mockReset().mockResolvedValue(REFUSAL);
+  state.startAddCashier.mockReset().mockResolvedValue(REFUSAL);
+  openAvatar();
+  await act(async () => { fireEvent.click(await screen.findByTestId('user-sheet-sign-out')); });
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  await act(async () => { fireEvent.click(await screen.findByTestId('user-sheet-another-account')); });
+  expect(state.leaveAndSignOut).toHaveBeenCalledTimes(1);
+  expect(state.startAddCashier).toHaveBeenCalledTimes(1);
+  expect(getToasts().map(t => t.title)).toEqual([REFUSAL]);
+});
+
 // switchCashier runs the before-leave handler itself, once the sign-in is renewed: a run here would park the sale too early.
 test.each([
   ['works', null, []],

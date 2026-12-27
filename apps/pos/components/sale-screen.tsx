@@ -250,8 +250,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
     hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
-    // The till stays usable while a switch waits: its answer goes behind a message that appeared meanwhile.
-    say: text => setMessage(shown => text && shown ? `${shown} ${text}` : text),
+    // The till stays usable while a switch waits: its answer goes behind a message that appeared meanwhile. Two asks
+    // can share one refusal: a text already shown is not added again.
+    say: text => setMessage(shown => !text || !shown ? text : shown.includes(text) ? shown : `${shown} ${text}`),
   });
   // Not in the message state: adding a product clears that one, and the switch still waits.
   const messageLine = [message, switching && 'Switching cashier…'].filter(Boolean).join(' ') || undefined;
@@ -403,8 +404,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     /> : props.cashierControl;
   // v2 draws its RegisterBar as the cart column's first row (cart/index.tsx), so the catalogue starts with its search row.
   const bar = <PosBar {...props} onSignOut={signOut} cashierControl={cashierControl} />;
+  // The chooser takes the catalogue's place, so the line the catalogue would draw goes above it.
   const browse = variants ? (
-    <VariantChooser entries={variants} currency={currency} traits={connector.traits.product} onSelect={onAdd} onClose={() => setVariants(undefined)} />
+    <>
+      {messageLine ? <Text>{messageLine}</Text> : null}
+      <VariantChooser entries={variants} currency={currency} traits={connector.traits.product} onSelect={onAdd} onClose={() => setVariants(undefined)} />
+    </>
   ) : <CatalogueView {...props} onSelect={onSelect} onAddEntry={onAdd} onScan={onScan} message={messageLine}
     tax={tax} locked={lock} inCartCounts={inCart} hideBar
     // v2 pos/products/footer.tsx:53, gated on calcTaxes: the connector sets taxBasedOn only when calc_taxes is yes. Below

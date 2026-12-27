@@ -50,7 +50,8 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   async function change(go: () => Promise<string | null>) {
     try {
       const refusal = await go();
-      if (refusal !== null) toast({ type: 'error', title: refusal });
+      // One id: two asks that share one refusal give one toast.
+      if (refusal !== null) toast({ id: 'leave-refused', type: 'error', title: refusal });
     } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
   }
   return <View testID={testID}>

@@ -90,14 +90,14 @@ function waitingTill() {
   return { result, context, switches, press };
 }
 
-test("an earlier switch's answer is not said, and the waiting line stays for the later one", async () => {
+test("an earlier switch's answer is said too, and the waiting line stays for the later one", async () => {
   const { result, context, switches, press } = waitingTill();
   const first = press('u2'); const second = press('u3');
   await act(async () => { switches[0].resolve('too late'); await first; });
   expect(result.current.switching).toBe(true);
   await act(async () => { switches[1].resolve('Sign-in failed.'); await second; });
   expect(result.current.switching).toBe(false);
-  expect(context.say.mock.calls).toEqual([[undefined], [undefined], ['Sign-in failed.']]);
+  expect(context.say.mock.calls).toEqual([[undefined], [undefined], ['too late'], ['Sign-in failed.']]);
 });
 
 test('a switch that throws ends the waiting line', async () => {
@@ -109,7 +109,7 @@ test('a switch that throws ends the waiting line', async () => {
 });
 
 test.each([['Another account', 'onAddCashier'], ['Sign out', 'onSignOut']] as const)(
-  '%s ends the waiting line at once, and only its own refusal is said', async (_name, asks) => {
+  '%s ends the waiting line at once, and the earlier refusal is said before its own', async (_name, asks) => {
     const { result, context, switches, press } = waitingTill();
     const first = press('u2');
     let refuse!: (answer: string) => void;
@@ -123,5 +123,5 @@ test.each([['Another account', 'onAddCashier'], ['Sign out', 'onSignOut']] as co
     expect(result.current.switching).toBe(false);
     await act(async () => { switches[0].resolve('too late'); await first; });
     await act(async () => { refuse('disk full'); await ended; });
-    expect(context.say.mock.calls).toEqual([[undefined], [undefined], ['disk full']]);
+    expect(context.say.mock.calls).toEqual([[undefined], [undefined], ['too late'], ['disk full']]);
   });

@@ -29,14 +29,15 @@ export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTil
 
   const asked = useRef(0);
   const [switching, setSwitching] = useState(false);
-  // Only the ask made last may still speak or end the waiting line: the session provider drops the earlier ones.
+  // Only the ask made last ends the waiting line, but every answer is said: the session provider answers null for an
+  // overtaken ask unless the parking was refused, so nothing else can come through from an earlier one.
   async function ask(go: () => void | Promise<string | null>, waits = false) {
     const mine = ++asked.current;
     context.say(undefined);
     setSwitching(waits);
     try {
       const answer = await go();
-      if (mine === asked.current && typeof answer === 'string') context.say(answer);
+      if (typeof answer === 'string') context.say(answer);
     } finally {
       if (mine === asked.current) setSwitching(false);
     }

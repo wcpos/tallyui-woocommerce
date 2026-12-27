@@ -51,6 +51,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
   // Counts every ask to leave the till (a switch, adding a cashier, signing in again, signing out): only the latest ask may still happen.
+  // The till's refusal answers every ask, an overtaken one too: the later ask may end without an answer.
   const leaveAsked = useRef(0);
   const updateSession = useCallback((next: Session | null) => {
     current.current = next;
@@ -107,8 +108,8 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     const active = current.current;
     if (!active) return null;
     const refusal = await runBeforeLeave();
-    if (asked !== leaveAsked.current) return null;
     if (refusal !== null) return refusal;
+    if (asked !== leaveAsked.current) return null;
     const site = active.site;
     const state = newState();
     try {
@@ -123,8 +124,8 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     const active = current.current;
     if (!active) return null;
     const refusal = await runBeforeLeave();
-    if (asked !== leaveAsked.current) return null;
     if (refusal !== null) return refusal;
+    if (asked !== leaveAsked.current) return null;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site: active.site, mode: 'reauth' }));
@@ -189,9 +190,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     }
     if (outdated()) return null;
     const refusal = await runBeforeLeave();
+    if (refusal !== null) return refusal;
     // Overtaken while the sale was being parked: it stays held for the cashier who asked.
     if (outdated()) return null;
-    if (refusal !== null) return refusal;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -252,9 +253,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   async function leaveAndSignOut(): Promise<string | null> {
     const asked = ++leaveAsked.current;
     const refusal = await runBeforeLeave();
-    if (asked !== leaveAsked.current) return null;
-    if (refusal === null) signOut();
-    return refusal;
+    if (refusal !== null) return refusal;
+    if (asked === leaveAsked.current) signOut();
+    return null;
   }
 
   const cashiers = otherCashiers(roster, session);

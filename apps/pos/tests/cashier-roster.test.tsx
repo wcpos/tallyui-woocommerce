@@ -320,6 +320,63 @@ test("signing out while the first switch's sale is being parked signs out, and t
   expect(loadSession()).toBeNull();
 });
 
+/** A till whose parking waits until the test refuses it. */
+async function waitingParking() {
+  const till = await waitingSwitches();
+  let refuse!: (answer: string) => void;
+  till.handler.mockImplementation(() => new Promise(resolve => { refuse = resolve; }));
+  return { ...till, refuse: (answer: string) => refuse(answer), remove: () => till.result.current.removeCashier(b.tokens.user.uuid) };
+}
+
+// Row 1: the later ask, a switch to B, ends without an answer of its own: the earlier ask must still answer the refusal.
+test.each((['leaveAndSignOut', 'startAddCashier', 'startReauth'] as const).flatMap(first => [[first, 'after'], [first, 'before']] as const))(
+  '%s, overtaken by a switch to a cashier removed %s their renewal, still answers the refusal', async (first, removed) => {
+    const { result, renewals, handler, refuse, remove } = await waitingParking();
+    await act(async () => {
+      const left = result.current[first]();
+      const answer = result.current.switchCashier(b.tokens.user.uuid);
+      if (removed === 'before') remove();
+      renewals[0]();
+      await vi.advanceTimersByTimeAsync(1);
+      if (removed === 'after') remove();
+      refuse('disk full');
+      expect(await left).toBe('disk full');
+      // Removed before the renewal ended, the switch never came to the parking; else it shared the refused one.
+      expect(await answer).toBe(removed === 'before' ? null : 'disk full');
+    });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(result.current.session).toEqual(a);
+    expect(loadSession()).toEqual(a);
+  });
+
+test('a switch whose cashier is removed while the sale is parked still answers the refusal', async () => {
+  const { result, renewals, handler, refuse, remove } = await waitingParking();
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0]();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    remove();
+    refuse('disk full');
+    expect(await answer).toBe('disk full');
+  });
+  expect(handler).toHaveBeenCalledTimes(1);
+  expect(result.current.session).toEqual(a);
+  expect(loadSession()).toEqual(a);
+});
+
+test('an overtaken switch whose renewal fails stays silent', async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    void result.current.switchCashier(c.tokens.user.uuid);
+    renewals[0](500);
+    expect(await answer).toBeNull();
+  });
+  expect(handler).not.toHaveBeenCalled();
+  expect(result.current.session).toEqual(a);
+  expect(loadSession()).toEqual(a);
+});
+
 test.each(['startAddCashier', 'startReauth'] as const)('%s does not leave the page when the till refuses, nor when a sign-out is asked for meanwhile', async start => {
   const { result, handler } = await waitingSwitches();
   const assign = vi.fn();

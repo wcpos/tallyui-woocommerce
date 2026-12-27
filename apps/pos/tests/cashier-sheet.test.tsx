@@ -17,6 +17,7 @@ import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import variations from './fixtures/variations.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkedTabs } from './open-orders-helpers';
 import { takeCash } from './tender-helpers';
@@ -179,10 +180,15 @@ interface TestTill {
   answer(failure?: string, at?: number): Promise<string | null>;
   /** The product names of every parked sale. */
   parkedLines(): Promise<string[][]>;
-  /** The next copy is stored once the returned function is called. */
-  holdInsert(): () => void;
+  /** The next copy is stored once the returned function is called, or refused with the failure it is given. */
+  holdInsert(): (failure?: string) => void;
 }
 const signedIn = () => loadSession()?.tokens.user.uuid;
+// The dev store's Cap: one variation, Size Any, so a tap opens the variation chooser (variation-picker.test.tsx).
+const capAttributes = [{ name: 'Size', options: ['S', 'L'] }, { name: 'Colour', options: ['Black'] }]
+  .map((attribute, position) => ({ id: 0, position, visible: true, variation: true, ...attribute }));
+const cap = { ...products[2], id: 119, name: 'Cap', sku: 'MER-CAP', variations: [120], attributes: capAttributes, variation_docs: [
+  { ...variations.documents[0].payload, id: 120, name: 'Cap', sku: 'MER-CAP-BLK', global_unique_id: '', attributes: [{ id: 0, name: 'Colour', slug: 'colour', option: 'Black' }] }] };
 
 // Paul's till with Sam and Kim saved. Their tokens are due, so a switch waits for the store's answer to /auth/refresh.
 async function withTill(product: string | null, run: (till: TestTill) => Promise<void>) {
@@ -199,7 +205,7 @@ async function withTill(product: string | null, run: (till: TestTill) => Promise
     saveCashiers({ [home]: [cashier(3, 'b', 'Sam', 0), cashier(4, 'c', 'Kim', 0)] });
     const switches: Promise<string | null>[] = [];
     render(<SessionProvider><OutboxProvider transportFor={() => ({ send: async () => ({ kind: 'retry', reason: 'network' }) })} storage={getRxStorageMemory()}>
-      <OrderStoreReady /><Till parkedCarts={parkedCarts} switches={switches} products={[products[0], products[1], { ...products[2], variation_docs: [] }]} />
+      <OrderStoreReady /><Till parkedCarts={parkedCarts} switches={switches} products={[products[0], products[1], { ...products[2], variation_docs: [] }, cap]} />
     </OutboxProvider></SessionProvider>);
     await screen.findByText('Order store ready');
     if (product) fireEvent.click(screen.getByText(product));
@@ -216,9 +222,13 @@ async function withTill(product: string | null, run: (till: TestTill) => Promise
       },
       parkedLines: async () => (await parkedCarts.find().exec()).map(doc => doc.toJSON().lines.map(line => line.name)),
       holdInsert: () => {
-        let go!: () => void;
-        const gate = new Promise<void>(resolve => { go = resolve; });
-        insert.mockImplementationOnce(async cart => { await gate; return store(cart); });
+        let go!: (failure?: string) => void;
+        const gate = new Promise<string | undefined>(resolve => { go = resolve; });
+        insert.mockImplementationOnce(async cart => {
+          const failure = await gate;
+          if (failure) throw new Error(failure);
+          return store(cart);
+        });
         return go;
       },
     });
@@ -454,6 +464,66 @@ test('T6: Another account pressed while a switch waits parks the sale once, and 
     expect(await parkedLines()).toEqual([['Espresso']]);
     expect(insert.mock.calls[0][0]).toMatchObject({ id: localStorage.getItem('held-test') });
     expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  });
+}, 20_000);
+
+/** The refusal is on the screen once, and not twice in one line; Paul is still signed in, his sale open and not parked. */
+async function expectRefusedOnce({ insert, parkedLines }: TestTill, order: string | null) {
+  await waitFor(() => expect(screen.getAllByText(/disk full/).map(line => line.textContent)).toEqual(['disk full']));
+  expect(signedIn()).toBe('a');
+  expect(openTab()).toBe(order);
+  expect(cartLine('Espresso').quantity).toBe('1');
+  expect(insert).toHaveBeenCalledTimes(1);
+  expect(await parkedLines()).toEqual([]);
+  expect(localStorage.getItem('held-test')).toBeNull();
+}
+
+test.each([
+  ['Sam removed after the renewal', 'after'], ['Sam removed before the renewal', 'before'], ['Sam still saved', 'never'],
+])('U1: a sign-out overtaken by a switch, %s: the refused parking is said once', async (_name, removed) => {
+  await withTill('Espresso', async till => {
+    const order = openTab();
+    const remove = () => { pressInSheet('user-sheet-remove-b'); fireEvent.click(screen.getByTestId('user-sheet-remove-confirm')); };
+    const store = till.holdInsert();
+    pressInSheet('user-sheet-sign-out');
+    await waitFor(() => expect(till.insert).toHaveBeenCalledTimes(1));
+    await till.askSwitch('b');
+    if (removed === 'before') remove();
+    const ended = till.answer();
+    // Time for the renewed switch to join the parking under way.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    if (removed === 'after') remove();
+    store('disk full');
+    expect(await ended).toBe(removed === 'before' ? null : 'disk full');
+    await expectRefusedOnce(till, order);
+  });
+}, 20_000);
+
+test('U2: a sign-out asked for while the switch parks the sale: the refused parking is said once', async () => {
+  await withWaitingSwitch('Espresso', async till => {
+    const order = openTab();
+    const store = till.holdInsert();
+    const ended = till.answer();
+    await waitFor(() => expect(till.insert).toHaveBeenCalledTimes(1));
+    pressInSheet('user-sheet-sign-out');
+    store('disk full');
+    expect(await ended).toBe('disk full');
+    await expectRefusedOnce(till, order);
+  });
+}, 20_000);
+
+test('U7: a refused sign-out is said above the open variation chooser, which keeps its pick', async () => {
+  await withTill('Espresso', async till => {
+    const order = openTab();
+    fireEvent.click(screen.getByText('Cap'));
+    fireEvent.click(within(screen.getByTestId('variation-picker')).getByText('L'));
+    till.insert.mockRejectedValueOnce(new Error('disk full'));
+    pressInSheet('user-sheet-sign-out');
+    await act(async () => {});
+    await expectRefusedOnce(till, order);
+    const chooser = screen.getByTestId('variation-picker');
+    expect(screen.getByText('disk full').compareDocumentPosition(chooser)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(chooser).getByTestId('variation-popover-add-to-cart')).not.toBeNull();
   });
 }, 20_000);
 
