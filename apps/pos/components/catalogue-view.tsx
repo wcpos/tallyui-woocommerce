@@ -563,6 +563,7 @@ export function CatalogueView({
           {levelEmpty && <View testID="browse-level-empty" className="items-center justify-center p-4">{emptyState}</View>}
         </View> : <ProductTable
           items={tableItems}
+          resizableColumns
           sortItems={false}
           columns={columns}
           sort={sort}
