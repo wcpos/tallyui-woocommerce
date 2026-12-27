@@ -473,6 +473,24 @@ test('row 19: with $4 held and no list read, Cash is alone until the store answe
   await draftSaved(400);
 });
 
+test('#773 13 Cash keeps $10 with $4 held', async () => {
+  const { newAnswer } = await checkoutWithBoth();
+  for (const key of '1000') fireEvent.click(screen.getByTestId(`checkout-keypad-key-${key}`));
+  newAnswer([cashRow]);
+  await waitFor(() => expect(tiles()).toEqual([CASH]));
+  expect(selected(CASH)).toBe('true');
+  expect(screen.getByTestId('checkout-entry').textContent).toBe('$10.00');
+  expect(screen.getByTestId('checkout-entry-hint').textContent).toBe('Change $4.00');
+  expect(commit().textContent).toBe('Take $6.00 in Cash');
+  fireEvent.click(commit());
+  await receipt();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0][0].payload.payments).toEqual([
+    expect.objectContaining({ method: 'cash', amountMinor: 400 }),
+    expect.objectContaining({ method: 'cash', amountMinor: 600, tenderedMinor: 1000, changeMinor: 400 }),
+  ]);
+});
+
 test('row 20: with $4 held, an answer of Card alone moves the pane to Card, which takes the $6', async () => {
   const start = vi.spyOn(tenderStart, 'useTenderStart');
   const { newAnswer } = await checkoutWithBoth();

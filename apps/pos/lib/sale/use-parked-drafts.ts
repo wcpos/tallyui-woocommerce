@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import type { Order } from '@tallyui/pos';
+import { saveOpenCartCount } from './open-cart-counts';
 import { parkCart, type ParkedCart } from './parked-carts';
 
 type DraftRow = { id: string; data: string; parkedAt?: string };
@@ -21,7 +22,11 @@ export function useParkedDrafts(drafts: RxCollection | undefined): ParkedCart[] 
   const [parked, setParked] = useState<ParkedCart[]>([]);
   useEffect(() => {
     if (!drafts) return;
-    const subscription = drafts.find().$.subscribe(docs => setParked(docs.flatMap(doc => parkedRow(doc.toJSON() as DraftRow))));
+    const subscription = drafts.find().$.subscribe(docs => {
+      const carts = docs.flatMap(doc => parkedRow(doc.toJSON() as DraftRow));
+      saveOpenCartCount(drafts.database.name, carts.length);
+      setParked(carts);
+    });
     return () => { subscription.unsubscribe(); setParked([]); };
   }, [drafts]);
   return parked;

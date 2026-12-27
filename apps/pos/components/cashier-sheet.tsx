@@ -87,7 +87,7 @@ function DrawerDoor({ drawer, disabled, onPress }: { drawer: SheetDrawer; disabl
   </Pressable>;
 }
 
-export interface CashierOption { uuid: string; name: string }
+export interface CashierOption { uuid: string; name: string; openCarts?: number }
 export function CashierSheet(props: {
   name: string;
   cashiers: CashierOption[];
@@ -170,21 +170,29 @@ export function CashierSheet(props: {
           {/* v2's `caption` rank (user-sheet.tsx:703; text/ladder.ts:18): muted, text-xs, tracking-wide, uppercase, on an
               `h-band` row (user-sheet.tsx:702): seven spacing units, 28 px (apps/main/global.css:33). */}
           <View testID="user-sheet-switch-band" className="mt-2 h-7 flex-row items-center justify-between border-b border-border px-2.5"><Text className="text-xs uppercase tracking-wide text-muted-foreground">Hand the till to</Text></View>
-        {/* v2's CashierRow (user-sheet.tsx:245-288): a quiet MenuRow (menu-row/index.tsx) led by the Avatar `md` (size-9,
-            text-xs initials on bg-primary; avatar/index.tsx), the name its only label. Remove is the app's own, a ghost
+        {/* v2's CashierRow (user-sheet.tsx:271-328): a quiet MenuRow (menu-row/index.tsx) led by the Avatar `md` (size-9,
+            text-xs initials on bg-primary; avatar/index.tsx), with open carts under the name. Remove is the app's own, a ghost
             sibling, so no press nests inside a press. */}
-        {props.cashiers.map(cashier => <View key={cashier.uuid} className="flex-row items-center gap-2">
-          <Pressable testID={`user-sheet-user-${cashier.uuid}`} role="button" accessibilityLabel={cashier.name}
-            disabled={props.paying} onPress={() => setHandingTo(cashier)}
-            className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2.5 py-1.5 web:hover:bg-accent active:bg-accent">
-            <View testID={`user-sheet-user-${cashier.uuid}-avatar`} className="size-9 items-center justify-center rounded-full bg-primary">
-              <Text className="text-xs font-medium text-primary-foreground">{getInitials(cashier.name)}</Text>
-            </View>
-            <Text numberOfLines={1} className="min-w-0 flex-1 text-base text-foreground">{cashier.name}</Text>
-          </Pressable>
-          {props.onRemove && <Button variant="ghost" testID={`user-sheet-remove-${cashier.uuid}`} accessibilityLabel={`Remove ${cashier.name}`}
-            disabled={props.paying} onPress={() => setRemoving(cashier)}><Text>Remove</Text></Button>}
-        </View>)}
+        {props.cashiers.map(cashier => {
+          const count = cashier.openCarts ?? 0;
+          const description = count > 0 ? `${count} open cart${count === 1 ? '' : 's'}` : null;
+          return <View key={cashier.uuid} className="flex-row items-center gap-2">
+            <Pressable testID={`user-sheet-user-${cashier.uuid}`} role="button"
+              accessibilityLabel={description ? `${cashier.name}, ${description}` : cashier.name}
+              disabled={props.paying} onPress={() => setHandingTo(cashier)}
+              className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2.5 py-1.5 web:hover:bg-accent active:bg-accent">
+              <View testID={`user-sheet-user-${cashier.uuid}-avatar`} className="size-9 items-center justify-center rounded-full bg-primary">
+                <Text className="text-xs font-medium text-primary-foreground">{getInitials(cashier.name)}</Text>
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text numberOfLines={1} className="text-base text-foreground">{cashier.name}</Text>
+                {description && <Text testID={`user-sheet-user-${cashier.uuid}-open-carts`} className={KEY_LABEL}>{description}</Text>}
+              </View>
+            </Pressable>
+            {props.onRemove && <Button variant="ghost" testID={`user-sheet-remove-${cashier.uuid}`} accessibilityLabel={`Remove ${cashier.name}`}
+              disabled={props.paying} onPress={() => setRemoving(cashier)}><Text>Remove</Text></Button>}
+          </View>;
+        })}
           {/* v2's compact AddUserButton (add-user-button.tsx:106-113): a quiet MenuRow (menu-row/index.tsx:69, min-h-row 44 px,
               accent wash) with a muted + at the default 18 px, not a filled button. Shown only under v2's `online && !paying` (user-sheet.tsx:720-722). */}
           {online && !props.paying && (

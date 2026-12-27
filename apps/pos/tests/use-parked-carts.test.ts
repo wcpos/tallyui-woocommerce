@@ -72,6 +72,76 @@ test('follows collection order and persists parks and discards', async () => {
   expect((await collection.find().exec()).map(doc => doc.id)).toEqual(['c']);
 });
 
+function savedCount() {
+  return JSON.parse(localStorage.getItem('tallywoo.open_carts.v1') ?? '{}')[collection.database.name];
+}
+
+test('P1: parking and discarding update the saved count for this database', async () => {
+  const { result } = renderHook(() => useParkedCarts(collection));
+  await act(() => result.current.park(a));
+  await act(() => result.current.park(b));
+  expect(savedCount()).toBe(2);
+  await act(() => result.current.discard(a.id));
+  await waitFor(() => expect(savedCount()).toBe(1));
+});
+
+test('P2: park saves the count before resolving even after unmount', async () => {
+  await collection.insert(a);
+  const { result, unmount } = renderHook(() => useParkedCarts(collection));
+  const store = result.current;
+  unmount();
+  await store.park(b);
+  expect(savedCount()).toBe(2);
+});
+
+test('P3: a rejected recount still leaves the cart parked', async () => {
+  const { result, unmount } = renderHook(() => useParkedCarts(collection));
+  const store = result.current;
+  unmount();
+  const recount = collection.find();
+  const exec = vi.spyOn(recount, 'exec').mockRejectedValueOnce(new Error('read failed'));
+  vi.spyOn(collection, 'find').mockReturnValueOnce(recount);
+  await expect(store.park(a)).resolves.toBeUndefined();
+  expect(exec).toHaveBeenCalledOnce();
+  expect((await collection.find().exec()).map(doc => doc.id)).toEqual(['a']);
+});
+
+test('P4: mounting saves the count of carts already in the collection', async () => {
+  await collection.insert(a);
+  renderHook(() => useParkedCarts(collection));
+  await waitFor(() => expect(savedCount()).toBe(1));
+});
+
+test('P5: a retired cart left in storage stays out of the count through remount and park', async () => {
+  await collection.insert(a);
+  await collection.insert(b);
+  const first = renderHook(() => useParkedCarts(collection));
+  await waitFor(() => expect(first.result.current.parked).toEqual([b, a]));
+  vi.spyOn(collection, 'findOne').mockReturnValue(query);
+  await act(async () => { await expect(first.result.current.retire(a.id)).rejects.toThrow('disk full'); });
+  expect(savedCount()).toBe(1);
+  first.unmount();
+  const next = renderHook(() => useParkedCarts(collection));
+  await waitFor(() => expect(next.result.current.parked).toEqual([b]));
+  expect(savedCount()).toBe(1);
+  const store = next.result.current;
+  next.unmount();
+  await store.park(c);
+  expect(savedCount()).toBe(2);
+});
+
+test('P6: a cart retired right after it was parked leaves the count, without the subscription', async () => {
+  await collection.insert(a);
+  const { result, unmount } = renderHook(() => useParkedCarts(collection));
+  await waitFor(() => expect(result.current.parked).toEqual([a]));
+  const store = result.current;
+  unmount();
+  await store.park(b);
+  expect(savedCount()).toBe(2);
+  await store.retire(b.id);
+  expect(savedCount()).toBe(1);
+});
+
 test('rejects failed inserts and keeps the stored carts', async () => {
   const { result } = renderHook(() => useParkedCarts(collection));
   await act(() => result.current.park(a));
@@ -166,7 +236,7 @@ test('K4: another database cannot clear the first till’s mark', async () => {
   await second.remove();
 });
 
-test('K5: a failed cashier discard leaves the cart available and writes nothing', async () => {
+test('K5: a failed cashier discard leaves the cart available and writes no retirement mark', async () => {
   await collection.insert(a);
   const { result } = renderHook(() => useParkedCarts(collection));
   await waitFor(() => expect(result.current.parked).toEqual([a]));
@@ -174,7 +244,9 @@ test('K5: a failed cashier discard leaves the cart available and writes nothing'
   await expect(result.current.discard(a.id)).rejects.toThrow('disk full');
   expect(result.current.parked).toEqual([a]);
   expect(await collection.find().exec()).toHaveLength(1);
-  expect(localStorage.length).toBe(0);
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+  expect(keys.some(k => k?.startsWith('tallywoo.parked-left-over.'))).toBe(false);
+  expect(savedCount()).toBe(1);
 });
 
 test('K6: without storage a retirement still deletes, and a failure stays hidden until unmount', async () => {
