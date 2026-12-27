@@ -530,13 +530,14 @@ test('U7: a refused sign-out is said above the open variation chooser, which kee
   });
 }, 20_000);
 
-test.each([['wide', 900], ['phone', 400]])('a message that appears while the switch waits stays, and the answer goes behind it (%s)', async (_name, width) => {
+// A phone keeps both panes mounted, each with the message, and shows one of them.
+test.each([['wide', 900, 1], ['phone', 400, 2]])('a message that appears while the switch waits stays, and the answer goes behind it (%s)', async (_name, width, panes) => {
   await withWaitingSwitch('Espresso', async ({ answer }) => {
     fireEvent.click(screen.getByText('T-Shirt'));
     expect(screen.getByText('T-Shirt has no options to sell Switching cashier…')).not.toBeNull();
     vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
     expect(await answer(FAILED)).toBe(FAILED);
-    expect(screen.getByText(`T-Shirt has no options to sell ${FAILED}`)).not.toBeNull();
+    expect(screen.getAllByText(`T-Shirt has no options to sell ${FAILED}`)).toHaveLength(panes);
   });
 }, 20_000);
 
