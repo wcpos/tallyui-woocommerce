@@ -876,6 +876,20 @@ test('a cashier row is a quiet avatar row named for the cashier, with no "Switch
   expect(screen.getByTestId('user-sheet').textContent).not.toContain('Switch to');
 });
 
+test('S1: cashier rows show and announce only positive open-cart counts', () => {
+  openSheet({ cashiers: [
+    { uuid: 'a', name: 'Ana', openCarts: 0 },
+    { uuid: 'b', name: 'Bea', openCarts: 1 },
+    { uuid: 'c', name: 'Sam', openCarts: 2 },
+  ] });
+  expect(screen.queryByTestId('user-sheet-user-a-open-carts')).toBeNull();
+  expect(screen.getByTestId('user-sheet-user-b-open-carts').textContent).toBe('1 open cart');
+  expect(screen.getByTestId('user-sheet-user-c-open-carts').textContent).toBe('2 open carts');
+  expect(screen.getByTestId('user-sheet-user-a').getAttribute('aria-label')).toBe('Ana');
+  expect(screen.getByTestId('user-sheet-user-b').getAttribute('aria-label')).toBe('Bea, 1 open cart');
+  expect(screen.getByTestId('user-sheet-user-c').getAttribute('aria-label')).toBe('Sam, 2 open carts');
+});
+
 test('Remove is a quiet ghost button beside the row, and still asks', () => {
   const onSwitch = vi.fn();
   openSheet({ cashiers: [{ uuid: 'b', name: 'Sam' }], onRemove: vi.fn(), onSwitch });
