@@ -13,9 +13,11 @@ import type { OrderCreateEnvelope, ServerCapabilities, StoreSettings } from '@ta
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen as SaleScreenWithoutHost } from '../components/sale-screen';
+import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { dismissToast } from '../lib/toast/toast';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -75,6 +77,7 @@ beforeEach(async () => {
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
 afterEach(async () => {
+  act(() => dismissToast());
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -97,6 +100,7 @@ async function renderTill(capabilities: ServerCapabilities = COUPONS, parkedCart
           storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
           capabilities={capabilities} couponCollections={{ coupons: db.coupons, products: db.products }}
           parkedCarts={parkedCarts} />
+        <Toaster />
       </OutboxProvider>
     </SessionProvider>,
   );
@@ -352,7 +356,7 @@ test('a parked sale keeps its coupon', async () => {
     await parkWithPlus();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
     await resumeFromList();
-    expect(await screen.findByText('Coupon save10 was removed: Coupon save10 does not exist.')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('Coupon save10 was removed: Coupon save10 does not exist.')).not.toBeNull();
     await screen.findByLabelText('Edit quantity of Espresso');
     expect(screen.queryByTestId('coupon-chip-save10')).toBeNull();
     expect(total().getByText('$3.00')).not.toBeNull();
