@@ -20,6 +20,7 @@ import { RegisterProvider, useRegister } from '../lib/register/register-context'
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { dismissToast } from '../lib/toast/toast';
+import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -123,7 +124,7 @@ const click = (id: string) => fireEvent.click(screen.getByTestId(id));
 const remove = () => fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
 const confirm = () => click('checkout-cancel-confirm');
 
-async function checkout(row: number, multiplePayments = true) {
+async function checkout(row: number, multiplePayments = true, readMethods?: () => Promise<Response>) {
   const page = await openPage({ multiplePayments: true });
   await ringTen();
   click('cart-checkout');
@@ -160,6 +161,11 @@ async function checkout(row: number, multiplePayments = true) {
 
   const today = await openPage(null);
   expect(register.session!.id).not.toBe(yesterday);
+  if (readMethods) {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/payment-methods') ? readMethods() : fetch(input, init));
+  }
   today.show({ multiplePayments });
   await screen.findByTestId('cart-demoted');
   await waitFor(() => expect(parkedTabs()).toHaveLength(1));
@@ -269,4 +275,20 @@ test.each([true, false])('one refusal with multiplePayments=%s', async multi => 
   remove();
   await act(async () => {});
   expect(screen.queryAllByText(EARLIER_CASH_NOT_RECORDED)).toHaveLength(1);
+});
+
+test.each([
+  [true, 'tender-methods-loading'],
+  [false, 'tender-methods-problem'],
+] as const)('one refusal with multiplePayments=%s and %s', async (multi, view) => {
+  await checkout(5, multi, async () => multi ? new Promise<Response>(() => {})
+    : Response.json({ ...forkList, methods: [{ ...forkList.methods[0], pos_enabled: false, defaults: {} }] }));
+  const message = await screen.findByTestId(view);
+  if (multi) expect(message.textContent).toBe('Loading payment methods…');
+  vi.spyOn(books().cash_movements, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  remove();
+  await act(async () => {});
+  const refusals = screen.queryAllByText(EARLIER_CASH_NOT_RECORDED);
+  expect(refusals).toHaveLength(1);
+  expect(refusals[0].getAttribute('role')).toBe('alert');
 });
