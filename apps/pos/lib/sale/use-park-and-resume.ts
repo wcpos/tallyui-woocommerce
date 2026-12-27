@@ -42,6 +42,9 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Null on the receipt stage, where the builder still holds the finished sale: a resume must never park that one.
   const currentOrder = useRef<typeof sale.order | null>(null);
   currentOrder.current = sale.stage.kind === 'receipt' ? null : sale.order;
+  // Opening the checkout makes no new order object, so the stage is watched beside the order.
+  const currentStage = useRef(sale.stage.kind);
+  currentStage.current = sale.stage.kind;
   // The same order on every stage: it tells whether the till has left a sale, which its receipt has not.
   const latestOrder = useRef(sale.order);
   latestOrder.current = sale.order;
@@ -74,11 +77,13 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   }
 
   // Stores a copy of the open sale. Every change makes a new order object, so when `order` is no longer the open one it was
-  // paid, finished or edited meanwhile: the copy is out of date, is deleted again, and undefined is resolved.
+  // paid, finished or edited meanwhile; when only the stage is another one, a checkout was opened or closed on it. Either
+  // way the copy is out of date, is deleted again, and undefined is resolved.
   async function storeCopy(order: typeof sale.order, store: ParkedCartStore): Promise<ParkedCart | undefined> {
+    const stage = currentStage.current;
     const copy = parkCart(order, undefined, openedAtNow.current);
     await store.park(copy);
-    if (currentOrder.current === order) return copy;
+    if (currentOrder.current === order && currentStage.current === stage) return copy;
     await store.retire(copy.id);
     return undefined;
   }

@@ -28,14 +28,18 @@ interface SessionContextValue {
   removeSaved(home: string, uuid: string): void;
   /** Forgets a saved store and all its saved cashiers. */
   removeSavedSite(home: string): void;
-  startAddCashier(): void;
+  /** Resolves null, or the till's reason not to leave its sale. */
+  startAddCashier(): Promise<string | null>;
   /** Resolves null, or the till's reason not to leave its sale; throws when the sign-in could not be renewed. */
   switchCashier(uuid: string): Promise<string | null>;
   removeCashier(uuid: string): void;
   ready: boolean;
   startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void>;
   completeSignIn(search: string): Session;
+  /** Signs out at once, for a screen without a till: no sale is parked. */
   signOut(): void;
+  /** Parks the till's open sale, then signs out. Resolves null, or the till's reason not to leave it: the cashier stays signed in. */
+  leaveAndSignOut(): Promise<string | null>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -46,8 +50,8 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [roster, setRoster] = useState<Roster>({});
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
-  // Counts the switches asked for: only the latest one may still happen.
-  const switchAsked = useRef(0);
+  // Counts every ask to leave the till (a switch, adding a cashier, signing in again, signing out): only the latest ask may still happen.
+  const leaveAsked = useRef(0);
   const updateSession = useCallback((next: Session | null) => {
     current.current = next;
     setSession(next);
@@ -98,21 +102,28 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     window.location.assign(buildAuthUrl(site.authUrl, `${window.location.origin}/auth/callback`, state));
   }
 
-  function startAddCashier(): void {
+  async function startAddCashier(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
-    if (!active) return;
+    if (!active) return null;
+    const refusal = await runBeforeLeave();
+    if (asked !== leaveAsked.current) return null;
+    if (refusal !== null) return refusal;
     const site = active.site;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site, mode: 'add' }));
     } catch {}
     window.location.assign(buildAuthUrl(site.authUrl, `${window.location.origin}/auth/callback`, state));
+    return null;
   }
 
   async function startReauth(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
     if (!active) return null;
     const refusal = await runBeforeLeave();
+    if (asked !== leaveAsked.current) return null;
     if (refusal !== null) return refusal;
     const state = newState();
     try {
@@ -153,14 +164,15 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   // first could be reopened, paid, and then brought back by the failure and charged again. So a failed switch touches
   // no sale, and whatever is open when the renewal has worked is what gets parked.
   async function switchCashier(uuid: string): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
-    const target = active && (loadCashiers()[active.site.home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
-    if (!target) throw new Error('No such cashier');
-    const asked = ++switchAsked.current;
+    const saved = () => active && (loadCashiers()[active.site.home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
+    const target = saved();
+    if (!active || !target) throw new Error('No such cashier');
     // The same cashier, not the same session object: the background refresh replaces that.
     const askerActive = () => current.current?.site.home === active.site.home
       && current.current.tokens.user.uuid === active.tokens.user.uuid;
-    const outdated = () => asked !== switchAsked.current || !askerActive();
+    const outdated = () => asked !== leaveAsked.current || !askerActive() || !saved();
     let next;
     try {
       next = { ...(await refreshSession(target)), signedInAt: Date.now() };
@@ -177,9 +189,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     }
     if (outdated()) return null;
     const refusal = await runBeforeLeave();
+    // Overtaken while the sale was being parked: it stays held for the cashier who asked.
+    if (outdated()) return null;
     if (refusal !== null) return refusal;
-    // Signed out while the sale was being parked: it stays held for the cashier who left.
-    if (!askerActive()) return null;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -226,6 +238,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   }
 
   function signOut(): void {
+    leaveAsked.current++;
     const active = current.current;
     clearSession();
     updateSession(null);
@@ -236,9 +249,17 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     }
   }
 
+  async function leaveAndSignOut(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
+    const refusal = await runBeforeLeave();
+    if (asked !== leaveAsked.current) return null;
+    if (refusal === null) signOut();
+    return refusal;
+  }
+
   const cashiers = otherCashiers(roster, session);
   return (
-    <SessionContext.Provider value={{ session, held, hold, ready, cashiers, startSignIn, startAddCashier, startReauth, switchCashier, removeCashier, completeSignIn, signOut,
+    <SessionContext.Provider value={{ session, held, hold, ready, cashiers, startSignIn, startAddCashier, startReauth, switchCashier, removeCashier, completeSignIn, signOut, leaveAndSignOut,
       savedSites: savedSites(roster), signInSaved, startSignInAt, removeSaved, removeSavedSite }}>
       {children}
     </SessionContext.Provider>

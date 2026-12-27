@@ -11,8 +11,8 @@ import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen as SaleScreenWithoutHost, type SaleScreenProps } from '../components/sale-screen';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { runBeforeLeave } from '../lib/sale/before-leave';
-import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { loadSession, saveCashiers, saveSession, SessionExpiredError } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
@@ -148,43 +148,90 @@ test('without onRemoveCashier the sheet shows no remove button', async () => {
 });
 
 const FAILED = 'Could not switch cashier. Check the connection and try again.';
+const CHANGED = 'The sale changed while it was being parked. Try again.';
 const openTab = () => within(screen.getByTestId('open-order-strip')).getAllByRole('tab', { selected: true })[0].getAttribute('data-testid');
 function OrderStoreReady() {
   const outbox = useOutbox();
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-// A till with a switch asked for, whose renewal waits for `answer`. As SessionProvider's switchCashier does, a renewal
-// that works then runs the till's before-leave handler. `answer` resolves the switch's own: null, the cashier changed.
-async function withWaitingSwitch(product: string | null, run: (till: {
-  parkedCarts: ParkedCartCollection; insert: MockInstance<ParkedCartCollection['insert']>; answer(failure?: string): Promise<string | null>;
-}) => Promise<void>) {
+// The till for whoever is signed in, wired to the real SessionProvider as app/catalogue.tsx does. `switches` keeps every switch's answer.
+function Till({ switches, ...rest }: Partial<SaleScreenProps> & { switches: Promise<string | null>[] }) {
+  const { session, cashiers, switchCashier, startAddCashier, leaveAndSignOut, removeCashier } = useSession();
+  if (!session) return null;
+  const uuid = session.tokens.user.uuid;
+  return <SaleScreen {...props} {...rest} heldCartKey={uuid === 'a' ? 'held-test' : `held-${uuid}`} onAddCashier={startAddCashier}
+    onSignOut={leaveAndSignOut} onRemoveCashier={removeCashier} cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
+    onSwitchCashier={to => {
+      const answer = switchCashier(to).catch(error => error instanceof SessionExpiredError ? "Sam's sign-in has expired." : FAILED);
+      switches.push(answer);
+      return answer;
+    }} />;
+}
+const pressInSheet = (testID: string) => {
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  fireEvent.click(screen.getByTestId(testID));
+};
+interface TestTill {
+  parkedCarts: ParkedCartCollection; insert: MockInstance<ParkedCartCollection['insert']>;
+  askSwitch(uuid: string): Promise<void>;
+  /** Answers the first switch's renewal, or the one at `at`; resolves that switch's own answer: null, the cashier changed or nothing was done. */
+  answer(failure?: string, at?: number): Promise<string | null>;
+  /** The product names of every parked sale. */
+  parkedLines(): Promise<string[][]>;
+  /** The next copy is stored once the returned function is called. */
+  holdInsert(): () => void;
+}
+const signedIn = () => loadSession()?.tokens.user.uuid;
+
+// Paul's till with Sam and Kim saved. Their tokens are due, so a switch waits for the store's answer to /auth/refresh.
+async function withTill(product: string | null, run: (till: TestTill) => Promise<void>) {
   await withParkedCarts(async parkedCarts => {
-    let renewed!: (failure: string | null) => void;
-    const renewal = new Promise<string | null>(resolve => { renewed = resolve; });
-    const onSwitchCashier = vi.fn(async () => await renewal ?? await runBeforeLeave());
+    const renewals: ((status: number) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: unknown) => String(url).endsWith('/auth/refresh') ? new Promise(resolve => {
+      renewals.push(status => resolve(new Response(JSON.stringify({ access_token: 'renewed', expires_in: 3600 }), { status })));
+    }) : Promise.reject(new TypeError('offline'))));
     const home = `https://shop.example/${crypto.randomUUID()}`;
-    saveSession({
-      site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
-      tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'a', displayName: 'Paul' } },
-    });
+    const site = { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` };
+    const cashier = (id: number, uuid: string, displayName: string, expiresAt: number) =>
+      ({ site, tokens: { accessToken: 'test', refreshToken: 'test', expiresAt, user: { id, uuid, displayName } } });
+    saveSession(cashier(2, 'a', 'Paul', 2000000000));
+    saveCashiers({ [home]: [cashier(3, 'b', 'Sam', 0), cashier(4, 'c', 'Kim', 0)] });
+    const switches: Promise<string | null>[] = [];
     render(<SessionProvider><OutboxProvider transportFor={() => ({ send: async () => ({ kind: 'retry', reason: 'network' }) })} storage={getRxStorageMemory()}>
-      <OrderStoreReady /><SaleScreen {...props} parkedCarts={parkedCarts} onSwitchCashier={onSwitchCashier} />
+      <OrderStoreReady /><Till parkedCarts={parkedCarts} switches={switches} products={[products[0], products[1], { ...products[2], variation_docs: [] }]} />
     </OutboxProvider></SessionProvider>);
     await screen.findByText('Order store ready');
     if (product) fireEvent.click(screen.getByText(product));
+    const store = parkedCarts.insert.bind(parkedCarts);
     const insert = vi.spyOn(parkedCarts, 'insert');
-    fireEvent.click(screen.getByTestId('register-bar-avatar'));
-    fireEvent.click(screen.getByTestId('user-sheet-user-b'));
-    await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
-    expect(onSwitchCashier).toHaveBeenCalledExactlyOnceWith('b');
+    await run({ parkedCarts, insert,
+      askSwitch: async uuid => {
+        pressInSheet(`user-sheet-user-${uuid}`);
+        await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
+      },
+      answer: async (failure, at = 0) => {
+        await act(async () => { renewals[at](failure ? 500 : 200); await switches[at]; });
+        return switches[at];
+      },
+      parkedLines: async () => (await parkedCarts.find().exec()).map(doc => doc.toJSON().lines.map(line => line.name)),
+      holdInsert: () => {
+        let go!: () => void;
+        const gate = new Promise<void>(resolve => { go = resolve; });
+        insert.mockImplementationOnce(async cart => { await gate; return store(cart); });
+        return go;
+      },
+    });
+    expect(screen.queryByText(/Switching cashier…/)).toBeNull();
+  });
+}
+/** A till with a switch to Sam asked for, whose renewal waits for `answer`. */
+async function withWaitingSwitch(product: string | null, run: (till: TestTill) => Promise<void>) {
+  await withTill(product, async till => {
+    await till.askSwitch('b');
     expect(screen.getByText('Switching cashier…')).not.toBeNull();
-    expect(insert).not.toHaveBeenCalled();
-    await run({ parkedCarts, insert, answer: async failure => {
-      await act(async () => { renewed(failure ?? null); await onSwitchCashier.mock.results[0].value; });
-      return onSwitchCashier.mock.results[0].value;
-    } });
-    expect(screen.queryByText('Switching cashier…')).toBeNull();
+    expect(till.insert).not.toHaveBeenCalled();
+    await run(till);
   });
 }
 async function payEspresso() {
@@ -272,6 +319,149 @@ test('R7: a switch with an empty cart parks nothing', async () => {
   });
 }, 20_000);
 
+test('S1: signing out while a switch waits parks the sale once, and the renewal then does nothing', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, answer, parkedLines }) => {
+    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    await waitFor(() => expect(signedIn()).toBeUndefined());
+    expect(await answer()).toBeNull();
+    expect(signedIn()).toBeUndefined();
+    expect(screen.queryByTestId('cart-pane')).toBeNull();
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(await parkedLines()).toEqual([['Espresso']]);
+    expect(insert.mock.calls[0][0]).toMatchObject({ id: localStorage.getItem('held-test') });
+  });
+}, 20_000);
+
+test('S2: signing out parks the open sale under the held-cart key', async () => {
+  await withTill('Espresso', async ({ insert, parkedLines }) => {
+    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    await waitFor(() => expect(signedIn()).toBeUndefined());
+    expect(screen.queryByTestId('cart-pane')).toBeNull();
+    expect(await parkedLines()).toEqual([['Espresso']]);
+    expect(insert.mock.calls[0][0]).toMatchObject({ id: localStorage.getItem('held-test') });
+  });
+}, 20_000);
+
+test('S3: a sale that cannot be stored keeps the cashier signed in and stays open', async () => {
+  await withTill('Espresso', async ({ insert, parkedLines }) => {
+    const order = openTab();
+    insert.mockRejectedValueOnce(new Error('disk full'));
+    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    expect(await screen.findByText('disk full')).not.toBeNull();
+    expect(signedIn()).toBe('a');
+    expect(openTab()).toBe(order);
+    expect(cartLine('Espresso').quantity).toBe('1');
+    expect(await parkedLines()).toEqual([]);
+    expect(localStorage.getItem('held-test')).toBeNull();
+  });
+}, 20_000);
+
+test.each([['S4: over the receipt of a paid sale', 'Espresso'], ['S5: with an empty cart', null]])('%s signing out parks nothing', async (_name, product) => {
+  await withTill(product, async ({ insert, parkedLines }) => {
+    if (product) await payEspresso();
+    await act(async () => { pressInSheet('user-sheet-sign-out'); });
+    await waitFor(() => expect(signedIn()).toBeUndefined());
+    expect(screen.queryByTestId('cart-pane')).toBeNull();
+    expect(insert).not.toHaveBeenCalled();
+    expect(await parkedLines()).toEqual([]);
+    expect(localStorage.getItem('held-test')).toBeNull();
+  });
+}, 20_000);
+
+test('T1: a switch to Kim asked for while the sale is stored for Sam wins, and the sale is parked once', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, askSwitch, answer, holdInsert, parkedLines }) => {
+    const store = holdInsert();
+    const first = answer();
+    await waitFor(() => expect(insert).toHaveBeenCalledTimes(1));
+    await askSwitch('c');
+    const second = answer(undefined, 1);
+    store();
+    expect(await Promise.all([first, second])).toEqual([null, null]);
+    expect(signedIn()).toBe('c');
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(await parkedLines()).toEqual([['Espresso']]);
+    expect(insert.mock.calls[0][0]).toMatchObject({ id: localStorage.getItem('held-test') });
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+}, 20_000);
+
+test('T2: a cashier removed while the switch to them waits is not switched to, and the line goes', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, answer }) => {
+    const order = openTab();
+    pressInSheet('user-sheet-remove-b');
+    fireEvent.click(screen.getByTestId('user-sheet-remove-confirm'));
+    expect(await answer()).toBeNull();
+    expect(signedIn()).toBe('a');
+    expect(screen.queryByText(/Switching cashier…/)).toBeNull();
+    expect(openTab()).toBe(order);
+    expect(cartLine('Espresso').quantity).toBe('1');
+    expect(insert).not.toHaveBeenCalled();
+  });
+}, 20_000);
+
+test('T4: a checkout opened while the sale is stored for a switch stays open, and no copy is left', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, answer, holdInsert, parkedLines }) => {
+    const order = openTab();
+    const store = holdInsert();
+    const ended = answer();
+    await waitFor(() => expect(insert).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    store();
+    expect(await ended).toBe(CHANGED);
+    expect(screen.getByTestId('checkout-keypad')).not.toBeNull();
+    expect(signedIn()).toBe('a');
+    expect(await parkedLines()).toEqual([]);
+    expect(localStorage.getItem('held-test')).toBeNull();
+    // As in R5, a wide till shows the line once the cashier is back at the cart.
+    fireEvent.click(screen.getByTestId('checkout-close'));
+    expect(await screen.findByText(CHANGED)).not.toBeNull();
+    expect(openTab()).toBe(order);
+    expect(cartLine('Espresso').quantity).toBe('1');
+  });
+}, 20_000);
+
+test('T5: a product added while the switch waits keeps the waiting line and is parked with the sale', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, answer, parkedLines }) => {
+    fireEvent.click(screen.getByText('Cold Brew'));
+    expect(cartLine('Cold Brew').quantity).toBe('1');
+    expect(screen.getByText('Switching cashier…')).not.toBeNull();
+    expect(await answer()).toBeNull();
+    expect(signedIn()).toBe('b');
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(await parkedLines()).toEqual([['Espresso', 'Cold Brew']]);
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  });
+}, 20_000);
+
+test('T6: Another account pressed while a switch waits parks the sale once, and the switch does nothing', async () => {
+  await withWaitingSwitch('Espresso', async ({ insert, answer, parkedLines }) => {
+    const assign = vi.fn();
+    vi.stubGlobal('window', new Proxy(window, {
+      get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
+    }));
+    await act(async () => { pressInSheet('user-sheet-another-account'); });
+    expect(screen.queryByText(/Switching cashier…/)).toBeNull();
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(await answer()).toBeNull();
+    expect(signedIn()).toBe('a');
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(await parkedLines()).toEqual([['Espresso']]);
+    expect(insert.mock.calls[0][0]).toMatchObject({ id: localStorage.getItem('held-test') });
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  });
+}, 20_000);
+
+test.each([['wide', 900], ['phone', 400]])('a message that appears while the switch waits stays, and the answer goes behind it (%s)', async (_name, width) => {
+  await withWaitingSwitch('Espresso', async ({ answer }) => {
+    fireEvent.click(screen.getByText('T-Shirt'));
+    expect(screen.getByText('T-Shirt has no options to sell Switching cashier…')).not.toBeNull();
+    vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+    expect(await answer(FAILED)).toBe(FAILED);
+    expect(screen.getByText(`T-Shirt has no options to sell ${FAILED}`)).not.toBeNull();
+  });
+}, 20_000);
+
 test('a held cart comes back when its cashier\'s screen mounts once the catalogue is ready', async () => {
   await withParkedCarts(async parkedCarts => {
     const cart = await parkedCarts.insert({
@@ -293,12 +483,14 @@ test('a held cart comes back when its cashier\'s screen mounts once the catalogu
 
 test('Another account holds the cart and starts the sign-in', async () => {
   await withParkedCarts(async parkedCarts => {
-    const onAddCashier = vi.fn();
+    // As the session provider does: the handler first, then the sign-in.
+    const onAddCashier = vi.fn(() => runBeforeLeave());
     render(<SaleScreen {...props} parkedCarts={parkedCarts} onAddCashier={onAddCashier} />);
     fireEvent.click(screen.getByText('Espresso'));
     fireEvent.click(screen.getByTestId('register-bar-avatar'));
     fireEvent.click(screen.getByTestId('user-sheet-another-account'));
     await waitFor(() => expect(onAddCashier).toHaveBeenCalledTimes(1));
+    await act(async () => { expect(await onAddCashier.mock.results[0].value).toBeNull(); });
     const docs = await parkedCarts.find().exec();
     expect(docs).toHaveLength(1);
     expect(docs[0].toJSON()).toMatchObject({ lines: [{ name: 'Espresso', quantity: 1 }] });

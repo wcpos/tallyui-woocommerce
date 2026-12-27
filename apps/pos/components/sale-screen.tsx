@@ -88,7 +88,7 @@ import { PosPhoneTabBar } from './pos-phone-tab-bar';
 // Stores without a capabilities read stay on order.create v3 (no fees, shipping or custom lines).
 const DEFAULT_CAPABILITIES = { orderCreate: 3 } as const;
 
-export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked'> {
+export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
   storeTax?: StoreReceiptTax;
   productsLoaded?: boolean;
   cashierRef: string; parkedCarts?: ParkedCartCollection; customers?: CustomerSource | null;
@@ -103,7 +103,8 @@ export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | '
   cashiers?: CashierOption[];
   onSwitchCashier?(uuid: string): Promise<string | null>;
   onRemoveCashier?(uuid: string): void;
-  onAddCashier?(): void;
+  onAddCashier?(): void | Promise<string | null>;
+  onSignOut(): void | Promise<string | null>;
   heldCartKey?: string;
   // The store's wp-admin, linked from the cashier sheet.
   adminUrl?: string;
@@ -247,7 +248,13 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [billOpen, setBillOpen] = useState(false);
   const voiding = useVoidSale(sale, { resumeCart, say: setMessage, openedAt: currentOpenedAt });
   const voidOffered = voiding.offered && selling.canVoidSales;
-  const changeCashier = useLeaveTill(sale, { hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, say: setMessage });
+  const { changeCashier, signOut, switching } = useLeaveTill(sale, {
+    hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
+    // The till stays usable while a switch waits: its answer goes behind a message that appeared meanwhile.
+    say: text => setMessage(shown => text && shown ? `${shown} ${text}` : text),
+  });
+  // Not in the message state: adding a product clears that one, and the switch still waits.
+  const messageLine = [message, switching && 'Switching cashier…'].filter(Boolean).join(' ') || undefined;
   const checkout = {
     onCheckout: () => { void startTenderChecked('cash'); },
     actions: [{ label: 'Order details', onPress: () => setDetailsOpen(true) }],
@@ -379,7 +386,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const drawerFigure = drawerFigureText(register, minor => sheetMoney(minor, currency, props.locale, storeMoney));
   const signOutTitle = signOutQuestion(register, drawerFigure);
   const cashierControl = props.onSwitchCashier ? <CashierSheet name={props.cashierName} cashiers={props.cashiers ?? []}
-      onSwitch={changeCashier} onAddAnother={() => changeCashier()} onSignOut={props.onSignOut}
+      onSwitch={changeCashier} onAddAnother={() => changeCashier()} onSignOut={signOut}
       openRegister={register && signOutTitle ? { title: signOutTitle, onClose: () => startCountThen(register, () => setCartOpen(true)) } : undefined}
       onRemove={props.onRemoveCashier}
       drawerRegister={signOutTitle ? register?.registerName ?? 'This till' : undefined}
@@ -395,10 +402,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       adminUrl={props.adminUrl}
     /> : props.cashierControl;
   // v2 draws its RegisterBar as the cart column's first row (cart/index.tsx), so the catalogue starts with its search row.
-  const bar = <PosBar {...props} cashierControl={cashierControl} />;
+  const bar = <PosBar {...props} onSignOut={signOut} cashierControl={cashierControl} />;
   const browse = variants ? (
     <VariantChooser entries={variants} currency={currency} traits={connector.traits.product} onSelect={onAdd} onClose={() => setVariants(undefined)} />
-  ) : <CatalogueView {...props} onSelect={onSelect} onAddEntry={onAdd} onScan={onScan} message={message}
+  ) : <CatalogueView {...props} onSelect={onSelect} onAddEntry={onAdd} onScan={onScan} message={messageLine}
     tax={tax} locked={lock} inCartCounts={inCart} hideBar
     // v2 pos/products/footer.tsx:53, gated on calcTaxes: the connector sets taxBasedOn only when calc_taxes is yes. Below
     // order.create 8 the sale is taxed on the shop base whoever the customer is, so the panel shows the shop address.
@@ -417,7 +424,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
   const cartPane = (
     <View testID="cart-pane" className="flex-1 bg-card p-2">
-      {!split && message ? <Text>{message}</Text> : null}
+      {!split && messageLine ? <Text>{messageLine}</Text> : null}
       {sale.stage.kind === 'cart' ? (
         <>
           {/* M6's order notes can take the price-change reason via onPriceChange. */}

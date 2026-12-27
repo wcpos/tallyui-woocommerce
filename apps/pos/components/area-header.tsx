@@ -9,7 +9,6 @@ import { Button, IconButton, Text } from '@tallyui/components';
 import { useSession } from '../lib/auth/session-context';
 import { useIsWide } from '../lib/layout/wide';
 import { useIsOnline } from '../lib/online/online-status';
-import { runBeforeLeave } from '../lib/sale/before-leave';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
 import { AppRailArea, AppRailNavigate, AppRailShown } from './app-rail';
@@ -41,30 +40,25 @@ export function AreaHeader({ title, backTestID, onBack, gap = true, controls, me
   );
 }
 
-/** The register bar's cashier entry (CashierSheet) for a page outside the till. Another account first runs
- *  the till's before-leave handler, which parks its open cart; a switch runs it itself, once the sign-in is renewed. */
+/** The register bar's cashier entry (CashierSheet) for a page outside the till. The session provider runs the
+ *  till's before-leave handler, which parks its open cart, before a switch, another account or a sign-out; a refusal is a toast. */
 function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const outbox = useOutbox();
   if (!auth?.session) return null;
-  const { session, cashiers, switchCashier, startAddCashier, removeCashier, signOut } = auth;
+  const { session, cashiers, switchCashier, startAddCashier, removeCashier, leaveAndSignOut } = auth;
   async function change(go: () => Promise<string | null>) {
     try {
       const refusal = await go();
       if (refusal !== null) toast({ type: 'error', title: refusal });
     } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
   }
-  async function addCashier() {
-    const refusal = await runBeforeLeave();
-    if (refusal === null) startAddCashier();
-    return refusal;
-  }
   return <View testID={testID}>
     <CashierSheet name={session.tokens.user.displayName} storeName={session.site.name} adminUrl={`${session.site.home}/wp-admin`}
       signedInAt={session.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
-      onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(addCashier); }}
-      onRemove={removeCashier} onSignOut={signOut} />
+      onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(startAddCashier); }}
+      onRemove={removeCashier} onSignOut={() => { void change(leaveAndSignOut); }} />
   </View>;
 }
 

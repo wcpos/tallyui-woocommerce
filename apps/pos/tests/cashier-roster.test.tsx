@@ -241,6 +241,114 @@ test.each([['first', [0, 1]], ['last', [1, 0]]])('of two switches the later one 
   expect(handler).toHaveBeenCalledTimes(1);
 });
 
+test('a switch asked for while the first one parks the sale wins, and the sale is parked once', async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  let parked!: (answer: null) => void;
+  handler.mockImplementation(() => new Promise(resolve => { parked = resolve; }));
+  await act(async () => {
+    const first = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0]();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    const second = result.current.switchCashier(c.tokens.user.uuid);
+    renewals[1]();
+    await vi.advanceTimersByTimeAsync(1);
+    parked(null);
+    expect(await Promise.all([first, second])).toEqual([null, null]);
+  });
+  expect(handler).toHaveBeenCalledTimes(1);
+  expect(result.current.session!.tokens.user).toEqual(c.tokens.user);
+  expect(loadCashiers()[home].map(cashier => cashier.tokens.user.displayName)).toEqual(['Cashier B', 'Cashier A']);
+});
+
+test.each([['renewal waits', 0], ['sale is parked', 1]])('a cashier removed from the list while the %s is not switched to', async (_name, runs) => {
+  const { result, renewals, handler } = await waitingSwitches();
+  const remove = () => result.current.removeCashier(b.tokens.user.uuid);
+  if (runs) handler.mockImplementation(async () => { remove(); return null; });
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    if (!runs) remove();
+    renewals[0]();
+    expect(await answer).toBeNull();
+  });
+  expect(handler).toHaveBeenCalledTimes(runs);
+  expect(result.current.session).toEqual(a);
+  expect(loadSession()).toEqual(a);
+  expect(result.current.cashiers.map(cashier => cashier.tokens.user.displayName)).toEqual(['Cashier C']);
+});
+
+test('T3: signed out and in again while the renewal waits: the switch asked for before does nothing', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  let answer!: Promise<string | null>;
+  await act(async () => { answer = result.current.switchCashier(b.tokens.user.uuid); });
+  act(() => result.current.signOut());
+  sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state: 's', site }));
+  act(() => { result.current.completeSignIn(`?state=s&access_token=new-a&refresh_token=refresh-a&expires_at=${a.tokens.expiresAt}&id=1&uuid=${a.tokens.user.uuid}&display_name=Cashier+A`); });
+  const before = state();
+  expect(before.session!.tokens.user).toEqual(a.tokens.user);
+  await act(async () => { renewals[0](); expect(await answer).toBeNull(); });
+  expect(handler).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
+});
+
+test('leaveAndSignOut keeps the cashier when the till refuses, and else signs out and keeps the saved list', async () => {
+  const { result, handler, state } = await waitingSwitches();
+  const before = state();
+  handler.mockImplementationOnce(async () => { expect(state()).toEqual(before); return 'disk full'; });
+  await act(async () => { expect(await result.current.leaveAndSignOut()).toBe('disk full'); });
+  expect(state()).toEqual(before);
+  handler.mockImplementationOnce(async () => { expect(state()).toEqual(before); return null; });
+  await act(async () => { expect(await result.current.leaveAndSignOut()).toBeNull(); });
+  expect(handler).toHaveBeenCalledTimes(2);
+  expect(state()).toEqual({ session: null, cashiers: [], saved: null, roster: { [home]: [...before.roster[home], a] } });
+});
+
+test("signing out while the first switch's sale is being parked signs out, and the sale is parked once", async () => {
+  const { result, renewals, handler } = await waitingSwitches();
+  let left!: Promise<string | null>;
+  handler.mockImplementation(async () => { left ??= result.current.leaveAndSignOut(); return null; });
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    renewals[0]();
+    expect(await answer).toBeNull();
+    expect(await left).toBeNull();
+  });
+  expect(result.current.session).toBeNull();
+  expect(loadSession()).toBeNull();
+});
+
+test.each(['startAddCashier', 'startReauth'] as const)('%s does not leave the page when the till refuses, nor when a sign-out is asked for meanwhile', async start => {
+  const { result, handler } = await waitingSwitches();
+  const assign = vi.fn();
+  vi.stubGlobal('window', new Proxy(window, {
+    get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
+  }));
+  handler.mockResolvedValueOnce('disk full');
+  await act(async () => { expect(await result.current[start]()).toBe('disk full'); });
+  handler.mockImplementationOnce(async () => { result.current.signOut(); return null; });
+  await act(async () => { expect(await result.current[start]()).toBeNull(); });
+  expect(result.current.session).toBeNull();
+  expect(assign).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
+});
+
+test('a switch asked for before Another account does nothing once its renewal works', async () => {
+  const { result, renewals, handler, state } = await waitingSwitches();
+  const before = state();
+  const assign = vi.fn();
+  vi.stubGlobal('window', new Proxy(window, {
+    get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
+  }));
+  await act(async () => {
+    const answer = result.current.switchCashier(b.tokens.user.uuid);
+    expect(await result.current.startAddCashier()).toBeNull();
+    renewals[0]();
+    expect(await answer).toBeNull();
+  });
+  expect(assign).toHaveBeenCalledTimes(1);
+  expect(handler).toHaveBeenCalledTimes(1);
+  expect(state()).toEqual(before);
+});
+
 test('signing out keeps the cashier saved, and signing another saved cashier in lists the first', async () => {
   saveSession(a);
   saveCashiers({ [home]: [b] });
@@ -390,7 +498,7 @@ test('startAddCashier records an add for the active site', async () => {
   saveSession(a);
   const { result } = renderHook(useSession, { wrapper });
   await act(async () => {});
-  act(() => result.current.startAddCashier());
+  await act(async () => { expect(await result.current.startAddCashier()).toBeNull(); });
   const pending = JSON.parse(sessionStorage.getItem(PENDING_KEY)!);
   expect(pending.mode).toBe('add');
   expect(pending.site).toEqual(a.site);
