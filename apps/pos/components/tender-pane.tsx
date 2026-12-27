@@ -79,14 +79,29 @@ export function TenderPane({ sale, methods, voiding }: {
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
   methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element | null {
+  const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
+  const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
+  const [chosen, setChosen] = useState(opening.id);
+  const [count, setCount] = useState(0);
+  if (!tiles.some(m => m.id === chosen)) {
+    setChosen(opening.id);
+    setCount(count + 1);
+    return null;
+  }
+  return <PaymentEntry key={count} sale={sale} voiding={voiding} tiles={tiles} opening={opening} onPick={setChosen} />;
+}
+
+type Tile = (typeof METHODS)[number] & { title: string };
+function PaymentEntry({ sale, voiding, tiles, opening, onPick }: {
+  sale: ReturnType<typeof useSale>; voiding?: () => boolean;
+  tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
+}): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
   // once card presets its payment).
   const paid = heldMinor(sale.order.payments);
   const balance = sale.order.totalMinor - paid;
   const settled = paid > 0 && balance <= 0;
-  const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
-  const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
   const [state, dispatch] = useReducer(tenderReducer,
     { methodId: opening.id, balanceMinor: balance },
     initTenderState);
@@ -191,6 +206,7 @@ export function TenderPane({ sale, methods, voiding }: {
           aria-selected={selected} accessibilityState={{ selected }}
           className={`flex-1 items-center gap-1 rounded-lg border px-4 py-3 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
           onPress={() => {
+            onPick(m.id);
             dispatch({ type: 'pick-method', methodId: m.id, prefillMinor: balance, readerId: null });
             if (m.method !== stage.method) sale.startTender(m.method);
             if (m.method === 'cash') setReference('');

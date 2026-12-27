@@ -3,15 +3,19 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createOrderBuilder, orderDraftSchema } from '@tallyui/pos';
+import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
+import { memoryStorage } from './memory-storage';
 
 let db: RxDatabase;
 let drafts: RxCollection;
 beforeEach(async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
   db = await createRxDatabase({ name: `drafts_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
   ({ drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } }));
 });
 afterEach(async () => { cleanup(); vi.restoreAllMocks(); await db.close(); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 const at = '2026-12-20T10:00:00.000Z';
 function draft(id: string, more: object = {}, parkedAt: string | undefined = at) {
@@ -47,4 +51,24 @@ test('stops watching on unmount, and lists nothing without an order store', asyn
   expect(watched.active).toBe(1);
   unmount();
   expect(watched.active).toBe(0);
+});
+
+test("the number of parked drafts is saved under the order store's name", async () => {
+  saveOpenCartCount('other', 3);
+  await drafts.bulkInsert([draft('parked'), draft('live', { live: { sessionId: 's' } }),
+    draft('discarded', { discarded: { at } }), { id: 'broken', data: '{', parkedAt: at }]);
+  renderHook(() => useParkedDrafts(drafts));
+  await waitFor(() => expect(loadOpenCartCounts()).toEqual({ other: 3, [db.name]: 1 }));
+  await act(async () => { await drafts.insert(draft('later')); });
+  await waitFor(() => expect(loadOpenCartCounts()).toEqual({ other: 3, [db.name]: 2 }));
+  await act(async () => { await drafts.bulkRemove(['parked', 'later']); });
+  await waitFor(() => expect(loadOpenCartCounts()).toEqual({ other: 3 }));
+});
+
+test('the number stays after an unmount', async () => {
+  await drafts.insert(draft('parked'));
+  const { unmount } = renderHook(() => useParkedDrafts(drafts));
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(1));
+  unmount();
+  expect(loadOpenCartCounts()[db.name]).toBe(1);
 });
