@@ -27,6 +27,7 @@ import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
+import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import { AreaToolbar, useAreaGutter } from './area-header';
@@ -52,7 +53,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   mailer?: ReceiptMailer | null;
 }) {
   const outbox = useOutbox();
-  const timezone = useStoreZone() ?? 'device';
+  const zone = useStoreZone(), timezone = zone ?? 'device';
   const register = useRegister();
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
@@ -215,6 +216,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
+              formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
               footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} /></ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
             <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}

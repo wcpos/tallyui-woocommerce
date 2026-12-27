@@ -6,10 +6,12 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { createTallyDatabase } from '@tallyui/database';
 import type { StoreOrder } from '@tallyui/core';
-import type { PosOrder, StoreSettingsState } from '@tallyui/pos';
+import type { PosOrder, SentOrder, StoreSettingsState } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
-import { CouponsScreen } from '../components/coupons-screen';
+import { CouponsScreen, expiresLabel, gmtDayText } from '../components/coupons-screen';
 import { CustomersScreen } from '../components/customers-screen';
+import { OpenSaleReceipt } from '../components/open-sale-receipt';
+import { OrderDetailView } from '../components/order-detail';
 import { OrdersScreen } from '../components/orders-screen';
 import { ReceiptCopyLine } from '../components/receipt-identity';
 import { areaColumnsKey } from '../lib/area-columns';
@@ -184,4 +186,109 @@ test('the coupon creation day reads Yesterday in Tokyo', async () => {
     cleanup();
     await db.close();
   }
+});
+
+test('coupon expiry dates and the Today label use the store day', () => {
+  const expiry = '2026-11-11T23:00:00';
+  expect.soft(gmtDayText(expiry, 'en-GB', 'Europe/Berlin')).toBe('12 Nov 2026');
+  expect.soft(gmtDayText(expiry, 'en-GB', 'America/New_York')).toBe('11 Nov 2026');
+  expect(expiresLabel({ from: '2026-11-11', to: '2026-11-11' }, now, 'en-GB', tokyo)).toBe('Today');
+});
+
+test.each([900, 390])('the coupon expiry reads the Tokyo day at width %i', async width => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  const db = await createTallyDatabase({ connector: createWooCommerceConnector(), name: `coupons_zone_${crypto.randomUUID()}`, storage: getRxStorageMemory() });
+  try {
+    await db.coupons.bulkInsert([{ uuid: 'c-1', id: 1, code: 'fresh', discount_type: 'percent', amount: '5',
+      date_expires_gmt: '2026-11-10T16:00:00', used_by: [], status: 'publish' }]);
+    render(<CouponsScreen coupons={db.coupons} currency="USD" locale="en-GB" onBack={vi.fn()} />, { wrapper: Providers });
+    if (width === 900) {
+      await waitFor(() => expect(screen.getByTestId('coupon-expiry-fresh').textContent).toBe('11 Nov 2026'));
+    } else {
+      await waitFor(() => expect(screen.getByTestId('coupon-row-meta-fresh').textContent).toContain('Expires Today'));
+    }
+  } finally {
+    cleanup();
+    await db.close();
+  }
+});
+
+test('Expires Today and Yesterday separate coupons at Tokyo midnight', async () => {
+  const db = await createTallyDatabase({ connector: createWooCommerceConnector(), name: `coupons_zone_${crypto.randomUUID()}`, storage: getRxStorageMemory() });
+  try {
+    const base = { discount_type: 'percent', amount: '5', used_by: [], status: 'publish' };
+    await db.coupons.bulkInsert([
+      { ...base, uuid: 'c-1', id: 1, code: 'before', date_expires_gmt: '2026-11-10T14:59:00' },
+      { ...base, uuid: 'c-2', id: 2, code: 'midnight', date_expires_gmt: '2026-11-10T15:00:00' },
+    ]);
+    render(<CouponsScreen coupons={db.coupons} currency="USD" onBack={vi.fn()} />, { wrapper: Providers });
+    await screen.findByTestId('coupons-row-midnight');
+    const pill = screen.getByTestId('filter-pill-date_expires_gmt');
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByTestId('coupon-filter-expires-today'));
+    fireEvent.click(screen.getByTestId('coupons-expires-done'));
+    expect(pill.textContent).toBe('Today');
+    expect(screen.getByTestId('coupons-row-midnight')).not.toBeNull();
+    expect(screen.queryByTestId('coupons-row-before')).toBeNull();
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByTestId('coupon-filter-expires-yesterday'));
+    fireEvent.click(screen.getByTestId('coupons-expires-done'));
+    expect(pill.textContent).toBe('Yesterday');
+    expect(screen.getByTestId('coupons-row-before')).not.toBeNull();
+    expect(screen.queryByTestId('coupons-row-midnight')).toBeNull();
+  } finally {
+    cleanup();
+    await db.close();
+  }
+});
+
+test('the open sale receipt shows the sale time in Tokyo', async () => {
+  const draft: SentOrder = {
+    id: 'open-sale-12345678', status: 'draft', createdAt: earlier, updatedAt: earlier,
+    currency: 'USD', pricesIncludeTax: false, customer: null, note: '', discounts: [], payments: [],
+    lineItems: [{ id: 'l1', productId: '80', name: 'Espresso', sku: 'ESP', quantity: 1, unitPriceMinor: 300,
+      discountMinor: 0, orderDiscountMinor: 0, netMinor: 300, taxMicros: '0', taxInclusive: false, taxLines: [], discounts: [] }],
+    subtotalMinor: 300, discountMinor: 0, taxMinor: 0, totalMinor: 300, paidMinor: 0, balanceDueMinor: 300, changeDueMinor: 0,
+    display: { taxInclusive: false, subtotalMinor: 300, discountMinor: 0, taxMinor: 0, totalMinor: 300, orderDiscountMinor: 0,
+      lines: [{ lineId: 'l1', amountMinor: 300, discounts: [] }] },
+  };
+  const config = { storeName: 'Test Store', cashier: 'Paul', registerName: 'This till' };
+  render(<OpenSaleReceipt open onClose={vi.fn()} side="left" order={draft} config={config} />, { wrapper: Providers });
+  await waitFor(() => expect(screen.getByTestId('open-sale-receipt').textContent).toMatch(/Nov 10, 2026, 11:30\sPM/u));
+});
+
+test('settings arriving after choosing Today reload the selected day with Tokyo bounds', async () => {
+  initial = { state: 'loading' };
+  const { list } = await showOrders();
+  fireEvent.click(screen.getByTestId('order-filter-date'));
+  fireEvent.click(await screen.findByTestId('order-filter-date-today'));
+  fireEvent.click(screen.getByTestId('order-filter-date-done'));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  act(() => finishLoading!());
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  const start = new Date(`${dayKey(now)}T00:00:00+09:00`);
+  expect(list).toHaveBeenLastCalledWith(1, undefined, {
+    dateRange: { after: start.toISOString(), before: new Date(start.getTime() + 86_400_000).toISOString() },
+  });
+});
+
+test('the orders table shows the Tokyo day and time', async () => {
+  await showOrders();
+  const row = within(screen.getByTestId('history-row-901'));
+  expect(row.getByTestId('history-901-date').textContent).toBe('Today · 01:30');
+});
+
+test('the phone order rows use the Tokyo day words', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 390, height: 800, scale: 1, fontScale: 1 });
+  const { local } = await showOrders();
+  await act(async () => { await local.insert(sale); });
+  const storeCells = orderRowCells({ kind: 'store', order }, now, undefined, tokyo);
+  const localCells = orderRowCells({ kind: 'local', order: sale }, now, undefined, tokyo);
+  expect(screen.getByTestId('history-901-date').textContent).toBe(`· ${storeCells.day}`);
+  expect((await screen.findByTestId('order-local-1-date')).textContent).toBe(`· ${localCells.day}`);
+});
+
+test('the order identity shows the Tokyo day and time', async () => {
+  render(<OrderDetailView order={order} onReceipt={vi.fn()} onClose={vi.fn()} />, { wrapper: Providers });
+  await waitFor(() => expect(screen.getByTestId('order-modal-identity').textContent).toContain('Today · 01:30'));
 });
