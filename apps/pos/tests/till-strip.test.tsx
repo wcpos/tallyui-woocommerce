@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import type { Closure } from '@tallyui/pos';
 import { TillStrip } from '../components/till-strip';
@@ -8,12 +8,19 @@ import { CARD_CLASSES, classesOf } from './classes-of';
 
 vi.mock('../lib/register/register-context', () => ({ useRegister: vi.fn() }));
 
-afterEach(() => { cleanup(); vi.mocked(useRegister).mockReset(); vi.mocked(ReactNative.useWindowDimensions).mockRestore?.(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.mocked(useRegister).mockReset(); vi.mocked(ReactNative.useWindowDimensions).mockRestore?.(); });
 
-const closure = {
-  id: 'closure-1', number: 1, closed_at: new Date().toISOString(), closed_by: '2',
-  expected: { cash: 10300 }, counted: { cash: 10200 }, variance: { cash: -100 }, breakdowns: {},
-} as unknown as Closure;
+let closure: Closure;
+
+beforeEach(() => {
+  // Midday of the real day: a closure made now still reads Today when the run crosses midnight.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
+  closure = {
+    id: 'closure-1', number: 1, closed_at: new Date().toISOString(), closed_by: '2',
+    expected: { cash: 10300 }, counted: { cash: 10200 }, variance: { cash: -100 }, breakdowns: {},
+  } as unknown as Closure;
+});
 
 function register(state: { enabled?: boolean; status?: 'open' | 'closed'; lastClosure?: Closure | null; blind?: boolean; registerName?: string | null }) {
   const { enabled = true, status, lastClosure = null, blind = false, registerName = null } = state;

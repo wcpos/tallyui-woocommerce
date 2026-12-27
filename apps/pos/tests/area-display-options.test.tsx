@@ -22,12 +22,14 @@ const storeOrder: StoreOrder = {
   payments: [{ method: 'pos_cash', title: 'Cash', kind: 'cash', amountMinor: 600 }],
   discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 600,
 };
-const LABELS = ['Status', 'Order Number', 'Customer', 'Date Created', 'Payment Method', 'Total'];
-const IDS = ['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method', 'total'];
+const LABELS = ['Status', 'Order Number', 'Customer', 'Date Created', 'Date paid', 'Created Via', 'Cashier', 'Payment Method', 'Total'];
+// The heads that draw text by default: Date paid is off, and Created Via's head draws none.
+const HEADS = LABELS.filter(label => label !== 'Date paid' && label !== 'Created Via');
+const IDS = ['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total'];
 const defaults = areaColumnRows(ORDERS_COLUMNS);
-// The stored rows with `hidden` off; Total keeps its Payment Method display line, off by default.
+// The stored rows with `hidden` off, and Date paid, off by default; Total keeps its Payment Method display line, off by default.
 const rows = (hidden: string) => IDS.map(id => id === 'total'
-  ? { id, visible: id !== hidden, display: [{ id: 'payment_method', visible: false }] } : { id, visible: id !== hidden });
+  ? { id, visible: id !== hidden, display: [{ id: 'payment_method', visible: false }] } : { id, visible: id !== hidden && id !== 'date_paid_gmt' });
 
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
@@ -71,7 +73,7 @@ test("the Orders bar draws v2's display options before the bell", async () => {
   expect(screen.getByTestId('orders-bar-display').getAttribute('aria-label')).toBe('Display options');
 });
 
-test("it opens Order Settings with one switch per column in v2's order, all on, and Total's Payment Method line off", async () => {
+test("it opens Order Settings with one switch per column in v2's order, all on but Date paid, and Total's Payment Method line off", async () => {
   await renderOrders();
   fireEvent.click(screen.getByTestId('orders-bar-display'));
   const panel = screen.getByTestId('orders-display-options');
@@ -79,7 +81,7 @@ test("it opens Order Settings with one switch per column in v2's order, all on, 
   const switches = Array.from(panel.querySelectorAll('[role="switch"]'));
   expect(switches.map(node => node.getAttribute('data-testid')))
     .toEqual([...IDS.map(id => `orders-display-column-${id}`), 'orders-display-column-total-payment_method']);
-  expect(switches.map(node => node.getAttribute('aria-checked'))).toEqual([...IDS.map(() => 'true'), 'false']);
+  expect(switches.map(node => node.getAttribute('aria-checked'))).toEqual([...IDS.map(id => String(id !== 'date_paid_gmt')), 'false']);
   const text = panel.textContent!;
   const positions = [...LABELS, 'Restore Default Settings', 'Close'].map(label => text.indexOf(label));
   expect(positions[0]).toBeGreaterThanOrEqual(0);
@@ -90,12 +92,12 @@ test("it opens Order Settings with one switch per column in v2's order, all on, 
 
 test('switching Payment Method off hides its header and cells, survives a remount, and Restore brings it back', async () => {
   await renderOrders();
-  expect(headers()).toEqual(LABELS);
+  expect(headers()).toEqual(HEADS);
   expect(row().queryByText('Cash')).not.toBeNull();
   fireEvent.click(screen.getByTestId('orders-bar-display'));
   fireEvent.click(screen.getByTestId('orders-display-column-payment_method'));
   expect(screen.getByTestId('orders-display-column-payment_method').getAttribute('aria-checked')).toBe('false');
-  expect(headers()).toEqual(LABELS.filter(label => label !== 'Payment Method'));
+  expect(headers()).toEqual(HEADS.filter(label => label !== 'Payment Method'));
   expect(row().queryByText('Cash')).toBeNull();
   expect(row().getByText('$6.00')).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(areaColumnsKey('orders'))!))
@@ -103,13 +105,13 @@ test('switching Payment Method off hides its header and cells, survives a remoun
 
   cleanup();
   await renderOrders();
-  expect(headers()).toEqual(LABELS.filter(label => label !== 'Payment Method'));
+  expect(headers()).toEqual(HEADS.filter(label => label !== 'Payment Method'));
   expect(row().queryByText('Cash')).toBeNull();
 
   fireEvent.click(screen.getByTestId('orders-bar-display'));
   fireEvent.click(screen.getByTestId('orders-display-restore'));
   expect(screen.getByTestId('orders-display-column-payment_method').getAttribute('aria-checked')).toBe('true');
-  expect(headers()).toEqual(LABELS);
+  expect(headers()).toEqual(HEADS);
   expect(row().getByText('Cash')).not.toBeNull();
   expect(loadAreaColumns('orders', ORDERS_COLUMNS)).toEqual(defaults);
 });
@@ -124,7 +126,7 @@ test('the table draws only the visible columns, in the order given, and keeps th
 
 test('a saved choice loads back, and stores only id and visible', () => {
   const storage = memoryStorage();
-  saveAreaColumns('orders', ORDERS_COLUMNS.map(column => ({ ...column, visible: column.id !== 'customer_id' })), storage);
+  saveAreaColumns('orders', ORDERS_COLUMNS.map(column => ({ ...column, visible: column.visible && column.id !== 'customer_id' })), storage);
   expect(JSON.parse(storage.getItem(areaColumnsKey('orders'))!)[0]).toEqual({ id: 'status', visible: true });
   expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual(rows('customer_id'));
 });
@@ -136,6 +138,7 @@ test('an unknown id, a missing id, a malformed row or invalid JSON falls back to
   expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual([
     { id: 'total', visible: false, display: [{ id: 'payment_method', visible: false }] }, { id: 'status', visible: true },
     { id: 'number', visible: true }, { id: 'customer_id', visible: true }, { id: 'date_created_gmt', visible: true },
+    { id: 'date_paid_gmt', visible: false }, { id: 'created_via', visible: true }, { id: 'cashier', visible: true },
     { id: 'payment_method', visible: true },
   ]);
   storage.setItem(key, '{not json');
@@ -195,4 +198,14 @@ test("Order Settings' Restore and Close are v2's h-ctl footer buttons, 44 px: h-
     expect(classesOf(testID), testID).toContain('h-11');
     expect(classesOf(testID), testID).not.toContain('h-10');
   }
+});
+
+test('a layout saved with the six old columns keeps its order and choice, and gains the new three after Date Created', () => {
+  const storage = memoryStorage();
+  const total = { id: 'total', visible: true, display: [{ id: 'payment_method', visible: true }] };
+  const before = [{ id: 'status', visible: true }, { id: 'number', visible: true }, { id: 'customer_id', visible: false }, { id: 'date_created_gmt', visible: true }];
+  storage.setItem(areaColumnsKey('orders'), JSON.stringify([...before, total, { id: 'payment_method', visible: true }]));
+  expect(loadAreaColumns('orders', ORDERS_COLUMNS, storage)).toEqual([...before,
+    { id: 'date_paid_gmt', visible: false }, { id: 'created_via', visible: true }, { id: 'cashier', visible: true },
+    total, { id: 'payment_method', visible: true }]);
 });

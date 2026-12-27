@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { PortalHost } from '@tallyui/primitives';
 import type { StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { OrdersTable } from '../components/orders-table';
@@ -8,7 +9,7 @@ import { CARD_CLASSES, classesOf } from './classes-of';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
 import { dateTimeLabel, dayHeading, dayLabel, orderRowCells, orderTableItems, storeTone } from '../lib/orders/order-days';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const setWidth = (width: number) => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 844, scale: 1, fontScale: 1 });
 // jsdom's window is narrower than NARROW_WIDTH, so every test starts on the wide table; the phone tests set 390.
@@ -81,14 +82,14 @@ test('status tones follow v2', () => {
 
 test('a store row fills Status, Order Number, Customer, Date Created, Payment Method and Total', () => {
   expect(orderRowCells({ kind: 'store', order: storeOrder }, now)).toEqual({
-    statusLabel: 'On hold', tone: 'warning', number: '901', customer: 'Guest', date: 'Today · 10:00', day: 'Today', payment: 'Cash', total: '$6.00', refunds: '',
+    statusLabel: 'On hold', tone: 'warning', number: '901', customer: 'Guest', date: 'Today · 10:00', day: 'Today', payment: 'Cash', total: '$6.00', refunds: '', datePaid: '',
   });
 });
 
 test('a till row names its largest payment and its sync state', () => {
   expect(orderRowCells({ kind: 'local', order: posOrder({ syncStatus: 'rejected', customer: { name: 'Brenda Walsh' },
     payments: [{ id: 'p1', method: 'cash', amountMinor: 100 }, { id: 'p2', method: 'external', amountMinor: 200 }] as PosOrder['payments'] }) }, now))
-    .toEqual({ statusLabel: 'Not accepted', tone: 'bad', number: '23456789', customer: 'Brenda Walsh', date: 'Today · 14:41', day: 'Today', payment: 'Card', total: '$3.00', refunds: '' });
+    .toEqual({ statusLabel: 'Not accepted', tone: 'bad', number: '23456789', customer: 'Brenda Walsh', date: 'Today · 14:41', day: 'Today', payment: 'Card', total: '$3.00', refunds: '', datePaid: '' });
   expect(orderRowCells({ kind: 'local', order: posOrder({}) }, now).payment).toBe('');
 });
 
@@ -395,4 +396,65 @@ test("a touch tablet at 1024 gets the touch rows; a mouse at 1024 keeps the tabl
   render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} now={() => now} />);
   expect(screen.getByTestId('orders-table')).not.toBeNull();
   expect(screen.queryByTestId('orders-rows')).toBeNull();
+});
+
+// v2's Date paid, Created Via and Cashier columns (PARITY 143).
+const cashiers = [{ id: '2', name: 'Paul' }];
+const viaLabel = (row: string) => screen.getByTestId(`${row}-created-via`).querySelector('[aria-label]')?.getAttribute('aria-label');
+
+test("Created Via is a muted icon labelled with the order's origin, in the Orders filter's words; a till sale is POS", () => {
+  const vias = ['checkout', 'admin', 'woocommerce-pos', 'rest-api', undefined, 'constructor'];
+  render(<><OrdersTable local={[posOrder({ id: 'local-1' })]} store={vias.map((createdVia, i) => ({ ...storeOrder, id: `v${i}`, createdVia }))}
+    onOpen={vi.fn()} now={() => now} /><PortalHost /></>);
+  expect(vias.map((_, i) => viaLabel(`history-v${i}`))).toEqual(['Online Store', 'WP Admin', 'POS', 'rest-api', 'Unknown', 'constructor']);
+  expect(viaLabel('order-local-1')).toBe('POS');
+  const cell = screen.getByTestId('history-v0-created-via');
+  expect(cell.textContent).toBe('');
+  expect(cell.querySelector('svg')).not.toBeNull();
+  // An image, not a control: no button to press and no tab stop of its own.
+  expect(cell.querySelector('[role="button"], button, [tabindex="0"]')).toBeNull();
+  const icon = within(cell).getByRole('img', { name: 'Online Store' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.pointerEnter(icon);
+  act(() => { vi.advanceTimersByTime(150); });
+  expect(screen.getByRole('tooltip').textContent).toBe('Online Store');
+  for (const id of ['orders-head-created_via', 'history-v0-created-via']) {
+    expect(classesOf(id), id).toEqual(expect.arrayContaining(['w-[46px]', 'flex-none']));
+    expect(classesOf(id), id).not.toContain('flex-1');
+  }
+  expect(classesOf('history-v0-created-via')).toContain('items-center');
+});
+
+test('Cashier names the cashiers this till knows, gives any other its id, and draws no chip for none or 0', () => {
+  const ids = ['2', '7', undefined, '0'];
+  render(<OrdersTable local={[posOrder({ id: 'local-1', cashierRef: '2' })]} store={ids.map((cashierId, i) => ({ ...storeOrder, id: `c${i}`, cashierId }))}
+    cashiers={cashiers} onOpen={vi.fn()} now={() => now} />);
+  expect(ids.map((_, i) => screen.getByTestId(`history-c${i}-cashier`).textContent)).toEqual(['Paul', 'Cashier #7', '', '']);
+  expect(ids.map((_, i) => screen.queryByTestId(`history-c${i}-cashier-chip`) !== null)).toEqual([true, true, false, false]);
+  expect(screen.getByTestId('order-local-1-cashier-chip').textContent).toBe('Paul');
+  expect(classesOf('history-c0-cashier-chip')).toEqual(classesOf('history-c0-customer-chip'));
+  for (const id of ['orders-head-cashier', 'history-c0-cashier']) expect(classesOf(id), id).toContain('flex-[1.4]');
+});
+
+test('Date paid reads when the store was paid; an unpaid order and a till sale leave it empty', () => {
+  render(<OrdersTable local={[posOrder({ id: 'local-1' })]} store={[{ ...storeOrder, id: 'paid', paidAt: at(2026, 11, 10, 10, 5) }, storeOrder]}
+    visible={['number', 'date_paid_gmt']} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('orders-head-date_paid_gmt').textContent).toBe('Date paid');
+  expect(['history-paid', 'history-901', 'order-local-1'].map(row => screen.getByTestId(`${row}-date-paid`).textContent)).toEqual(['Today · 10:05', '', '']);
+});
+
+test('by default the table has no Date paid, and the Created Via head is named but draws no text', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.queryByTestId('orders-head-date_paid_gmt')).toBeNull();
+  const head = screen.getByTestId('orders-head-created_via');
+  expect(head.textContent).toBe('');
+  expect(head.getAttribute('aria-label')).toBe('Created Via');
+});
+
+test('at 390 the phone row shows no date paid, created via or cashier', () => {
+  setWidth(390);
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, createdVia: 'checkout', cashierId: '2', paidAt: at(2026, 11, 10, 10, 5) }]}
+    cashiers={cashiers} onOpen={vi.fn()} now={() => now} />);
+  for (const cell of ['date-paid', 'created-via', 'cashier', 'cashier-chip']) expect(screen.queryByTestId(`history-901-${cell}`), cell).toBeNull();
+  expect(screen.getByTestId('history-row-901').textContent).not.toMatch(/10:05|Online Store|Paul/);
 });
