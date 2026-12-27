@@ -74,8 +74,9 @@ export function useSingleSave(sale: ReturnType<typeof useSale>) {
   const [last, setLast] = useState<{ orderId: string; state: TenderState; reference: string }>();
   // `saving` and `error` both outlive a failed save, and an error can stand while a first save runs: only this tells the two apart.
   const [running, setRunning] = useState<string>();
-  const complete = (entry: { state: TenderState; reference: string }) => {
-    setLast({ orderId: id, ...entry });
+  /** Without an entry nothing was taken, so nothing is kept. */
+  const complete = (entry?: { state: TenderState; reference: string }) => {
+    setLast(entry && { orderId: id, ...entry });
     setRunning(id);
     void sale.complete().finally(() => setRunning(now => now === id ? undefined : now));
   };
@@ -170,7 +171,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     if (taking.current || voiding?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
     // After a failed save the library still holds the finished sale and sends that same one again.
-    if (settled || failed) { complete({ state, reference }); return; }
+    if (settled || failed) { complete(settled ? undefined : { state, reference }); return; }
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
