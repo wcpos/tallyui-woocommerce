@@ -276,10 +276,13 @@ test('empty till adopts 20%', async () => {
 
 test.each([10, 20])('empty cart note at %i%%', async percent => {
   await renderTill();
+  fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-foot-more'));
   fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
   fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'To go' } });
   fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+  expect(screen.getByTestId('cart-empty')).not.toBeNull();
   fireEvent.click(screen.getByTestId('open-sheet'));
   mocks.storeSettings.mockResolvedValue(taxed(percent));
   sync();
@@ -287,6 +290,8 @@ test.each([10, 20])('empty cart note at %i%%', async percent => {
   expect(shownRate()).toBe('10%');
   expect(screen.queryByTestId('tax-rates-held')?.textContent).toBe(percent === 10 ? undefined : 'Store settings changed; this applies after the current sale');
   fireEvent.click(screen.getByTestId('tax-rates-close'));
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(cartTax()).toEqual(['$0.30']);
   fireEvent.click(screen.getByTestId('cart-foot-more'));
   fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
   expect((screen.getByLabelText('Customer note') as HTMLTextAreaElement).value).toBe('To go');

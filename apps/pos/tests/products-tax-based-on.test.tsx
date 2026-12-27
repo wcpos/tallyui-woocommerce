@@ -10,9 +10,9 @@ import { noTaxSettings } from './fixtures/store-settings';
 import Products from '../app/products';
 import { memoryStorage } from './memory-storage';
 
-const mocks = vi.hoisted(() => ({ router: { push: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ router: { push: vi.fn() }, session: null as unknown }));
 vi.mock('expo-router', () => ({ useRouter: () => mocks.router }));
-vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true, session: {} }) }));
+vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true, session: mocks.session, cashiers: [] }) }));
 vi.mock('../lib/catalogue/catalogue-context', () => ({ useCatalogue: () => ({
   catalogue: { connector, store: { currency: 'USD', calcTaxes: false } }, products: [{ ...product, tax_status: 'taxable', tax_class: '' }],
 }) }));
@@ -45,11 +45,16 @@ const settings: StoreSettings = {
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1000, height: 800, scale: 1, fontScale: 1 });
   mocks.router.push.mockClear();
+  mocks.session = null;
 });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test('Products sees taxes enabled since catalogue start', () => {
+  mocks.session = {
+    site: { home: 'https://shop.example', name: 'Store' },
+    tokens: { user: { id: 2, uuid: '12345678-1234-1234-1234-123456789abc', displayName: 'Cashier' } },
+  };
   vi.stubGlobal('localStorage', memoryStorage());
   render(<><Products /><PortalHost /></>);
   fireEvent.click(screen.getByTestId('products-bar-display'));
