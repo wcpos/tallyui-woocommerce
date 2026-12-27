@@ -877,8 +877,8 @@ test.each([
   expect(text('checkout-cart-changed')).toBe(CHANGED);
   expect(screen.getByTestId('checkout-cart-changed').getAttribute('role')).toBe('alert');
   expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
-  expect(text('checkout-ledger-empty')).toBe('No payments yet');
-  expect(text('checkout-ledger-remaining')).toBe(total === 600 ? '$6.00' : '$3.00');
+  // A phone draws no ledger beside this pane. What is due stands over the figure, or is the figure when both are the same.
+  expect((screen.queryByTestId('checkout-balance') ?? screen.getByTestId('checkout-entry')).textContent).toBe(total === 600 ? '$6.00' : '$3.00');
   expect(await orders!.find().exec()).toEqual([]);
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId(method === 'cash' ? 'checkout-quick-exact' : 'checkout-quick-balance'));
