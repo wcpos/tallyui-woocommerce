@@ -1,3 +1,4 @@
+import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
 import { hasActor, presetFilters, summarizeOutboxHealth, type LogLevel, type OutboxState } from '@tallyui/pos';
 import type { OnlineStatus } from '../online/online-status';
 import { SOFTWARE_NAME, SOFTWARE_VERSION } from '../software';
@@ -91,9 +92,11 @@ export function outboxSyncStats(sales: OutboxState, tillUpdates: OutboxState = I
 }
 
 // v2 takes the stuck records as their own input, so the copy shows the same counts as the stats.
-export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity, rows, verbose, sync }: {
+// A version the store did not give reads unknown; only a store with WCPOS Pro has a Pro line (logs-logic.ts:426-485).
+export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity, rows, verbose, sync, siteInfo, lastCheck }: {
   platform: string; connectivity: OnlineStatus;
   now: number; storeName: string; siteUrl: string; rows: LogRecord[]; verbose: boolean; sync: OutboxSyncStats;
+  siteInfo?: WooSiteInfo; lastCheck?: { atMs: number } | null;
 }): string {
   const { eventsToday, errorsToday } = logStats(rows, now);
   const errors = rows.filter(row => row.level === 'error').slice(0, RECENT_ERRORS_LIMIT);
@@ -104,8 +107,13 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
   ];
   return [
     `${SOFTWARE_NAME} debug info — ${new Date(now).toISOString()}`,
-    `App version: ${SOFTWARE_VERSION}`, `Platform: ${platform}`, `Store: ${storeName}`, `Site: ${siteUrl}`,
+    `App version: ${SOFTWARE_VERSION}`, `Platform: ${platform}`,
+    `WordPress: ${siteInfo?.wordpress ?? 'unknown'}`, `WooCommerce: ${siteInfo?.woocommerce ?? 'unknown'}`,
+    `WCPOS: ${siteInfo?.wcpos ?? 'unknown'}`, ...(siteInfo?.wcposPro ? [`WCPOS Pro: ${siteInfo.wcposPro}`] : []),
+    `Store: ${storeName}`, `Site: ${siteUrl}`,
     `Connectivity: ${connectivity}`,
+    // Unlike v2's lane, the cadence only starts a check and never hears the store's answer, so no "(ok)" here.
+    `Last sync tick: ${lastCheck ? new Date(lastCheck.atMs).toISOString() : 'none yet'}`,
     `Events today: ${eventsToday}`, `Errors today: ${errorsToday}`, `Stuck records: ${sync.stuck}`,
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,

@@ -1,18 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { useSale } from '@tallyui/pos';
 import { clearBeforeLeave, setBeforeLeave, type BeforeLeave } from './before-leave';
 import type { ParkAndResume } from './use-park-and-resume';
 
 export interface LeaveTillContext {
   hold: ParkAndResume['hold'];
-  unhold: ParkAndResume['unhold'];
   onSwitchCashier?(uuid: string): Promise<string | null>;
-  onAddCashier?(): void;
+  onAddCashier?(): void | Promise<string | null>;
+  onSignOut?(): void | Promise<string | null>;
   say(message: string | undefined): void;
 }
 
-/** The till is left by a sign-in redirect or a cashier change: either way the open cart is held first, and a payment in progress refuses the redirect. Returns changeCashier (no uuid: add a cashier). */
-export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTillContext): (uuid?: string) => Promise<void> {
+/** The till is left by a sign-in redirect, a cashier change or signing out: the before-leave handler holds the open cart, and
+ *  refuses during a payment. The asks below hold nothing themselves: the session provider runs the handler before anyone leaves.
+ *  changeCashier without a uuid adds a cashier. `switching` is true while the switch asked for last waits. */
+export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTillContext) {
   const leave = useRef({ hold: context.hold, tendering: false });
   leave.current = { hold: context.hold, tendering: sale.stage.kind === 'tender' || sale.saving };
   useEffect(() => {
@@ -25,21 +27,25 @@ export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTil
     return () => clearBeforeLeave(handler);
   }, []);
 
-  async function changeCashier(uuid?: string) {
-    const result = await context.hold();
-    if (typeof result === 'string') { context.say(result); return; }
-    const held = result;
-    if (uuid === undefined) { context.onAddCashier?.(); return; }
-    const error = await context.onSwitchCashier!(uuid);
-    if (typeof error === 'string') {
-      context.say(error);
-      if (held) {
-        // The resume may have cleared the switch's message, so it is said again, before the resume's own.
-        const resumed = await context.unhold(held);
-        context.say(resumed ? `${error} ${resumed}` : error);
-      }
+  const asked = useRef(0);
+  const [switching, setSwitching] = useState(false);
+  // Only the ask made last ends the waiting line, but every answer is said: the session provider answers null for an
+  // overtaken ask unless the parking was refused, so nothing else can come through from an earlier one.
+  async function ask(go: () => void | Promise<string | null>, waits = false) {
+    const mine = ++asked.current;
+    context.say(undefined);
+    setSwitching(waits);
+    try {
+      const answer = await go();
+      if (typeof answer === 'string') context.say(answer);
+    } finally {
+      if (mine === asked.current) setSwitching(false);
     }
   }
 
-  return changeCashier;
+  return {
+    changeCashier: (uuid?: string) => uuid === undefined ? ask(() => context.onAddCashier?.()) : ask(() => context.onSwitchCashier!(uuid), true),
+    signOut: () => ask(() => context.onSignOut?.()),
+    switching,
+  };
 }

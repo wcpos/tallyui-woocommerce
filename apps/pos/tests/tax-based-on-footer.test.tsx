@@ -11,6 +11,7 @@ import { PortalHost } from '@tallyui/primitives';
 import { ProductsScreen } from '../components/products-screen';
 import { TaxBasedOnCaption } from '../components/tax-based-on-caption';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
+import { runBeforeLeave } from '../lib/sale/before-leave';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import * as CatalogueContext from '../lib/catalogue/catalogue-context';
@@ -269,7 +270,7 @@ test.each(['the open orders list', 'a cashier switch'])('a sale parked and resum
     const storage = getRxStorageMemory();
     const tree = (key: string) => <SessionProvider><OutboxProvider storage={storage}><OrderStoreReady />
       <SaleScreen key={key} {...saleProps} storeSettings={taxed} capabilities={{ orderCreate: 8 }} customers={customers}
-        parkedCarts={parkedCarts} heldCartKey="held-test" cashiers={[{ uuid: 'b', name: 'Sam' }]} onSwitchCashier={async () => null} />
+        parkedCarts={parkedCarts} heldCartKey="held-test" cashiers={[{ uuid: 'b', name: 'Sam' }]} onSwitchCashier={() => runBeforeLeave()} />
       <PortalHost /></OutboxProvider></SessionProvider>;
     const view = render(tree('first'));
     await screen.findByText('Order store ready');

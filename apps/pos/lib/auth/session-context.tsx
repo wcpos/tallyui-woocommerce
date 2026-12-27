@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { buildAuthUrl, LoginError, newState, parseCallback } from './login';
+import { buildAuthUrl, LoginError, newState, parseCallback, usableToken } from './login';
 import { discoverSite } from './site';
 import type { ConnectStage, StoreSite } from './site';
-import { clearSession, loadCashiers, loadSession, PENDING_KEY, refreshSession, saveCashiers, saveSession, SessionExpiredError } from './session';
+import { clearSession, loadCashiers, loadSession, PENDING_KEY, refreshSession, saveCashiers, saveSession, SessionExpiredError, UnusableTokenError } from './session';
 import type { Session } from './session';
 import { otherCashiers, rosterAfterSignIn, rosterAfterSignOut, rosterAfterSwitch, savedSites, withoutCashier, withoutSite } from './roster';
 import type { Roster, SavedSite } from './roster';
@@ -28,13 +28,18 @@ interface SessionContextValue {
   removeSaved(home: string, uuid: string): void;
   /** Forgets a saved store and all its saved cashiers. */
   removeSavedSite(home: string): void;
-  startAddCashier(): void;
-  switchCashier(uuid: string): Promise<void>;
+  /** Resolves null, or the till's reason not to leave its sale. */
+  startAddCashier(): Promise<string | null>;
+  /** Resolves null, or the till's reason not to leave its sale; throws when the sign-in could not be renewed. */
+  switchCashier(uuid: string): Promise<string | null>;
   removeCashier(uuid: string): void;
   ready: boolean;
   startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void>;
   completeSignIn(search: string): Session;
+  /** Signs out at once, for a screen without a till: no sale is parked. */
   signOut(): void;
+  /** Parks the till's open sale, then signs out. Resolves null, or the till's reason not to leave it: the cashier stays signed in. */
+  leaveAndSignOut(): Promise<string | null>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -45,6 +50,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [roster, setRoster] = useState<Roster>({});
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
+  // Counts every ask to leave the till (a switch, adding a cashier, signing in again, signing out): only the latest ask may still happen.
+  // The till's refusal answers every ask, an overtaken one too: the later ask may end without an answer.
+  const leaveAsked = useRef(0);
   const updateSession = useCallback((next: Session | null) => {
     current.current = next;
     setSession(next);
@@ -71,7 +79,10 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
         }
       } catch (error) {
         // An expired session is held, not cleared: the order outbox is keyed by it, so unsent sales stay queued until the cashier signs in again (v2 session-hold-banner).
-        if (mounted && current.current === previous && error instanceof SessionExpiredError) {
+        // One whose token no request can carry is held on any failure: the store could only refuse it.
+        // A renewal that brings such a token holds too: this session's own token runs out with nothing to replace it.
+        if (mounted && current.current === previous
+          && (error instanceof SessionExpiredError || error instanceof UnusableTokenError || !usableToken(previous.tokens.accessToken))) {
           setHeld(true);
         }
       }
@@ -95,22 +106,29 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     window.location.assign(buildAuthUrl(site.authUrl, `${window.location.origin}/auth/callback`, state));
   }
 
-  function startAddCashier(): void {
+  async function startAddCashier(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
-    if (!active) return;
+    if (!active) return null;
+    const refusal = await runBeforeLeave();
+    if (refusal !== null) return refusal;
+    if (asked !== leaveAsked.current) return null;
     const site = active.site;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site, mode: 'add' }));
     } catch {}
     window.location.assign(buildAuthUrl(site.authUrl, `${window.location.origin}/auth/callback`, state));
+    return null;
   }
 
   async function startReauth(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
     if (!active) return null;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
+    if (asked !== leaveAsked.current) return null;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site: active.site, mode: 'reauth' }));
@@ -146,14 +164,24 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     return next;
   }, [updateSession]);
 
-  async function switchCashier(uuid: string): Promise<void> {
+  // The renewal comes before the parking: it can take long or fail, and the till stays usable meanwhile. A sale parked
+  // first could be reopened, paid, and then brought back by the failure and charged again. So a failed switch touches
+  // no sale, and whatever is open when the renewal has worked is what gets parked.
+  async function switchCashier(uuid: string): Promise<string | null> {
+    const asked = ++leaveAsked.current;
     const active = current.current;
-    const target = active && (loadCashiers()[active.site.home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
-    if (!target) throw new Error('No such cashier');
+    const saved = () => active && (loadCashiers()[active.site.home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
+    const target = saved();
+    if (!active || !target) throw new Error('No such cashier');
+    // The same cashier, not the same session object: the background refresh replaces that.
+    const askerActive = () => current.current?.site.home === active.site.home
+      && current.current.tokens.user.uuid === active.tokens.user.uuid;
+    const outdated = () => asked !== leaveAsked.current || !askerActive() || !saved();
     let next;
     try {
       next = { ...(await refreshSession(target)), signedInAt: Date.now() };
     } catch (error) {
+      if (outdated()) return null;
       if (error instanceof SessionExpiredError) {
         {
           const updated = withoutCashier(loadCashiers(), target.site.home, uuid);
@@ -163,6 +191,11 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
       }
       throw error;
     }
+    if (outdated()) return null;
+    const refusal = await runBeforeLeave();
+    if (refusal !== null) return refusal;
+    // Overtaken while the sale was being parked: it stays held for the cashier who asked.
+    if (outdated()) return null;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -171,6 +204,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
       saveCashiers(updated);
       setRoster(updated);
     }
+    return null;
   }
 
   function removeCashier(uuid: string): void {
@@ -208,6 +242,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   }
 
   function signOut(): void {
+    leaveAsked.current++;
     const active = current.current;
     clearSession();
     updateSession(null);
@@ -218,9 +253,17 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     }
   }
 
+  async function leaveAndSignOut(): Promise<string | null> {
+    const asked = ++leaveAsked.current;
+    const refusal = await runBeforeLeave();
+    if (refusal !== null) return refusal;
+    if (asked === leaveAsked.current) signOut();
+    return null;
+  }
+
   const cashiers = otherCashiers(roster, session);
   return (
-    <SessionContext.Provider value={{ session, held, hold, ready, cashiers, startSignIn, startAddCashier, startReauth, switchCashier, removeCashier, completeSignIn, signOut,
+    <SessionContext.Provider value={{ session, held, hold, ready, cashiers, startSignIn, startAddCashier, startReauth, switchCashier, removeCashier, completeSignIn, signOut, leaveAndSignOut,
       savedSites: savedSites(roster), signInSaved, startSignInAt, removeSaved, removeSavedSite }}>
       {children}
     </SessionContext.Provider>

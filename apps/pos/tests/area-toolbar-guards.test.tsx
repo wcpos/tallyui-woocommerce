@@ -8,12 +8,13 @@ import { clearBeforeLeave, setBeforeLeave } from '../lib/sale/before-leave';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 
 // The session and the catalogue are mocked here so the avatar's switch and the sync state can be driven directly.
-const state = vi.hoisted(() => ({ switchCashier: vi.fn(), status: 'idle' as string }));
+const state = vi.hoisted(() => ({ switchCashier: vi.fn(), startAddCashier: vi.fn(), leaveAndSignOut: vi.fn(), signOut: vi.fn(), status: 'idle' as string }));
 vi.mock('../lib/auth/session-context', () => ({
   useSession: () => ({
     session: { site: { name: 'Shop', home: 'https://shop.example' }, tokens: { user: { uuid: 'paul', displayName: 'Paul' } } },
     cashiers: [{ tokens: { user: { uuid: 'ana', displayName: 'Ana' } } }],
-    switchCashier: state.switchCashier, startAddCashier: vi.fn(), removeCashier: vi.fn(), signOut: vi.fn(),
+    switchCashier: state.switchCashier, startAddCashier: state.startAddCashier, removeCashier: vi.fn(),
+    signOut: state.signOut, leaveAndSignOut: state.leaveAndSignOut,
   }),
 }));
 vi.mock('../lib/catalogue/catalogue-context', () => ({
@@ -22,34 +23,67 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 
 const REFUSAL = 'Finish or cancel the payment first.';
 
-beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(undefined); });
+beforeEach(() => { state.switchCashier.mockReset().mockResolvedValue(null); });
 afterEach(() => { vi.useRealTimers(); cleanup(); dismissToast(); });
 
-async function switchToAna() {
+function openAvatar() {
   render(<AppRailShown.Provider value={true}><AreaToolbar area="orders" title="Orders" onBack={vi.fn()} /><PortalHost /></AppRailShown.Provider>);
   fireEvent.click(screen.getByTestId('register-bar-avatar'));
+}
+async function switchToAna() {
+  openAvatar();
   fireEvent.click(await screen.findByTestId('user-sheet-user-ana'));
   await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
 }
 
-test("the area avatar's switch is refused while the till refuses to leave: no switch, and the refusal is toasted", async () => {
-  const refuse = async () => REFUSAL;
-  setBeforeLeave(refuse);
-  try {
-    await switchToAna();
-    await waitFor(() => expect(getToasts().map(t => t.title)).toContain(REFUSAL));
-    expect(state.switchCashier).not.toHaveBeenCalled();
-  } finally { clearBeforeLeave(refuse); }
+test("the till's refusal of the area avatar's switch is toasted", async () => {
+  state.switchCashier.mockResolvedValue(REFUSAL);
+  await switchToAna();
+  await waitFor(() => expect(getToasts().map(t => t.title)).toEqual([REFUSAL]));
 });
 
-test('the area avatar switches cashier once the till lets it leave', async () => {
-  const allow = async () => null;
-  setBeforeLeave(allow);
+// The tender stays open under the area page: the session provider asks the till, and its refusal keeps the cashier.
+test.each([
+  ['S6: Sign out', 'user-sheet-sign-out', 'leaveAndSignOut'],
+  ['Another account', 'user-sheet-another-account', 'startAddCashier'],
+] as const)("%s on the area avatar toasts the till's refusal", async (_name, testID, asks) => {
+  state[asks].mockReset().mockResolvedValue(REFUSAL);
+  state.signOut.mockReset();
+  openAvatar();
+  await act(async () => { fireEvent.click(await screen.findByTestId(testID)); });
+  await waitFor(() => expect(getToasts().map(t => t.title)).toEqual([REFUSAL]));
+  expect(state[asks]).toHaveBeenCalledTimes(1);
+  expect(state.signOut).not.toHaveBeenCalled();
+});
+
+test('two asks on the area avatar refused with the same text give one toast', async () => {
+  state.leaveAndSignOut.mockReset().mockResolvedValue(REFUSAL);
+  state.startAddCashier.mockReset().mockResolvedValue(REFUSAL);
+  openAvatar();
+  await act(async () => { fireEvent.click(await screen.findByTestId('user-sheet-sign-out')); });
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  await act(async () => { fireEvent.click(await screen.findByTestId('user-sheet-another-account')); });
+  expect(state.leaveAndSignOut).toHaveBeenCalledTimes(1);
+  expect(state.startAddCashier).toHaveBeenCalledTimes(1);
+  expect(getToasts().map(t => t.title)).toEqual([REFUSAL]);
+});
+
+// switchCashier runs the before-leave handler itself, once the sign-in is renewed: a run here would park the sale too early.
+test.each([
+  ['works', null, []],
+  ['fails', new Error('offline'), ['Could not switch cashier. Check the connection and try again.']],
+])('the area avatar parks nothing itself when the switch %s', async (_name, failure, said) => {
+  if (failure) state.switchCashier.mockRejectedValue(failure);
+  state.leaveAndSignOut.mockReset();
+  const handler = vi.fn(async () => null);
+  setBeforeLeave(handler);
   try {
     await switchToAna();
-    await waitFor(() => expect(state.switchCashier).toHaveBeenCalledWith('ana'));
-    expect(getToasts()).toEqual([]);
-  } finally { clearBeforeLeave(allow); }
+    await waitFor(() => expect(getToasts().map(t => t.title)).toEqual(said));
+    expect(state.switchCashier).toHaveBeenCalledExactlyOnceWith('ana');
+    expect(handler).not.toHaveBeenCalled();
+    expect(state.leaveAndSignOut).not.toHaveBeenCalled();
+  } finally { clearBeforeLeave(handler); }
 });
 
 function SyncedCount() {
