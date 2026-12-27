@@ -86,7 +86,8 @@ async function startTender({ status, multi = false, card = false, hold }: { stat
   // The split path is the library TenderPane (ADR-094 B-2b): its keypad and Take carry tender-* ids.
   pane = multi ? 'tender' : 'checkout';
   await screen.findByTestId(`${pane}-keypad`);
-  if (card) fireEvent.click(screen.getByTestId(`${pane}-method-pos_card`));
+  // The single pane offers Card once the store has answered.
+  if (card) fireEvent.click(await screen.findByTestId(`${pane}-method-pos_card`));
   return send;
 }
 
