@@ -403,6 +403,29 @@ test('rows sort by Last Name and a header press flips or moves the sort', async 
   expect(screen.queryByTestId('data-table-header-billing')).toBeNull();
 });
 
+test('the chosen sort is kept for the next time Customers opens', async () => {
+  const cy: Customer = { id: '11', name: 'Cy Brown', firstName: 'Cy', lastName: 'Brown', email: 'cy@example.invalid' };
+  const search = vi.fn<CustomerSource['search']>().mockResolvedValue([ada, gee, cy]);
+  const ids = () => screen.getAllByTestId(/^customers-row-/).map(r => r.getAttribute('data-testid'));
+  await findRows(search);
+  fireEvent.click(screen.getByTestId('data-table-header-first_name'));
+  fireEvent.click(screen.getByTestId('data-table-header-first_name'));
+  cleanup();
+  await findRows(search);
+  expect(ids()).toEqual(['customers-row-7', 'customers-row-11', 'customers-row-9']);
+  expect(screen.getByTestId('data-table-sort-first_name-desc')).not.toBeNull();
+  expect(JSON.parse(localStorage.getItem('tallywoo.customers_sort.v1')!)).toEqual({ field: 'first_name', direction: 'desc' });
+});
+
+test('a stored sort on a column that does not sort opens on Last Name', async () => {
+  localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify({ field: 'billing', direction: 'desc' }));
+  const cy: Customer = { id: '11', name: 'Cy Brown', firstName: 'Cy', lastName: 'Brown', email: 'cy@example.invalid' };
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([ada, gee, cy]));
+  expect(screen.getAllByTestId(/^customers-row-/).map(r => r.getAttribute('data-testid')))
+    .toEqual(['customers-row-11', 'customers-row-7', 'customers-row-9']);
+  expect(screen.getByTestId('data-table-sort-last_name-asc')).not.toBeNull();
+});
+
 // v2 initial-settings.json customers.columns: id and date_created_gmt carry no disableSort.
 test('the ID and Date Created heads sort the rows and show the sorted chevron', async () => {
   localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([

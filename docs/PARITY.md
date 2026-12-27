@@ -289,7 +289,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 160 | Inline price and sale price edit | products/cells EditablePrice | products-screen.tsx:1-11 "read-only" | MISSING | money | L | |
 | 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MISSING | behaviour | M | |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
-| 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2. The choice is not remembered (v2 keeps it), and there is no Date created column, which the product schema does not sync |
+| 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2, and Products, Coupons and Customers remember the choice. There is no Date created column, which the product schema does not sync |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Featured or Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |

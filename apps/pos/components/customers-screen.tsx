@@ -7,6 +7,7 @@ import type { Customer, CustomerPage } from '@tallyui/core';
 import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, addressLines, createSvgIcon } from '@tallyui/components';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
 import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
@@ -119,7 +120,14 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const [sort, setSort] = useState<CustomerSort>(DEFAULT_CUSTOMER_SORT);
+  // Restore the last sort even when its column is hidden.
+  const [sort, setSort] = useState<CustomerSort>(() =>
+    loadAreaSort('customers', CUSTOMERS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_CUSTOMER_SORT));
+  const sortBy = (field: CustomerSortField) => {
+    const next = nextSort(sort, field);
+    setSort(next);
+    saveAreaSort('customers', next);
+  };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
@@ -195,7 +203,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       {columns.map(({ id, label }) => <TableHead key={id} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
         {/* v2 hides the avatar column's label (`hideLabel`); the sortable heads are v2's (sort-head.tsx). */}
         {id === 'avatar_url' ? null : sortable(id)
-          ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => setSort(s => nextSort(s, id))} />
+          ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => sortBy(id)} />
           : <Text numberOfLines={1}>{label}</Text>}
       </TableHead>)}
       <TableHead className={`${HEAD} w-16 flex-none`} />
