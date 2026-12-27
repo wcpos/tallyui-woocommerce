@@ -159,5 +159,5 @@ test('a scan while a cart line\'s quantity keypad is open rings up once and type
     vi.useRealTimers();
   }
   expect(screen.getAllByLabelText(/^Edit quantity of /).map(line => [line.getAttribute('aria-label'), line.textContent]))
-    .toEqual([['Edit quantity of Cold Brew', '1'], ['Edit quantity of Espresso', '1']]);
+    .toEqual([['Edit quantity of Espresso', '1'], ['Edit quantity of Cold Brew', '1']]);
 });

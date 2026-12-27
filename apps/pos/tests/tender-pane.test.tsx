@@ -20,6 +20,7 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
 let home: string;
@@ -178,6 +179,8 @@ test.each([
   expect(refused()).toBe(digits !== '25');
   if (after === 'C button') {
     fireEvent.click(screen.getByTestId(`${prefix}-keypad-key-clear`));
+    // A person's Enter comes after the burst of digits has ended; sooner, it is a scanner's.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, WEDGE_END_OF_SCAN_MS + 50)); });
     tile.focus();
   } else if (after) fireEvent.keyDown(tile, { key: after });
   expect(document.activeElement).toBe(tile);
