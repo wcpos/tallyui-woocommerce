@@ -40,8 +40,8 @@ const DeleteIcon = createSvgIcon('DeleteIcon', () => <><Path d="M10 11v6" /><Pat
 
 /** v2's SyncButton (screens/main/components/sync-button.tsx:23-55): never disabled for activity; the glyph turns while `active`.
  *  With `onClearAndSync`, a long press opens Sync and Clear and Refresh (v2 asks no confirmation). */
-export function SyncButton({ active, onSync, onClearAndSync, testID = 'data-table-sync', size = 14 }: {
-  active: boolean; onSync?(): void; onClearAndSync?(): void; testID?: string; size?: number;
+export function SyncButton({ active, onSync, onClearAndSync, testID = 'data-table-sync', size = 14, className }: {
+  active: boolean; onSync?(): void; onClearAndSync?(): void; testID?: string; size?: number; className?: string;
 }) {
   const label = onClearAndSync ? 'Press to sync, long press for more options' : 'Sync';
   const button = (onLongPress?: () => void) => (
@@ -50,7 +50,7 @@ export function SyncButton({ active, onSync, onClearAndSync, testID = 'data-tabl
           it turns does nothing, so one re-sync runs at a time. */}
       {/* v2 sync-button.tsx:33-58 wraps the button in a Tooltip that reads common.sync, "Sync". */}
       <Tooltip><TooltipTrigger asChild>
-        <IconButton testID={testID} accessibilityLabel={label} variant="ghost" size="sm" disabled={!onSync} onPress={active ? undefined : onSync}
+        <IconButton testID={testID} accessibilityLabel={label} variant="ghost" size="sm" className={className} disabled={!onSync} onPress={active ? undefined : onSync}
           onLongPress={onLongPress}>
           <View testID={active ? `${testID}-active` : undefined} className={active ? 'animate-spin' : undefined}><SyncIcon size={size} /></View>
         </IconButton>

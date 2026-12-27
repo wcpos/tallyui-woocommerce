@@ -1,16 +1,17 @@
 import { useMemo, useState, type JSX } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Path } from 'react-native-svg';
 import {
-  createSvgIcon, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, IconButton, Select, SelectContent, SelectGroup, SelectItem,
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, IconButton, Select, SelectContent, SelectGroup, SelectItem,
   SelectTrigger, SelectValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsContent, TabsList,
   TabsTrigger, Text, XIcon,
 } from '@tallyui/components';
 import { woocommerceTax, type StoreSettings, type StoreTaxRate } from '@tallyui/core';
 import { useIsWide } from '../../lib/layout/wide';
+import { useStoreSettingsSync } from '../../lib/sale/store-settings-context';
 import { taxClassOptions } from '../../lib/sale/tax-classes';
 import { SHEET_TITLE, SheetCloseButton } from '../sheet';
 import { ChevronDownIcon, SELECT_FACE } from '../select-chevron';
+import { SyncButton } from '../table-surface';
 import { SETTINGS_HELP_CLASS, SETTINGS_KEY_CLASS } from './settings-form';
 
 // WooCommerce sends rates as 4-decimal strings: "10.0000" reads 10%, "8.2500" 8.25%.
@@ -156,12 +157,8 @@ function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: 
 // v2 dialog/index.tsx:76 `side="right" size="2xl"` (w-200), on the app's right sheet (sheet.tsx RIGHT_SHEET).
 const SHEET = 'fixed left-auto right-0 top-0 h-full w-full max-w-200 translate-x-0 translate-y-0 gap-4 rounded-none border-0 border-l border-border bg-card p-0 py-4';
 
-// lucide `refresh-cw`, v2's `refresh` icon, as table-surface.tsx's TableCount draws it (not exported there).
-const SyncIcon = createSvgIcon('SyncIcon', () => <><Path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><Path d="M21 3v5h-5" />
-  <Path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><Path d="M8 16H3v5" /></>);
-
 // v2 tax-rates/tax-rates.tsx: one tab per class, each holding that class's rates. The rates come with the store
-// settings, which have no refresh once ready (@tallyui/pos useStoreSettings), so the sync icon is drawn but disabled.
+// settings, so Sync reads those again; while a sale is open the new ones wait for it to end (useHoldStoreSettings).
 // v2 rate-rows.ts:71-88: opened with the "Tax based on" address (and the table to match it against) the sheet marks the rates
 // that apply and counts them; opened from anywhere else, no marks and the plain count.
 export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTable }: {
@@ -175,6 +172,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
   }));
   const [value, setValue] = useState(groups[0]!.slug);
   const wide = useIsWide();
+  const sync = useStoreSettingsSync();
   const current = groups.find(group => group.slug === value) ?? groups[0]!;
   const count = rates?.length ?? 0;
   const applied = (rates ?? []).filter(rate => isApplied(appliesTo, rate)).length;
@@ -189,7 +187,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
           <IconButton variant="ghost" className="h-11 w-11" testID="tax-rates-close-x" accessibilityLabel="Close" onPress={onClose}><XIcon size={18} /></IconButton>
         </View>
         {/* v2 tax-rates.tsx:145-152: a min-h-0 flex-1 View round the Tabs (TallyUI's Tabs root takes no className). */}
-        <View className="min-h-0 flex-1"><Tabs value={value} onValueChange={setValue}>
+        <View className="min-h-0 flex-1"><Tabs value={current.slug} onValueChange={setValue}>
           {wide ? (
             // v2 tax-rates.tsx:167-173 and tabs/index.tsx:126,281-287: a ScrollableTabsList, whose `mx-4` list sits in
             // 8 px of scroll padding (24 px in all) and is only as wide as its tabs, so its `border-b` rule runs under
@@ -201,7 +199,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
               {groups.map(group => (
                 <TabsTrigger key={group.slug} value={group.slug} testID={`tax-rates-tab-${group.slug}`}
                   // v2 tabs/index.tsx:341-346: h-ctl, -mb-px, a 2 px underline, primary when active and transparent when not.
-                  className={`-mb-px h-11 flex-row gap-1 rounded-none border-b-2 bg-transparent px-3 py-0 shadow-none ${group.slug === value ? 'border-primary' : 'border-transparent'}`}>
+                  className={`-mb-px h-11 flex-row gap-1 rounded-none border-b-2 bg-transparent px-3 py-0 shadow-none ${group.slug === current.slug ? 'border-primary' : 'border-transparent'}`}>
                   <Text>{group.name}</Text>
                   <Text className="font-normal tabular-nums text-muted-foreground">{group.rates.length}</Text>
                 </TabsTrigger>
@@ -234,15 +232,17 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
           ? 'flex-row items-center justify-between sm:flex-row sm:justify-between' : 'flex-col sm:flex-col'}`}>
           {/* v2 footer.tsx:54-63: the count (then the applies count, :56-61), then the SyncButton in a `min-w-0 gap-1` row. sync-button.tsx:39-53 is
               an `xs` IconButton (icon-button/index.tsx:27 `size-6`; icon/index.tsx:28 a `size-3.5` glyph, :93 muted). */}
-          <View className="min-w-0 shrink flex-row items-center gap-1">
-            <Text testID="tax-rates-count" className={`min-w-0 shrink ${SETTINGS_KEY_CLASS}`}>
-              {[count === 1 ? '1 tax rate' : `${count.toLocaleString()} tax rates`,
-                address && appliesTo ? appliesCount(applied, address.country) : null].filter(Boolean).join(' · ')}
-            </Text>
-            {/* Disabled, as TableCount is with no `onSync`: nothing here can refresh the rates. */}
-            <IconButton testID="tax-rates-sync" accessibilityLabel="Sync" variant="ghost" size="sm" className="h-6 w-6" disabled>
-              <SyncIcon size={14} className="text-muted-foreground" />
-            </IconButton>
+          <View className="min-w-0 shrink">
+            <View className="min-w-0 shrink flex-row items-center gap-1">
+              <Text testID="tax-rates-count" className={`min-w-0 shrink ${SETTINGS_KEY_CLASS}`}>
+                {[count === 1 ? '1 tax rate' : `${count.toLocaleString()} tax rates`,
+                  address && appliesTo ? appliesCount(applied, address.country) : null].filter(Boolean).join(' · ')}
+              </Text>
+              {/* Disabled only while there is nothing to refresh: no provider, or its settings are not ready. */}
+              <SyncButton testID="tax-rates-sync" className="h-6 w-6" active={sync?.active ?? false} onSync={sync?.sync} />
+            </View>
+            {sync?.waiting ? <Text testID="tax-rates-held" className={SETTINGS_KEY_CLASS}>{sync.waiting === 'reload'
+              ? 'Store currency changed; reload the till to use the new settings' : 'Store settings changed; this applies after the current sale'}</Text> : null}
           </View>
           <SheetCloseButton testID="tax-rates-close" onPress={onClose} />
         </DialogFooter>
