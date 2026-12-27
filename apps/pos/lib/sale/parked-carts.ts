@@ -1,4 +1,4 @@
-import type { CustomerAddress, ProductTraits } from '@tallyui/core';
+import type { CustomerAddress, CustomerTaxId, ProductTraits } from '@tallyui/core';
 import type { Discount, Order, useSale } from '@tallyui/pos';
 import type { RxCollection, RxJsonSchema } from 'rxdb';
 import { catalogueEntries, CUSTOM_FACT_REFUSED } from '@tallyui/pos';
@@ -16,7 +16,7 @@ export interface ParkedCharge {
 }
 export interface ParkedCart {
   id: string; parkedAt: string; lines: ParkedLine[]; orderDiscounts: Discount[]; itemCount: number; totalMinor: number;
-  customer?: { id: string; name: string; email?: string; billing?: CustomerAddress; shipping?: CustomerAddress };
+  customer?: { id: string; name: string; email?: string; billing?: CustomerAddress; shipping?: CustomerAddress; taxIds?: CustomerTaxId[] };
   fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
   note?: string;
   coupons?: string[];
@@ -27,7 +27,7 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 6, primaryKey: 'id', type: 'object',
+  version: 7, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
@@ -35,6 +35,11 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
     customer: {
       type: 'object', properties: {
         id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, billing: addressSchema, shipping: addressSchema,
+        taxIds: { type: 'array', items: {
+          type: 'object', properties: {
+            type: { type: 'string' }, value: { type: 'string' }, country: { type: 'string' }, label: { type: 'string' },
+          }, required: ['type', 'value'], additionalProperties: false,
+        } },
       }, required: ['id', 'name'], additionalProperties: false,
     },
     lines: { type: 'array', items: {
@@ -92,15 +97,16 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v3 customers have no addresses, and they restore taxed on the shop base.
 // v4 carts have no currency and their catalogue lines no parked prices, and they restore at today's catalogue prices.
 // v5 custom lines have no virtual or downloadable flag.
+// v6 customers have no tax ids.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
 }
 
 // RxDB refuses undefined values.
-const definedFields = (address: CustomerAddress): CustomerAddress => Object.fromEntries(Object.entries(address).filter(([, value]) => value !== undefined));
+const definedFields = <T extends object>(fields: T): T => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 
 // A cart keeps its first parking time as its place in the strip (v2 sorts open orders by date_created).
 export function parkCart(order: Order, now = new Date(), openedAt?: string): ParkedCart {
@@ -112,8 +118,9 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
       // Whole, as the sale holds them: order.create 8 sends every address field with taxAddress (#623).
       ...(order.customer.billing ? { billing: definedFields(order.customer.billing) } : {}),
       ...(order.customer.shipping ? { shipping: definedFields(order.customer.shipping) } : {}),
-      // No taxIds yet (#626): the first PR that puts them on the sale's customer (setTaxIds, a connector read, or a
-      // customer passed to setCustomer with them) adds them here with the next schema version, and turns the #626 test.todo into a test.
+      // Only the ids (#626). Their taxIdSource is not stored: setCustomer sets it again, and 'sale' comes only from setTaxIds, which
+      // this app never calls. The first caller of setTaxIds stores it here and adds the receipt's line for extrasNotSent's taxIdsRemoval.
+      ...(order.customer.taxIds?.length ? { taxIds: order.customer.taxIds.map(({ type, value, country, label }) => definedFields({ type, value, country, label })) } : {}),
     } } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,

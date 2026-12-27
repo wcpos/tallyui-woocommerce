@@ -98,6 +98,16 @@ test.each([
   await expect(resolveDefaultCustomer({ customerId: 7, isCashier: false }, user, getCustomer)).resolves.toBeNull();
 });
 
+test.each([
+  ['a chosen customer', { customerId: 7, isCashier: false }, gee],
+  ['the cashier', { customerId: 0, isCashier: true }, cashierCustomer],
+])('#626: %s resolves with their tax ids, and without them when there are eleven', async (_name, setting, customer) => {
+  const taxIds = Array.from({ length: 11 }, (_, index) => ({ type: 'eu_vat', value: `DE${index}` }));
+  await expect(resolveDefaultCustomer(setting, user, async () => ({ ...customer, taxIds: taxIds.slice(1) })))
+    .resolves.toStrictEqual({ ...customer, taxIds: taxIds.slice(1) });
+  await expect(resolveDefaultCustomer(setting, user, async () => ({ ...customer, taxIds }))).resolves.toStrictEqual(customer);
+});
+
 test('useDefaultCustomerSetting follows a save made elsewhere without a reload', () => {
   const store = { defaultCustomerId: 7 };
   const first = renderHook(() => useDefaultCustomerSetting(siteA, store));
