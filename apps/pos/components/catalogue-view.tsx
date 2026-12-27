@@ -293,7 +293,8 @@ export function CatalogueView({
         </View>;
       } }];
     });
-    if (inCartCounts) visible.push({ id: 'in_cart', header: '', flex: 0.5, render: doc => {
+    // Reserve 24 px of padding, a 24 px badge and a 44 px chevron so the last data column takes the resize.
+    if (inCartCounts) visible.push({ id: 'in_cart', header: '', width: 92, render: doc => {
       const id = connector.traits.product.getId(doc);
       const badge = <InCartBadge count={inCartCounts.get(id) ?? 0} testID={`in-cart-row-${id}`} />;
       const chevron = drillChevron(doc);
@@ -303,7 +304,8 @@ export function CatalogueView({
       return chevron ? <View className="flex-row items-center justify-end">{badge}{chevron}</View> : badge;
     } });
     // Without onAddEntry nothing drills, so the column would stay empty.
-    else if (onAddEntry) visible.push({ id: 'drill', header: '', flex: 0.4, render: drillChevron });
+    // Reserve 24 px of padding and a 44 px chevron even when a data column widens.
+    else if (onAddEntry) visible.push({ id: 'drill', header: '', width: 68, render: drillChevron });
     return visible.map(column => ({ ...column, render: (item: any) => {
       if (!isVariationRow(item)) return column.render(item);
       if (column.id === 'name') return <View className="pl-6"><VariationChips entry={item.entry} /></View>;
