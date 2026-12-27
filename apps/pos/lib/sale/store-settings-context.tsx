@@ -16,26 +16,25 @@ interface Held { url: string; store: StoreSettingsState }
 
 // Hosts the one useTillStoreSettings call. It is keyed by the site, so a store switch starts it afresh, and it renders
 // nothing: the app's tree is the provider's sibling, so signing in or out never remounts the catalogue or the stack.
-// Memoised on what useTillStoreSettings reads (the site and the access token), so handing its state up doesn't render it
-// again: only a new token or its own state does.
-const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, onState }: {
-  session: Session; onState: (held: Held | undefined) => void;
+// Memoised on the session object, so handing its state up doesn't render it again: only a new session or its own state
+// does. Not on the token: a renewal can answer with the same one, and it clears the hold, so the hook must see it.
+// `hold` is one stable function, so it is not compared.
+const StoreSettingsFetch = memo(function StoreSettingsFetch({ session, hold, onState }: {
+  session: Session; hold: (accessToken: string) => void; onState: (held: Held | undefined) => void;
 }) {
-  const store = useTillStoreSettings(session);
+  const store = useTillStoreSettings(session, hold);
   const url = session.site.wcposApiUrl;
   useEffect(() => { onState({ url, store }); }, [url, store, onState]);
   useEffect(() => () => { onState(undefined); }, [onState]);
   return null;
-}, (before, after) => before.onState === after.onState
-  && before.session.site.wcposApiUrl === after.session.site.wcposApiUrl
-  && before.session.tokens.accessToken === after.session.tokens.accessToken);
+}, (before, after) => before.onState === after.onState && before.session === after.session);
 
 /**
  * The store's settings, fetched once per signed-in site for every screen, and its money format for every
  * `@tallyui/components` money display below it, as v2's use-currency-format.tsx does for its components.
  */
 export function StoreSettingsProvider({ children }: { children: ReactNode }) {
-  const { session, ready } = useSession();
+  const { session, hold, ready } = useSession();
   const url = session?.site.wcposApiUrl;
   const [held, setHeld] = useState<Held | undefined>(undefined);
   // A state handed up for another site (or before sign-out) is never shown, even for the commit before it clears.
@@ -59,7 +58,7 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   return (
     <>
       {/* `ready`: the first renewal has ended, so /stores is never asked with a token that ran out overnight. */}
-      {session && ready ? <StoreSettingsFetch key={url} session={session} onState={setHeld} /> : null}
+      {session && ready ? <StoreSettingsFetch key={url} session={session} hold={hold} onState={setHeld} /> : null}
       <StoreSettingsContext.Provider value={store}>
         {/* The same clamped format for the @tallyui/components displays, so they agree with the app's own. */}
         <MoneyFormatProvider format={storeMoney?.format}>

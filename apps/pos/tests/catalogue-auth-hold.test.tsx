@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { SessionHoldBanner } from '../components/session-hold-banner';
-import { saveSession, SessionExpiredError } from '../lib/auth/session';
+import { loadCashiers, saveCashiers, saveSession, SessionExpiredError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { CatalogueProvider, useCatalogue } from '../lib/catalogue/catalogue-context';
@@ -129,4 +129,102 @@ test('any other start failure keeps the session live and shows its message', asy
   await waitFor(() => expect(screen.getByTestId('error').textContent).toBe('stores request failed: 500'));
   expect(screen.getByTestId('held').textContent).toBe('false');
   expect(screen.queryByTestId('session-hold-banner')).toBeNull();
+});
+
+const REFUSED = 'The store did not accept this sign-in. Log in again to load the catalogue.';
+const startedWith = () => mocks.startCatalogue.mock.calls.map(([started]) => started.tokens.accessToken);
+
+/** Seeds an expired access token. Each renewal takes the next answer: a new token, itself due at the next renewal, or null for a network error. */
+function seedRenewals(...answers: (string | null)[]) {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  saveSession(session = { ...session, tokens: { ...session.tokens, expiresAt: Math.floor(Date.now() / 1000) - 60 } });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const token = url.endsWith('/auth/refresh') ? answers.shift() : undefined;
+    if (!token) throw new TypeError('Failed to fetch');
+    return Response.json({ access_token: token, expires_in: 60 });
+  }));
+}
+const nextRenewal = () => act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000); });
+
+/** A start that is refused for the given tokens and stays running for any other. */
+function refuseTokens(...tokens: string[]) {
+  mocks.startCatalogue.mockImplementation((started: Session) => tokens.includes(started.tokens.accessToken)
+    ? Promise.reject(new SessionExpiredError()) : new Promise(() => {}));
+}
+
+test('a refused start starts again by itself, once, when a later renewal gives a new token', async () => {
+  seedRenewals(null, 'fresh');
+  refuseTokens('access');
+  renderTill();
+  await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('true'));
+  expect(screen.getByTestId('error').textContent).toBe(REFUSED);
+  await nextRenewal();
+  await waitFor(() => expect(startedWith()).toEqual(['access', 'fresh']));
+  await nextRenewal();
+  expect(startedWith()).toEqual(['access', 'fresh']);
+  expect(screen.getByTestId('error').textContent).toBe('');
+  expect(screen.getByTestId('held').textContent).toBe('false');
+});
+
+test('a start refused after the new token came in starts again at once and holds nothing', async () => {
+  seedRenewals(null, 'fresh');
+  let refuse!: () => void;
+  mocks.startCatalogue.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = () => reject(new SessionExpiredError()); }))
+    .mockReturnValue(new Promise(() => {}));
+  renderTill();
+  await waitFor(() => expect(startedWith()).toEqual(['access']));
+  await nextRenewal();
+  expect(sessionApi.session?.tokens.accessToken).toBe('fresh');
+  // The first start still runs: a second one beside it would open the same database twice.
+  expect(startedWith()).toEqual(['access']);
+  await act(async () => { refuse(); });
+  expect(startedWith()).toEqual(['access', 'fresh']);
+  expect(screen.getByTestId('error').textContent).toBe('');
+  expect(screen.getByTestId('held').textContent).toBe('false');
+});
+
+test('a start refused at 50 percent does not start again on a new token', async () => {
+  seedRenewals(null, 'fresh');
+  mocks.startCatalogue.mockImplementation(async (_started: Session, { onProgress }: { onProgress(percent: number): void }) => {
+    onProgress(50);
+    throw new SessionExpiredError();
+  });
+  renderTill();
+  await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('true'));
+  await nextRenewal();
+  expect(sessionApi.session?.tokens.accessToken).toBe('fresh');
+  expect(startedWith()).toEqual(['access']);
+  expect(screen.getByTestId('error').textContent).toBe(REFUSED);
+});
+
+test('after a refused start each change of cashier gives exactly one start', async () => {
+  const other: Session = { ...session, tokens: { ...session.tokens, accessToken: 'other', user: { id: 3, uuid: 'other-uuid', displayName: 'Other' } } };
+  saveCashiers({ [session.site.home]: [other] });
+  refuseTokens('access');
+  renderTill();
+  await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('true'));
+  await act(() => sessionApi.switchCashier('other-uuid'));
+  expect(startedWith()).toEqual(['access', 'other']);
+  // Back to the first cashier, who has another token by now: the old refusal must not add a start of its own.
+  const [first] = loadCashiers()[session.site.home];
+  saveCashiers({ [session.site.home]: [{ ...first, tokens: { ...first.tokens, accessToken: 'again' } }] });
+  await act(() => sessionApi.switchCashier(session.tokens.user.uuid));
+  expect(startedWith()).toEqual(['access', 'other', 'again']);
+});
+
+test('a new token that is refused too holds the session until there is another one', async () => {
+  seedRenewals(null, 'fresh', null, 'fresher');
+  refuseTokens('access', 'fresh');
+  renderTill();
+  await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('true'));
+  await nextRenewal();
+  await waitFor(() => expect(startedWith()).toEqual(['access', 'fresh']));
+  await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('true'));
+  await nextRenewal();
+  expect(startedWith()).toEqual(['access', 'fresh']);
+  expect(screen.getByTestId('held').textContent).toBe('true');
+  expect(screen.getByTestId('error').textContent).toBe(REFUSED);
+  await nextRenewal();
+  await waitFor(() => expect(startedWith()).toEqual(['access', 'fresh', 'fresher']));
+  expect(screen.getByTestId('held').textContent).toBe('false');
 });

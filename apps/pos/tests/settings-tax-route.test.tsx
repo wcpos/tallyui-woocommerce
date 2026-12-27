@@ -14,8 +14,9 @@ vi.mock('expo-router', () => ({
   Redirect: () => <span data-testid="redirect" />,
 }));
 
-vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({
+vi.mock('../lib/auth/session-context', () => {
+  // The app keeps one session object between renders.
+  const value = {
     session: {
       site: {
         name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -27,8 +28,9 @@ vi.mock('../lib/auth/session-context', () => ({
       },
     },
     ready: true,
-  }),
-}));
+  };
+  return { useSession: () => value };
+});
 
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ error: undefined, ...mocks.catalogueState }),
@@ -36,7 +38,8 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 
 vi.mock('../lib/sale/use-till-store-settings', async () => {
   const { noTaxSettings: settings } = await import('./fixtures/store-settings');
-  return { useTillStoreSettings: () => ({ state: 'ready', settings }) };
+  const store = { state: 'ready', settings };
+  return { useTillStoreSettings: () => store };
 });
 
 beforeEach(() => {
