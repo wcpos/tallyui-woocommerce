@@ -1,18 +1,20 @@
 import { noTaxSettings } from './fixtures/store-settings';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { getBoundRegisterId, readRegister, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
+import { getBoundRegisterId, readRegister, RegisterSaleSavingError, RegisterSessionClosedError, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { REGISTER_SESSIONS_DEFAULT, REGISTER_SESSIONS_KEY, useRegisterSessionsSetting } from '../lib/register/register-setting';
+import { dismissToast } from '../lib/toast/toast';
 import { sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -42,7 +44,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function setup(options: { multiplePayments?: boolean } = {}) {
   let register!: ReturnType<typeof useRegister>;
@@ -60,6 +62,7 @@ async function setup(options: { multiplePayments?: boolean } = {}) {
             multiplePayments={options.multiplePayments}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
           <PortalHost />
+          <Toaster />
         </RegisterProvider>
       </OutboxProvider>
     </SessionProvider>,
@@ -101,7 +104,7 @@ test('sessions on: Cash refuses without an open session and stays in the cart', 
   act(() => app.register.setSetting(true));
   expect(app.register.enabled).toBe(true);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  expect(await screen.findByText('Open the register to take payment.')).not.toBeNull();
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
   expect(screen.getByTestId('cart-checkout')).not.toBeNull();
   expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
@@ -131,6 +134,52 @@ test('an opened session stamps the cash sale and envelope and still shows its re
   expect(rows[0].toJSON()).toMatchObject({ sessionId, registerId: 'web' });
   expect(app.send.mock.calls[0][0]).toEqual([expect.objectContaining({ type: 'order.create', payload: expect.objectContaining({ sessionId }) })]);
 }, 20_000);
+
+test.each(['startCounting', 'closeSession'])('row 39: %s explains how to clear the payment', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-keypad');
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBeInstanceOf(RegisterTenderInProgressError);
+  await expect(attempt).rejects.toHaveProperty('message', 'Finish the open sale or cancel its payment first.');
+});
+
+test.each(['startCounting', 'closeSession'])('row 40: %s keeps the sale saving message', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  act(() => app.register.bindLiveSale(() => ({ takenLegs: [], saving: true })));
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBeInstanceOf(RegisterSaleSavingError);
+  await expect(attempt).rejects.toHaveProperty('message', new RegisterSaleSavingError().message);
+});
+
+test.each(['empty cart', 'unpaid line'])('row 41: counting starts with an %s', async cart => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  if (cart === 'unpaid line') fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { await app.register.actions.startCounting(); });
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+});
+
+test.each(['startCounting', 'closeSession'])('row 42: %s preserves the register write error and its message', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  const session = await app.orders.database.collections.register_sessions.findOne(app.register.session!.id).exec();
+  const error = new RegisterSessionClosedError();
+  vi.spyOn(session!, 'incrementalModify').mockRejectedValueOnce(error);
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBe(error);
+  await expect(attempt).rejects.toHaveProperty('message', new RegisterSessionClosedError().message);
+});
 
 test("the open session's expected cash counts a cash leg taken in the live sale", async () => {
   const app = await setup({ multiplePayments: true });

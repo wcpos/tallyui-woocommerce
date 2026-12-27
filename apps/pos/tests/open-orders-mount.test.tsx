@@ -11,6 +11,8 @@ import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen as SaleScreenWithoutHost } from '../components/sale-screen';
 import type { SaleScreenProps } from '../components/sale-screen';
 import { PANEL_SLIDE_OUT } from '../components/slide-over';
+import { Toaster } from '../components/toaster';
+import { dismissToast } from '../lib/toast/toast';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import products from './fixtures/products.json';
@@ -41,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => dismissToast());
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -162,7 +165,7 @@ test('the open cart\'s row closes the list and leaves the cart as it was', async
   expect(parkedTabs()).toHaveLength(1);
 }, 20_000);
 
-test('a refused resume shows its message on the screen\'s message line, and the list closes', async () => {
+test('a refused resume shows its message in a toast, not in the cart pane, and the list closes', async () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
@@ -176,12 +179,13 @@ test('a refused resume shows its message on the screen\'s message line, and the 
       id: crypto.randomUUID(), parkedAt: new Date().toISOString(), itemCount: 1, totalMinor: 300,
       lines: [{ productId: '80', variantId: '80', name: 'Espresso', quantity: 1, discounts: [] }], orderDiscounts: [],
     });
-    render(<SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" />);
+    render(<><SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" /><Toaster /></>);
     openCartTab();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
     openParkedList();
     await act(async () => { fireEvent.click(parkedRow()); });
-    expect(await cartPane().findByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
+    expect(cartPane().queryByText(/still syncing/)).toBeNull();
     expect(uncovered()).toBe(true);
     await listGone();
     expect(await parkedCarts.find().exec()).toHaveLength(1);

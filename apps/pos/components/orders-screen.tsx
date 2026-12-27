@@ -23,6 +23,7 @@ import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
+import { ReceiptNotSent } from './receipt-not-sent';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -104,14 +105,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const liveOpened = opened?.posOrder && ((outbox.enabled && outbox.recent.find(o => o.id === opened.posOrder!.id)) || opened.posOrder);
   // The queue row's id for an opened store order: the local sale's when this till rang it, so the sale has one row.
   const localOrders = outbox.enabled ? outbox.orders : null;
-  const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string } | null>(null);
+  const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string; sale?: PosOrder } | null>(null);
   useEffect(() => {
     if (!opened?.storeOrder || !localOrders) return;
     const { id, clientOrderId } = opened.storeOrder;
     let active = true;
     void (async () => {
       const sale = clientOrderId ? await localOrders.findOne(clientOrderId).exec() : null;
-      if (active) setEmailRow({ opened, id: sale ? sale.id : id });
+      if (active) setEmailRow({ opened, id: sale ? sale.id : id, sale: sale?.toMutableJSON() });
     })();
     return () => { active = false; };
   }, [opened, localOrders]);
@@ -218,7 +219,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
               formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
-              footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} /></ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
+              footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} />
+            <ReceiptNotSent order={liveOpened ?? (emailRow?.opened === opened ? emailRow.sale : undefined)} />
+            </ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
             <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(liveOpened ?? opened.storeOrder)?.customer?.email ?? ''}
