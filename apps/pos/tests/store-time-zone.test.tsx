@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { createTallyDatabase } from '@tallyui/database';
 import type { StoreOrder } from '@tallyui/core';
@@ -130,7 +131,7 @@ async function showOrders() {
     if (outbox.enabled) local = outbox.orders ?? undefined;
     return <span data-testid="zone">{useStoreZone()}</span>;
   }
-  render(<OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
+  render(<OutboxProvider storage={wrappedValidateAjvStorage({ storage: getRxStorageMemory() })} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
     <OrderStoreReady />
     <OrdersScreen history={{ fields: ['dateRange'], list }} storeName="Store" cashierName="Paul" onBack={vi.fn()} />
   </OutboxProvider>, { wrapper: Providers });
