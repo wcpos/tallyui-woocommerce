@@ -738,3 +738,18 @@ test('E5: no rows outranks a kept list that storage does not let go', async () =
   await cashStays(serverError);
   expect(stored()[baseUrl]).toHaveLength(2);
 });
+
+test.each([
+  { row: 'no rows', newer: rows([]) }, { row: 'Card switched off', newer: cashSwitchedOn },
+])('E6: Orders read $row while the till was open, and a failed read of the till does not bring its own older Card back', async ({ newer }) => {
+  const till = mountHttp(both);
+  await advance();
+  expect(paneTiles(till.result.current)).toEqual([BOTH, BOTH]);
+  const orders = mountHttp(newer, serverError);
+  await advance();
+  expect(paneTiles(orders.result.current)).toEqual([CASH, CASH]);
+  orders.unmount();
+  act(() => { till.result.current.retry(); });
+  await advance();
+  expect(paneTiles(till.result.current)).toEqual([CASH, CASH]);
+});

@@ -58,6 +58,7 @@ export function useTillPaymentMethods(
   useEffect(() => {
     let cancelled = false;
     let running = false;
+    let unsaved = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setAnswer(undefined);
     setHeld(undefined);
@@ -103,15 +104,18 @@ export function useTillPaymentMethods(
         if (builtIn) return;
         const lists = storedLists();
         lists[request.baseUrl] = methods;
-        try { globalThis.localStorage.setItem(KEY, JSON.stringify(lists)); } catch {}
+        try { globalThis.localStorage.setItem(KEY, JSON.stringify(lists)); unsaved = false; } catch { unsaved = true; }
       } catch (error) {
         if (cancelled) return;
         if (!warned.current) console.warn('till payment methods:', error);
         warned.current = true;
-        // A failed read never takes away the list the till has in memory. The stored one is only for a till that has none:
-        // it can be older, when storage refused the last answer.
+        // A failed read never takes away the list the till has in memory. The stored one comes first, because Orders reads and
+        // stores the list too and its answer can be newer; not when storage refused this till's last answer.
         const kept = request ? storedMethods(request.baseUrl) : null;
-        setAnswer(now => ({ connector, methods: (now?.connector === connector ? now?.methods : null) ?? kept }));
+        setAnswer(now => {
+          const own = now?.connector === connector ? now?.methods : null;
+          return { connector, methods: (unsaved ? own ?? kept : kept ?? own) ?? null };
+        });
         timer = setTimeout(read, 60_000);
       } finally {
         running = false;
