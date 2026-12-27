@@ -130,6 +130,18 @@ test('P5: a retired cart left in storage stays out of the count through remount 
   expect(savedCount()).toBe(2);
 });
 
+test('P6: a cart retired right after it was parked leaves the count, without the subscription', async () => {
+  await collection.insert(a);
+  const { result, unmount } = renderHook(() => useParkedCarts(collection));
+  await waitFor(() => expect(result.current.parked).toEqual([a]));
+  const store = result.current;
+  unmount();
+  await store.park(b);
+  expect(savedCount()).toBe(2);
+  await store.retire(b.id);
+  expect(savedCount()).toBe(1);
+});
+
 test('rejects failed inserts and keeps the stored carts', async () => {
   const { result } = renderHook(() => useParkedCarts(collection));
   await act(() => result.current.park(a));

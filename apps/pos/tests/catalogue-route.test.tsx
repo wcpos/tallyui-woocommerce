@@ -2,15 +2,29 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Catalogue, { ErrorBoundary } from '../app/catalogue';
-import { SessionExpiredError } from '../lib/auth/session';
+import { SessionExpiredError, type Session } from '../lib/auth/session';
+import { databaseName } from '../lib/catalogue/start-catalogue';
+import { saveOpenCartCount } from '../lib/sale/open-cart-counts';
 import { StoreSettingsProvider } from '../lib/sale/store-settings-context';
 import { RouteErrorScreen } from '../components/route-error-screen';
 import type { SaleScreenProps } from '../components/sale-screen';
+import { memoryStorage } from './memory-storage';
 
 const mocks = vi.hoisted(() => {
   const calls: string[] = [];
   return {
     calls,
+    session: {
+      site: {
+        name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
+        wcposApiUrl: 'https://shop.example/wp-json/wcpos/v2', authUrl: 'https://shop.example/wcpos-auth/',
+      },
+      tokens: {
+        accessToken: 'access', refreshToken: 'refresh', expiresAt: Math.floor(Date.now() / 1000) + 86400,
+        user: { id: 2, uuid: '12345678-1234-1234-1234-123456789abc', displayName: 'Cashier' },
+      },
+    },
+    cashiers: [] as Session[],
     till: {} as SaleScreenProps,
     leaveAndSignOut: vi.fn(async () => null),
     switchCashier: vi.fn(async (_uuid: string): Promise<string | null> => null),
@@ -34,19 +48,10 @@ vi.mock('expo-router', () => ({
 vi.mock('../lib/auth/session-context', () => {
   // The app keeps one session object between renders.
   const value = {
-    session: {
-      site: {
-        name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
-        wcposApiUrl: 'https://shop.example/wp-json/wcpos/v2', authUrl: 'https://shop.example/wcpos-auth/',
-      },
-      tokens: {
-        accessToken: 'access', refreshToken: 'refresh', expiresAt: Math.floor(Date.now() / 1000) + 86400,
-        user: { id: 2, uuid: '12345678-1234-1234-1234-123456789abc', displayName: 'Cashier' },
-      },
-    },
+    session: mocks.session,
     ready: true,
     signOut: mocks.signOut,
-    cashiers: [],
+    cashiers: mocks.cashiers,
     leaveAndSignOut: mocks.leaveAndSignOut,
     switchCashier: mocks.switchCashier,
     removeCashier: vi.fn(),
@@ -83,7 +88,11 @@ beforeEach(() => {
   mocks.router.replace.mockClear();
 });
 
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  cleanup();
+  mocks.cashiers.length = 0;
+  vi.unstubAllGlobals();
+});
 
 test('a failed start shows the error with Sign out, which signs out then goes to /connect', async () => {
   const message = 'This user cannot use the POS on this store. Ask the store owner for access.';
@@ -115,6 +124,25 @@ test("the till's Sign out parks first, and a switch to a cashier no longer in th
   expect(await mocks.till.onSwitchCashier!('gone')).toBe('Could not switch cashier. Check the connection and try again.');
   mocks.switchCashier.mockRejectedValueOnce(new SessionExpiredError());
   expect(await mocks.till.onSwitchCashier!('gone')).toBe("This cashier's sign-in has expired. Use Another account to sign them in again.");
+});
+
+test("the till lists each cashier's open carts", () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  const first = mocks.session;
+  const second = {
+    site: first.site,
+    tokens: { ...first.tokens, user: { id: 7, uuid: '12345678-1234-1234-1234-123456789def', displayName: 'Sam' } },
+  };
+  mocks.cashiers.push(first, second);
+  saveOpenCartCount(databaseName(second), 2);
+  mocks.catalogueState = { catalogue: {
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+  }, error: undefined };
+  render(<Catalogue />, { wrapper: StoreSettingsProvider });
+  expect(mocks.till.cashiers).toStrictEqual([
+    { uuid: first.tokens.user.uuid, name: 'Cashier', openCarts: undefined },
+    { uuid: second.tokens.user.uuid, name: 'Sam', openCarts: 2 },
+  ]);
 });
 
 // v2 (pos)/_layout.tsx:8: the register route's own boundary is the error gate.
