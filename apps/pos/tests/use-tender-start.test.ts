@@ -61,7 +61,7 @@ test.each([
   let sale!: ReturnType<typeof useSale>;
   let start!: ReturnType<typeof useTenderStart>;
   function Till() {
-    sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', session: { id: 'later', sessions }, onSaleCompleted });
+    sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', session: { id: 'later', sessions }, capabilities: { orderCreate: 5 }, onSaleCompleted });
     start = useTenderStart(sale, { register: register as never, say: vi.fn() });
     return sale.stage.kind === 'tender' ? createElement(TenderPane, { sale, methods }) : null;
   }
