@@ -9,6 +9,10 @@ export interface KnownIdentity {
   cashiers?: readonly CashierName[];
 }
 
+/** Where an order was made, in the words of the Orders filter; a word it has no name for as it is, and none is Unknown. */
+export const createdViaLabel = (createdVia?: string): string =>
+  WOO_CREATED_VIA_OPTIONS.find(option => option.value === createdVia)?.label ?? (createdVia || 'Unknown');
+
 /**
  * v2's OrderIdentity (orders/edit/view.tsx): when · store · cashier · created via. An id this till has no name for is
  * shown as the id, never as the name it knows. v2 draws created via as an icon with the word in a tooltip; this writes the word.
@@ -19,6 +23,6 @@ export function orderIdentity(order: Pick<StoreOrder, 'placedAt' | 'storeId' | '
     dateTimeLabel(order.placedAt, now),
     storeId && Number(storeId) > 0 ? (String(known.store?.id) === String(storeId) && known.store?.name) || String(storeId) : '',
     cashierId && String(cashierId) !== '0' ? cashierNameFor(known.cashiers ?? [], String(cashierId)) : '',
-    WOO_CREATED_VIA_OPTIONS.find(option => option.value === createdVia)?.label ?? (createdVia || 'Unknown'),
+    createdViaLabel(createdVia),
   ].filter(Boolean).join(' · ');
 }

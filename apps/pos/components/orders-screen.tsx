@@ -37,12 +37,14 @@ const TIMEZONE = 'device';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   storeId?: string;
   cashierId?: string;
-  /** The cashiers signed in on this device, for the order sheet's identity line. */
+  /** The cashiers signed in on this device, for the table's Cashier cells and the order sheet's identity line. */
   cashiers?: readonly CashierName[];
+  /** The cashier may see others' sales, so a row's Cashier chip filters the list; without it the chip is read-only. */
+  canViewOthersSales?: boolean;
   paymentMethods?: readonly PaymentMethodDescriptor[];
   onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
   onReview?(): void;
@@ -56,6 +58,13 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
   const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
+  // Cashiers picked from a row's chip: the bar's Cashier options start with the signed-in one alone.
+  const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
+  // They go with the right to see others' sales, and so does a filter on one of them: no name or list outlives the right.
+  if (!canViewOthersSales && picked.length > 0) {
+    setPicked([]);
+    if (picked.some(o => o.value === value.cashierId)) setValue({ ...value, cashierId: initial.cashierId });
+  }
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
@@ -188,7 +197,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
               paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
               customer: [{ value: '0', label: 'Guest' }, ...found],
-              cashier: cashierId !== undefined ? [{ value: cashierId, label: cashierName }] : [], createdVia: WOO_CREATED_VIA_OPTIONS }}
+              cashier: [...(cashierId !== undefined ? [{ value: cashierId, label: cashierName }] : []), ...picked], createdVia: WOO_CREATED_VIA_OPTIONS }}
             onCustomerSearch={onCustomerSearch ? async text => {
               const mine = ++customerRequest.current;
               try {
@@ -229,6 +238,12 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
                 setValue(v => ({ ...v, customerId: id }));
                 // The Customer chip names the customer from its options.
                 if (id !== '0') setFound(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
+              } : undefined}
+              cashiers={cashiers}
+              onFilterCashier={canViewOthersSales && fields.includes('cashierId') ? (id, name) => {
+                setValue(v => ({ ...v, cashierId: id }));
+                // The Cashier chip names the cashier from its options.
+                if (id !== cashierId) setPicked(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
               } : undefined}
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
