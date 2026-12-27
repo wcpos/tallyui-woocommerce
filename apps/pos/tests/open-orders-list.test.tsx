@@ -95,6 +95,15 @@ test('rows follow the strip order and show who, what and how much', () => {
   expect(within(screen.getByTestId('open-orders-row-current')).getByText(money(300))).toBeTruthy();
 });
 
+test('L1: a parked sale shows its amount in the currency it was parked in (#704)', () => {
+  const lines = [{ name: 'Latte', quantity: 1 }];
+  show({ currency: 'EUR', locale: 'en-US', current: currentCart(lines, 500),
+    parked: [{ ...parkedCart('usd', ago(10 * MINUTE), lines, 795), currency: 'USD' }, parkedCart('older', ago(5 * MINUTE), lines, 795)] });
+  expect(within(screen.getByTestId('open-orders-row-usd')).getByText('$7.95')).toBeTruthy();
+  expect(within(screen.getByTestId('open-orders-row-older')).getByText('€7.95')).toBeTruthy();
+  expect(within(screen.getByTestId('open-orders-row-current')).getByText('€5.00')).toBeTruthy();
+});
+
 test('the current cart is the selected row, and a blank current cart has no row', () => {
   const parked = [parkedCart('p1', ago(5 * MINUTE), [{ name: 'Latte', quantity: 1 }], 450)];
   show({ parked, current: currentCart([{ name: 'Tea', quantity: 1 }]), currentOpenedAt: ago(MINUTE) });
