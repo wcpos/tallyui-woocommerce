@@ -348,7 +348,8 @@ const switchedOff = <T extends object>(row: T) => ({ ...row, pos_enabled: false 
 const both = rows([cashRow, cardRow]);
 const cashSwitchedOn = rows([cashRow, switchedOff(cardRow)]);
 const allOff = rows([switchedOff(cashRow), switchedOff(cardRow)]);
-const readersOnly = rows([{ ...cardRow, capture: { ...cardRow.capture, mode: 'reader' } }]);
+const cardReader = { ...cardRow, capture: { ...cardRow.capture, mode: 'reader' } };
+const readersOnly = rows([cardReader]);
 const offline = (): Response => { throw new TypeError('offline'); };
 const serverError = () => new Response(null, { status: 500 });
 const CASH = ['pos_cash'];
@@ -550,6 +551,8 @@ test.each([
   { row: 'only pos_card', answer: rows([switchedOff(cashRow), cardRow]), titles: ['Card'] },
   { row: 'only cod', answer: rows([switchedOff(cashRow), switchedOff(cardRow), cod]), titles: [] },
   { row: 'only readers', answer: readersOnly, titles: [] },
+  { row: 'a Card reader beside cod', answer: rows([switchedOff(cashRow), cardReader, cod]), titles: [] },
+  { row: 'a Card reader beside Cash', answer: rows([cashRow, cardReader]), titles: ['Cash'] },
   { row: 'everything off', answer: allOff, titles: [] },
   { row: 'a 404', answer: notFound, titles: ['Cash', 'Card'] },
   { row: 'offline', answer: offline, titles: ['Cash', 'Card'] },

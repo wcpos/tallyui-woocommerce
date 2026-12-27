@@ -1,7 +1,10 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { RegisterSessionRequiredError } from '@tallyui/pos';
+import { RegisterSessionRequiredError, useSale, type PosOrder } from '@tallyui/pos';
+import { TenderPane } from '../components/tender-pane';
 import { cartLogger } from '../lib/sale/cart-log';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import { useTenderStart } from '../lib/sale/use-tender-start';
 
 afterEach(cleanup);
@@ -12,7 +15,7 @@ test('the register hears whether the sale is at tender', () => {
   const sale = { stage: { kind: 'tender' }, startTender: vi.fn(), setTender: vi.fn() };
   const say = vi.fn();
   const { rerender } = renderHook(({ kind }) => useTenderStart(
-    { ...sale, stage: { kind } } as never, { register: register as never, multiPayment: false, say },
+    { ...sale, stage: { kind } } as never, { register: register as never, say },
   ), { initialProps: { kind: 'tender' } });
 
   expect(register.setTenderInProgress).toHaveBeenLastCalledWith(true);
@@ -20,32 +23,43 @@ test('the register hears whether the sale is at tender', () => {
   expect(register.setTenderInProgress).toHaveBeenLastCalledWith(false);
 });
 
-test('a multi-payment tender opens with no leg preset, whatever the method', async () => {
+test.each(['cash', 'external'] as const)('a %s tender opens with no payment preset, on a single-payment till too', async method => {
   const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
   const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 0, lineItems: [] } };
-  const say = vi.fn();
-  const { result } = renderHook(() => useTenderStart(
-    sale as never, { register: register as never, multiPayment: true, say },
-  ));
+  const { result } = renderHook(() => useTenderStart(sale as never, { register: register as never, say: vi.fn() }));
 
-  await act(async () => { await result.current('external'); });
+  await act(async () => { await result.current(method); });
 
-  expect(sale.startTender.mock.calls[0][0]).toBe('external');
-  expect(sale.setTender).toHaveBeenCalledWith(null);
+  expect(sale.startTender.mock.calls[0][0]).toBe(method);
+  expect(sale.setTender.mock.calls).toEqual([[null]]);
+  expect(sale.setTender.mock.invocationCallOrder[0]).toBeGreaterThan(sale.startTender.mock.invocationCallOrder[0]);
 });
 
-test('a single-payment tender keeps the preset leg', async () => {
-  const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
-  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 0, lineItems: [] } };
-  const say = vi.fn();
-  const { result } = renderHook(() => useTenderStart(
-    sale as never, { register: register as never, multiPayment: false, say },
-  ));
-
-  await act(async () => { await result.current('external'); });
-
-  expect(sale.startTender).toHaveBeenCalled();
-  expect(sale.setTender).not.toHaveBeenCalled();
+test.each([
+  { row: 'a press on the Card tile', methods: APP_PAYMENT_METHODS },
+  { row: 'the restart on a pane with only Card', methods: [APP_PAYMENT_METHODS[1]] },
+])('$row keeps the register session of Checkout on the payment', async ({ methods }) => {
+  // A register whose session changes between Checkout and Take.
+  const sessions = { storageInstance: { findDocumentsById: async ([id]: string[]) => [{ id, status: 'open' }] } } as never;
+  const register = { enabled: true, setTenderInProgress: vi.fn(), requireSaleSession: async () => ({ id: 'at-checkout', sessions }) };
+  const onSaleCompleted = vi.fn<(order: PosOrder) => void>();
+  let sale!: ReturnType<typeof useSale>;
+  let start!: ReturnType<typeof useTenderStart>;
+  function Till() {
+    sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', session: { id: 'later', sessions }, onSaleCompleted });
+    start = useTenderStart(sale, { register: register as never, say: vi.fn() });
+    return sale.stage.kind === 'tender' ? createElement(TenderPane, { sale, methods }) : null;
+  }
+  render(createElement(Till));
+  act(() => { sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
+  await act(async () => { await start('cash'); });
+  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  expect(sale.stage).toEqual({ kind: 'tender', method: 'external' });
+  expect(sale.order.payments).toEqual([]);
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  await waitFor(() => expect(onSaleCompleted).toHaveBeenCalledTimes(1));
+  expect(onSaleCompleted.mock.calls[0][0]).toMatchObject({ sessionId: 'at-checkout',
+    payments: [{ method: 'external', amountMinor: 300, sessionId: 'at-checkout' }] });
 });
 
 test('starting a tender logs the checkout with the total and line count', async () => {
@@ -53,7 +67,7 @@ test('starting a tender logs the checkout with the total and line count', async 
   const register = { enabled: false, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn() };
   const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
   const { result } = renderHook(() => useTenderStart(
-    sale as never, { register: register as never, multiPayment: false, say: vi.fn() },
+    sale as never, { register: register as never, say: vi.fn() },
   ));
 
   await act(async () => { await result.current('cash'); });
@@ -68,7 +82,7 @@ test('a tender refused for want of an open register logs nothing', async () => {
   const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
   const say = vi.fn();
   const { result } = renderHook(() => useTenderStart(
-    sale as never, { register: register as never, multiPayment: false, say },
+    sale as never, { register: register as never, say },
   ));
 
   await act(async () => { await result.current('cash'); });
@@ -83,7 +97,7 @@ test('N4: a till with no register starts no tender, says to choose one and logs 
   const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { totalMinor: 1234, lineItems: [{}, {}] } };
   const say = vi.fn();
   const { result } = renderHook(() => useTenderStart(
-    sale as never, { register: register as never, multiPayment: false, say },
+    sale as never, { register: register as never, say },
   ));
 
   await act(async () => { await result.current('cash'); });

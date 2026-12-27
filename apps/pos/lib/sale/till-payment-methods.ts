@@ -131,14 +131,14 @@ export function useTillPaymentMethods(
   };
 }
 
-/** What the single payment pane offers: the store's own Cash and Card, Cash first. Until the store has answered, the app's two. */
+/** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, the app's two. */
 export function useSinglePaymentMethods(
   list: Pick<ReturnType<typeof useTillPaymentMethods>, 'methods' | 'ready' | 'problem'>,
   /** The sale is in the tender stage. */
   open: boolean,
 ): readonly PaymentMethodDescriptor[] {
   const offered = list.problem === 'none' ? [] : !list.ready ? APP_PAYMENT_METHODS
-    : APP_PAYMENT_METHODS.flatMap(({ id }) => list.methods.find(method => method.id === id && !method.unavailable) ?? []);
+    : APP_PAYMENT_METHODS.flatMap(({ id }) => list.methods.find(method => method.id === id && method.capture.mode === 'manual' && !method.unavailable) ?? []);
   // An open payment keeps the first tiles it had. No tiles is not kept, so Try again can bring them.
   const [kept, setKept] = useState<readonly PaymentMethodDescriptor[]>();
   if (!open && kept) setKept(undefined);

@@ -219,7 +219,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey,
     catalogueReady: props.status === 'ready', say: setMessage,
   });
-  const startTender = useTenderStart(sale, { register, multiPayment: outbox.enabled && props.multiplePayments === true, say: setMessage });
+  const startTender = useTenderStart(sale, { register, say: setMessage });
   function startTenderChecked(method: 'cash' | 'external') {
     // The catalogue has not emitted yet, so stock cannot be checked.
     if (props.storeSettings.preventOverselling === true && props.productsLoaded === false) {
@@ -243,7 +243,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     if (receiptOrderId !== null && !receiptSettings.autoShow && !receiptSettings.autoPrint) sale.newSale();
   }, [sale.stage.kind, receiptOrderId]);
 
-  // v2's cart foot (cart/foot.tsx, buttons/pay.tsx): one "Checkout {total}" opens the tender on the first method, Cash if offered, where the cashier
+  // v2's cart foot (cart/foot.tsx, buttons/pay.tsx): one "Checkout {total}" opens the tender on Cash (the single pane without Cash: on Card), where the cashier
   // picks the method, and the ⋮'s one item opens the Order details sheet, which holds Void (cart/order-sheet.tsx).
   // v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does.
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -252,7 +252,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const voidOffered = voiding.offered && selling.canVoidSales;
   const changeCashier = useLeaveTill(sale, { hold, unhold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, say: setMessage });
   const checkout = {
-    onCheckout: () => { void startTenderChecked(singleMethods[0]?.id === 'pos_card' ? 'external' : 'cash'); },
+    onCheckout: () => { void startTenderChecked(props.multiplePayments !== true && singleMethods[0]?.id === 'pos_card' ? 'external' : 'cash'); },
     actions: [{ label: 'Order details', onPress: () => setDetailsOpen(true) }],
   };
 

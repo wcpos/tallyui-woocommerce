@@ -87,9 +87,11 @@ export function TenderPane({ sale, methods }: {
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
+  // startTender presets a full-total payment for Card. Nothing is on the sale until Take, which sets its own.
+  const startWith = (next: 'cash' | 'external') => { sale.startTender(next); sale.setTender(null); };
   // Tiles that came with Try again may not have the method the tender started with: start it with theirs, as a tile press does.
   useEffect(() => {
-    if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) sale.startTender(opening.method);
+    if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) startWith(opening.method);
   }, []);
   // WCPOS v2: tender-pane.tsx:207-213.
   useEffect(() => {
@@ -102,7 +104,7 @@ export function TenderPane({ sale, methods }: {
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
-  // One payment per order: the total is the balance (balanceDueMinor is 0 once card presets its payment).
+  // One payment per order: the total is the balance.
   const balance = sale.order.totalMinor;
   const method = tiles.find(m => m.id === state.methodId)!;
   const entry = state.entryMinor;
@@ -173,7 +175,7 @@ export function TenderPane({ sale, methods }: {
           className={`flex-1 items-center gap-1 rounded-lg border px-4 py-3 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
           onPress={() => {
             dispatch({ type: 'pick-method', methodId: m.id, prefillMinor: balance, readerId: null });
-            if (m.method !== stage.method) sale.startTender(m.method);
+            if (m.method !== stage.method) startWith(m.method);
             if (m.method === 'cash') setReference('');
           }}>
           {/* WCPOS v2: tender-pane.tsx:280 draws methodIcon (:1030) above the title: register for cash, card for the rest; 18 px (icon/index.tsx:27). */}

@@ -624,33 +624,74 @@ function storeSends(rows: object[], hold?: Promise<unknown>) {
 // The till stores each readable answer, so a stored list means the answer is in.
 const listRead = () => waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
 
-/** Checkout on a till that has the store's list. `started` has the method of each checkout press. */
-async function checkoutWith(rows: object[], status?: OnlineStatus) {
+/** Checkout on a till that has the store's list. `started` has the method of each checkout press, `stage` the sale's stage. */
+async function checkoutWith(rows: object[], status?: OnlineStatus, multi = false) {
   const started: string[] = [];
+  let sale!: Parameters<typeof TenderStart.useTenderStart>[0];
   const { useTenderStart } = TenderStart;
   vi.spyOn(TenderStart, 'useTenderStart').mockImplementation((...args) => {
+    [sale] = args;
     const start = useTenderStart(...args);
     return method => { started.push(method); return start(method); };
   });
   const change = storeSends(rows);
-  const send = await openCart(status);
+  const send = await openCart(status, multi);
   await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
-  return { send, change, started };
+  return { send, change, started, stage: () => sale.stage };
 }
 const tiles = () => screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.dataset.testid);
 const CASH_TILE = 'checkout-method-pos_cash';
 const CARD_TILE = 'checkout-method-pos_card';
+/** No payment is on the sale: the whole total is due, nothing reads as taken and there is nothing to remove. */
+function emptyLedger() {
+  expect(text('checkout-ledger-empty')).toBe('No payments yet');
+  expect(screen.queryAllByTestId(/^checkout-(remove-)?leg-/)).toEqual([]);
+  expect(screen.queryByTestId('checkout-ledger-paid-in-full')).toBeNull();
+  expect(text('checkout-ledger-remaining')).toBe('$3.00');
+}
 
 test('only pos_card switched on: Card is the one tile, selected at once, and Take sends one external payment', async () => {
   const { send, started } = await checkoutWith([off(cashRow), cardRow]);
   expect(tiles()).toEqual([CARD_TILE]);
   expect(screen.getByTestId(CARD_TILE).getAttribute('aria-selected')).toBe('true');
   expect(started).toEqual(['external']);
+  emptyLedger();
   expect(text('checkout-commit')).toBe('Take $3.00 in Card');
   fireEvent.click(screen.getByTestId('checkout-commit'));
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
+}, 20_000);
+
+test('a Card tile pressed and not taken is no payment, and Close goes back at once with no void', async () => {
+  const { send } = await checkoutWith([cashRow, cardRow]);
+  fireEvent.click(screen.getByTestId(CARD_TILE));
+  expect(screen.getByTestId(CARD_TILE).getAttribute('aria-selected')).toBe('true');
+  emptyLedger();
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  expect(screen.queryByTestId('cancel-payment')).toBeNull();
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+  expect(await orders!.database.collections.tender_voids.find().exec()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+}, 20_000);
+
+test('Card, then Cash, then Card again, and Take sends one external payment of the total', async () => {
+  const { send } = await checkoutWith([cashRow, cardRow]);
+  for (const tile of [CARD_TILE, CASH_TILE, CARD_TILE]) {
+    fireEvent.click(screen.getByTestId(tile));
+    emptyLedger();
+  }
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
+}, 20_000);
+
+test('multi: with only pos_card switched on, Checkout starts on cash and no tile is selected', async () => {
+  const { started } = await checkoutWith([off(cashRow), cardRow], undefined, true);
+  const tile = await screen.findByTestId('tender-method-pos_card');
+  expect(screen.getAllByTestId(/^tender-method-pos_(cash|card)$/)).toEqual([tile]);
+  expect(started).toEqual(['cash']);
+  expect(tile.getAttribute('aria-selected')).toBe('false');
+  emptyLedger();
 }, 20_000);
 
 test('only pos_cash switched on: Cash is the one tile, and cash with change is recorded as before', async () => {
@@ -680,8 +721,9 @@ test("the store's titles are in the tiles, the hint, the Take button and the off
 test.each([
   { row: 'everything off', rows: [off(cashRow), off(cardRow)] },
   { row: 'only cod on', rows: [off(cashRow), off(cardRow), cod] },
+  { row: 'a Card reader beside cod', rows: [off(cashRow), { ...cardRow, capture: { mode: 'reader' } }, cod] },
 ])('$row: a message in place of the pane, until Try again brings Card', async ({ rows }) => {
-  const { send, change } = await checkoutWith(rows);
+  const { send, change, stage } = await checkoutWith(rows);
   const nothingToTake = () => {
     expect(text('tender-methods-problem')).toBe(NO_METHOD);
     expect(tiles()).toEqual([]);
@@ -697,8 +739,9 @@ test.each([
   fireEvent.click(screen.getByTestId('tender-methods-retry'));
   expect((await screen.findByTestId(CARD_TILE)).getAttribute('aria-selected')).toBe('true');
   expect(tiles()).toEqual([CARD_TILE]);
-  // The sale is on Card too, as after a tile press: its leg is in the ledger.
-  expect(within(screen.getByTestId('checkout-ledger')).getByTestId(/^checkout-leg-/).textContent).toContain('Card');
+  // The sale is on Card too, as after a tile press, and nothing is taken yet.
+  expect(stage()).toEqual({ kind: 'tender', method: 'external' });
+  emptyLedger();
   fireEvent.click(screen.getByTestId('checkout-commit'));
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
 }, 20_000);
