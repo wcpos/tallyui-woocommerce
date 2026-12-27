@@ -1,0 +1,28 @@
+import { useEffect, useState } from 'react';
+import type { RxCollection } from 'rxdb';
+import type { Order } from '@tallyui/pos';
+import { parkCart, type ParkedCart } from './parked-carts';
+
+type DraftRow = { id: string; data: string; parkedAt?: string };
+/** What the library keeps beside the order in a draft's `data`. */
+type DraftData = Order & { live?: unknown; discarded?: unknown; unfinished?: { at?: string } };
+
+// The open sale's own draft and a discarded one are no parked sales; one draft that cannot be read must not hide the others.
+function parkedRow({ id, data, parkedAt }: DraftRow): ParkedCart[] {
+  try {
+    const order: DraftData = JSON.parse(data);
+    if (order.live || order.discarded) return [];
+    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id }];
+  } catch { return []; }
+}
+
+/** The sales the library parked in the order store's `drafts`, as the strip and the list draw a parked cart. */
+export function useParkedDrafts(drafts: RxCollection | undefined): ParkedCart[] {
+  const [parked, setParked] = useState<ParkedCart[]>([]);
+  useEffect(() => {
+    if (!drafts) return;
+    const subscription = drafts.find().$.subscribe(docs => setParked(docs.flatMap(doc => parkedRow(doc.toJSON() as DraftRow))));
+    return () => { subscription.unsubscribe(); setParked([]); };
+  }, [drafts]);
+  return parked;
+}

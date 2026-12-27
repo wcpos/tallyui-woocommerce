@@ -19,15 +19,17 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
-import { parkedTabs } from './open-orders-helpers';
+import { parkedTabs, resumeFromList } from './open-orders-helpers';
 import { takeCash } from './tender-helpers';
 import { CashierSheet } from '../components/cashier-sheet';
+import { Toaster } from '../components/toaster';
+import { dismissToast } from '../lib/toast/toast';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { classesOf } from './classes-of';
 import { memoryStorage } from './memory-storage';
 
 function SaleScreen(props: SaleScreenProps) {
-  return <><SaleScreenWithoutHost {...props} /><PortalHost /></>;
+  return <><SaleScreenWithoutHost {...props} /><PortalHost /><Toaster /></>;
 }
 
 // The Cart sets no testID on a line. Each line sits in its own wrapper: the CartLine row first
@@ -68,6 +70,7 @@ beforeEach(() => {
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
 afterEach(() => {
+  act(() => dismissToast());
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -306,7 +309,7 @@ test('R5: a payment under way when the renewal works keeps the cashier', async (
     expect(await answer()).toBe('Finish or cancel the payment first.');
     expect(screen.getByTestId('checkout-keypad')).not.toBeNull();
     expect(insert).not.toHaveBeenCalled();
-    // A wide till has no message line beside the tender: it shows once the cashier is back at the cart.
+    // The refusal is a toast: it is still up once the cashier is back at the cart.
     fireEvent.click(screen.getByTestId('checkout-close'));
     expect(await screen.findByText('Finish or cancel the payment first.')).not.toBeNull();
     expect(cartLine('Espresso').quantity).toBe('1');
@@ -430,7 +433,7 @@ test('T4: a checkout opened while the sale is stored for a switch stays open, an
     expect(signedIn()).toBe('a');
     expect(await parkedLines()).toEqual([]);
     expect(localStorage.getItem('held-test')).toBeNull();
-    // As in R5, a wide till shows the line once the cashier is back at the cart.
+    // As in R5, the toast is still up once the cashier is back at the cart.
     fireEvent.click(screen.getByTestId('checkout-close'));
     expect(await screen.findByText(CHANGED)).not.toBeNull();
     expect(openTab()).toBe(order);
@@ -515,7 +518,7 @@ test('U2: a sign-out asked for while the switch parks the sale: the refused park
   });
 }, 20_000);
 
-test('U7: a refused sign-out is said above the open variation chooser, which keeps its pick', async () => {
+test('U7: a refused sign-out is a toast, and the open variation chooser keeps its pick', async () => {
   await withTill('Espresso', async till => {
     const order = openTab();
     fireEvent.click(screen.getByText('Cap'));
@@ -525,20 +528,64 @@ test('U7: a refused sign-out is said above the open variation chooser, which kee
     await act(async () => {});
     await expectRefusedOnce(till, order);
     const chooser = screen.getByTestId('variation-picker');
-    expect(screen.getByText('disk full').compareDocumentPosition(chooser)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(screen.getByTestId('warning-toast')).getByText('disk full')).not.toBeNull();
     expect(within(chooser).getByTestId('variation-popover-add-to-cart')).not.toBeNull();
   });
 }, 20_000);
 
-// A phone keeps both panes mounted, each with the message, and shows one of them.
-test.each([['wide', 900, 1], ['phone', 400, 2]])('a message that appears while the switch waits stays, and the answer goes behind it (%s)', async (_name, width, panes) => {
+// A phone keeps both panes mounted, each with the waiting line, and shows one of them.
+test.each([['wide', 900, 1], ['phone', 400, 2]])('a message that appears while the switch waits is a toast beside the waiting line, and the answer is a second toast (%s)', async (_name, width, panes) => {
   await withWaitingSwitch('Espresso', async ({ answer }) => {
-    fireEvent.click(screen.getByText('T-Shirt'));
-    expect(screen.getByText('T-Shirt has no options to sell Switching cashier…')).not.toBeNull();
     vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+    // A toast does not redraw the till: the added product does, and brings the new width in.
+    fireEvent.click(screen.getByText('Cold Brew'));
+    fireEvent.click(screen.getByText('T-Shirt'));
+    expect(within(screen.getByTestId('warning-toast')).getByText('T-Shirt has no options to sell')).not.toBeNull();
+    expect(screen.getAllByText('Switching cashier…')).toHaveLength(panes);
     expect(await answer(FAILED)).toBe(FAILED);
-    expect(screen.getAllByText(`T-Shirt has no options to sell ${FAILED}`)).toHaveLength(panes);
+    expect(warnings()).toEqual([FAILED, 'T-Shirt has no options to sell']);
+    expect(screen.getAllByText(FAILED)).toHaveLength(1);
   });
+}, 20_000);
+
+const LOST = 'Espresso is no longer in the catalogue.';
+/** The text of every warning toast, the newest first. */
+const warnings = () => screen.queryAllByTestId('warning-toast').map(item => within(item).getByText(/\w/).textContent);
+/** A parked Espresso has left the catalogue and is resumed while a switch to Sam waits; `refuse` answers the last ask. */
+async function withResumedLoss() {
+  let answer!: (message: string) => void;
+  const ask = () => new Promise<string | null>(resolve => { answer = resolve; });
+  const till = { ...props, onSwitchCashier: ask, onAddCashier: ask, onSignOut: ask };
+  const view = render(<SaleScreen {...till} />);
+  fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  view.rerender(<SaleScreen {...till} products={products.slice(1)} />);
+  await askSam();
+  await resumeFromList();
+  await waitFor(() => expect(warnings()).toEqual([LOST]));
+  return (message: string) => act(async () => { answer(message); });
+}
+async function askSam() {
+  pressInSheet('user-sheet-user-b');
+  await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
+}
+
+test('a refused switch leaves what the resumed sale lost on the screen, in a toast of its own', async () => {
+  const refuse = await withResumedLoss();
+  await refuse(FAILED);
+  expect(warnings()).toEqual([FAILED, LOST]);
+}, 20_000);
+
+test.each([
+  ['a new switch', askSam], ['Another account', async () => pressInSheet('user-sheet-another-account')],
+  ['Sign out', async () => pressInSheet('user-sheet-sign-out')],
+])('%s closes an older answer and not the warning, and the same refusal again is said once', async (_name, ask) => {
+  const refuse = await withResumedLoss();
+  await refuse(FAILED);
+  await ask();
+  expect(warnings()).toEqual([LOST]);
+  await refuse(FAILED);
+  expect(warnings()).toEqual([FAILED, LOST]);
 }, 20_000);
 
 test('a held cart comes back when its cashier\'s screen mounts once the catalogue is ready', async () => {
