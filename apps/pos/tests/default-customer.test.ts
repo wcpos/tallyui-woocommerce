@@ -148,8 +148,9 @@ test('D1: another site with the same setting and user has no customer until its 
   rerender({ site: siteA });
   const lateA = answers[siteA]!;
   rerender({ site: siteB });
+  // B's own customer is still known, and A's late answer does not replace it.
   await act(async () => { lateA(gee); });
-  expect(result.current).toBeUndefined();
+  expect(result.current).toEqual(fromB);
   await act(async () => { answers[siteB]!(fromB); });
   expect(result.current).toEqual(fromB);
 });

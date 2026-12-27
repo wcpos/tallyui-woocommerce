@@ -120,10 +120,11 @@ test('F1: signed in, the browser\'s Forward to Connect ends on the same till', a
   window.addEventListener('popstate', onPop);
   try {
     await act(async () => window.history.forward());
-    await waitFor(() => expect(visited).toEqual(['/connect', '/catalogue']));
+    // One step only: the browser did reach Connect, and the router then rewrites that entry instead of stepping back.
+    await waitFor(() => expect(visited).toEqual(['/connect']));
+    await waitFor(() => expect(window.location.pathname).toBe('/catalogue'));
   } finally { window.removeEventListener('popstate', onPop); }
   await waitFor(() => expect(stack()).toEqual(['catalogue']));
-  expect(window.location.pathname).toBe('/catalogue');
   expect(screen.queryByText('Open POS')).toBeNull();
   expect(tills).toBe(1);
   expect(mounts).toBe(1);
