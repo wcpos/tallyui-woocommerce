@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, CustomerPage } from '@tallyui/core';
@@ -23,6 +23,7 @@ import { EditCustomerDialog } from './edit-customer-dialog';
 import { AreaDisplayOptions } from './area-display-options';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { EmptyState } from './empty-state';
+import { useResizableHeads } from './resizable-heads';
 import { SortHead } from './sort-head';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
 import { ListErrorBoundary } from './inline-error-boundary';
@@ -66,22 +67,22 @@ function sortable(id: CustomersColumnId): id is CustomerSortField {
   return id !== 'avatar_url' && id !== 'billing' && id !== 'shipping';
 }
 
-function customerCell(id: CustomersColumnId, c: Customer, now: Date): JSX.Element {
+function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: ViewProps['style']): JSX.Element {
   const className = cell(id);
   switch (id) {
     // v2 cells/avatar.tsx:19-23 draws size="lg", which is v2's size-10 (components/src/avatar/index.tsx:45): TallyUI's md, h-10.
     case 'avatar_url': return <TableCell key={id} className={className}><Avatar size="md" fallback={customerInitials(c)} /></TableCell>;
-    case 'id': return <TableCell key={id} className={className}><Text>{c.id}</Text></TableCell>;
-    case 'first_name': return <TableCell key={id} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
-    case 'last_name': return <TableCell key={id} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
-    case 'email': return <TableCell key={id} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
+    case 'id': return <TableCell key={id} style={style} className={className}><Text>{c.id}</Text></TableCell>;
+    case 'first_name': return <TableCell key={id} style={style} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
+    case 'last_name': return <TableCell key={id} style={style} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
+    case 'email': return <TableCell key={id} style={style} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
     case 'billing':
     case 'shipping':
-      return <TableCell key={id} className={cell(id, 'gap-0.5')}>
+      return <TableCell key={id} style={style} className={cell(id, 'gap-0.5')}>
         {addressLines(c[id] ?? {}, { showName: true }).map((line, i) => <Text key={i}>{line}</Text>)}
       </TableCell>;
     // v2 customers/cells/date.tsx:18 leaves a missing date empty.
-    case 'date_created_gmt': return <TableCell key={id} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now)) || ''}</Text></TableCell>;
+    case 'date_created_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now)) || ''}</Text></TableCell>;
   }
 }
 
@@ -196,15 +197,17 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const shown = sortCustomers(results, sort);
   // The columns the display options leave on, in the area's order.
   const columns = visibleAreaColumns(CUSTOMERS_COLUMNS, settings);
+  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'avatar_url'));
   const now = new Date();
 
   const header = (
     <TableHeader><TableRow>
-      {columns.map(({ id, label }) => <TableHead key={id} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
+      {columns.map(({ id, label }) => <TableHead key={id} {...resize.head(id, label)} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
         {/* v2 hides the avatar column's label (`hideLabel`); the sortable heads are v2's (sort-head.tsx). */}
         {id === 'avatar_url' ? null : sortable(id)
           ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => sortBy(id)} />
           : <Text numberOfLines={1}>{label}</Text>}
+        {resize.handle('customers', id, label)}
       </TableHead>)}
       <TableHead className={`${HEAD} w-16 flex-none`} />
     </TableRow></TableHeader>
@@ -224,9 +227,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
           <View className="h-12 w-12 rounded-full bg-muted" />
           <View className="flex-1 gap-1"><View className={BAR} /><View className="h-5 w-1/2 rounded-lg bg-muted" /></View>
         </View>
-      )) : <Table>{header}<TableBody>
+      )) : <Table className={resize.className}>{header}<TableBody>
         {SKELETON_ROWS.map(i => <TableRow key={i} testID={`customers-skeleton-row-${i}`}>
-          {columns.map(({ id }) => <TableCell key={id} className={cell(id)}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>)}
+          {columns.map(({ id }) => <TableCell key={id} style={resize.style(id)} className={cell(id)}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>)}
           <TableCell className={`${CELL} w-16 flex-none`}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>
         </TableRow>)}
       </TableBody></Table>}
@@ -247,11 +250,11 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             {/* v2 customers/row.tsx:27-35,50: the row opens the customer and ends in chevronRight. */}
             <ChevronRightIcon testID={`customers-row-chevron-${c.id}`} size={16} className="text-muted-foreground" />
           </Pressable>
-        )) : <Table>
+        )) : <Table className={resize.className}>
           {header}
           <TableBody>
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
-              {columns.map(({ id }) => customerCell(id, c, now))}
+              {columns.map(({ id }) => customerCell(id, c, now, resize.style(id)))}
               <TableCell className={`${CELL} w-16 flex-none`}>
                 <IconButton testID="customer-open-button" accessibilityLabel="Open customer" variant="ghost" size="sm" disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>
               </TableCell>
