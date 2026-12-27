@@ -108,9 +108,9 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       {register.unbound && register.registerList === 'loading' ? <View testID="register-list-loading" className="gap-2 p-2">
         <Skeleton shape="row" /><Skeleton shape="row" /><Skeleton shape="row" />
       </View> : <RegisterColumn register={withOpenToast} registerId={register.boundRegisterId}
-        registers={(register.registers ?? []).map(({ id, name }) => ({ id, name }))} onPick={register.pickRegister}
+        registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
-        configuredFloatMinor={register.configuredFloatMinor}
+        configuredFloatMinor={register.configuredFloatMinor} openCard={{ onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency} />}>
         {children}
       </RegisterColumn>}

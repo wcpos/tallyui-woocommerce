@@ -30,6 +30,18 @@ test('rule 4: the only register is bound without asking', () => {
   expect(chooseRegister({ bound: own, registers: [front], unfinished: null })).toEqual({ bind: front });
 });
 
+test('a register in another currency is not bound for being the only one; one whose currency is unknown is', () => {
+  expect(chooseRegister({ bound: null, registers: [{ ...back, currencyMismatch: 'other' }], unfinished: null })).toBe('choose');
+  expect(chooseRegister({ bound: own, registers: [{ ...back, currencyMismatch: 'other' }], unfinished: null })).toBe('choose');
+  expect(chooseRegister({ bound: null, registers: [{ ...front, currencyMismatch: 'unknown' }], unfinished: null })).toStrictEqual({ bind: front });
+});
+
+test('a till bound to a listed register in another currency keeps it, with the name the list gives it', () => {
+  const registers = [front, { ...back, currencyMismatch: 'other' as const }];
+  expect(chooseRegister({ bound: back, registers, unfinished: null })).toBe('keep');
+  expect(chooseRegister({ bound: { id: 'back', name: 'Old name' }, registers, unfinished: null })).toStrictEqual({ bind: back });
+});
+
 test('rule 5: several registers and none of them bound asks the cashier', () => {
   expect(chooseRegister({ bound: null, registers: [front, back], unfinished: null })).toBe('choose');
   expect(chooseRegister({ bound: own, registers: [front, back], unfinished: null })).toBe('choose');
