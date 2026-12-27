@@ -2,14 +2,19 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Catalogue, { ErrorBoundary } from '../app/catalogue';
+import { SessionExpiredError } from '../lib/auth/session';
 import { StoreSettingsProvider } from '../lib/sale/store-settings-context';
 import { RouteErrorScreen } from '../components/route-error-screen';
+import type { SaleScreenProps } from '../components/sale-screen';
 
 const mocks = vi.hoisted(() => {
   const calls: string[] = [];
   return {
     calls,
-    catalogueState: {} as { catalogue: null; error: string | undefined },
+    till: {} as SaleScreenProps,
+    leaveAndSignOut: vi.fn(async () => null),
+    switchCashier: vi.fn(async (_uuid: string): Promise<string | null> => null),
+    catalogueState: {} as { catalogue: object | null; error: string | undefined },
     signOut: vi.fn(() => { calls.push('signOut'); }),
     router: {
       replace: vi.fn((href: string) => { calls.push(`replace:${href}`); }),
@@ -41,7 +46,8 @@ vi.mock('../lib/auth/session-context', () => ({
     ready: true,
     signOut: mocks.signOut,
     cashiers: [],
-    switchCashier: vi.fn(),
+    leaveAndSignOut: mocks.leaveAndSignOut,
+    switchCashier: mocks.switchCashier,
     removeCashier: vi.fn(),
     startAddCashier: vi.fn(),
   }),
@@ -52,8 +58,14 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 }));
 
 vi.mock('../lib/sale/use-till-store-settings', () => ({
-  useTillStoreSettings: () => ({ status: 'loading' }),
+  useTillStoreSettings: () => ({ state: 'ready', settings: {} }),
 }));
+vi.mock('../components/sale-screen', () => ({
+  SaleScreen: (props: SaleScreenProps) => { mocks.till = props; return null; },
+}));
+vi.mock('../lib/auth/request-context', () => ({ useRequestContext: () => ({}) }));
+vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => null }));
+vi.mock('../lib/receipts/receipt-mailer', () => ({ receiptMailer: () => null }));
 
 vi.mock('../components/session-hold-banner', () => ({
   SessionHoldBanner: () => null,
@@ -85,6 +97,18 @@ test('while connecting the notice shows with no Sign out button', () => {
   render(<Catalogue />, { wrapper: StoreSettingsProvider });
   expect(screen.getByText('Connecting to Store…')).not.toBeNull();
   expect(screen.queryByTestId('catalogue-error-sign-out')).toBeNull();
+});
+
+test("the till's Sign out parks first, and a switch to a cashier no longer in the list says so instead of throwing", async () => {
+  mocks.catalogueState = { catalogue: {
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+  }, error: undefined };
+  render(<Catalogue />, { wrapper: StoreSettingsProvider });
+  expect(mocks.till.onSignOut).toBe(mocks.leaveAndSignOut);
+  mocks.switchCashier.mockRejectedValueOnce(new Error('No such cashier'));
+  expect(await mocks.till.onSwitchCashier!('gone')).toBe('Could not switch cashier. Check the connection and try again.');
+  mocks.switchCashier.mockRejectedValueOnce(new SessionExpiredError());
+  expect(await mocks.till.onSwitchCashier!('gone')).toBe("This cashier's sign-in has expired. Use Another account to sign them in again.");
 });
 
 // v2 (pos)/_layout.tsx:8: the register route's own boundary is the error gate.

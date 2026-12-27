@@ -358,6 +358,28 @@ test.each([
   expect(setItem).not.toHaveBeenCalledWith('held', expect.anything());
 });
 
+// Opening a cash checkout makes no new order object: only the stage tells that the copy is out of date.
+test.each([
+  ['a resume', 'resume', [parkedSale], CHANGED_RESUME],
+  ['a park', 'park', [], CHANGED],
+  ['a hold', 'hold', [], CHANGED],
+] as const)('%s keeps the checkout opened while the copy of the open sale is stored, and no copy', async (_name, action, carts, sentence) => {
+  const { result, openLine, lines } = await setup([...carts], { heldCartKey: 'held' });
+  openLine();
+  const { id } = result.current.sale.order;
+  const { asked, resolve } = holdInsert();
+  const answer = press<unknown>(() => action === 'resume' ? result.current.resume('parked') : result.current[action]());
+  expect(asked).toHaveBeenCalledTimes(1);
+  act(() => result.current.sale.startTender('cash'));
+  resolve();
+  expect(await answer()).toBe(sentence);
+  expect(result.current.sale.stage.kind).toBe('tender');
+  expect(result.current.sale.order.id).toBe(id);
+  expect(lines()).toEqual([['80', 1]]);
+  expect(await stored()).toEqual(carts);
+  expect(localStorage.getItem('held')).toBeNull();
+});
+
 test.each([
   ['its copy is deleted', false],
   ['the message is the same when its copy cannot be deleted', true],
