@@ -385,6 +385,7 @@ test.each([
 ] as const)('%s keeps the checkout opened while the copy of the open sale is stored, and no copy', async (_name, action, carts, sentence) => {
   const { result, openLine, lines } = await setup([...carts], { heldCartKey: 'held' });
   openLine();
+  if (action === 'park') sayAtTill('Still here');
   const { id } = result.current.sale.order;
   const { asked, resolve } = holdInsert();
   const answer = press<unknown>(() => action === 'resume' ? result.current.resume('parked') : result.current[action]());
@@ -392,6 +393,7 @@ test.each([
   act(() => result.current.sale.startTender('cash'));
   resolve();
   expect(await answer()).toBe(sentence);
+  if (action === 'park') expect(getToasts()).toMatchObject([{ title: 'Still here' }]);
   expect(result.current.sale.stage.kind).toBe('tender');
   expect(result.current.sale.order.id).toBe(id);
   expect(lines()).toEqual([['80', 1]]);
@@ -584,6 +586,7 @@ test.each([
   const newSale = vi.fn(() => { if (failure === 'throws') throw new Error('busy'); });
   const { result, openLine, addColdBrew, lines } = await setup([], { newSale, heldCartKey: 'held' });
   openLine(); openLine(); addColdBrew();
+  if (action === 'park') sayAtTill('Still here');
   const id = result.current.sale.order.id;
   const write = vi.spyOn(localStorage, 'setItem');
   let answer: unknown;
@@ -591,6 +594,7 @@ test.each([
   expect(newSale).toHaveBeenCalledOnce();
   expect(await stored()).toEqual([]);
   expect(answer).toBe('The open sale could not be left. Try again in a moment.');
+  if (action === 'park') expect(getToasts()).toMatchObject([{ title: 'Still here' }]);
   expect(write).not.toHaveBeenCalledWith('held', expect.anything());
   expect(localStorage.getItem('held')).toBeNull();
   expect(result.current.sale.order.id).toBe(id);
@@ -605,7 +609,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts });
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    return { sale, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: () => {},
+    return { sale, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } }) };
   }, { wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }) });
   await waitFor(() => expect(result.current.parked).toHaveLength(rows.length));
@@ -639,6 +643,14 @@ test('D3: the refusal of a draft is the answer, and both sales are kept', async 
   expect(await press(() => result.current.resume('draft'))()).toBe('That parked sale is in another currency');
   await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
   expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
+});
+
+test('row 44: park leaves the till message during a payment', async () => {
+  const { result } = await setupDrafts([draftOf('draft', ENTERED)]);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  sayAtTill('Still here');
+  expect(await press(() => result.current.park())()).toBe(PAYING);
+  expect(getToasts()).toMatchObject([{ title: 'Still here' }]);
 });
 
 test.each([['held', HELD], ['entered', ENTERED]])('D4: with a payment %s, the open sale is never parked, held or replaced', async (_kind, more) => {

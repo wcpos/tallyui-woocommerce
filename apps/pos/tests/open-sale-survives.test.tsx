@@ -25,6 +25,7 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
+import { sessionsOff } from './cart-head-helpers';
 import { EMPTY_CART_TEXT, setLineQuantity } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { parkedRow, parkedTabs } from './open-orders-helpers';
@@ -413,6 +414,23 @@ test('row 17: a completed sale does not come back', async () => {
   expect(await storedOrders()).toHaveLength(1);
 });
 
+test('row 18: without an open session a reload loses the line and no draft is stored', async () => {
+  sessionsOff();
+  const page = render(till({}));
+  await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
+  expect(register.saleSession).toBeUndefined();
+  fireEvent.click(screen.getByText('Espresso'));
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(await drafts()).toEqual([]);
+  const { database } = orders();
+  page.unmount();
+  await waitFor(() => expect(database.closed).toBe(true));
+  render(till({}));
+  await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(await drafts()).toEqual([]);
+});
+
 const [cashRow, cardRow] = forkList.methods;
 const off = (row: object) => ({ ...row, pos_enabled: false });
 const CASH = 'checkout-method-pos_cash';
@@ -467,6 +485,24 @@ test('row 20: with $4 held, an answer of Card alone moves the pane to Card, whic
   fireEvent.click(commit());
   await receipt();
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['external', 600]] }]);
+});
+
+test('row 48: a voided payment without takenAt lets the tiles follow the next answer', async () => {
+  const page = await reloadWithFourHeld({}, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].status = 'voided';
+    storeSends([cashRow, cardRow]);
+  });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId(CARD);
+  expect(tiles()).toEqual([CASH, CARD]);
+  expect(legs()).toEqual([]);
+  storeSends([off(cashRow), cardRow]);
+  page.show({ connector: createWooCommerceConnector() });
+  await waitFor(() => expect(keptMethods()).toEqual(['pos_card']));
+  expect(tiles()).toEqual([CARD]);
+  expect(commit().textContent).toBe('Take $10.00 in Card');
 });
 
 test('row 21: after a failed save an answer of Card alone leaves the tiles and both payments', async () => {

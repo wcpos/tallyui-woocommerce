@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { getBoundRegisterId, readRegister, RegisterSaleSavingError, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
+import { getBoundRegisterId, readRegister, RegisterSaleSavingError, RegisterSessionClosedError, RegisterTenderInProgressError, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
@@ -166,6 +166,19 @@ test.each(['empty cart', 'unpaid line'])('row 41: counting starts with an %s', a
   if (cart === 'unpaid line') fireEvent.click(screen.getByText('Espresso'));
   await act(async () => { await app.register.actions.startCounting(); });
   await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+});
+
+test.each(['startCounting', 'closeSession'])('row 42: %s preserves the register write error and its message', async action => {
+  const app = await setup();
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  const session = await app.orders.database.collections.register_sessions.findOne(app.register.session!.id).exec();
+  const error = new RegisterSessionClosedError();
+  vi.spyOn(session!, 'incrementalModify').mockRejectedValueOnce(error);
+  const { actions } = app.register;
+  const attempt = action === 'startCounting' ? actions.startCounting() : actions.closeSession({ counted: { cash: 10000 } });
+  await expect(attempt).rejects.toBe(error);
+  await expect(attempt).rejects.toHaveProperty('message', new RegisterSessionClosedError().message);
 });
 
 test("the open session's expected cash counts a cash leg taken in the live sale", async () => {

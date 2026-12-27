@@ -10,7 +10,7 @@ afterEach(() => dismissToast());
 test('Void closes the till message and offers Undo', () => {
   const say = vi.fn();
   const sale = {
-    stage: { kind: 'cart' }, newSale: vi.fn(),
+    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }),
     order: { lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
   };
   const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say }));
@@ -25,9 +25,11 @@ test('row 30: refused Void offers no Undo', () => {
   builder.addLine({ productId: '84', name: 'Cold Brew', quantity: 1, unitPrice: { amount: 400, currency: 'USD' } });
   const order = builder.getSnapshot();
   const sale = { stage: { kind: 'cart' }, order, newSale: vi.fn(), registerView: () => ({ saleId: builder.getSnapshot().id }) };
-  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say: vi.fn() }));
+  const say = vi.fn();
+  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say }));
   result.current.voidSale();
   expect(sale.newSale).toHaveBeenCalledOnce();
+  expect(say).not.toHaveBeenCalled();
   expect(getToasts()).toEqual([]);
   expect(builder.getSnapshot()).toEqual(order);
 });

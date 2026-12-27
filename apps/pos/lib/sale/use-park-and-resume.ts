@@ -135,7 +135,9 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       const open = latestOrder.current;
       const copy = await storeCopy(open, context.store);
       if (!copy) return CHANGED;
-      return await leave(open, copy, context.store) ? null : NOT_LEFT;
+      if (!await leave(open, copy, context.store)) return NOT_LEFT;
+      context.say(undefined);
+      return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }

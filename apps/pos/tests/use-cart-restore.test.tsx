@@ -38,9 +38,9 @@ const linesBack = async () => {};
 type Till = Pick<CartRestore, 'restoring'> & { sale: ReturnType<typeof useSale>; setDefaultCustomer(customer: typeof walkIn): void };
 
 // `afterStep` runs after the restore's own effect of each render, so what it does arrives with the next step.
-function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, afterStep, drafts, onFilling }: {
+function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, beforeStep, afterStep, drafts, onFilling }: {
   defaultCustomer?: { id: string; name: string }; productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>;
-  afterStep?: (till: Till) => void; drafts?: RxCollection; onFilling?: (filling: boolean) => void;
+  beforeStep?: (till: Till) => void; afterStep?: (till: Till) => void; drafts?: RxCollection; onFilling?: (filling: boolean) => void;
 } = {}) {
   const { result } = renderHook(() => {
     const [defaultCustomer, setDefaultCustomer] = useState(firstDefault);
@@ -48,6 +48,7 @@ function setup(catalogue = products, { defaultCustomer: firstDefault, productTra
       registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer, drafts,
     });
     const sale = applyCoupon ? { ...real, applyCoupon } : real;
+    useEffect(() => { beforeStep?.(till); });
     const till = { sale, setDefaultCustomer, ...useCartRestore(sale, catalogue, productTraits, 'USD', onFilling) };
     useEffect(() => { afterStep?.(till); });
     return till;
@@ -244,5 +245,53 @@ test('C7: a sale the library puts back meanwhile is kept, not cleared or filled'
   expect([result.current.sale.order.id, result.current.sale.order.lineItems.length]).toEqual([draft.id, 2]);
   expect(result.current.restoring).toBeUndefined();
   expect(onFilling).toHaveBeenLastCalledWith(false);
+  await db.close();
+});
+
+test.each([
+  [49, 'while the draft read is pending'],
+  [49, 'after the draft arrives but before React draws it'],
+  [50, 'when the draft read starts between render and the first restore step'],
+] as const)('row %i: the parked cart stays parked %s', async (row, when) => {
+  const db = await createRxDatabase({ name: `restore_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  const draft = orderFixture(true);
+  await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const query = drafts.findOne(draft.id);
+  const read = query.exec.bind(query);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(query, 'exec').mockImplementationOnce(async () => { await held; return read(); });
+  vi.spyOn(drafts, 'findOne').mockReturnValueOnce(query);
+  const onFilling = vi.fn();
+  const onLinesBack = vi.fn(linesBack);
+  let asked!: Promise<string | null>;
+  const { result } = setup(products, { drafts, onFilling, beforeStep: till => {
+    if (row === 50 && till.restoring && !asked) asked = till.sale.resume(draft.id);
+  } });
+  const cart = parkCart(orderFixture());
+  const newSale = vi.spyOn(result.current.sale, 'newSale');
+  let pending!: Promise<RestoreResult>;
+  await act(async () => {
+    if (row === 49) {
+      asked = result.current.sale.resume(draft.id);
+      if (when === 'while the draft read is pending') {
+        expect(result.current.sale.registerView().saving).toBe(true);
+      } else {
+        release();
+        await asked;
+        expect(result.current.sale.registerView().saleId).toBe(draft.id);
+        expect(result.current.sale.order.id).not.toBe(draft.id);
+      }
+    }
+    pending = result.current.restore(cart, onLinesBack);
+  });
+  if (row === 49) expect(newSale).not.toHaveBeenCalled();
+  expect(onFilling).not.toHaveBeenCalledWith(true);
+  await act(async () => { release(); expect(await asked).toBeNull(); });
+  expect(await pending).toEqual({ restored: false, message: expect.stringMatching(/^The sale could not be resumed:/) });
+  expect(onLinesBack).not.toHaveBeenCalled();
+  expect(result.current.sale.order).toMatchObject({ id: draft.id, lineItems: draft.lineItems, discounts: draft.discounts, totalMinor: draft.totalMinor });
+  expect(result.current.restoring).toBeUndefined();
   await db.close();
 });
