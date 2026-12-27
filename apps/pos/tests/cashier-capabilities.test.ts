@@ -48,6 +48,7 @@ test.each<CashierCapabilities>([
     canEditProducts: false,
     canDeleteProducts: false,
     canEditVariations: false,
+    canEditStock: false,
     canCreateProducts: false,
     canDeleteVariations: false,
     canEditCoupons: false,
@@ -68,6 +69,12 @@ test('product editing requires all plural grants and variation editing also need
   expect(deriveUserCapabilities({ known: true, granted })).toMatchObject({ canEditProducts: true, canEditVariations: false });
   expect(deriveUserCapabilities({ known: true, granted: [...granted, 'edit_product'] }).canEditVariations).toBe(true);
   expect(deriveUserCapabilities({ known: true, granted: granted.filter(c => c !== 'edit_others_products') }).canEditProducts).toBe(false);
+});
+
+test('C1: edit_woocommerce_pos_stock alone permits editing stock and nothing else', () => {
+  const { canEditStock, ...others } = deriveUserCapabilities({ known: true, granted: ['edit_woocommerce_pos_stock'] });
+  expect(canEditStock).toBe(true);
+  expect(Object.values(others)).not.toContain(true);
 });
 
 test('explains unknown and denied creation, and leaves permitted creation unblocked', () => {

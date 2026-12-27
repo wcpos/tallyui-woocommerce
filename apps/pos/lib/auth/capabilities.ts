@@ -11,6 +11,7 @@ export interface UserCapabilities {
   canEditProducts: boolean;
   canDeleteProducts: boolean;
   canEditVariations: boolean;
+  canEditStock: boolean;
   canCreateProducts: boolean;
   canDeleteVariations: boolean;
   canEditCoupons: boolean;
@@ -31,6 +32,7 @@ export interface SellingCapabilities {
 }
 
 export const DISCOUNTS_DENIED: string = "You don't have permission to apply discounts. An administrator can grant it in WP Admin > POS > Settings > Access.";
+export const EDIT_PRODUCTS_DENIED: string = "You don't have permission to edit products. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const CREATE_CUSTOMERS_DENIED: string = "You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
 // The public demo's store (ADR 0007): its cashier is locked down, so no one on the demo can grant this.
 export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
@@ -107,6 +109,7 @@ export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabi
     canEditProducts,
     canDeleteProducts,
     canEditVariations: canEditProducts && has('edit_product'),
+    canEditStock: has('edit_woocommerce_pos_stock'),
     canCreateProducts: has('publish_products') && has('edit_products'),
     canDeleteVariations: canDeleteProducts && has('delete_product'),
     canEditCoupons: has('edit_shop_coupons') && has('edit_others_shop_coupons') && has('edit_published_shop_coupons'),

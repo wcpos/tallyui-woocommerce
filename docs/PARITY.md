@@ -287,7 +287,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 |---|---|---|---|---|---|---|---|
 | 159 | Products columns | core/products/products.tsx | W/components/products-screen.tsx | PARTIAL | look | S | No brands, cost, date created |
 | 160 | Inline price and sale price edit | products/cells EditablePrice | products-screen.tsx:1-11 "read-only" | MISSING | money | L | |
-| 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MISSING | behaviour | M | |
+| 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MATCH | behaviour | M | Someone who may not edit sees the count as text, where v2 draws the field and switch disabled. A plugin before 2.0.8 cannot take a count |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
 | 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2, and Products, Coupons and Customers remember the choice. There is no Date created column, which the product schema does not sync |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
