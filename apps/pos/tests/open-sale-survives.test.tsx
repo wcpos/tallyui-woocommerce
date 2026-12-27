@@ -576,6 +576,63 @@ test('row 22: a sale paid in full completes with every method of the store switc
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
 });
 
+const NOT_SAVED = 'The sale could not be saved: disk full';
+/** Presses the commit button of the $10 sale paid in full; the store of orders refuses it, for the `time`th time. */
+async function saveFails(insert: { mockRejectedValueOnce(error: Error): unknown }, time: number) {
+  insert.mockRejectedValueOnce(new Error('disk full'));
+  fireEvent.click(commit());
+  await waitFor(() => expect(commit().textContent).toBe('Try again'));
+  await screen.findByText(NOT_SAVED);
+  expect(insert).toHaveBeenCalledTimes(time);
+}
+/** From wide to the phone layout: it draws the pane in another place, so the pane is mounted anew. */
+function toPhone(page: Awaited<ReturnType<typeof openPage>>) {
+  const old = screen.getByTestId('checkout-tender');
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
+  page.show({});
+  expect(screen.getByTestId('checkout-tender')).not.toBe(old);
+}
+
+test.each([1, 2])('#763 a sale paid in full keeps no entry through %i failed save(s) and a layout change', async failures => {
+  const page = await reloadWithFourHeld({}, draft => { draft.payments[0].amountMinor = 1000; });
+  await openCheckout();
+  for (const key of '1000') fireEvent.click(screen.getByTestId(`checkout-keypad-key-${key}`));
+  const insert = vi.spyOn(orders(), 'insert');
+  expect(commit().textContent).toBe('Complete sale');
+  for (let time = 1; time <= failures; time++) await saveFails(insert, time);
+  toPhone(page);
+  expect(screen.queryByText(/^Change/)).toBeNull();
+  expect(screen.queryByTestId('checkout-tendered-line')).toBeNull();
+  expect(screen.getByTestId('checkout-entry').textContent).toBe('$0.00');
+  expect(commit().textContent).toBe('Try again');
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+});
+
+test('#763 methods that change on a sale paid in full do not break the pane after a failed save', async () => {
+  const page = await reloadWithFourHeld({}, draft => { storeSends([cashRow, cardRow]); draft.payments[0].amountMinor = 1000; });
+  await openCheckout();
+  await screen.findByTestId(CARD);
+  expect([tiles(), selected(CASH), commit().textContent]).toEqual([[CASH, CARD], 'true', 'Complete sale']);
+  const answers = async (rows: object[], ids: string[]) => {
+    storeSends(rows);
+    page.show({ connector: createWooCommerceConnector() });
+    await waitFor(() => expect([keptMethods(), tiles()]).toEqual([ids, ids.map(id => `checkout-method-${id}`)]));
+  };
+  const insert = vi.spyOn(orders(), 'insert');
+  await saveFails(insert, 1);
+  await answers([off(cashRow), cardRow], ['pos_card']);
+  await saveFails(insert, 2);
+  await answers([cashRow, cardRow], ['pos_cash', 'pos_card']);
+  toPhone(page);
+  await answers([cashRow, off(cardRow)], ['pos_cash']);
+  expect([selected(CASH), commit().textContent]).toEqual(['true', 'Try again']);
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+});
+
 test('row 23: with $4 held and every method switched off there is the message, and Close lists the $4', async () => {
   await reloadWithFourHeld({}, () => storeSends([off(cashRow), off(cardRow)]));
   await openCheckout();
