@@ -388,6 +388,8 @@ test('S5: the sale screen holds the rate of its open sale, and the next sale has
   fireEvent.click(await screen.findByText('Espresso'));
   await screen.findByLabelText('Edit quantity of Espresso');
   expect(cartTax()).toEqual(['$0.60']);
+  expect(taxedAt()).toBe('20');
+  expect(screen.getByTestId('held-back').textContent).toBe('');
   expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
 }, 20_000);
 
@@ -403,4 +405,19 @@ test('S6: a sale open at one site does not hold the next site\'s settings', asyn
   await synced(3);
   expect(taxedAt()).toBe('20');
   expect(screen.queryByTestId('tax-rates-held')).toBeNull();
+});
+
+test('S7: a sale screen that goes away with a sale open lets the waiting settings in', async () => {
+  const { rerender } = render(tree());
+  await screen.findByTestId('tax-rates-dialog');
+  fireEvent.click(screen.getByTestId('toggle-sale'));
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await screen.findByTestId('tax-rates-held');
+  await synced(2);
+  expect(taxedAt()).toBe('10');
+  rerender(tree(<></>));
+  await waitFor(() => { expect(taxedAt()).toBe('20'); });
+  expect(screen.queryByTestId('tax-rates-held')).toBeNull();
+  expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
 });
