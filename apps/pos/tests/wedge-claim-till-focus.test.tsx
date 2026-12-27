@@ -11,6 +11,7 @@ import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { openLineQuantity } from './cart-line-helpers';
@@ -160,4 +161,82 @@ test('a scan while a cart line\'s quantity keypad is open rings up once and type
   }
   expect(screen.getAllByLabelText(/^Edit quantity of /).map(line => [line.getAttribute('aria-label'), line.textContent]))
     .toEqual([['Edit quantity of Espresso', '1'], ['Edit quantity of Cold Brew', '1']]);
+});
+
+/** Each key goes down and up on what has the focus at that moment, `gapMs` apart; then the 150 ms end of a scan passes. */
+function typeKeys(keys: string[], gapMs = 5) {
+  vi.useFakeTimers();
+  try {
+    for (const key of keys) {
+      for (const type of ['keydown', 'keyup']) {
+        act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true })); });
+      }
+      act(() => { vi.advanceTimersByTime(gapMs); });
+    }
+    act(() => { vi.advanceTimersByTime(200); });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+const quantities = () => screen.getAllByLabelText(/^Edit quantity of /).map(line => [line.getAttribute('aria-label'), line.textContent]);
+const BOTH_ONCE = [['Edit quantity of Espresso', '1'], ['Edit quantity of Cold Brew', '1']];
+
+test('a scan while a table row has the focus never presses that row (#795)', () => {
+  width(1000);
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', view: 'table' }));
+  render(<><SaleScreen {...props} scanActive={true} /><PortalHost /></>);
+  const row = screen.getByTestId('product-row-84');
+  fireEvent.click(row);
+  act(() => row.focus());
+  expect(document.activeElement).toBe(row);
+  const pressed: string[] = [];
+  const listen = (event: KeyboardEvent) => { pressed.push(event.key); };
+  document.addEventListener('keydown', listen);
+  typeKeys([...ESPRESSO, 'Enter']);
+  document.removeEventListener('keydown', listen);
+  expect(quantities()).toEqual(BOTH_ONCE);
+  // With no keypad open the scan sends no Escape, which would close a menu or a dialog of the app.
+  expect(pressed).toEqual([...ESPRESSO]);
+});
+
+/** Cold Brew in the cart, and Espresso with a four-digit code: too short for the keypad's own scan guard. */
+function openShortCodeTill() {
+  width(1000);
+  localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify({ threshold: 24, minChars: 4, prefix: '', suffix: '' }));
+  const coded = products.map(product => product.id === 80 ? { ...product, global_unique_id: '4711' } : product);
+  render(<><SaleScreen {...props} products={coded} scanActive={true} /><PortalHost /></>);
+  fireEvent.click(screen.getByText('Cold Brew'));
+}
+
+test.each([
+  { end: 'Enter', keys: [...'4711', 'Enter'] },
+  { end: 'no Enter', keys: [...'4711'] },
+])('a four-digit scan with $end closes the quantity keypad and types nothing into the line (#794)', ({ keys }) => {
+  openShortCodeTill();
+  openLineQuantity('Cold Brew');
+  expect(screen.getByTestId('quantity-popover').contains(document.activeElement)).toBe(true);
+  typeKeys(keys);
+  expect(screen.queryByTestId('quantity-popover-keypad')).toBeNull();
+  expect(quantities()).toEqual(BOTH_ONCE);
+});
+
+test('a four-digit scan closes the price keypad and leaves the line at its price (#794)', () => {
+  openShortCodeTill();
+  const price = () => screen.getByLabelText('Edit price of Cold Brew').textContent;
+  const before = price();
+  fireEvent.click(screen.getByLabelText('Edit price of Cold Brew'));
+  expect(screen.getByTestId('price-popover').contains(document.activeElement)).toBe(true);
+  typeKeys([...'4711', 'Enter']);
+  expect(screen.queryByTestId('price-popover-keypad')).toBeNull();
+  expect(quantities()).toEqual(BOTH_ONCE);
+  expect(price()).toBe(before);
+});
+
+test('a quantity typed by hand on the open keypad still applies with Enter (#794)', () => {
+  openShortCodeTill();
+  openLineQuantity('Cold Brew');
+  typeKeys([...'4711', 'Enter'], 100);
+  expect(screen.queryByTestId('quantity-popover-keypad')).toBeNull();
+  expect(quantities()).toEqual([['Edit quantity of Cold Brew', '4711']]);
 });

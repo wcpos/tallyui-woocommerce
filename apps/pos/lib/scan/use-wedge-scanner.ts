@@ -9,6 +9,13 @@ import { createWedgeDetector, type WedgeAttempt } from './wedge';
 // till (Settings, Orders) takes the scan instead of the till underneath ringing it up as well.
 const owners: symbol[] = [];
 
+// A scan's keys also reach an open library keypad (cart line, product cell). Escape is the key that closes it
+// without writing. With no keypad open the same Escape would close this app's own menus and dialogs, so none is sent.
+function dropKeypadEntry() {
+  if (!document.querySelector('[data-testid$="-popover-keypad"], [data-testid^="product-edit-"][data-testid$="-keypad"]')) return;
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+}
+
 /** Returns whether this scanner may take a scan now: it holds no claim (inactive, or not web) or it claimed last.
  *  Scans from a directly connected scanner (AppScanHub) go to the same owner; v2 use-barcode-detection.ts drops a
  *  wedge copy of one physical scan that a direct source already sent. */
@@ -29,7 +36,10 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
     const scans = merge(wedge$, hub.events$).pipe(dedupeScans(SCAN_DEDUP_WINDOW_MS, scanTimeOf)).subscribe(event => {
       if (owners[owners.length - 1] === token) latestOnScan.current(event.code);
     });
-    const detector = createWedgeDetector(code => wedge$.next({ code, source: { kind: 'wedge' }, timestamp: detector.startedAtMs }), {
+    const detector = createWedgeDetector(code => {
+      dropKeypadEntry();
+      wedge$.next({ code, source: { kind: 'wedge' }, timestamp: detector.startedAtMs });
+    }, {
       getSettings: readScanSettings,
       onAttempt: attempt => latestOnAttempt.current?.(attempt),
     });
@@ -40,7 +50,10 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
       if (target instanceof HTMLElement && (
         target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable
       )) return;
-      if (detector.key(event.key)) event.preventDefault();
+      if (!detector.key(event.key)) return;
+      event.preventDefault();
+      // A focused table row presses on this Enter's keyup unless React never sees its keydown.
+      event.stopPropagation();
     }
     // The cart keypad stops a scanner's keys at the window, in the capture phase: listen there too.
     window.addEventListener('keydown', onKeyDown, true);
