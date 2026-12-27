@@ -3,10 +3,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
-import { activeConditionLabels } from '../components/catalogue-filter-chips';
+import { activeConditionLabels, CatalogueFilterChips } from '../components/catalogue-filter-chips';
 import type { CatalogueViewProps } from '../components/catalogue-view';
 import { BUILT_IN_PILL_IDS } from '../lib/catalogue/filter-bar-pills';
 import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
+import type { CatalogueFilters } from '../lib/catalogue/quick-filters';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
@@ -40,6 +41,12 @@ const labelArgs = { products: catalogue, order: BUILT_IN_PILL_IDS, hidden: [], q
 test('active condition labels include baseline stock and on sale in bar order', () => {
   expect(activeConditionLabels({ ...labelArgs, filters: { stock_status: 'instock', on_sale: true } }))
     .toEqual(['In Stock', 'On Sale']);
+});
+
+test('active condition labels put Featured in bar order, and only when it is on', () => {
+  expect(activeConditionLabels({ ...labelArgs, filters: { on_sale: true, featured: true, stock_status: 'instock' } }))
+    .toEqual(['In Stock', 'Featured', 'On Sale']);
+  expect(activeConditionLabels({ ...labelArgs, filters: { featured: false } })).toEqual([]);
 });
 
 test('active condition labels leave out hidden pills', () => {
@@ -82,7 +89,7 @@ const coffee = { id: 'coffee', type: 'quick', label: 'Coffee', conditions: [{ fi
 
 test('the filter chips show under the search with In Stock on', () => {
   renderView();
-  expect(screen.getByTestId('filter-chips').textContent).toBe('In StockOn SaleCategoryTag');
+  expect(screen.getByTestId('filter-chips').textContent).toBe('In StockFeaturedOn SaleCategoryTag');
   expect(screen.getByTestId('filter-pill-remove-stock_status')).not.toBeNull();
   for (const name of ['Espresso', 'Cold Brew', 'T-Shirt']) expect(visible(name)).toBe(true);
   for (const name of ['Banana Bread', 'Iced Latte']) expect(visible(name)).toBe(false);
@@ -142,6 +149,31 @@ test('On Sale toggles on and off', () => {
   expect(pill().getAttribute('aria-pressed')).toBe('false');
   expect(visible('Espresso')).toBe(true);
   expect(visible('Cold Brew')).toBe(true);
+});
+
+test('Featured turns its filter on, and off again by taking its key away', () => {
+  const onChange = vi.fn();
+  const chips = (filters: CatalogueFilters) => <><CatalogueFilterChips products={catalogue} filters={filters} onChange={onChange} /><PortalHost /></>;
+  const others: CatalogueFilters = { stock_status: 'instock', categories: [25] };
+  const { rerender } = render(chips(others));
+  const pill = () => screen.getByTestId('filter-pill-featured');
+  expect(pill().getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(pill());
+  expect(onChange).toHaveBeenLastCalledWith({ ...others, featured: true });
+  rerender(chips(onChange.mock.lastCall![0]));
+  expect(pill().getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(pill());
+  // toStrictEqual: a key left at undefined would still filter.
+  expect(onChange.mock.lastCall![0]).toStrictEqual(others);
+  expect(onChange).toHaveBeenCalledTimes(2);
+});
+
+test('the row draws one Featured chip, right after Stock Status, and one Tag chip', () => {
+  renderView();
+  expect(screen.getAllByTestId(/^filter-pill-(?!remove-)/).map(chip => chip.getAttribute('data-testid')))
+    .toEqual(['stock_status', 'featured', 'on_sale', 'categories', 'tags'].map(id => `filter-pill-${id}`));
+  expect(screen.getAllByText('Featured')).toHaveLength(1);
+  expect(screen.getAllByText('Tag')).toHaveLength(1);
 });
 
 test('Category lists the synced categories and narrows the grid', () => {

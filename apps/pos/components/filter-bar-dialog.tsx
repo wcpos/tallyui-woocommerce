@@ -4,7 +4,7 @@ import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { moneyFromMajor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import type { TallyConnector } from '@tallyui/core';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Switch, Text } from '@tallyui/components';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, FeaturedIcon, Switch, Text } from '@tallyui/components';
 import type { ProductSort } from '@tallyui/pos';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS } from '../lib/catalogue/filter-bar-pills';
 import type { BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
@@ -15,8 +15,8 @@ import { CurrencyIcon, WarehouseIcon } from './catalogue-filter-chips';
 import { FolderIcon } from './icons';
 import { QuickFilterEditor } from './quick-filter-editor';
 
-// v2's getFilterPillIcon (filter-bar-layout.ts:12-19): warehouse, currency, and category for the terms.
-const PILL_ICONS = { stock_status: WarehouseIcon, on_sale: CurrencyIcon, categories: FolderIcon, tags: FolderIcon };
+// v2's getFilterPillIcon (filter-bar-layout.ts:12-19): warehouse, featured, currency, and category for the terms.
+const PILL_ICONS = { stock_status: WarehouseIcon, featured: FeaturedIcon, on_sale: CurrencyIcon, categories: FolderIcon, tags: FolderIcon };
 
 type Editing = { mode: 'new' } | { mode: 'edit'; quickFilter: QuickFilter } | null;
 

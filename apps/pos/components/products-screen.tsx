@@ -10,7 +10,7 @@
 // The inline style expands rows in place (v2 `getRowCanExpand`); an attribute option chip opens the row unfiltered.
 // Deviations: no inline editing, Manage toggle, Actions column or column reordering, since
 // edits must go through the store's REST API; the products collection is replicated from the server, so this
-// screen takes plain docs and never touches it. The Featured and Brands chips are still missing: they need
+// screen takes plain docs and never touches it. The Brands chip is still missing: it needs
 // connector data the app does not sync. The drill's search and attribute filters sit above the table's labels.
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { JSX, ReactNode } from 'react';

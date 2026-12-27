@@ -11,7 +11,7 @@ import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
 import { CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
 
 const PREVIEW_LIMIT = 200;
-const fieldLabels = { categories: 'Category', tags: 'Tag', price: 'Price', on_sale: 'On Sale', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
+const fieldLabels = { categories: 'Category', tags: 'Tag', price: 'Price', on_sale: 'On Sale', featured: 'Featured', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
 const stockLabels = { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' };
 const typeLabels = { simple: 'Simple', variable: 'Variable', grouped: 'Grouped', external: 'External' };
 const starterIcons = { category: CategoryIcon, currency: CurrencyIcon, warehouse: WarehouseIcon, tag: TagIcon };
@@ -22,7 +22,7 @@ function createCondition(field: QuickFilterConditionField): QuickFilterCondition
   switch (field) {
     case 'categories': case 'tags': return { field, value: [] };
     case 'price': return { field, value: {} };
-    case 'on_sale': return { field, value: true };
+    case 'on_sale': case 'featured': return { field, value: true };
     case 'stock_status': return { field, value: 'instock' };
     case 'type': return { field, value: 'simple' };
     case 'search': return { field, value: '' };
@@ -139,11 +139,11 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
             </Fragment>)}
           </View>;
           break;
-        case 'on_sale':
-          editor = <View testID="quick-filter-toggle-on_sale" className="flex-row flex-wrap items-center gap-2">
-            {[true, false].map(value => <Button key={String(value)} testID={`quick-filter-toggle-on_sale-${value ? 'yes' : 'no'}`}
+        case 'on_sale': case 'featured':
+          editor = <View testID={`quick-filter-toggle-${condition.field}`} className="flex-row flex-wrap items-center gap-2">
+            {[true, false].map(value => <Button key={String(value)} testID={`quick-filter-toggle-${condition.field}-${value ? 'yes' : 'no'}`}
               variant={condition.value === value ? 'default' : 'outline'} aria-pressed={condition.value === value}
-              onPress={() => update({ field: 'on_sale', value })}><Text>{value ? 'Yes' : 'No'}</Text></Button>)}
+              onPress={() => update({ field: condition.field, value })}><Text>{value ? 'Yes' : 'No'}</Text></Button>)}
           </View>;
           break;
         case 'stock_status':
