@@ -85,8 +85,10 @@ export function useTillPaymentMethods(
       };
       try {
         request = context();
-        const methods = await connector.paymentMethods({ ...request, fetch: notingFetch });
+        const sent = await connector.paymentMethods({ ...request, fetch: notingFetch });
         if (cancelled) return;
+        // No rows is Cash alone, kept like any other answer: the store's newest answer outranks the kept list (front desk, 27 Dec 2026).
+        const methods = empty ? [APP_PAYMENT_METHODS[0]] : sent;
         const tiles = tillPaymentMethods(methods);
         const builtIn = tiles === APP_PAYMENT_METHODS && methods !== tiles;
         // A plugin update answers 404 for some seconds: with a stored list that is a failed read, not an old plugin.
@@ -95,10 +97,10 @@ export function useTillPaymentMethods(
           throw new Error('The store sent no usable payment list.');
         }
         setAnswer({ connector, methods: tiles });
-        // Nothing to take a payment with is an answer, but the till cannot sell on it: ask again, as after a failure.
-        if (tiles.length === 0) timer = setTimeout(read, 60_000);
-        // Only an answer with a readable row replaces the stored list.
-        if (builtIn || empty) return;
+        // No rows, or nothing to take a payment with, is an answer, but not one to sell on for long: ask again, as after a failure.
+        if (empty || tiles.length === 0) timer = setTimeout(read, 60_000);
+        // Every answer of the store replaces the stored list; the till's own Cash and Card are not one.
+        if (builtIn) return;
         const lists = storedLists();
         lists[request.baseUrl] = methods;
         try { globalThis.localStorage.setItem(KEY, JSON.stringify(lists)); } catch {}
@@ -106,9 +108,10 @@ export function useTillPaymentMethods(
         if (cancelled) return;
         if (!warned.current) console.warn('till payment methods:', error);
         warned.current = true;
-        // A failed read never takes away the list the till has in memory.
+        // A failed read never takes away the list the till has in memory. The stored one is only for a till that has none:
+        // it can be older, when storage refused the last answer.
         const kept = request ? storedMethods(request.baseUrl) : null;
-        setAnswer(now => ({ connector, methods: kept ?? (now?.connector === connector ? now?.methods : null) ?? null }));
+        setAnswer(now => ({ connector, methods: (now?.connector === connector ? now?.methods : null) ?? kept }));
         timer = setTimeout(read, 60_000);
       } finally {
         running = false;

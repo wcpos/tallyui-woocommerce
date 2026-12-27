@@ -15,6 +15,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
+import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeLeg } from './tender-helpers';
@@ -82,10 +83,12 @@ test.each([
   ['unread', 'The payment methods could not be read from the store.'],
   ['none', "This store has no payment method the till can use. Switch one on in the store's POS settings."],
 ])('%s: checkout shows an alert, Retry and Cancel without payment tiles', async (problem, message) => {
-  const failing = async () => problem === 'unread' ? new Response(null, { status: 500 })
-    : Response.json({ schema: 1, contract: '1.3', methods: [] });
+  // Without rounding the list needs no store currency.
+  const cash = (pos_enabled: boolean) => Response.json({ ...forkList, methods: [{ ...forkList.methods[0], pos_enabled, defaults: {} }] });
+  const failing = async () => problem === 'unread' ? new Response(null, { status: 500 }) : cash(false);
   // The till reads when it opens and again at the first product of the sale.
-  const read = vi.fn().mockImplementationOnce(failing).mockImplementationOnce(failing).mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const read = vi.fn().mockImplementationOnce(failing).mockImplementationOnce(failing)
+    .mockResolvedValueOnce(problem === 'unread' ? new Response(null, { status: 404 }) : cash(true));
   const fetch = globalThis.fetch;
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
   await checkout({ problem: true });

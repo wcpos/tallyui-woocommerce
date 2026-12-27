@@ -180,14 +180,16 @@ test('L14: a stored entry that cannot be used and a 404 give the app descriptors
   expect(localStorage.getItem(key)).toBe(raw);
 });
 
+const cashAlone = { ready: true, problem: undefined, methods: cashOnly };
+const noTiles = { ready: false, problem: 'none', methods: [] };
 test.each([
-  { row: 'no rows', sent: [], kept: cashOnly },
-  { row: 'every row switched off', sent: [cashRow, cardRow].map(row => ({ ...row, pos_enabled: false })), kept: [] },
-])('L15: $row leaves no tiles and the right stored list', async ({ sent, kept }) => {
+  { row: 'no rows', sent: [], shown: cashAlone, kept: cashOnly },
+  { row: 'every row switched off', sent: [cashRow, cardRow].map(row => ({ ...row, pos_enabled: false })), shown: noTiles, kept: [] },
+])('L15: $row gives the right tiles and the right stored list', async ({ sent, shown, kept }) => {
   seed();
   const { result, reads } = mountHttp(rows(sent));
   await advance(60_000);
-  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(result.current).toMatchObject(shown);
   expect(reads()).toBe(2);
   expect(stored()).toEqual({ [baseUrl]: kept });
 });
@@ -359,7 +361,7 @@ test.each([
   { row: 'Card switched off', first: both, then: cashSwitchedOn, before: BOTH, after: CASH },
   { row: 'Card switched on', first: cashSwitchedOn, then: both, before: CASH, after: BOTH },
   { row: 'a usable list after a failed read', first: serverError, then: both, before: [], after: BOTH },
-  { row: 'a usable list after an empty one', first: rows([]), then: both, before: [], after: BOTH },
+  { row: 'a usable list after an empty one', first: rows([]), then: both, before: CASH, after: BOTH },
   { row: 'a usable list after all switched off', first: allOff, then: both, before: [], after: BOTH },
 ])('S1: a new sale reads $row', async ({ first, then, before, after }) => {
   const { result, rerender, reads } = mountHttp(first, then);
@@ -418,13 +420,13 @@ test('S4: a new sale offline after everything was switched off still has no tile
 });
 
 test.each([
-  { row: 'an empty list', first: rows([]) }, { row: 'every method switched off', first: allOff },
-  { row: 'only readers', first: readersOnly },
-])('S5: $row is asked again after 60 seconds, and a usable list ends it', async ({ first }) => {
+  { row: 'an empty list', first: rows([]), shown: cashAlone }, { row: 'every method switched off', first: allOff, shown: noTiles },
+  { row: 'only readers', first: readersOnly, shown: noTiles },
+])('S5: $row is asked again after 60 seconds, and a usable list ends it', async ({ first, shown }) => {
   seed();
   const { result, reads, warnings } = mountHttp(first, both);
   await advance(59_999);
-  expect(result.current).toMatchObject({ ready: false, problem: 'none', methods: [] });
+  expect(result.current).toMatchObject(shown);
   expect(reads()).toBe(1);
   await advance(1);
   expect(reads()).toBe(2);
@@ -662,4 +664,77 @@ test('P10: with no payment on the sale the tiles follow every answer', () => {
   }
   rerender({ list: nothing, entered: false });
   expect(result.current).toEqual([]);
+});
+
+// An answer with no rows is Cash alone, and nothing older comes back (front desk, 27 Dec 2026).
+/** The tiles of the split pane and of the single pane over the same read. */
+const paneTiles = (list: List) =>
+  [list.methods, renderHook(() => useSinglePaymentMethods(list, false)).result.current].map(tiles => tiles.map(method => method.id));
+
+/** No rows, then Try again into a failure: Cash alone in both panes before and after it, and asked again after 60 seconds. */
+async function cashStays(failure: () => Response) {
+  const { result, reads } = mountHttp(rows([]), failure);
+  await advance();
+  for (const read of [1, 2]) {
+    expect(reads()).toBe(read);
+    expect(result.current).toMatchObject(cashAlone);
+    expect(paneTiles(result.current)).toEqual([CASH, CASH]);
+    if (read === 1) act(() => { result.current.retry(); });
+    await advance();
+  }
+  await advance(59_999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(3);
+}
+
+test('E1: after no rows a failed Try again does not bring the kept Card back', async () => {
+  keepList(baseUrl, appCash, appCard);
+  await cashStays(serverError);
+  expect(stored()).toEqual({ [baseUrl]: cashOnly });
+});
+
+test.each([
+  { row: 'offline', kept: [appCash, appCard], failure: offline }, { row: 'a 404', kept: [appCash, appCard], failure: notFound },
+  { row: 'a 500 over a kept Card', kept: [appCard], failure: serverError }, { row: 'a 500 with no kept list', kept: null, failure: serverError },
+])('E2: no rows, then $row, is Cash alone', async ({ kept, failure }) => {
+  if (kept) keepList(baseUrl, ...kept);
+  await cashStays(failure);
+  expect(stored()).toEqual({ [baseUrl]: cashOnly });
+});
+
+test('E3: no rows is still Cash alone after a reload, while the read runs and after it fails', async () => {
+  keepList(baseUrl, appCash, appCard);
+  const first = mountHttp(rows([]));
+  await advance();
+  expect(paneTiles(first.result.current)).toEqual([CASH, CASH]);
+  first.unmount();
+  const { result, reads } = mountHttp(serverError);
+  expect(result.current).toMatchObject({ ready: false, problem: undefined });
+  expect(paneTiles(result.current)).toEqual([[], CASH]);
+  await advance();
+  expect(paneTiles(result.current)).toEqual([CASH, CASH]);
+  await advance(60_000);
+  expect(reads()).toBe(2);
+});
+
+test.each([
+  { row: 'Cash and Card', then: both, after: BOTH }, { row: 'only Card', then: rows([cardRow]), after: ['pos_card'] },
+])('E4: no rows, then $row, gives what the store sent', async ({ then, after }) => {
+  keepList(baseUrl, appCash, appCard);
+  const { result, reads } = mountHttp(rows([]), then);
+  await advance();
+  expect(paneTiles(result.current)).toEqual([CASH, CASH]);
+  await advance(60_000);
+  expect(paneTiles(result.current)).toEqual([after, after]);
+  expect(stored()[baseUrl].map((method: { id: string }) => method.id)).toEqual(after);
+  await advance(120_000);
+  expect(reads()).toBe(2);
+});
+
+test('E5: no rows outranks a kept list that storage does not let go', async () => {
+  keepList(baseUrl, appCash, appCard);
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Full'); });
+  await cashStays(serverError);
+  expect(stored()[baseUrl]).toHaveLength(2);
 });
