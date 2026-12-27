@@ -109,6 +109,9 @@ test('saved Shipping Address follows Billing Address without a sort control and 
 });
 
 test('Date Created follows Billing Address and reads Today, a short date or empty text', async () => {
+  // Midday of the real day: a customer created now still reads Today when the run crosses midnight.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
   await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([
     { ...gee, createdAt: new Date().toISOString() },
     { ...ada, createdAt: '2023-08-21T12:00:00Z' },

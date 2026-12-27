@@ -36,7 +36,13 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+// Midday of the real day, and running on: a sale made now is still today's when the sheet counts it, at midnight too.
+function startAtMidday() {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
+}
 
 async function setup() {
   let register!: ReturnType<typeof useRegister>;
@@ -217,6 +223,7 @@ test('without onOpenDrawer the drawer block shows the figure only and is not a b
 });
 
 test("the sheet shows this cashier's sales today and the drawer while a session is open", async () => {
+  startAtMidday();
   const app = await setup();
   act(() => app.register.setSetting(true));
   await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
@@ -241,6 +248,7 @@ test("the sheet shows this cashier's sales today and the drawer while a session 
 }, 20_000);
 
 test('with register sessions off the sheet shows sales today but no drawer', async () => {
+  startAtMidday();
   const app = await setup();
   const now = new Date().toISOString();
   await act(async () => { await app.orders.insert({ ...base, createdAt: now, updatedAt: now,
@@ -277,6 +285,7 @@ test('without the order store the sheet shows no sales today and no drawer', asy
 }, 20_000);
 
 test("the sheet opens on today's sales already counted, with no $0.00 first", async () => {
+  startAtMidday();
   const app = await setup();
   const now = new Date().toISOString();
   await act(async () => { await app.orders.insert({ ...base, createdAt: now, updatedAt: now,
