@@ -13,7 +13,7 @@ import { useElapsed } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
-import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import * as TenderStart from '../lib/sale/use-tender-start';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import forkList from './fixtures/fork-payment-methods.json';
@@ -44,6 +44,7 @@ beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ bro
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  forgetPaymentMethods();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
