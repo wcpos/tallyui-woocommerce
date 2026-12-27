@@ -15,7 +15,7 @@ import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
-import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import products from './fixtures/products.json';
@@ -78,7 +78,7 @@ const payloadOf = (order: PosOrder, attempt = 1) => wooPayload(toOrderCreateEnve
 const roundingFees = (payload: Record<string, unknown>) => ((payload.fee_lines ?? []) as { name: string; total: string }[]).filter(fee => fee.name === 'Rounding');
 
 beforeEach(() => { vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 }); });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); forgetPaymentMethods(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test('R1: cash on 10.03 rounds to 10.05 with one +2 entry on the cash leg', async () => {
   await start({ priceMinor: 1003, voiding: () => true });

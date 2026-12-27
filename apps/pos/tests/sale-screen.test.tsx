@@ -25,6 +25,7 @@ import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollect
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -126,6 +127,7 @@ const tableView = () => localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify(
 afterEach(() => {
   act(() => dismissToast());
   cleanup();
+  forgetPaymentMethods();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

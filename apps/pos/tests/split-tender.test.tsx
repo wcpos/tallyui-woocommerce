@@ -11,7 +11,7 @@ import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveSession } from '../lib/auth/session';
-import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import paymentMethods from './fixtures/fork-payment-methods.json';
 import * as CatalogueContext from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
@@ -41,6 +41,7 @@ beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ bro
 
 afterEach(() => {
   cleanup();
+  forgetPaymentMethods();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

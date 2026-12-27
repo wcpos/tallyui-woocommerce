@@ -14,6 +14,7 @@ import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
@@ -40,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetPaymentMethods();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
