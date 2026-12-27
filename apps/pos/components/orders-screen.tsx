@@ -13,7 +13,7 @@ import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, toHistory
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { useSearchTerm } from '../lib/search-term';
-import { ORDERS_COLUMNS, OrdersTable } from './orders-table';
+import { ORDERS_COLUMNS, OrdersTable, useOrdersResize } from './orders-table';
 import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
 import { ListErrorBoundary } from './inline-error-boundary';
@@ -91,6 +91,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [syncing, setSyncing] = useState(false);
   const { term, query: search, type, set } = useSearchTerm();
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
+  const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
   // v2's page gutter (ground.ts:46-72): the bar, the table card (OrdersTable) and this page's notes; the receipt keeps 16.
   const gutter = useAreaGutter();
   const request = useRef(0);
@@ -229,7 +230,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               placeholder={loading && local.length === 0 && orders.length === 0}
               // v2's guard (useGuardedExtendLimit): none while a page loads, when exhausted, or after a failure until Try again.
               onEndReached={() => { if (hasMore && !loading && !failed) void loadPage(page + 1, search); }}
-              visible={columns.filter(column => column.visible).map(column => column.id)}
+              resize={resize}
               showPayment={areaDisplayShown(columns, 'total', 'payment_method')}
               onSync={history ? () => { void loadPage(1, search); } : undefined}
               // v2's cell taps (status-filter-cell.tsx:29, order/customer.tsx:39) set the bar's filter, so only where it shows.
