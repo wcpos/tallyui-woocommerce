@@ -7,6 +7,7 @@ import { StoreSettingsGate } from '../components/store-settings-gate';
 import { useTillStoreSettingsState } from '../lib/sale/store-settings-context';
 import { useSession } from '../lib/auth/session-context';
 import { useRequestContext } from '../lib/auth/request-context';
+import { cashierOptions } from '../lib/cashier/cashier-options';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { customerSource } from '../lib/customers/customer-source';
 import { useDefaultCustomer, useDefaultCustomerSetting } from '../lib/customers/default-customer';
@@ -72,7 +73,7 @@ export default function Catalogue() {
       scanActive={tillShown}
       cashierName={session.tokens.user.displayName}
       cashierRef={String(session.tokens.user.id)}
-      cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
+      cashiers={cashierOptions(cashiers)}
       onSwitchCashier={async uuid => {
         const name = cashiers.find(c => c.tokens.user.uuid === uuid)?.tokens.user.displayName ?? 'This cashier';
         try {
