@@ -236,7 +236,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: sayAtTill,
   });
-  const startTender = useTenderStart(sale, { register, say: sayAtTill });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill,
+    orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
   function startTenderChecked(method: 'cash' | 'external') {
     // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
     if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);

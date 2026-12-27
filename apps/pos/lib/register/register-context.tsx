@@ -30,6 +30,8 @@ type Register = ReturnType<typeof useRegisterSession> & {
   /** Sessions are on and no register is bound: the till must not sell. */
   unbound: boolean;
   pickRegister: (id: string) => void;
+  /** Leaves a bound register that refuses to open because its store has another currency. */
+  chooseAnotherRegister: () => void;
   retryRegisters: () => void;
   /** The register this device made for itself, used at a store without registers. */
   deviceRegisterId: string | null;
@@ -154,19 +156,21 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   }, [online]);
 
   const unbound = setting && outbox.enabled && host !== null && boundRegisterId === null;
+  const saveFailed = () => { toast({ type: 'error', title: 'Could not save the register. Try again.' }); };
   const picking = useRef(new WeakSet<Host>());
   const pickRegister = (id: string) => {
     const picked = registers.find(register => register.id === id);
-    if (!host || !unbound || !picked || picking.current.has(host)) return;
+    if (!host || !unbound || !picked || picked.currencyMismatch === 'other' || picking.current.has(host)) return;
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
       await bindRegister(host, storeKey, { id: picked.id, name: picked.name });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
-    }).catch(() => { toast({ type: 'error', title: 'Could not save the register. Try again.' }); })
+    }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
   };
 
+  const boundRegister = registers.find(register => register.id === boundRegisterId);
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
   const hookResult = useRegisterSession({
@@ -174,7 +178,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     closures: collections?.closures ?? null, orders, register: host, storeKey,
     drafts: collections?.drafts ?? null,
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
-    registerId: boundRegisterId, enabled,
+    registerId: boundRegisterId, storeRegister: boundRegister, enabled,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
     labels: {
       // The closure's `register_name`: v2 stamps the bound register's name.
@@ -184,6 +188,16 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     timezone: 'device', softwareVersion: SOFTWARE_VERSION, tenderInProgress,
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
+  const chooseAnotherRegister = () => {
+    if (!host || !collections || !hookResult.registerRefused) return;
+    void inTurn(host, async () => {
+      if ((await readBoundRegister(host, storeKey))?.id !== boundRegisterId) return;
+      // A session stored a moment ago may not be in the snapshot yet: its drawer is never left behind.
+      if (await unfinishedOutside(host, collections.closures, storeKey, [], boundRegisterId) === boundRegisterId) return;
+      await unbindRegister(host, storeKey);
+      if (latestHost.current === host) setBinding(null);
+    }).catch(saveFailed);
+  };
   const openSession: typeof hookResult.actions.openSession = input => !host ? hookResult.actions.openSession(input) : inTurn(host, async () => {
     const stored = await readBoundRegister(host, storeKey);
     if ((stored?.id ?? null) !== boundRegisterId) throw new Error('The register has changed. Open it again.');
@@ -199,8 +213,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const closeSession: typeof hookResult.actions.closeSession = input => hookResult.actions.closeSession(input).catch(rethrow);
   return <RegisterContext.Provider value={{
     ...hookResult, actions: { ...hookResult.actions, openSession, startCounting, closeSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
-    registers, registerList, unbound, pickRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
-    configuredFloatMinor: registers.find(register => register.id === boundRegisterId)?.defaultFloatMinor ?? null,
+    registers, registerList, unbound, pickRegister, chooseAnotherRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
+    configuredFloatMinor: boundRegister?.defaultFloatMinor ?? null,
   }}>{children}</RegisterContext.Provider>;
 }
 
