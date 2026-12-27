@@ -26,8 +26,9 @@ vi.mock('expo-router', () => ({
   Redirect: () => <span data-testid="redirect" />,
 }));
 
-vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({
+vi.mock('../lib/auth/session-context', () => {
+  // The app keeps one session object between renders.
+  const value = {
     session: {
       site: {
         name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -44,16 +45,18 @@ vi.mock('../lib/auth/session-context', () => ({
     switchCashier: vi.fn(),
     removeCashier: vi.fn(),
     startAddCashier: vi.fn(),
-  }),
-}));
+  };
+  return { useSession: () => value };
+});
 
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ products: [], status: undefined, notice: undefined, ...mocks.catalogueState }),
 }));
 
-vi.mock('../lib/sale/use-till-store-settings', () => ({
-  useTillStoreSettings: () => ({ status: 'loading' }),
-}));
+vi.mock('../lib/sale/use-till-store-settings', () => {
+  const store = { status: 'loading' };
+  return { useTillStoreSettings: () => store };
+});
 
 vi.mock('../components/session-hold-banner', () => ({
   SessionHoldBanner: () => null,
