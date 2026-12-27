@@ -22,10 +22,13 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { openAddMenuItem, sessionsOff } from './cart-head-helpers';
+import { takeCash } from './tender-helpers';
 // Applying a coupon awaits an RxDB lookup, so the 1 s default async timeout flakes on CI.
 configure({ asyncUtilTimeout: 5_000 });
 
@@ -77,23 +80,28 @@ async function renderTill(capabilities: ServerCapabilities = COUPONS,
   function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '305', totalMinor: 300 } })) }));
+  // Only the outbox reads this catalogue: its order.create maximum and custom-line facts. The till below has none.
+  const outboxCatalogue = { ...NO_CATALOGUE, catalogue: { capabilities } as unknown as Catalogue };
   render(
     <SessionProvider>
       {/* createTallyDatabase turns on RxDB dev-mode, which refuses a storage without a validator. */}
       <OutboxProvider transportFor={() => ({ send })} storage={wrappedValidateAjvStorage({ storage: getRxStorageMemory() })}>
-        <RegisterProvider>
-          <Probe />
-          <SaleScreen storeSettings={wooSettings} connector={connector} currency={stores[0].currency} products={products}
-            storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-            capabilities={capabilities} couponCollections={{ coupons: db.coupons, products: db.products }} {...customer} />
-          <PortalHost />
-          <Toaster />
-        </RegisterProvider>
+        <CatalogueContext.Provider value={NO_CATALOGUE}>
+          <RegisterProvider>
+            <Probe />
+            <SaleScreen storeSettings={wooSettings} connector={connector} currency={stores[0].currency} products={products}
+              storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
+              capabilities={capabilities} couponCollections={{ coupons: db.coupons, products: db.products }} {...customer} />
+            <PortalHost />
+            <Toaster />
+          </RegisterProvider>
+        </CatalogueContext.Provider>
       </OutboxProvider>
     </SessionProvider>,
+    { wrapper: ({ children }) => <CatalogueContext.Provider value={outboxCatalogue}>{children}</CatalogueContext.Provider> },
   );
   await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
-  return { get register() { return register; } };
+  return { send, get register() { return register; } };
 }
 
 async function addEspresso() {
@@ -204,6 +212,90 @@ test('Add Fee, Add Shipping and Add custom item each open a form fixed to their 
   expect(shippingRow.getByTestId('cart-charge-total').textContent).toBe('$5.00');
   expect(screen.getByLabelText('Edit quantity of Gift wrap')).not.toBeNull();
   expect(total().getByText('$11.20')).not.toBeNull();
+}, 20_000);
+
+// PARITY 73: v2's Virtual and Downloadable rows, each only when the store records the fact (ADR-099: order.create 14 and `customLineFacts`).
+const FACTS: ServerCapabilities = { ...COUPONS, orderCreate: 14, customLineFacts: { virtual: true, downloadable: true } };
+
+/** Opens Add custom item for a $5.00 Gift card and returns its form. */
+function openGiftCard() {
+  openAddMenuItem('misc-product');
+  const form = within(screen.getByTestId('charge-form'));
+  fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Gift card' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  return form;
+}
+const factRows = () => ['virtual', 'downloadable'].filter(fact => screen.queryByTestId(`charge-form-add-${fact}`));
+
+/** Adds the open form's item, pays it in cash and returns the one order the store was sent. */
+async function sentOrder(form: ReturnType<typeof openGiftCard>, send: Awaited<ReturnType<typeof renderTill>>['send']) {
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+  fireEvent.click(await screen.findByTestId('cart-checkout'));
+  await takeCash(500);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  return send.mock.calls[0][0][0];
+}
+
+test('a custom item turned Virtual goes to the store as virtual at order.create 14', async () => {
+  const { send } = await renderTill(FACTS);
+  const form = openGiftCard();
+  expect(factRows()).toEqual(['virtual', 'downloadable']);
+  fireEvent.click(form.getByTestId('charge-form-add-virtual'));
+  expect(form.getByRole('switch', { name: 'Virtual' }).getAttribute('aria-checked')).toBe('true');
+  const { version, payload } = await sentOrder(form, send);
+  expect(version).toBe(14);
+  expect(payload.lines).toHaveLength(1);
+  expect(payload.lines[0].custom).toMatchObject({ virtual: true });
+  expect(payload.lines[0].custom).not.toHaveProperty('downloadable');
+}, 20_000);
+
+test('a custom item with both facts on goes to the store with both', async () => {
+  const { send } = await renderTill(FACTS);
+  const form = openGiftCard();
+  for (const fact of ['virtual', 'downloadable']) fireEvent.click(form.getByTestId(`charge-form-add-${fact}`));
+  const { version, payload } = await sentOrder(form, send);
+  expect(version).toBe(14);
+  expect(payload.lines[0].custom).toMatchObject({ virtual: true, downloadable: true });
+}, 20_000);
+
+test('with both rows left off the order carries neither fact and keeps its version', async () => {
+  const { send } = await renderTill(FACTS);
+  const form = openGiftCard();
+  expect(factRows()).toEqual(['virtual', 'downloadable']);
+  // Virtual on and off again hands the till `virtual: false`; Downloadable is not touched.
+  fireEvent.click(form.getByTestId('charge-form-add-virtual'));
+  fireEvent.click(form.getByRole('switch', { name: 'Virtual' }));
+  const { version, payload } = await sentOrder(form, send);
+  expect(version).toBe(5);
+  expect(payload.lines[0].custom).not.toHaveProperty('virtual');
+  expect(payload.lines[0].custom).not.toHaveProperty('downloadable');
+}, 20_000);
+
+test('a store that records only virtual gets the Virtual row only', async () => {
+  await renderTill({ ...FACTS, customLineFacts: { virtual: true } });
+  openGiftCard();
+  expect(factRows()).toEqual(['virtual']);
+}, 20_000);
+
+test('a store at order.create 14 that lists no facts gets neither row', async () => {
+  await renderTill({ ...FACTS, customLineFacts: undefined });
+  openGiftCard();
+  expect(factRows()).toEqual([]);
+}, 20_000);
+
+test('a store below order.create 14 gets neither row, even with the facts listed', async () => {
+  await renderTill({ ...FACTS, orderCreate: 13 });
+  openGiftCard();
+  expect(factRows()).toEqual([]);
+}, 20_000);
+
+test.each([true, false])('a $5.00 custom item totals $5.00 (Virtual and Downloadable on: %s)', async on => {
+  await renderTill(FACTS);
+  const form = openGiftCard();
+  if (on) for (const fact of ['virtual', 'downloadable']) fireEvent.click(form.getByTestId(`charge-form-add-${fact}`));
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+  await screen.findByLabelText('Edit quantity of Gift card');
+  expect(total().getByText('$5.00')).not.toBeNull();
 }, 20_000);
 
 test('Quick discount applies an order discount and closes the dialog', async () => {
