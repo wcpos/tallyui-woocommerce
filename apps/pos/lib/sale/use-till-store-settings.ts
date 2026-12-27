@@ -11,8 +11,9 @@ export function isRefusedSignIn(error: unknown): boolean {
   return error instanceof ConnectorUnauthorizedError && error.status === 401;
 }
 
-/** `hold` is told which access token the store refused, so the banner offers Log in; a later token asks again by itself. */
-export function useTillStoreSettings(session: Session | null, hold?: (accessToken: string) => void): StoreSettingsState {
+/** `hold` is told which access token the store refused, so the banner offers Log in; a later token asks again by itself.
+ *  `saleOpen` is the library's own `hold`: the settings a sale began with stay until it ends. */
+export function useTillStoreSettings(session: Session | null, hold?: (accessToken: string) => void, saleOpen = false): StoreSettingsState {
   const latest = useRef(session);
   latest.current = session;
   const url = session?.site.wcposApiUrl;
@@ -35,7 +36,7 @@ export function useTillStoreSettings(session: Session | null, hold?: (accessToke
       return { ...connector.auth.getHeaders({ token }) };
     },
   }), [connector, url]);
-  const store = useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {} });
+  const store = useStoreSettings({ connector, context, loadChoice: () => undefined, saveChoice: () => {}, hold: saleOpen });
   const token = session?.tokens.accessToken;
   // `session` is a dependency because every new session object clears the hold, one with the same token string too.
   useEffect(() => {

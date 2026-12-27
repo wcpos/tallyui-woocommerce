@@ -24,6 +24,8 @@ import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
 import { pickReceiptTemplate, receiptPaperWidth, receiptStoreTax, receiptTemplateIdFor, renderedStoreReceipt, type StoreReceiptTax } from '../lib/receipts/store-receipt';
 import { useStoreTemplates } from '../lib/receipts/use-store-templates';
 import { useOutbox } from '../lib/sale/outbox-context';
+import { isSaleOpen } from '../lib/sale/sale-open';
+import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
@@ -178,6 +180,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const saleRef = useRef(sale);
   saleRef.current = sale;
+  useHoldStoreSettings(isSaleOpen(sale.stage, sale.order));
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
   useEffect(() => { bindLiveSale?.(() => saleRef.current.registerView()); }, [bindLiveSale, sale.order.payments, sale.stage.kind]);
