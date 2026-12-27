@@ -73,8 +73,9 @@ export function heldMinor(payments: Order['payments']): number {
  * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods }: {
+export function TenderPane({ sale, methods, voiding }: {
   sale: ReturnType<typeof useSale>;
+  voiding?: () => boolean;
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
   methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element | null {
@@ -132,7 +133,7 @@ export function TenderPane({ sale, methods }: {
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
   // the gate is held across the question, so a second press cannot open a second prompt.
   function press() {
-    if (taking.current) return;
+    if (taking.current || voiding?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
     if (settled) { void sale.complete(); return; }
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
@@ -146,7 +147,7 @@ export function TenderPane({ sale, methods }: {
   };
 
   function take() {
-    if (taking.current) return;
+    if (taking.current || voiding?.()) return;
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });

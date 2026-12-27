@@ -172,7 +172,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const hookResult = useRegisterSession({
     sessions: host, movements: collections?.cash_movements ?? null,
     closures: collections?.closures ?? null, orders, register: host, storeKey,
-    drafts: null,
+    drafts: collections?.drafts ?? null,
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
     registerId: boundRegisterId, enabled,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },

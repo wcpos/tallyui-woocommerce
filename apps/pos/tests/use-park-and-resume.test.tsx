@@ -559,6 +559,25 @@ const HELD = { payments: [four] };
 const ENTERED = { enteredPayment: { paymentId: 'four', method: 'cash', amountMinor: 400, at: parkedSale.parkedAt } };
 const PAYING = 'Finish or cancel the payment first.';
 
+test.each([
+  [28, 'park', 'refuses'], [28, 'park', 'throws'], [29, 'hold', 'refuses'], [29, 'hold', 'throws'],
+] as const)('row %i: %s retires the copy when newSale %s', async (_, action, failure) => {
+  const newSale = vi.fn(() => { if (failure === 'throws') throw new Error('busy'); });
+  const { result, openLine, addColdBrew, lines } = await setup([], { newSale, heldCartKey: 'held' });
+  openLine(); openLine(); addColdBrew();
+  const id = result.current.sale.order.id;
+  const write = vi.spyOn(localStorage, 'setItem');
+  let answer: unknown;
+  await act(async () => { answer = await result.current[action](); });
+  expect(newSale).toHaveBeenCalledOnce();
+  expect(await stored()).toEqual([]);
+  expect(answer).toBe('The open sale could not be left. Try again in a moment.');
+  expect(write).not.toHaveBeenCalledWith('held', expect.anything());
+  expect(localStorage.getItem('held')).toBeNull();
+  expect(result.current.sale.order.id).toBe(id);
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+});
+
 /** The till with the library's drafts beside the stored carts. */
 async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
@@ -614,6 +633,17 @@ test.each([['held', HELD], ['entered', ENTERED]])('D4: with a payment %s, the op
   }
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
   expect([await stored(), await draftIds()]).toEqual([[otherSale], ['waiting']]);
+});
+
+test.each([['held', HELD], ['entered', ENTERED]])('row 38: %s takes precedence over sync, including Undo', async (_, more) => {
+  const { result, lines } = await setupDrafts([draftOf('draft', more)], false);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await act(async () => { await collection.insert(otherSale); });
+  await waitFor(() => expect(result.current.parked).toHaveLength(1));
+  expect(await press(() => result.current.resume('other'))()).toBe(PAYING);
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(PAYING);
+  expect(await stored()).toEqual(expect.arrayContaining([parkedSale, otherSale]));
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
 });
 
 test('D5: the open sale is not listed as parked, and hold() answers once its draft is gone', async () => {

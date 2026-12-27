@@ -10,6 +10,13 @@ const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
 const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
 const PAYING = 'Finish or cancel the payment first.';
+const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
+
+export function hasPaymentInProgress(sale: ReturnType<typeof useSale>) {
+  return (sale.stage.kind !== 'receipt' && !!sale.enteredPayment)
+    || (sale.stage.kind === 'cart' && sale.order.payments.some(payment => legStatus(payment) !== 'voided'));
+}
+
 // A removal that hangs must not keep the cashier on the till.
 const DRAFT_GONE_MS = 2_000;
 
@@ -63,8 +70,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   currentStage.current = sale.stage.kind;
   // A parked cart has no payments, so a sale with one is never copied. An opened checkout has its own refusals.
   const paying = useRef(false);
-  paying.current = (sale.stage.kind !== 'receipt' && !!sale.enteredPayment)
-    || (sale.stage.kind === 'cart' && sale.order.payments.some(payment => legStatus(payment) !== 'voided'));
+  paying.current = hasPaymentInProgress(sale);
   // The same order on every stage: it tells whether the till has left a sale, which its receipt has not.
   const latestOrder = useRef(sale.order);
   latestOrder.current = sale.order;
@@ -109,20 +115,36 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return undefined;
   }
 
+  async function leave(open: typeof sale.order, copy: ParkedCart, store: ParkedCartStore, resuming = false) {
+    let left = false;
+    try {
+      sale.newSale();
+      left = sale.registerView().saleId !== open.id;
+    } catch (error) {
+      if (resuming) throw error;
+    } finally {
+      // Refused, or thrown: the open sale is still there, and its copy would be the same sale twice.
+      if (!left) await store.retire(copy.id);
+    }
+    return left;
+  }
+
   async function park() {
     if (paying.current) return PAYING;
     try {
-      if (!await storeCopy(latestOrder.current, context.store)) return CHANGED;
+      const open = latestOrder.current;
+      const copy = await storeCopy(open, context.store);
+      if (!copy) return CHANGED;
+      return await leave(open, copy, context.store) ? null : NOT_LEFT;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    sale.newSale();
-    return null;
   }
 
   async function resume(id: string) {
     const draft = drafts.find(cart => cart.id === id);
     if (draft) return resumeDraft(draft);
+    if (paying.current) return PAYING;
     // The 3.3.0 product schema v2 resyncs the catalogue once; resuming before it finishes would drop lines.
     if (!context.catalogueReady) {
       return 'The catalogue is still syncing. Try again in a moment.';
@@ -141,11 +163,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       try {
         const copy = open && await storeCopy(open, store);
         if (open && !copy) return CHANGED_RESUME;
-        try { if (open) sale.newSale(); } finally {
-          // Refused, or thrown: the open sale is still there, and its copy would be the same sale twice.
-          if (copy && sale.registerView().saleId === open.id) await store.retire(copy.id);
-        }
-        if (open && sale.registerView().saleId === open.id) {
+        if (copy && !await leave(open, copy, store, true)) {
           return 'The sale could not be resumed: the open sale could not be left. It is still in the parked sales.';
         }
         const refusal = await sale.resume(id);
@@ -166,13 +184,14 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const { store, catalogueReady } = latest.current;
     // Pressed again while this same sale comes back: storing it again would leave it both open and parked.
     if (running.current === id) return BUSY;
-    const refusal = running.current ? 'Another sale is being parked or resumed.' : catalogueReady ? '' : 'The catalogue is still syncing.';
+    const refusal = running.current ? 'Another sale is being parked or resumed.' : paying.current ? PAYING : catalogueReady ? '' : 'The catalogue is still syncing.';
     if (refusal) {
       try {
         if (!store.parked.some(cart => cart.id === id)) await store.park(selected);
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
+      if (refusal === PAYING) return PAYING;
       return `${refusal} The sale is in Parked sales: resume it in a moment.`;
     }
     setResumingId(id);
@@ -225,12 +244,12 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     let held: ParkedCart | undefined;
     try {
       held = await storeCopy(open, context.store);
+      if (!held) return CHANGED;
+      if (!await leave(open, held, context.store)) return NOT_LEFT;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    if (!held) return CHANGED;
     try { if (context.heldCartKey) localStorage.setItem(context.heldCartKey, held.id); } catch {}
-    sale.newSale();
     currentOrder.current = null;
     // The next till would find the sale twice: held, and in the draft the library is still removing.
     await draftGone(context.drafts?.collection, open.id);

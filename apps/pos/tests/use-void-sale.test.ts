@@ -1,8 +1,23 @@
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useVoidSale } from '../lib/sale/use-void-sale';
+import { getToasts } from '../lib/toast/toast';
+import { createOrderBuilder } from '@tallyui/pos';
 
 afterEach(cleanup);
+
+test('row 30: refused Void offers no Undo', () => {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
+  builder.addLine({ productId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 300, currency: 'USD' } });
+  builder.addLine({ productId: '84', name: 'Cold Brew', quantity: 1, unitPrice: { amount: 400, currency: 'USD' } });
+  const order = builder.getSnapshot();
+  const sale = { stage: { kind: 'cart' }, order, newSale: vi.fn(), registerView: () => ({ saleId: builder.getSnapshot().id }) };
+  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say: vi.fn() }));
+  result.current.voidSale();
+  expect(sale.newSale).toHaveBeenCalledOnce();
+  expect(getToasts()).toEqual([]);
+  expect(builder.getSnapshot()).toEqual(order);
+});
 
 test('Void is offered only for a cart with lines and no live payment', () => {
   for (const { lineItems, payments, enteredPayment, offered } of [

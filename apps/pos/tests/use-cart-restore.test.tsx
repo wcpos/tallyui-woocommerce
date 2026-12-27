@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { createRxDatabase, type RxCollection } from 'rxdb';
@@ -221,6 +221,13 @@ test('C7: a sale the library puts back meanwhile is kept, not cleared or filled'
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   const draft = orderFixture();
   await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const query = drafts.findOne(draft.id);
+  const read = query.exec.bind(query);
+  vi.spyOn(query, 'exec').mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return read();
+  });
+  vi.spyOn(drafts, 'findOne').mockReturnValueOnce(query);
   const onFilling = vi.fn();
   let asked: Promise<string | null> | undefined;
   // The first step only sets the customer, so the cart is still empty when the library starts to put the draft into it.
@@ -229,7 +236,10 @@ test('C7: a sale the library puts back meanwhile is kept, not cleared or filled'
   } });
   let pending!: Promise<RestoreResult>;
   act(() => { pending = result.current.restore({ ...parkCart(orderFixture()), customer: gee }, linesBack); });
-  await act(async () => { expect(await pending).toEqual({ restored: false, message: 'The sale could not be resumed: another sale was started.' }); });
+  // Let React render the next restore step once the delayed draft read finishes.
+  let answer: RestoreResult | undefined;
+  void pending.then(value => { answer = value; });
+  await waitFor(() => expect(answer).toEqual({ restored: false, message: 'The sale could not be resumed: another sale was started.' }));
   expect(await asked).toBeNull();
   expect([result.current.sale.order.id, result.current.sale.order.lineItems.length]).toEqual([draft.id, 2]);
   expect(result.current.restoring).toBeUndefined();

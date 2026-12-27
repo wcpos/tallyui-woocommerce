@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { EARLIER_CASH_NOT_SET_UP, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
@@ -17,6 +17,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import * as tenderStart from '../lib/sale/use-tender-start';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { dismissToast } from '../lib/toast/toast';
@@ -104,11 +105,10 @@ async function openPage(props: Partial<SaleScreenProps> = {}) {
 }
 async function drafts(): Promise<Array<Order & { live?: object }>> {
   const collection = orders().database.collections.drafts;
-  return collection ? (await collection.find().exec()).map((doc: any) => JSON.parse(doc.data)) : [];
+  return (await collection.find().exec()).map((doc: any) => JSON.parse(doc.data));
 }
 /** Waits until the open sale's draft holds the $10 and `paidMinor`: a test leaves the page only then. */
 async function draftSaved(paidMinor = 0) {
-  if (!orders().database.collections.drafts) return;
   await waitFor(async () => expect((await drafts()).filter(draft => draft.live).map(draft => [draft.totalMinor,
     draft.payments.filter(p => p.takenAt && p.status !== 'voided').reduce((sum, p) => sum + p.amountMinor, 0)])).toEqual([[1000, paidMinor]]));
 }
@@ -181,8 +181,9 @@ async function reloadWithEntered(amountMinor: number, props: Partial<SaleScreenP
   page.show(null);
   await editDraft(draft => { draft.enteredPayment = { paymentId: 'entered', method: 'cash', amountMinor, at: new Date().toISOString() }; });
   await page.close();
-  await openPage(props);
+  const reloaded = await openPage(props);
   await screen.findByTestId('cart-entered-payment');
+  return reloaded;
 }
 const checkout = async (method: 'pos_cash' | 'pos_card') => {
   fireEvent.click(screen.getByTestId('cart-checkout'));
@@ -334,8 +335,8 @@ test('row 13: a sale whose order was stored before its draft went is not opened 
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
 });
 
-test('row 14: a sale of an earlier session waits in the open orders with its $4', async () => {
-  await reloadWithFourHeld({}, draft => { draft.live.sessionId = 'earlier'; });
+async function earlierCash(multiplePayments = false) {
+  await reloadWithFourHeld({ multiplePayments }, draft => { draft.live.sessionId = draft.payments[0].sessionId = 'earlier'; });
   await screen.findByTestId('cart-demoted');
   await waitFor(() => expect(parkedTabs()).toHaveLength(1));
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
@@ -344,6 +345,10 @@ test('row 14: a sale of an earlier session waits in the open orders with its $4'
   fireEvent.click(parkedRow());
   expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
   await draftSaved(400);
+}
+
+test('row 14: a sale of an earlier session waits in the open orders with its $4', async () => {
+  await earlierCash();
   expect(parkedTabs()).toHaveLength(0);
   expect(await copies()).toBe(0);
 });
@@ -451,9 +456,12 @@ test('row 19: with $4 held and no list read, Cash is alone until the store answe
 });
 
 test('row 20: with $4 held, an answer of Card alone moves the pane to Card, which takes the $6', async () => {
+  const start = vi.spyOn(tenderStart, 'useTenderStart');
   const { newAnswer } = await checkoutWithBoth();
+  expect(start.mock.lastCall?.[0].stage).toEqual({ kind: 'tender', method: 'cash' });
   newAnswer([off(cashRow), cardRow]);
   await waitFor(() => expect(tiles()).toEqual([CARD]));
+  expect(start.mock.lastCall?.[0].stage).toEqual({ kind: 'tender', method: 'external' });
   expect([selected(CARD), commit().textContent]).toEqual(['true', 'Take $6.00 in Card']);
   expect(legs()).toEqual([expect.stringContaining('$4.00')]);
   fireEvent.click(commit());
@@ -471,6 +479,9 @@ test('row 21: after a failed save an answer of Card alone leaves the tiles and b
   expect([tiles(), selected(CASH)]).toEqual([[CASH, CARD], 'true']);
   expect(legs()).toEqual([expect.stringContaining('$4.00'), expect.stringContaining('$6.00')]);
   expect(await storedOrders()).toEqual([]);
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
 });
 
 test('row 22: a sale paid in full completes with every method of the store switched off', async () => {
@@ -512,4 +523,142 @@ test('row 24: with $4 held and the offline question open a product is refused, a
   expect(commit().textContent).toBe('Take $6.00 in Card');
   expect(await storedOrders()).toEqual([]);
   await draftSaved(400);
+  expect((await drafts())[0].payments).toHaveLength(1);
+});
+
+test.each([
+  [25, 'entered', 'count'], [25, 'entered', 'close'], [26, 'held', 'count'], [26, 'held', 'close'],
+] as const)('row %i: $4 %s blocks %s at the cart', async (_, kind, action) => {
+  const entered = kind === 'entered';
+  const page = entered ? await reloadWithEntered(400) : await reloadWithFourHeld();
+  const notice = entered ? 'cart-entered-payment' : 'cart-restored';
+  await screen.findByTestId(notice);
+  await draftSaved(entered ? 0 : 400);
+  const sessionId = register.session!.id;
+  const id = await saleId();
+  await act(async () => {
+    const attempt = action === 'count' ? register.actions.startCounting() : register.actions.closeSession({ counted: { cash: 10000 } });
+    await expect(attempt).rejects.toBeInstanceOf(RegisterTenderInProgressError);
+  });
+  expect(register.session).toMatchObject({ id: sessionId, status: 'open' });
+  await draftSaved(entered ? 0 : 400);
+  const [saved] = await drafts();
+  expect(saved).toMatchObject(entered ? { id, enteredPayment: { amountMinor: 400 } }
+    : { id, payments: [{ amountMinor: 400, takenAt: expect.any(String), sessionId }] });
+  await page.close();
+  await openPage();
+  await screen.findByTestId(notice);
+  expect(register.session?.id).toBe(sessionId);
+  await draftSaved(entered ? 0 : 400);
+  expect(await saleId()).toBe(id);
+});
+
+test.each(['not taken', 'voided'])('row 27: %s releases counting', async answer => {
+  if (answer === 'not taken') await reloadWithEntered(400);
+  else { await reloadWithFourHeld(); await screen.findByTestId('cart-restored'); }
+  await expect(register.actions.startCounting()).rejects.toBeInstanceOf(RegisterTenderInProgressError);
+  if (answer === 'not taken') {
+    fireEvent.click(screen.getByTestId('cart-entered-payment-not-taken'));
+    await waitFor(() => expect(screen.queryByTestId('cart-entered-payment')).toBeNull());
+  } else {
+    await openCheckout();
+    leave.Close();
+    fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
+    await screen.findByTestId('cart-checkout');
+    expect(await voids()).toBe(1);
+  }
+  await act(async () => { await register.actions.startCounting(); });
+  await waitFor(() => expect(register.session?.status).toBe('counting'));
+});
+
+test.each([[31, 'Remove'], [31, 'Cancel'], [32, 'Cancel both']] as const)(
+  'row %i: %s keeps earlier cash without a journal entry', async (row, action) => {
+    await earlierCash(row === 32);
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    if (row === 32) {
+      await takeLeg(200);
+      await draftSaved(600);
+    } else await screen.findByTestId('checkout-commit');
+    if (action === 'Remove') fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
+    else {
+      leave.Close();
+      fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
+    }
+    const error = await screen.findByTestId('tender-void-error');
+    expect(await voids()).toBe(0);
+    expect(error.textContent).toBe(`The payment was kept: ${EARLIER_CASH_NOT_SET_UP}`);
+    const held = (await drafts())[0].payments.filter(p => p.takenAt && p.status !== 'voided');
+    expect(held.map(p => [p.amountMinor, p.sessionId])).toEqual(row === 32 ? [[400, 'earlier'], [200, register.session!.id]] : [[400, 'earlier']]);
+    if (action !== 'Remove') fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
+    expect(legs()).toHaveLength(row === 32 ? 2 : 1);
+    if (row === 31) {
+      expect(commit().textContent).toBe('Take $6.00 in Cash');
+      fireEvent.click(commit());
+      await receipt();
+      expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
+    }
+  });
+
+test.each(['button', 'Enter', 'offline confirm', 'offline button'])('row 33: %s waits for removal', async press => {
+  await reloadWithFourHeld({}, () => { if (press.startsWith('offline')) status = 'offline'; });
+  await openCheckout();
+  expect(commit().textContent).toBe('Take $6.00 in Cash');
+  const journal = orders().database.collections.tender_voids;
+  const insert = journal.bulkInsert.bind(journal);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const write = vi.spyOn(journal, 'bulkInsert').mockImplementationOnce(async rows => { await gate; return insert(rows); });
+  if (press === 'offline confirm') fireEvent.click(commit());
+  fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
+  expect(write).toHaveBeenCalledOnce();
+  try {
+    if (press === 'offline confirm') fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+    // jsdom leaves the default click of an unprevented Enter to the test.
+    else if (press !== 'Enter' || fireEvent.keyDown(commit(), { key: 'Enter' })) fireEvent.click(commit());
+    await act(async () => {});
+    expect(await storedOrders()).toEqual([]);
+    expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+    expect(commit().textContent).toBe('Take $6.00 in Cash');
+  } finally { release(); }
+  await waitFor(() => expect(screen.getByTestId(/^checkout-status-leg-/).textContent).toBe('Voided'));
+  expect(await voids()).toBe(1);
+  expect(screen.getByTestId('checkout-balance').textContent).toBe('$10.00');
+  expect(await storedOrders()).toEqual([]);
+});
+
+test('row 34: demoted cash counts through closure', async () => {
+  const page = await openPage({ multiplePayments: true });
+  await waitFor(() => expect(register.expected.cash).toBe(10000));
+  const before = register.expected.cash;
+  const sessionId = register.session!.id;
+  await ringTen();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  page.show(null);
+  await editDraft(draft => { draft.live.registerId = 'other-till'; });
+  await page.close();
+  await openPage();
+  await screen.findByTestId('cart-demoted');
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect((await drafts())[0].payments[0].sessionId).toBe(sessionId);
+  await waitFor(() => expect(register.expected.cash).toBe(before + 400));
+  await act(async () => { await register.actions.startCounting(); });
+  await act(async () => { await register.actions.closeSession({ counted: { cash: before + 400 } }); });
+  const closures = await orders().database.collections.closures.find().exec();
+  expect(closures.map(row => [row.session_id, row.expected.cash])).toEqual([[sessionId, before + 400]]);
+});
+
+test.each([[35, 'out of stock'], [36, 'not loaded']] as const)('row %i: held sale opens when %s', async (row, _stock) => {
+  await reloadWithFourHeld({
+    storeSettings: { ...noTaxSettings, preventOverselling: true }, productsLoaded: row === 35,
+    products: row === 35 ? [{ ...products[0], manage_stock: false, stock_status: 'outofstock' }, ...products.slice(1)] : [],
+  });
+  await screen.findByTestId('cart-restored');
+  if (row === 35) expect(screen.getByTestId('cart-conditions-notice').textContent).toContain('Espresso out of stock');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $6.00 in Cash');
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
 });

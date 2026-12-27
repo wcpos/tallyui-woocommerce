@@ -3,6 +3,7 @@ import { RegisterSessionRequiredError, type useSale } from '@tallyui/pos';
 import type { useRegister } from '../register/register-context';
 import { cartLogger } from './cart-log';
 import { LOCKED_COPY } from './till-lock';
+import { hasPaymentInProgress } from './use-park-and-resume';
 
 export interface TenderStartContext {
   register: ReturnType<typeof useRegister> | undefined;
@@ -12,9 +13,10 @@ export interface TenderStartContext {
 /** Opens the tender: behind the register's sale session when sessions are on, and tells the register a payment is in progress. */
 export function useTenderStart(sale: ReturnType<typeof useSale>, context: TenderStartContext): (method: 'cash' | 'external') => Promise<void> {
   const { register } = context;
+  const inProgress = sale.stage.kind === 'tender' || hasPaymentInProgress(sale);
   useEffect(() => {
-    register?.setTenderInProgress(sale.stage.kind === 'tender');
-  }, [register?.setTenderInProgress, sale.stage.kind]);
+    register?.setTenderInProgress(inProgress);
+  }, [register?.setTenderInProgress, inProgress]);
 
   // A tender opens with no payment on it, whatever the method, as v2's checkout does: startTender presets a full-total
   // payment for Card, which the ledger would show as taken. Only an accepted start sets a new stage, so a refusal keeps its error.

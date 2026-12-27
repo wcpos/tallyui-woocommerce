@@ -231,6 +231,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const startTender = useTenderStart(sale, { register, say: setMessage });
   function startTenderChecked(method: 'cash' | 'external') {
+    // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
+    if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);
     // The catalogue has not emitted yet, so stock cannot be checked.
     if (props.storeSettings.preventOverselling === true && props.productsLoaded === false) {
       cartLogger.info('Checkout blocked, stock not loaded');

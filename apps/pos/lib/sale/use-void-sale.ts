@@ -18,6 +18,7 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
   function voidSale() {
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
+    if (sale.registerView().saleId === sale.order.id) return;
     toast({ type: 'success', title: 'Order removed', action: { label: 'Undo', onPress: () => { void undoVoid(voided); } } });
   }
 
