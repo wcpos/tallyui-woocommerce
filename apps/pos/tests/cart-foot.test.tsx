@@ -89,6 +89,7 @@ async function renderTill(multiplePayments?: boolean) {
           <OrderStoreReady />
           <SaleScreen {...props} multiplePayments={multiplePayments} />
           <PortalHost />
+          <Toaster />
         </RegisterProvider>
       </OutboxProvider>
     </SessionProvider>,
@@ -165,7 +166,7 @@ test('(c) with the register on and no session open, Checkout asks to open the re
   act(() => app.register.setSetting(true));
   expect(app.register.enabled).toBe(true);
   fireEvent.click(checkoutButton());
-  expect(await screen.findByText('Open the register to take payment.')).not.toBeNull();
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
   expect(checkoutButton()).not.toBeNull();
   expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();

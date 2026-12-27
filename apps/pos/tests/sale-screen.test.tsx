@@ -372,13 +372,13 @@ test('narrow: adds, opens, changes quantity, removes and returns to products', (
   expect(cartTabCount()).toBe('New');
 });
 
-test('variable products without options add nothing; adding a simple product clears the message', () => {
-  render(<SaleScreen {...props} products={[products[0], { ...shirt, variation_docs: [] }]} />);
+test('variable products without options add nothing and say so in a toast, which stays when a simple product is added', () => {
+  render(<><SaleScreen {...props} products={[products[0], { ...shirt, variation_docs: [] }]} /><Toaster /></>);
   fireEvent.click(screen.getByText('T-Shirt'));
-  expect(productsPane().getByText('T-Shirt has no options to sell')).not.toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('T-Shirt has no options to sell')).not.toBeNull();
   expect(cartTabCount()).toBe('New');
   fireEvent.click(screen.getByText('Espresso'));
-  expect(screen.queryByText('T-Shirt has no options to sell')).toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('T-Shirt has no options to sell')).not.toBeNull();
   expect(cartTabCount()).toBe('1');
 });
 
@@ -864,16 +864,39 @@ test('a list row resumes before the list closes, and the list closes with the re
   expect(cartLine('Cold Brew')).toEqual(coldBrew);
 }, 20_000);
 
-test('resuming reports a missing product in the phone cart message line', async () => {
-  const view = render(<SaleScreen {...props} />);
+test('on a phone, resuming reports a missing product in a toast, not in either pane', async () => {
+  const view = render(<><SaleScreen {...props} /><Toaster /></>);
   fireEvent.click(screen.getByText('Espresso'));
   openCartTab();
   await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
-  view.rerender(<SaleScreen {...props} products={products.slice(1)} />);
+  view.rerender(<><SaleScreen {...props} products={products.slice(1)} /><Toaster /></>);
   await resumeFromList();
   await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
-  expect(cartPane().getByText('Espresso is no longer in the catalogue.')).not.toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('Espresso is no longer in the catalogue.')).not.toBeNull();
+  expect(cartPane().queryByText(/no longer in the catalogue/)).toBeNull();
+  expect(productsPane().queryByText(/no longer in the catalogue/)).toBeNull();
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+}, 20_000);
+
+// #731: v2's add closes no other toast, so what a resumed sale lost stays until its own time is up.
+test('wide: a variation added from the open chooser leaves the warning about a resumed sale', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  tableView();
+  const view = render(<><SaleScreen {...props} products={[products[0], anyShirt]} /><Toaster /></>);
+  fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  view.rerender(<><SaleScreen {...props} products={[anyShirt]} /><Toaster /></>);
+  fireEvent.click(screen.getByText('T-Shirt'));
+  await resumeFromList();
+  const warning = () => within(screen.getByTestId('warning-toast')).getByText('Espresso is no longer in the catalogue.');
+  expect(warning()).not.toBeNull();
+  const chooser = within(screen.getByTestId('variation-picker'));
+  fireEvent.click(chooser.getByText('S'));
+  fireEvent.click(chooser.getByText('Black'));
+  fireEvent.click(chooser.getByTestId('variation-popover-add-to-cart'));
+  expect(screen.queryByTestId('variation-picker')).toBeNull();
+  expect(cartLine('T-Shirt · S / Black').quantity).toBe('1');
+  expect(warning()).not.toBeNull();
 }, 20_000);
 
 test('a failed park from + shows the error and keeps the cart line', async () => {
@@ -886,11 +909,11 @@ test('a failed park from + shows the error and keeps the cart line', async () =>
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
     vi.spyOn(parkedCarts, 'insert').mockRejectedValue(new Error('disk full'));
-    render(<SaleScreen {...props} parkedCarts={parkedCarts} />);
+    render(<><SaleScreen {...props} parkedCarts={parkedCarts} /><Toaster /></>);
     fireEvent.click(screen.getByText('Espresso'));
     openCartTab();
     await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
-    expect(await cartPane().findByText('disk full')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('disk full')).not.toBeNull();
     expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
     expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: undefined, total: '$3.00' });
   } finally {
@@ -1173,7 +1196,8 @@ test('Undo while the next sale is at checkout restores nothing and says why', as
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(screen.getByText('Taking payment arrives in the next update')).not.toBeNull();
   fireEvent.click(screen.getByTestId('toast-action'));
-  expect((await screen.findAllByText('Finish the current sale first, then undo the void.')).length).toBeGreaterThan(0);
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Finish the current sale first, then undo the void.')).not.toBeNull();
+  expect(screen.getAllByText('Finish the current sale first, then undo the void.')).toHaveLength(1);
   expect(screen.getByText('Taking payment arrives in the next update')).not.toBeNull();
   expect(screen.queryByTestId('cart-checkout')).toBeNull();
 }, 20_000);
@@ -1196,7 +1220,8 @@ test('a failed Undo of a void leaves the cart empty and says why', async () => {
     fireEvent.click(screen.getByTestId('order-details-void'));
     vi.spyOn(parkedCarts, 'insert').mockRejectedValueOnce(new Error('disk full'));
     await act(async () => { fireEvent.click(screen.getByTestId('toast-action')); });
-    expect((await screen.findAllByText('disk full')).length).toBeGreaterThan(0);
+    expect(within(await screen.findByTestId('warning-toast')).getByText('disk full')).not.toBeNull();
+    expect(screen.getAllByText('disk full')).toHaveLength(1);
     expect(queryCartItem('Espresso')).toBeNull();
   } finally {
     cleanup();

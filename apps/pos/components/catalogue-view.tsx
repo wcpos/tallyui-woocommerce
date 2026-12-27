@@ -72,6 +72,7 @@ export interface CatalogueViewProps {
   /** Adds one variation from the drill-in (v2's useAddVariation); without it a variable product calls onSelect. */
   onAddEntry?(entry: CatalogueEntry<any>): void;
   onScan?(code: string): 'clear' | 'search' | 'keep';
+  /** The till's waiting line above the search row, while a cashier switch waits; its other messages are toasts. */
   message?: string;
   /** The till's register lock: v2's products-locked-notice under the chips, and the products dimmed while counting. */
   locked?: TillLock;
