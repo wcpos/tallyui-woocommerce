@@ -790,6 +790,30 @@ test('Checkout waits for the order store, then starts in the open session on the
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
 }, 20_000);
 
+test('Checkout says the till cannot save sales when the order store failed to open', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const storage = getRxStorageMemory();
+  storage.createStorageInstance = async () => { throw new Error('storage failed'); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let outbox!: ReturnType<typeof useOutbox>;
+  function Probe() { outbox = useOutbox(); return null; }
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+  </OutboxProvider></SessionProvider>);
+  await waitFor(() => expect(outbox.enabled && outbox.openFailed).toBe(true));
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID)?.title)
+    .toBe("This till can't save sales right now. Reload the page before you take payment.");
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+}, 20_000);
+
 test('with no order transport, Cash shows the payment placeholder and Back to cart keeps the cart', () => {
   const data = new Map<string, string>([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', {
