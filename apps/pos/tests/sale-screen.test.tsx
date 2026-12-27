@@ -238,9 +238,12 @@ test('with scan sound on, a scanned product the cart refuses plays failure, not 
   localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify({ enabled: true, theme: 'classic' }));
   render(<SaleScreen {...props} products={[{ ...products[0], price: '1e307', regular_price: '1e307', on_sale: false }]} />);
   scanInto(screen.getByPlaceholderText('Search products'), '2000000000015');
-  expect(productsPane().getByText('Price must be integer minor units')).not.toBeNull();
+  expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_MESSAGE_TOAST_ID, title: 'Price must be integer minor units' }));
   expect(screen.queryByText('Espresso added to cart')).toBeNull();
-  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', type: 'error', title: 'Couldn’t add to cart', description: 'Espresso' })]);
+  expect(getToasts()).toEqual([
+    expect.objectContaining({ id: 'pos-scan-alert', type: 'error', title: 'Couldn’t add to cart', description: 'Espresso' }),
+    expect.objectContaining({ id: TILL_MESSAGE_TOAST_ID }),
+  ]);
   expect(tones()).toEqual(['square 330', 'square 220']);
 });
 
@@ -1395,7 +1398,9 @@ test.each(['stored', 'in memory'])('a cashier switch that fails while the catalo
     fireEvent.click(screen.getByTestId('register-bar-avatar'));
     fireEvent.click(screen.getByTestId('user-sheet-user-b'));
     await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
-    expect(await screen.findByText('Could not switch cashier.')).not.toBeNull();
+    await waitFor(() => {
+      expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_CASHIER_TOAST_ID, title: 'Could not switch cashier.' }));
+    });
     expect(queryCartItem('Espresso')).not.toBeNull();
     expect(parkedTabs()).toHaveLength(0);
     if (parkedCarts) expect(await parkedCarts.find().exec()).toEqual([]);
