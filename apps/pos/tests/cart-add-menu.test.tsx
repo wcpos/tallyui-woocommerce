@@ -249,6 +249,15 @@ test('a custom item turned Virtual goes to the store as virtual at order.create 
   expect(payload.lines[0].custom).not.toHaveProperty('downloadable');
 }, 20_000);
 
+test('a custom item with both facts on goes to the store with both', async () => {
+  const { send } = await renderTill(FACTS);
+  const form = openGiftCard();
+  for (const fact of ['virtual', 'downloadable']) fireEvent.click(form.getByTestId(`charge-form-add-${fact}`));
+  const { version, payload } = await sentOrder(form, send);
+  expect(version).toBe(14);
+  expect(payload.lines[0].custom).toMatchObject({ virtual: true, downloadable: true });
+}, 20_000);
+
 test('with both rows left off the order carries neither fact and keeps its version', async () => {
   const { send } = await renderTill(FACTS);
   const form = openGiftCard();
