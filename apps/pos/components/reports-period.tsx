@@ -28,14 +28,15 @@ export function periodLabel(range: DayRange, preset: DatePreset | 'custom', loca
 }
 
 // v2 `screens/main/reports/date-button.tsx`: presets beside a range calendar, with a hint and Done footer.
-export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, now = new Date() }: {
+export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone, now = new Date() }: {
+  zone?: string;
   preset: DatePreset | 'custom'; range: DayRange; locale?: string; onPreset(next: DatePreset): void; onCustom?(range: DayRange): void; now?: Date;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<DayRange>(range);
   const { width } = useWindowDimensions();
   const wide = width >= NARROW_WIDTH;
-  const today = presetRange('today', now, 'device').from;
+  const today = presetRange('today', now, zone ?? 'device').from;
   const { label, dates } = periodLabel(range, preset, locale);
   const choose = (next: DatePreset) => {
     if (next !== preset) onPreset(next);
@@ -43,7 +44,7 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, now =
   };
   const apply = () => {
     const match = DATE_PRESETS.find(p => {
-      const candidate = presetRange(p, now, 'device');
+      const candidate = presetRange(p, now, zone ?? 'device');
       return draft.from === candidate.from && draft.to === candidate.to;
     });
     if (match) { if (match !== preset) onPreset(match); }

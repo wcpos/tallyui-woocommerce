@@ -8,7 +8,8 @@ import type { SalesTable } from '../lib/reports/sales-tables';
  * A Reports table dialog's printed report (v2 panels/document.ts `buildReportDocument`: the title, the scope, the
  * columns, the rows, the totals and when it was generated), printed the way the Sales summary is.
  */
-export function SalesTablePrint({ table, storeName, scope, locale = 'en-US' }: {
+export function SalesTablePrint({ table, storeName, scope, zone, locale = 'en-US' }: {
+  zone?: string;
   table: SalesTable; storeName: string; scope: string; locale?: string;
 }) {
   useEffect(() => {
@@ -19,7 +20,7 @@ export function SalesTablePrint({ table, storeName, scope, locale = 'en-US' }: {
     document.head.appendChild(style);
     return () => style.remove();
   }, []);
-  const printed = formatClosureDate(new Date().toISOString(), { timezone: 'device', locale: locale.replaceAll('_', '-') }).datetime;
+  const printed = formatClosureDate(new Date().toISOString(), { timezone: zone ?? 'device', locale: locale.replaceAll('_', '-') }).datetime;
   return (
     <View testID="sales-table-print" dataSet={{ print: 'table' }} style={{ display: 'none' }} className="gap-2 p-4">
       <Text accessibilityRole="header">{table.title}</Text>
