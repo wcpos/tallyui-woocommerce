@@ -27,7 +27,7 @@ export interface WedgeAttempt {
 }
 
 export interface WedgeDetectorOptions {
-  /** Read once per finished burst, so a change on the settings page applies to the next scan. */
+  /** Read for each space after the first key and when a non-empty burst ends. */
   getSettings?: () => ScanSettings;
   /** Every finished, non-empty burst, accepted or not (the settings test panel). */
   onAttempt?: (attempt: WedgeAttempt) => void;
@@ -42,7 +42,7 @@ export function stripBoundary(raw: string, settings: Pick<ScanSettings, 'prefix'
 }
 
 export interface WedgeDetector {
-  /** Feeds one KeyboardEvent.key. Returns true only for an Enter/Tab that ended an accepted scan. */
+  /** Returns true for Enter/Tab ending an accepted scan or a space within a burst whose average gap is below the threshold. */
   key(key: string): boolean;
   reset(): void;
   /** Date.now() at the first key of the burst onScan reports: the physical scan (TallyUI scanTimeOf times a wedge copy from it). */
@@ -101,7 +101,7 @@ export function createWedgeDetector(onScan: (code: string) => void, options: Wed
       last = t;
       clearTimeout(timer);
       timer = setTimeout(() => finish(), WEDGE_END_OF_SCAN_MS);
-      return false;
+      return key === ' ' && avg !== undefined && avg < getSettings().threshold;
     },
     reset,
     get startedAtMs() { return first; },
