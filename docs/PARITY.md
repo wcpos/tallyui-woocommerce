@@ -32,7 +32,7 @@ is not there yet.
    the till's tax and number-format overrides are locked; address tax needs the fork plugin.
 7. **Cart depth:** no line edit dialog, decimal quantities, stock guard, customer address edit, order meta or
    remove-undo; thin fee, shipping and custom-item forms.
-8. **No store pick, no store or register switch, no manager approval at close.**
+8. **No store pick, no store switch, no manager approval at close.**
 9. **English is hard-coded; no translations.**
 10. **Safety nets and online legs:** no root reset screen, no plugin-too-old gate, no tab take-over, no online product
     lookup on search or scan, and carts are never saved to the server.
@@ -73,7 +73,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 3 | Cloudflare bot-challenge handling | auth/hooks/bot-challenge.ts | none | MISSING | behaviour | S | A store behind a challenge just fails to connect |
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker. Sites with several Pro stores are not supported yet: orders do not say which store they were sold in, so WCPOS taxes them at the site's base address and they are missing from every store's reports (TallyUI/tallyui#3339; read in the code of plugin 2.0.11, not yet seen on a store). Sites with one store are not affected |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
-| 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store, switch register and desktop app are still missing. |
+| 6 | User sheet: switch store, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store and desktop app are still missing. |
 | 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
 | 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No licence status or release-notes link (WCPOS product facts) |
 
@@ -250,7 +250,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 134 | Register picker | core/pos/cart/register-picker.tsx | W/components/register-controls.tsx, W/lib/register/register-binding.ts | PARTIAL | behaviour | M | The picker, the automatic bind and the unreachable card are in; the live state of each register and Switch register are not |
+| 134 | Register picker | core/pos/cart/register-picker.tsx | W/components/register-controls.tsx, W/lib/register/register-binding.ts | PARTIAL | behaviour | M | The picker, the automatic bind, the unreachable card and Switch register are in; an open drawer blocks a switch here (v2 leaves it open for the next cashier) because sessions stay on this till until row 140; the live state of each register is not in (the connector gives none) |
 | 135 | Open register with float | open-register-card.tsx | L RegisterColumn | MATCH | – | – | |
 | 136 | Paid in, paid out, no sale | movement-sheet.tsx | L/components/src/register/movement-sheet.tsx | MATCH | – | – | "Open the drawer" has nothing behind it (row 129) |
 | 137 | Register panel, X-report | cart/register-panel.tsx | W/components/register-controls.tsx | PARTIAL | look | S | Since wiring pass 5 the panel is v2's right-hand sheet (`presentation="side"`, 4.2.0) with the store and opener in its header and Print X-report in its footer. Print X-report opens the report in v2's right-hand sheet, printed from there; the print error line is missing, since the browser's print call reports no failure. The sheet also has an "opened by" line that v2's panel lacks (v2 names the opener in its description only), and an unknown opener reads "Cashier #id" where v2 reads "Cashier" |

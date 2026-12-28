@@ -10,10 +10,12 @@ import { useSession } from '../lib/auth/session-context';
 import { cashierOptions } from '../lib/cashier/cashier-options';
 import { useIsWide } from '../lib/layout/wide';
 import { useIsOnline } from '../lib/online/online-status';
+import { useRegister } from '../lib/register/register-context';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
 import { AppRailArea, AppRailNavigate, AppRailShown } from './app-rail';
 import { CashierSheet } from './cashier-sheet';
+import { sheetRegister } from './cashier-sheet-register';
 import { DrawerSheet } from './drawer-content';
 import { NotificationBell } from './notification-bell';
 import { BarStatusPill, MenuIcon } from './register-bar-shell';
@@ -46,6 +48,7 @@ export function AreaHeader({ title, backTestID, onBack, gap = true, controls, me
 function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const outbox = useOutbox();
+  const register = useRegister() as ReturnType<typeof useRegister> | null;
   if (!auth?.session) return null;
   const { session, cashiers, switchCashier, startAddCashier, removeCashier, leaveAndSignOut } = auth;
   async function change(go: () => Promise<string | null>) {
@@ -57,6 +60,7 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   }
   return <View testID={testID}>
     <CashierSheet name={session.tokens.user.displayName} storeName={session.site.name} adminUrl={`${session.site.home}/wp-admin`}
+      register={sheetRegister(register, { blocked: 'Switch registers from the cart.', onSwitch: async () => false })}
       signedInAt={session.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       cashiers={cashierOptions(cashiers)}
       onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(startAddCashier); }}
