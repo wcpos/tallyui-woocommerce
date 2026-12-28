@@ -4,6 +4,7 @@ import { Button, Loader, OrderEditForm, Text } from '@tallyui/components';
 import type { StoreOrder, SyncContext } from '@tallyui/core';
 import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
+import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
 
@@ -11,6 +12,7 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
   connector: UseOrderEditOptions['connector']; context: SyncContext; order: StoreOrder; storageDegraded: boolean; canEditOrderStatus: boolean; onOrder(order: StoreOrder): void; onSaving(saving: boolean): void;
 }) {
   const outbox = useOutbox();
+  const sale = useUnsentSale(order.clientOrderId);
   const options = {
     connector, context, orderId: order.id, order,
     lock: {
@@ -39,9 +41,11 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
     <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       {/* The customer row is not built yet. */}
       <OrderEditForm note={edit.form.note} billingAddress={counted(edit.form.billingAddress && { ...edit.form.billingAddress, showEmail: true })} // Empty too: it can be added, and a kept one seen.
-        status={canEditOrderStatus ? counted(edit.form.status) : edit.form.status && {
+        status={canEditOrderStatus && sale === null ? counted(edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
-          reason: edit.form.status.reason ?? "Your account can't change the status of an order." }}
+          reason: edit.form.status.reason ?? (!canEditOrderStatus ? "Your account can't change the status of an order."
+            : sale === 'unsent' ? 'This till has not finished sending this sale. Its status can be changed after that.'
+            : "This till can't check its own sales right now. Try again in a moment.") }}
         shippingAddress={counted(edit.form.shippingAddress)} locked={edit.form.locked} />
     </ScrollView>
   );
