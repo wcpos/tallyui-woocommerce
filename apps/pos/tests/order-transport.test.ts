@@ -72,26 +72,15 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-test('acceptsCoupons true sends coupon_lines with the coupon code', async () => {
+test('a store supporting coupons receives coupon_lines with the coupon code', async () => {
   envelope = couponEnvelope;
-  await orderTransport(session, () => 't1', undefined, true).send([envelope]);
+  await orderTransport(session, () => 't1').send([envelope]);
   expect(fetchStub).toHaveBeenCalledTimes(1);
   const { payload } = JSON.parse(fetchStub.mock.calls[0][1]!.body as string);
   expect(payload.coupon_lines).toEqual([{ code: 'save10' }]);
 });
 
-test.each([false, () => false])('a closed acceptsCoupons gate rejects a coupon order as coupons_unsupported and nothing is sent', async acceptsCoupons => {
-  envelope = couponEnvelope;
-  const transport = orderTransport(session, () => 't1', undefined, acceptsCoupons);
-  await expect(transport.send([envelope])).resolves.toMatchObject({
-    kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: {
-      code: 'coupon_invalid', data: { storeCode: 'coupons_unsupported' },
-    } }],
-  });
-  expect(fetchStub).not.toHaveBeenCalled();
-});
-
-test('without acceptsCoupons a store below WCPOS 1.9.0 rejects a coupon order as coupons_unsupported and nothing is sent', async () => {
+test('a store below WCPOS 1.9.0 rejects a coupon order as coupons_unsupported and nothing is sent', async () => {
   envelope = couponEnvelope;
   siteVersion = '1.8.9';
   await expect(orderTransport(session, () => 't1').send([envelope])).resolves.toMatchObject({
@@ -107,7 +96,7 @@ test('a 400 woocommerce_rest_invalid_coupon is rejected as coupon_invalid with t
   fetchStub.mockResolvedValue(Response.json({
     code: 'woocommerce_rest_invalid_coupon', message: 'Coupon &quot;save10&quot; has <strong>expired</strong>.',
   }, { status: 400 }));
-  await expect(orderTransport(session, () => 't1', undefined, true).send([envelope])).resolves.toMatchObject({
+  await expect(orderTransport(session, () => 't1').send([envelope])).resolves.toMatchObject({
     kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: {
       code: 'coupon_invalid', message: 'Coupon "save10" has expired.',
       data: { storeCode: 'woocommerce_rest_invalid_coupon', couponCode: 'save10' },
@@ -222,19 +211,12 @@ test('pushes an inclusive discounted line with subtotal equal to total at the ne
   ]);
 });
 
-test.each([true, false])('sends two tenders only with acceptsPaymentsList=%s', async acceptsPaymentsList => {
+test('sends two tenders when the store advertises order_payments_list', async () => {
   envelope.payload.payments = [
     { clientPaymentId: 'cash', method: 'cash', amountMinor: 200 },
     { clientPaymentId: 'card', method: 'external', amountMinor: 400 },
   ];
-  const result = await orderTransport(session, () => 't1', acceptsPaymentsList).send([envelope]);
-  if (!acceptsPaymentsList) {
-    expect(result).toEqual({ kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: {
-      code: 'invalid_payload', message: 'WooCommerce orders take one payment.',
-    } }] });
-    expect(fetchStub).not.toHaveBeenCalled();
-    return;
-  }
+  const result = await orderTransport(session, () => 't1').send([envelope]);
   expect(result).toEqual({ kind: 'results', results: [{ id: envelope.id, status: 'applied',
     serverRefs: { orderId: '115', displayId: '115', totalMinor: 600 },
   }] });
@@ -254,7 +236,7 @@ test('two tenders are rejected when the store does not advertise order_payments_
     { clientPaymentId: 'cash', method: 'cash', amountMinor: 200 },
     { clientPaymentId: 'card', method: 'external', amountMinor: 400 },
   ];
-  await expect(orderTransport(session, () => 't1', true).send([envelope])).resolves.toEqual({
+  await expect(orderTransport(session, () => 't1').send([envelope])).resolves.toEqual({
     kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: {
       code: 'invalid_payload', message: 'WooCommerce orders take one payment.',
     } }],
@@ -283,7 +265,7 @@ describe('ADR-094 cash rounding', () => {
     envelope = toOrderCreateEnvelope(
       finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 5, cashRounding: true } }), 'test-device',
     );
-    return orderTransport(session, () => 't1', true).send([envelope]);
+    return orderTransport(session, () => 't1').send([envelope]);
   }
 
   function postedPayload() {
