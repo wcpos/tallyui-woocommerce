@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import type { SyncContext, TallyConnector } from '@tallyui/core';
 import type { PosOrder, StoreOrdersInRange } from '@tallyui/pos';
 import type { Session } from '../auth/session';
@@ -7,21 +7,20 @@ import { mergeRoomOrders, type RoomOrder } from './room-orders';
 export type ReportScope = 'store' | 'till';
 
 /**
- * useStoreOrdersInRange restarts its read at page 1 for a new context object, so the object
- * changes only with the connector or the site, and the token is read when each request is made.
+ * useStoreOrdersInRange restarts its read at page 1 for a new context object, so there is one per connector and site.
+ * Its headers read that site's newest token at each request; after a sign-out or a site change it keeps the last one.
  */
 export function useReportContext(connector: TallyConnector | undefined, session: Session | null): SyncContext | null {
-  const latest = useRef(session);
-  latest.current = session;
   const url = session?.site.wcposApiUrl;
-  return useMemo(() => {
-    if (!connector || !url) return null;
-    return { connectorId: connector.id, baseUrl: url,
-      get headers() {
-        return { ...connector.auth.getHeaders({ token: latest.current?.tokens.accessToken ?? '' }) };
-      },
-    };
+  const own = useMemo(() => {
+    if (!connector || !session || !url) return null;
+    const holder: { session: Session; context: SyncContext } = { session, context: { connectorId: connector.id, baseUrl: url,
+      get headers() { return { ...connector.auth.getHeaders({ token: holder.session.tokens.accessToken }) }; },
+    } };
+    return holder;
   }, [connector, url]);
+  if (own && session) own.session = session;
+  return own?.context ?? null;
 }
 
 export type StoreRoom = { orders: RoomOrder[] | null; line: string | null };

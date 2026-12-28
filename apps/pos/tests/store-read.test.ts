@@ -58,3 +58,28 @@ test('useReportContext keeps one object across renders and reads the latest toke
   rerender({ session: null });
   expect(result.current).toBeNull();
 });
+
+test.each([
+  ['a sign-in at another site', false],
+  ['a sign-out and a sign-in at another site', true],
+])('useReportContext: after %s the old object keeps the last token of its own site', (_name, signOut) => {
+  const connector = { id: 'woo', auth: { getHeaders: ({ token }: { token: string }) => ({ Authorization: 'Bearer ' + token }) } } as never;
+  const at = (url: string, accessToken: string) => ({ session: { site: { wcposApiUrl: url }, tokens: { accessToken } } as never });
+  const { result, rerender } = renderHook(({ session }: { session: Session | null }) => useReportContext(connector, session), {
+    initialProps: at('https://one.example/wp-json/wcpos/v2', 'one') as { session: Session | null },
+  });
+  const old = result.current!;
+  rerender(at('https://one.example/wp-json/wcpos/v2', 'one renewed'));
+  expect(result.current).toBe(old);
+  if (signOut) {
+    rerender({ session: null });
+    expect(result.current).toBeNull();
+    expect(old.headers).toEqual({ Authorization: 'Bearer one renewed' });
+  }
+  rerender(at('https://two.example/wp-json/wcpos/v2', 'two'));
+  expect(result.current).not.toBe(old);
+  expect(result.current!.baseUrl).toBe('https://two.example/wp-json/wcpos/v2');
+  expect(result.current!.headers).toEqual({ Authorization: 'Bearer two' });
+  expect(old.baseUrl).toBe('https://one.example/wp-json/wcpos/v2');
+  expect(old.headers).toEqual({ Authorization: 'Bearer one renewed' });
+});
