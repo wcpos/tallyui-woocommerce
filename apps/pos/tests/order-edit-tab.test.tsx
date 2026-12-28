@@ -66,7 +66,7 @@ function OrderStoreReady() {
 }
 
 const onePage = (...orders: StoreOrder[]) => async (_page: number): Promise<StoreOrderPage> => ({ orders, hasMore: false });
-async function openOrder(allowed = true, listed = order, list = onePage(listed)) {
+async function openOrder(allowed = true, listed = order, list = onePage(listed), canEditOrderStatus = true) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>();
   const storage = getRxStorageMemory();
   const history = { list, get: sync };
@@ -74,7 +74,7 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed))
     getOrders,
     orderEdit: { fields: ['customerNote', 'status', 'customer', 'billingAddress', 'shippingAddress'] as const, read, update },
   };
-  const orderEdit = { connector, context, storageDegraded: false };
+  const orderEdit = { connector, context, storageDegraded: false, canEditOrderStatus };
   const tree = (lock?: 'offline' | 'storage') => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={storage}>
@@ -111,9 +111,7 @@ test('a note is saved to the store and the totals stay', async () => {
   const amounts = () => ['order-modal-total-total', 'order-modal-payment'].map(id => screen.getByTestId(id).textContent);
   expect(amounts()).toEqual(['Total$6.00', 'Cash$6.00']);
   await typeNote();
-  for (const row of ['status', 'customer']) {
-    expect(screen.queryByTestId(`order-edit-form-${row}`)).toBeNull();
-  }
+  expect(screen.queryByTestId('order-edit-form-customer')).toBeNull();
   await pressSave();
   expect(update.mock.calls).toEqual([[context, '901', change]]);
   expect(note().value).toBe('Side door');
@@ -627,4 +625,117 @@ test('a refund made at the store is shown by a Sync', async () => {
   sync.mockResolvedValueOnce(dated('10:05', 600, { status: 'refunded' }));
   await press('order-modal-sync');
   expect([text('order-modal-status'), text('history-901-status')]).toEqual(['Refunded', 'Refunded']);
+});
+
+const pending = { value: 'pending', label: 'Pending payment' };
+const onHold = { value: 'on-hold', label: 'On hold' };
+const cancelled = { value: 'cancelled', label: 'Cancelled' };
+const options = [pending, onHold, cancelled];
+const pendingOrder = { ...order, status: 'pending', payments: [] };
+const statusRow = 'order-edit-form-status';
+const statuses = () => [text('order-modal-status'), text('history-901-status')];
+
+async function openPending(canEditOrderStatus = true) {
+  read.mockResolvedValue({ ...snapshot, status: { ...pending, options } });
+  getOrders.mockResolvedValue([{ ...pendingOrder, status: 'on-hold' }]);
+  const redraw = await openOrder(true, pendingOrder, undefined, canEditOrderStatus);
+  await screen.findByTestId(statusRow);
+  return redraw;
+}
+
+async function updateStatus(value: string) {
+  await press(`${statusRow}-select`);
+  fireEvent.click(await screen.findByTestId(`${statusRow}-select-${value}`));
+  expect(text(`${statusRow}-save`)).toBe('Update status');
+  await press(`${statusRow}-save`);
+}
+
+function expectReadOnly(label: string, reason: string) {
+  expect(text(`${statusRow}-value`)).toBe(label);
+  expect(text(`${statusRow}-reason`)).toBe(reason);
+  expect(screen.queryByTestId(`${statusRow}-select`)).toBeNull();
+  expect(screen.queryByTestId(`${statusRow}-save`)).toBeNull();
+}
+
+test.each([false, true])('Update status refreshes View and the list with a draft note %s', async draft => {
+  await openPending();
+  willSave({ status: { ...onHold, options } });
+  if (draft) await typeNote();
+  await updateStatus('on-hold');
+  expect(update.mock.calls).toEqual([[context, '901', { field: 'status', from: 'pending', to: 'on-hold' }]]);
+  expect(statuses()).toEqual(['On hold', 'On hold']);
+  if (draft) expect(note().value).toBe('Side door');
+});
+
+test('an unavailable status is explained and cannot be picked', async () => {
+  const unavailable = [{ ...cancelled, reason: 'Refund the payment first' }];
+  read.mockResolvedValueOnce({ status: { ...pending, options, unavailable } });
+  await openPending();
+  expect(text(`${statusRow}-unavailable-cancelled`)).toBe('Cancelled: Refund the payment first');
+  await press(`${statusRow}-select`);
+  await screen.findByTestId(`${statusRow}-select-on-hold`);
+  expect(screen.queryByTestId(`${statusRow}-select-cancelled`)).toBeNull();
+});
+
+test.each([true, false])('Completed keeps the store reason with status permission %s', async allowed => {
+  const value = { value: 'completed', label: 'Completed', options: [] };
+  read.mockResolvedValueOnce({ readOnly: { status: { value, reason: 'Not editable from Completed' } } });
+  await openOrder(true, order, undefined, allowed);
+  await screen.findByTestId(statusRow);
+  expectReadOnly('Completed', 'Not editable from Completed');
+});
+
+test('without status permission the note can still be saved', async () => {
+  await openPending(false);
+  expectReadOnly('Pending payment', "Your account can't change the status of an order.");
+  await typeNote();
+  await pressSave();
+  expect(update.mock.calls).toEqual([[context, '901', change]]);
+});
+
+test('a refused status says why and leaves View and the list alone', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'Order is closed' });
+  await openPending();
+  await updateStatus('on-hold');
+  expect(text(`${statusRow}-error`)).toBe('Order is closed');
+  expect(statuses()).toEqual(['Pending payment', 'Pending payment']);
+});
+
+test('a conflict uses the store status for the next update', async () => {
+  update.mockResolvedValue({ status: 'conflict', snapshot: { status: { ...onHold, options } } });
+  await openPending();
+  await updateStatus('cancelled');
+  expect(text(`${statusRow}-conflict`)).toContain('Changed in the store since you opened it');
+  expect(text(`${statusRow}-conflict`)).toContain('On hold');
+  await updateStatus('cancelled');
+  expect(updates()[1]).toEqual({ field: 'status', from: 'on-hold', to: 'cancelled' });
+});
+
+test('a saved status whose order cannot be read again warns once and keeps the old order', async () => {
+  willSave({ status: { ...onHold, options } });
+  getOrders.mockRejectedValueOnce(new Error('Disconnected'));
+  const redraw = await openPending();
+  await updateStatus('on-hold');
+  redraw();
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+  expect(statuses()).toEqual(['Pending payment', 'Pending payment']);
+});
+
+test('offline disables the picker and blocks a picked status', async () => {
+  const redraw = await openPending();
+  await press(`${statusRow}-select`);
+  fireEvent.click(await screen.findByTestId(`${statusRow}-select-on-hold`));
+  redraw('offline');
+  expect(disabled(`${statusRow}-select`)).toBe(true);
+  await press(`${statusRow}-save`);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('a saved cancellation turns the status read-only', async () => {
+  const status = { value: { ...cancelled, options: [] }, reason: 'Not editable from Cancelled' };
+  willSave({ readOnly: { status } });
+  getOrders.mockResolvedValueOnce([{ ...pendingOrder, status: 'cancelled' }]);
+  await openPending();
+  await updateStatus('cancelled');
+  expectReadOnly('Cancelled', 'Not editable from Cancelled');
 });

@@ -68,6 +68,10 @@ test('another cashier gets a context of their own', () => {
 test('only a cashier who may reopen sales gets the edit', () => {
   const { rerender } = render(<Orders />);
   expect(mocks.orderEdit).toBeDefined();
+  expect(mocks.orderEdit).toMatchObject({ canEditOrderStatus: false });
+  open({ ...mayReopen, granted: [...mayReopen.granted, 'edit_woocommerce_pos_order_status'] });
+  rerender(<Orders />);
+  expect(mocks.orderEdit).toMatchObject({ canEditOrderStatus: true });
   for (const [cashier, withConnector] of [
     [{ known: true, granted: [], registry: true }, connector],
     [{ known: false, reason: 'Unavailable', registry: true }, connector],
@@ -81,4 +85,5 @@ test('only a cashier who may reopen sales gets the edit', () => {
   open({ known: true, granted: [], registry: false });
   rerender(<Orders />);
   expect(mocks.orderEdit).toBeDefined();
+  expect(mocks.orderEdit).toMatchObject({ canEditOrderStatus: true });
 });
