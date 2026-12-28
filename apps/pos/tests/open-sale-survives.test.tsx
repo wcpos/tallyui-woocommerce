@@ -607,8 +607,12 @@ test('row 21: after a failed save an answer of Card alone leaves the tiles and b
   expect(await storedOrders()).toEqual([]);
 });
 
-test('row 22: a sale paid in full completes with every method of the store switched off', async () => {
-  await reloadWithFourHeld({}, draft => { storeSends([off(cashRow), off(cardRow)]); draft.payments[0].amountMinor = 1000; });
+test.each(['with a time', 'without a time'])('row 22: a sale paid in full completes with every method of the store switched off (%s)', async timing => {
+  await reloadWithFourHeld({}, draft => {
+    storeSends([off(cashRow), off(cardRow)]);
+    draft.payments[0].amountMinor = 1000;
+    if (timing === 'without a time') delete draft.payments[0].takenAt;
+  });
   await waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
   await openCheckout();
   expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
