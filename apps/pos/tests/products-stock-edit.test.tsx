@@ -39,16 +39,37 @@ function renderScreen({ granted = [...NO_VARIATIONS, 'edit_product'], plain = fa
 
 const setWidth = (width: number) => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
 const cell = (id: number) => within(screen.getByTestId(`product-cell-stock_quantity-${id}`));
-const field = (id: number) => cell(id).getByTestId<HTMLInputElement>('product-edit-stockOnHand');
+const field = (id: number) => cell(id).getByTestId('product-edit-stockOnHand');
+const KEYPAD = 'product-edit-stockOnHand-keypad';
+const typed = () => screen.getByTestId('product-edit-stockOnHand-value').textContent;
 const openVariations = () => fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
 const inline = () => localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ variationsStyle: 'inline' }));
 
-/** Focus reads the store's value; the text is typed once it is in. */
+/** Opening the keypad reads the store's value. A browser's click also focuses the button. */
+const openKeypad = (id: number) => act(async () => { field(id).focus(); fireEvent.click(field(id)); });
+const press = (...keys: string[]) => keys.forEach(key => fireEvent.click(screen.getByTestId(`${KEYPAD}-key-${key}`)));
 async function type(id: number, text: string) {
-  await act(async () => field(id).focus());
-  fireEvent.change(field(id), { target: { value: text } });
+  await openKeypad(id);
+  press(...text);
+  expect(typed()).toBe(text);
 }
-const leave = (id: number) => act(async () => field(id).blur());
+const leave = () => act(async () => { fireEvent.click(screen.getByTestId('product-edit-stockOnHand-done')); });
+
+/** Keys on what has the focus, `gapMs` apart (100 is a hand, 5 a scanner); then the 150 ms end of a scan passes. */
+function typeKeys(keys: string[], gapMs: number) {
+  vi.useFakeTimers();
+  try {
+    for (const key of keys) {
+      for (const event of ['keydown', 'keyup']) {
+        act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent(event, { key, bubbles: true, cancelable: true })); });
+      }
+      act(() => { vi.advanceTimersByTime(gapMs); });
+    }
+    act(() => { vi.advanceTimersByTime(200); });
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 beforeEach(() => {
   setWidth(1000);
@@ -68,25 +89,27 @@ const change = { field: 'stockOnHand', from: 10, to: 7, locationId: null };
 
 test('S1: a count typed on a simple product is sent once when the field is left, and prices stay text', async () => {
   renderScreen();
-  expect(field(80).value).toBe('10');
+  expect(field(80).textContent).toBe('10');
   await type(80, '7');
   expect(update).not.toHaveBeenCalled();
-  await leave(80);
+  await leave();
   expect(update.mock.calls.map(([, ...sent]) => sent)).toEqual([[{ productId: '80' }, change]]);
-  expect(field(80).value).toBe('7');
+  expect(field(80).textContent).toBe('7');
   const price = screen.getByTestId('product-cell-price-80');
   expect(price.textContent).toBe('$3.00');
   expect(price.querySelector('input')).toBeNull();
+  // The library's price triggers are product-edit-basePrice and product-edit-salePrice.
+  expect(price.querySelector('[data-testid^="product-edit-"]')).toBeNull();
 });
 
 test('S1: when a sale came between, the row shows the store\'s count and not the typed one', async () => {
   update.mockResolvedValue({ status: 'saved', snapshot: snapshot(6) });
   const rerender = renderScreen();
   await type(80, '7');
-  await leave(80);
+  await leave();
   expect(update.mock.calls.map(([, ...sent]) => sent)).toEqual([[{ productId: '80' }, change]]);
   rerender([{ ...espresso, stock_quantity: 6 }, shirt]);
-  expect(field(80).value).toBe('6');
+  expect(field(80).textContent).toBe('6');
 });
 
 test.each(['inline', 'drill'])('S2: a variation is sent with its parent (%s style)', async style => {
@@ -95,9 +118,9 @@ test.each(['inline', 'drill'])('S2: a variation is sent with its parent (%s styl
   openVariations();
   expect(screen.queryByTestId('products-variations-surface') !== null).toBe(style === 'drill');
   await type(104, '7');
-  await leave(104);
+  await leave();
   expect(update.mock.calls.map(([, ...sent]) => sent)).toEqual([[{ productId: '102', variantId: '104' }, change]]);
-  expect(field(104).value).toBe('7');
+  expect(field(104).textContent).toBe('7');
 });
 
 test('S3: the switch on a variable parent reads first, then turns stock management off', async () => {
@@ -114,17 +137,22 @@ test('S3: the switch on a variable parent reads first, then turns stock manageme
 test('S4: a pull while typing leaves the focus and the typed text', async () => {
   const rerender = renderScreen();
   await type(80, '7');
-  const typed = field(80);
+  const trigger = field(80), focused = document.activeElement;
+  expect(screen.getByTestId('product-edit-stockOnHand-dialog').contains(focused)).toBe(true);
   rerender([{ ...espresso, stock_quantity: 9 }, { ...shirt }]);
-  expect(field(80)).toBe(typed);
-  expect(document.activeElement).toBe(typed);
-  expect(typed.value).toBe('7');
+  expect(field(80)).toBe(trigger);
+  expect(screen.getByTestId('product-edit-stockOnHand-dialog').contains(focused)).toBe(true);
+  expect(document.activeElement).toBe(focused);
+  expect(typed()).toBe('7');
 });
 
 test('S5: a fraction is not sent', async () => {
   renderScreen();
-  await type(80, '1.5');
-  await leave(80);
+  // Without places the keypad draws no decimal key, but it takes the typed one.
+  await openKeypad(80);
+  typeKeys([...'1.5'], 100);
+  expect(typed()).toBe('1.5');
+  await leave();
   expect(update).not.toHaveBeenCalled();
   expect(cell(80).getByTestId('product-edit-error').textContent).toBe('Enter a whole number.');
 });
@@ -133,17 +161,17 @@ test('S6: a refused count shows the store\'s reason and goes back', async () => 
   update.mockResolvedValue({ status: 'refused', code: 'invalid', message: 'Stock is locked.' });
   renderScreen();
   await type(80, '7');
-  await leave(80);
+  await leave();
   expect(cell(80).getByTestId('product-edit-notice').textContent).toContain('Stock is locked.');
-  expect(field(80).value).toBe('10');
+  expect(field(80).textContent).toBe('10');
 });
 
 test('S7: a variation on its parent\'s stock shows no count before it is read', () => {
   inline();
   renderScreen();
   openVariations();
-  expect(field(105).value).toBe('');
-  expect(field(104).value).toBe('10');
+  expect(field(105).textContent).toBe('—');
+  expect(field(104).textContent).toBe('10');
 });
 
 test('S8: without edit_product a variation is text with the reason, and its parent has the field', () => {
@@ -178,4 +206,57 @@ test('S10: the narrow list has no field and no switch', () => {
   renderScreen();
   expect(screen.getByText('Espresso')).toBeTruthy();
   noEditor();
+});
+
+/** The row shows 10 and the read is held open while the cashier enters `keys`; then the store answers 7: a sale elsewhere. */
+async function enterDuringRead(keys: string[], entered: string, done: string) {
+  let answer!: (value: ReturnType<typeof snapshot>) => void;
+  read.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  renderScreen();
+  expect(field(80).textContent).toBe('10');
+  await openKeypad(80);
+  press(...keys);
+  expect(typed()).toBe(entered);
+  if (done === 'before') await leave();
+  expect(update).not.toHaveBeenCalled();
+  await act(async () => answer(snapshot(7)));
+  if (done === 'before') return;
+  expect(typed()).toBe(entered);
+  await leave();
+}
+
+test.each(['after', 'before'])('N1: the store\'s count is kept when the typed count goes back to the one shown, Done %s the answer (#755)', async done => {
+  await enterDuringRead(['1', '0', '0', 'backspace'], '10', done);
+  expect(update).not.toHaveBeenCalled();
+  expect(field(80).textContent).toBe('7');
+});
+
+test.each(['after', 'before'])('N2: another count typed while the store was read is sent from the store\'s count, Done %s the answer (#755)', async done => {
+  update.mockResolvedValue({ status: 'saved', snapshot: snapshot(12) });
+  await enterDuringRead(['1', '2'], '12', done);
+  expect(update.mock.calls.map(([, ...sent]) => sent)).toEqual([[{ productId: '80' }, { ...change, from: 7, to: 12 }]]);
+  expect(field(80).textContent).toBe('12');
+});
+
+test('N3: a scan drops the open stock keypad and writes nothing (#755)', async () => {
+  renderScreen();
+  await openKeypad(80);
+  // dropKeypadEntry's selector (lib/scan/use-wedge-scanner.ts) finds the library's keypad.
+  expect(document.querySelector('[data-testid^="product-edit-"][data-testid$="-keypad"]')).not.toBeNull();
+  // Espresso's own code: the scan also searches for it, and its row stays.
+  typeKeys([...espresso.global_unique_id, 'Enter'], 5);
+  expect(screen.queryByTestId(KEYPAD)).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  expect(field(80).textContent).toBe('10');
+});
+
+test('N4: Escape drops the typed count (#755)', async () => {
+  renderScreen();
+  await openKeypad(80);
+  typeKeys(['7'], 100);
+  expect(typed()).toBe('7');
+  typeKeys(['Escape'], 100);
+  expect(screen.queryByTestId(KEYPAD)).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  expect(field(80).textContent).toBe('10');
 });
