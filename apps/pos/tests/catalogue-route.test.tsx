@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => {
     till: {} as SaleScreenProps,
     leaveAndSignOut: vi.fn(async () => null),
     switchCashier: vi.fn(async (_uuid: string): Promise<string | null> => null),
-    catalogueState: {} as { catalogue: object | null; error: string | undefined },
+    catalogueState: {} as { catalogue: object | null; error: string | undefined; productsLoaded?: boolean; productsDownloaded?: boolean },
     signOut: vi.fn(() => { calls.push('signOut'); }),
     router: {
       replace: vi.fn((href: string) => { calls.push(`replace:${href}`); }),
@@ -124,6 +124,14 @@ test("the till's Sign out parks first, and a switch to a cashier no longer in th
   expect(await mocks.till.onSwitchCashier!('gone')).toBe('Could not switch cashier. Check the connection and try again.');
   mocks.switchCashier.mockRejectedValueOnce(new SessionExpiredError());
   expect(await mocks.till.onSwitchCashier!('gone')).toBe("This cashier's sign-in has expired. Use Another account to sign them in again.");
+});
+
+test("the till gets the products' own signals", () => {
+  mocks.catalogueState = { catalogue: {
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+  }, error: undefined, productsLoaded: true, productsDownloaded: false };
+  render(<Catalogue />, { wrapper: StoreSettingsProvider });
+  expect([mocks.till.productsLoaded, mocks.till.productsDownloaded]).toEqual([true, false]);
 });
 
 test("the till lists each cashier's open carts", () => {

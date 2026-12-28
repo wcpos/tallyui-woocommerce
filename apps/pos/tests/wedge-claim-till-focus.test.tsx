@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import type { CommandTransport } from '@tallyui/pos';
+import { wedgeRule, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
@@ -239,6 +239,33 @@ test('a quantity typed by hand on the open keypad still applies with Enter (#794
   typeKeys([...'4711', 'Enter'], 100);
   expect(screen.queryByTestId('quantity-popover-keypad')).toBeNull();
   expect(quantities()).toEqual([['Edit quantity of Cold Brew', '4711']]);
+});
+
+test('a four-digit scan closes the quantity keypad before its Enter (6.60.0)', () => {
+  openShortCodeTill();
+  openLineQuantity('Cold Brew');
+  expect(screen.getByTestId('quantity-popover').contains(document.activeElement)).toBe(true);
+  vi.useFakeTimers();
+  const press = (key: string) => act(() => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    vi.advanceTimersByTime(5);
+  });
+  for (const key of '4711') press(key);
+  const keypadBeforeEnter = screen.queryByTestId('quantity-popover-keypad');
+  press('Enter');
+  // The closed keypad swallows keys for 150 ms: let that end before the next test.
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(keypadBeforeEnter).toBeNull();
+  expect(quantities()).toEqual(BOTH_ONCE);
+});
+
+test('the keypads\' scan rule follows this till\'s settings without a render, until the scanner unmounts (6.60.0)', () => {
+  const view = render(<Area onScan={() => {}} />);
+  expect(wedgeRule()).toMatchObject({ threshold: 24, minChars: 8 });
+  localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify({ threshold: 40, minChars: 5, prefix: '', suffix: '' }));
+  expect(wedgeRule()).toMatchObject({ threshold: 40, minChars: 5 });
+  view.unmount();
+  expect(wedgeRule()).toMatchObject({ threshold: 24, minChars: 8 });
 });
 
 const FADING_KEYPAD = <div style={{ pointerEvents: 'none' }}><div data-testid="quantity-popover-keypad" /></div>;

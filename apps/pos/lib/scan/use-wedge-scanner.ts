@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { merge, Subject } from 'rxjs';
-import { dedupeScans, SCAN_DEDUP_WINDOW_MS, scanTimeOf, useScanHub, type ScanEvent } from '@tallyui/pos';
+import { dedupeScans, SCAN_DEDUP_WINDOW_MS, scanTimeOf, useScanHub, useWedgeRule, type ScanEvent } from '@tallyui/pos';
 import { readScanSettings } from './scan-settings';
 import { createWedgeDetector, type WedgeAttempt } from './wedge';
 
@@ -28,6 +28,12 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
   const latestOnAttempt = useRef(onAttempt);
   latestOnAttempt.current = onAttempt;
   const hub = useScanHub();
+  // The cart keypads judge a scan by this rule, not by the defaults. Getters: the settings can change without a render here.
+  useWedgeRule({
+    enabled: active,
+    get threshold() { return readScanSettings().threshold; },
+    get minChars() { return readScanSettings().minChars; },
+  });
   useEffect(() => {
     if (!active) return;
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
