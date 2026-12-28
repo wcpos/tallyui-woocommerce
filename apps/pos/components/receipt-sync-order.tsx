@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button, Text } from '@tallyui/components';
 import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
+import { useFormatStoreMoney } from '../lib/money/store-money';
+import { totalsApart, totalsApartReason } from '../lib/orders/use-refused-orders';
 import { toast } from '../lib/toast/toast';
 
 // v2 common.failed_to_save_order (core.json:657); v2 pos_cart.order_synced is core.json:34, :38.
@@ -20,10 +22,11 @@ export function isNeverStored(order: SyncState | undefined): boolean {
 
 // v2 receipt-actions.tsx:24-38: "Save to store", disabled while it works; v2 hooks/use-sync-order.ts pushes the order again.
 export function ReceiptSyncOrder({ posOrder, onRequeue }: {
-  posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error' | 'storeOrderId' | 'storeSettlement'> | undefined;
+  posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error' | 'currency' | 'storeOrderId' | 'storeSettlement'> | undefined;
   onRequeue(orderIds: string[]): Promise<number>;
 }): JSX.Element | null {
   const guard = useRef(false);
+  const fmt = useFormatStoreMoney();
   const [busy, setBusy] = useState(false);
   // The updatedAt at the press: requeue keeps the commandId for some refusals (SAME_COMMAND_CODES, @tallyui/pos 6.19.0)
   // but always writes a new updatedAt, so a copy still carrying it is stale.
@@ -35,12 +38,13 @@ export function ReceiptSyncOrder({ posOrder, onRequeue }: {
     if (posOrder.syncStatus === 'applied' && posOrder.serverRefs?.orderId) {
       toast({ id, type: 'success', title: `Order #${posOrder.serverRefs.displayId ?? posOrder.serverRefs.orderId} synced` });
     } else if (posOrder.syncStatus === 'rejected') {
-      toast({ id, type: 'error', title: SYNC_FAILED_TITLE });
+      const apart = totalsApart(posOrder);
+      toast({ id, type: 'error', title: SYNC_FAILED_TITLE, ...(apart && { description: totalsApartReason(apart, fmt) }) });
     } else return; // pending: the store line already says "Awaiting store".
     guard.current = false;
     setWatching(null);
     setBusy(false);
-  }, [watching, posOrder]);
+  }, [watching, posOrder, fmt]);
 
   async function press() {
     if (guard.current || !posOrder) return;

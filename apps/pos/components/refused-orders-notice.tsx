@@ -28,7 +28,7 @@ export function RefusedOrdersNotice({ orders, onOpen, onReview, className }: {
       <View key={order.id} testID={`orders-attention-row-${order.id}`} className="flex-row items-center justify-between gap-2">
         <Text className="flex-1">{`${orderReference(order)} — ${mismatch
           ? `The store recorded ${fmt({ amount: mismatch.serverMinor, currency: order.currency })} for this sale, but the till charged ${fmt({ amount: mismatch.expectedMinor, currency: order.currency })}.`
-          : refusedReason(order)}`}</Text>
+          : refusedReason(order, fmt)}`}</Text>
         <Button variant="ghost" size="sm" testID={`orders-attention-open-${order.id}`} onPress={() => onOpen(order)}><Text>Open order</Text></Button>
         {mismatch && orders && <Button variant="ghost" size="sm" testID={`orders-attention-handled-${order.id}`}
           // A failure leaves the row in place, so the cashier sees it was not taken.

@@ -38,6 +38,17 @@ test('names the refused sales with their reason and leaves out pending, applied 
   for (const id of ['p1', 'a1', 'ro']) expect(screen.queryByTestId(`orders-attention-row-${id}`)).toBeNull();
 });
 
+test.each([
+  { displayId: '85', currency: 'USD', reason: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again.' },
+  { displayId: '1007', currency: 'EUR', reason: 'Order #1007 comes to €13.20 in WooCommerce, but this till charged €12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to €12.00, then send this sale again.' },
+])('a refusal over the total names order #$displayId and both amounts in $currency', async ({ displayId, currency, reason }) => {
+  await insertOrder('r1', { syncStatus: 'rejected', currency, totalMinor: 1200,
+    error: { code: 'invalid_payload', message: `WooCommerce order #${displayId} totals 13.20 but the till charged 12.00; no payment was recorded on it.`,
+      data: { orderId: '85', displayId, storeCode: 'total_mismatch', tillMinor: 1200, serverMinor: 1320 } } });
+  render(<RefusedOrdersNotice orders={orders} onOpen={vi.fn()} />);
+  expect((await screen.findByTestId('orders-attention-row-r1')).textContent).toContain(reason);
+});
+
 test('one refusal reads in the singular', async () => {
   await insertOrder('r1', { syncStatus: 'rejected' });
   render(<RefusedOrdersNotice orders={orders} onOpen={vi.fn()} />);

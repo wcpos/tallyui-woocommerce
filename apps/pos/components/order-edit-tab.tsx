@@ -3,7 +3,9 @@ import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderEditForm, Text } from '@tallyui/components';
 import type { StoreOrder, SyncContext } from '@tallyui/core';
 import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
+import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
+import { totalsApartReason } from '../lib/orders/use-refused-orders';
 import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
@@ -17,7 +19,9 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
 }) {
   const outbox = useOutbox();
   const sale = useUnsentSale(order.clientOrderId);
+  const fmt = useFormatStoreMoney();
   const saleReason = sale === null || (order.createdVia !== 'woocommerce-pos' && (sale === 'absent' || sale === 'unknown')) ? null
+    : typeof sale === 'object' ? `${totalsApartReason(sale, fmt)} Send again is in Health, under Database.`
     : {
       unsent: 'This till has not finished sending this sale. Its status can be changed after that.',
       refused: 'The store refused this sale. Send it again from Health, Database first.',

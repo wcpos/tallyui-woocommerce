@@ -47,6 +47,19 @@ test.each([
   expect(result.current).toBe(expected);
 });
 
+test('a refusal over the total gives both amounts until the sale is sent again and applied', () => {
+  const { result } = renderHook(() => useUnsentSale('A'));
+  const sale = { ...applied, totalMinor: 1200 };
+  act(() => read.next([{ ...sale, syncStatus: 'rejected', error: { code: 'invalid_payload',
+    message: 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.',
+    data: { orderId: '85', displayId: '85', storeCode: 'total_mismatch', tillMinor: 1200, serverMinor: 1320 } } }]));
+  expect(result.current).toStrictEqual({ reference: '85', tillMinor: 1200, serverMinor: 1320, currency: 'USD' });
+  act(() => read.next([{ ...sale, syncStatus: 'pending' }]));
+  expect(result.current).toBe('unsent');
+  act(() => read.next([sale]));
+  expect(result.current).toBeNull();
+});
+
 test('a failed read replaces the previous answer with unknown', () => {
   const { result } = renderHook(() => useUnsentSale('A'));
   act(() => read.next([applied]));

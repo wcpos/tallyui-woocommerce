@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { isRequeueableOrder, watchFresh } from '@tallyui/pos';
 import { useOutbox } from '../sale/outbox-context';
+import { totalsApart, type TotalsApart } from './use-refused-orders';
 
-type SaleState = 'unsent' | 'refused' | 'absent' | 'unknown' | null;
+type SaleState = 'unsent' | 'refused' | TotalsApart | 'absent' | 'unknown' | null;
 
 export function useUnsentSale(saleId: string | undefined): SaleState {
   const outbox = useOutbox();
@@ -15,7 +16,7 @@ export function useUnsentSale(saleId: string | undefined): SaleState {
     const subscription = watchFresh(orders, { selector: { id: saleId } }).subscribe({
       next: ([row]) => {
         const state = !row ? 'absent' : row.syncStatus === 'pending' ? 'unsent'
-          : row.syncStatus === 'rejected' && isRequeueableOrder(row) ? 'refused' : null;
+          : row.syncStatus === 'rejected' && isRequeueableOrder(row) ? totalsApart(row) ?? 'refused' : null;
         setAnswer({ orders, saleId, state });
       },
       error: () => setAnswer(null),

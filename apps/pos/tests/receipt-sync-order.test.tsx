@@ -16,6 +16,7 @@ import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import * as toasts from '../lib/toast/toast';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeCash } from './tender-helpers';
@@ -71,8 +72,8 @@ type Send = CommandTransport<OrderCreateEnvelope>['send'];
 
 const applied = (envelope: OrderCreateEnvelope) => ({ id: envelope.id, status: 'applied' as const,
   serverRefs: { orderId: '305', displayId: '305', totalMinor: 300 } });
-const rejected = (envelope: OrderCreateEnvelope, code = 'store_configuration') => ({ id: envelope.id, status: 'rejected' as const,
-  error: { code, message: 'A store setting needs changing.' } });
+const rejected = (envelope: OrderCreateEnvelope, code = 'store_configuration', message = 'A store setting needs changing.',
+  data?: Record<string, unknown>) => ({ id: envelope.id, status: 'rejected' as const, error: { code, message, ...(data && { data }) } });
 
 // The store holds an applied answer until the test releases it (never, for a sale the store has not heard); it refuses at once.
 function gated(answer: typeof applied | typeof rejected) {
@@ -94,7 +95,7 @@ function refuseThenApply() {
   });
 }
 
-async function sellEspresso(send: Send) {
+async function sellEspresso(send: Send, quantity = 1) {
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
@@ -106,9 +107,10 @@ async function sellEspresso(send: Send) {
     </SessionProvider>,
   );
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
-  fireEvent.click(screen.getByText('Espresso'));
+  const espresso = screen.getByText('Espresso');
+  for (let i = 0; i < quantity; i++) fireEvent.click(espresso);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await takeCash(300);
+  await takeCash(300 * quantity);
   await vi.waitFor(() => expect(screen.getByTestId('receipt-order')).not.toBeNull());
 }
 
@@ -156,14 +158,28 @@ test('a refused sale\'s receipt offers Save to store; pressing it resends the sa
 }, 20_000);
 
 test('a resend the store refuses again toasts Failed to save order and offers the button again', async () => {
+  const toast = vi.spyOn(toasts, 'toast');
   const { send } = gated(rejected);
   await sellEspresso(send);
   await vi.waitFor(() => expect(screen.getByTestId(BUTTON)).not.toBeNull());
   fireEvent.click(screen.getByTestId(BUTTON));
   await vi.waitFor(() => expect(getToasts().some(t => t.type === 'error' && t.title === 'Failed to save order')).toBe(true));
+  expect(toast.mock.calls.find(([item]) => item.title === 'Failed to save order')![0]).not.toHaveProperty('description');
   await vi.waitFor(() => expect(screen.getByTestId(BUTTON).getAttribute('aria-disabled')).not.toBe('true'));
   expect(screen.getByTestId('receipt-store-line').textContent).toBe(NOT_SAVED);
   expect(send).toHaveBeenCalledTimes(2);
+}, 20_000);
+
+test('a resend refused over the total explains how to correct the order in the failure toast', async () => {
+  const { send } = gated((envelope: OrderCreateEnvelope) => rejected(envelope, 'invalid_payload',
+    'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.',
+    { orderId: '85', displayId: '85', storeCode: 'total_mismatch', tillMinor: 1200, serverMinor: 1320 }));
+  await sellEspresso(send, 4);
+  fireEvent.click(await screen.findByTestId(BUTTON));
+  await vi.waitFor(() => expect(getToasts()).toContainEqual(expect.objectContaining({
+    type: 'error', title: 'Failed to save order',
+    description: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again.',
+  })));
 }, 20_000);
 
 test('the Orders receipt of a refused sale offers Save to store, and resending it clears the line with the receipt still open', async () => {
@@ -212,7 +228,7 @@ test('no Save to store while the sale awaits the store, once it is saved, or whe
   expect(screen.queryByTestId(BUTTON)).toBeNull();
 }, 20_000);
 
-const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });
+const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', currency: 'USD', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });
 
 // requeue() skips what isRequeueableOrder refuses (@tallyui/pos 6.19.0), so the button never offers it.
 test('no Save to store for an admin-rejected sale', () => {
