@@ -17,6 +17,44 @@ test('fast digits end with Enter and emit once', () => {
   expect(onScan).toHaveBeenCalledOnce();
 });
 
+test('a fast scan consumes its internal space and keeps it in the code', () => {
+  const onScan = vi.fn();
+  const detector = createWedgeDetector(onScan);
+  for (const key of 'ABC 12345') {
+    expect(detector.key(key)).toBe(key === ' ');
+    vi.advanceTimersByTime(5);
+  }
+  expect(detector.key('Enter')).toBe(true);
+  expect(onScan).toHaveBeenCalledExactlyOnceWith('ABC 12345');
+});
+
+test('a slowly typed code leaves its space alone', () => {
+  const detector = createWedgeDetector(vi.fn());
+  for (const key of 'ABC 12345') {
+    expect(detector.key(key)).toBe(false);
+    vi.advanceTimersByTime(100);
+  }
+});
+
+test('a space passes through as the first key or after a burst times out', () => {
+  const detector = createWedgeDetector(vi.fn());
+  expect(detector.key(' ')).toBe(false);
+  vi.advanceTimersByTime(5);
+  detector.key('A');
+  vi.advanceTimersByTime(151);
+  expect(detector.key(' ')).toBe(false);
+});
+
+test('a space after 40 ms passes through by default but is consumed with a 60 ms threshold', () => {
+  const fallback = createWedgeDetector(vi.fn());
+  const configured = createWedgeDetector(vi.fn(), { getSettings: () => ({ ...DEFAULT_SCAN_SETTINGS, threshold: 60 }) });
+  fallback.key('A');
+  configured.key('A');
+  vi.advanceTimersByTime(40);
+  expect(fallback.key(' ')).toBe(false);
+  expect(configured.key(' ')).toBe(true);
+});
+
 test('fast digits without a terminator emit after 150 ms', () => {
   const onScan = vi.fn();
   const detector = createWedgeDetector(onScan);
@@ -67,6 +105,37 @@ test('the hook accepts a document burst and prevents the terminating Enter', () 
   document.dispatchEvent(enter);
   expect(onScan).toHaveBeenCalledExactlyOnceWith(code);
   expect(enter.defaultPrevented).toBe(true);
+});
+
+test('the hook prevents a scanned space on a focused button but lets a slow space through', () => {
+  const onScan = vi.fn();
+  renderHook(() => useWedgeScanner(onScan, true));
+  const button = document.createElement('button');
+  document.body.appendChild(button);
+  button.focus();
+  const seen: string[] = [];
+  const listener = (event: KeyboardEvent) => seen.push(event.key);
+  document.addEventListener('keydown', listener);
+  try {
+    for (const key of [...'ABC 12345', 'Enter']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      if (key === ' ') expect(event.defaultPrevented).toBe(true);
+      vi.advanceTimersByTime(5);
+    }
+    expect(seen).toEqual([...'ABC12345']);
+    expect(onScan).toHaveBeenCalledExactlyOnceWith('ABC 12345');
+
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'A', bubbles: true, cancelable: true }));
+    vi.advanceTimersByTime(100);
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    button.dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(false);
+    expect(seen).toEqual([...'ABC12345A ']);
+  } finally {
+    document.removeEventListener('keydown', listener);
+    button.remove();
+  }
 });
 
 test('the hook ignores bursts in an input', () => {
