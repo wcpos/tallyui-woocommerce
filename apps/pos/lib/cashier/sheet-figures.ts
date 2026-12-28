@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import type { PosOrder } from '@tallyui/pos';
 import { formatStoreMoney, plainMoney, type StoreMoney } from '../money/store-money';
+import { rangeBounds, storeDay } from '../reports/sales-room';
 import { dayRange } from '../reports/today-sales';
+import { zoneParts } from '../time/store-zone';
 
 export interface SalesTotal { count: number; totalMinor: number }
 
-export function tillSinceTime(signedInAtMs: number): string {
-  const date = new Date(signedInAtMs);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+export function tillSinceTime(signedInAtMs: number, zone?: string): string {
+  const { hour, minute } = zoneParts(new Date(signedInAtMs), zone);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
 export function tillAgeLabel(fromMs: number, nowMs: number): string {
@@ -26,10 +28,15 @@ export function cashierSalesTotal(
   return { count: sales.length, totalMinor: sales.reduce((sum, order) => sum + order.totalMinor, 0) };
 }
 
-/** Live total of this cashier's sales today (device-local day, fixed when the hook mounts).
+/** Live total of this cashier's sales today (the store's day, or the device's without a zone: fixed at mount, made again only when the zone changes).
  * Called at the sheet's top level so sales are counted while closed (v2 user-sheet.tsx:496). */
-export function useCashierSalesToday(orders: RxCollection<PosOrder> | null | undefined, cashierRef: string, currency: string): SalesTotal {
-  const [range] = useState(() => dayRange(new Date()));
+export function useCashierSalesToday(orders: RxCollection<PosOrder> | null | undefined, cashierRef: string, currency: string, zone?: string): SalesTotal {
+  const range = useMemo(() => {
+    const now = new Date();
+    if (!zone) return dayRange(now);
+    const day = storeDay(now, zone);
+    return rangeBounds({ from: day, to: day }, zone);
+  }, [zone]);
   const [total, setTotal] = useState<SalesTotal>({ count: 0, totalMinor: 0 });
   useEffect(() => {
     if (!orders) return;
@@ -63,10 +70,10 @@ export function drawerFigureText(
   return undefined;
 }
 
-/** A `_gmt` time as device-local `HH:mm`; a stamp without a zone is UTC (WooCommerce's `_gmt` form). */
-function localHourMinute(gmt: string): string {
+/** A `_gmt` time as `HH:mm` in the store's zone, or the device's without one; a stamp without a zone is UTC (WooCommerce's `_gmt` form). */
+function localHourMinute(gmt: string, zone?: string): string {
   const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(gmt) ? gmt : `${gmt}Z`);
-  return tillSinceTime(date.getTime());
+  return tillSinceTime(date.getTime(), zone);
 }
 
 /**
@@ -78,15 +85,16 @@ export function drawerVerbs(
     session: { status: string; opened_at_gmt: string; opened_by?: string | null; counting_started_at_gmt?: string | null } | null;
   } | null,
   nameOf?: (id: string) => string | undefined,
+  zone?: string,
 ): { verbs: string; opener?: string; openerName?: string } {
   const session = register?.session;
   if (session?.status === 'counting') {
-    const since = session.counting_started_at_gmt ? localHourMinute(session.counting_started_at_gmt) : '—';
+    const since = session.counting_started_at_gmt ? localHourMinute(session.counting_started_at_gmt, zone) : '—';
     return { verbs: `Counting since ${since} · back to the count` };
   }
   if (session?.status === 'open') {
     const name = session.opened_by ? nameOf?.(session.opened_by) : undefined;
-    const opened = `opened ${localHourMinute(session.opened_at_gmt)}`;
+    const opened = `opened ${localHourMinute(session.opened_at_gmt, zone)}`;
     // openerName feeds the opener's initials avatar (v2 user-sheet.tsx:154-158), set only when the opener has a name.
     // v2's line stops at "by" (en/core.json:241 `register.opened_at_by`): the avatar beside it names the opener.
     return name ? { verbs: 'Pay in · Pay out · Close register', opener: `${opened} by`, openerName: name }

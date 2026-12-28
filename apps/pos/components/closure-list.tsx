@@ -5,6 +5,8 @@ import { Badge, Button, createSvgIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { formatClosureDate, type Closure } from '@tallyui/pos';
 import { useIsWide } from '../lib/layout/wide';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { dayBefore, libraryZone } from '../lib/time/store-zone';
 import { ChevronRightIcon } from './icons';
 import { drawerResultClass } from './till-strip';
 
@@ -71,7 +73,7 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   /** 1 while a session is open or counting, else 0. */
   openSessions: number;
   blind: boolean;
-  /** `yyyy-MM-dd`, the device's business day. */
+  /** `yyyy-MM-dd`, the store's business day. */
   today: string;
   currency: string;
   locale: string;
@@ -83,6 +85,7 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   onFilterChange?(next: ClosureFilter): void;
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
+  const timezone = libraryZone(useStoreZone());
   const phone = !useIsWide();
   const [own, setOwn] = useState<ClosureFilter>('all');
   const filter = held ?? own;
@@ -96,15 +99,14 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   const showRows = filter !== 'open';
   const byDay = new Map<string, Closure[]>();
   for (const row of rows) {
-    const day = row.business_day ?? '';
+    const day = row.business_day ?? formatClosureDate(row.opened_at, { timezone, locale }).date_ymd;
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day)!.push(row);
   }
   const groups = [...byDay];
   if (showSessions && !byDay.has(today)) groups.unshift([today, []]);
   const visible = groups.filter(([day, closures]) => (showRows && closures.length > 0) || (day === today && showSessions));
-  const [year, month, date] = today.split('-').map(Number);
-  const yesterday = formatClosureDate(new Date(year, month - 1, date - 1).toISOString(), { timezone: 'device', locale }).date_ymd;
+  const yesterday = dayBefore(today);
 
   return (
     // v2 `ClosureList`'s `<Card>` (`border-border bg-card rounded-lg border`): the tabs, the heads, the day bands and
@@ -126,8 +128,9 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
         <View testID="closures-head-chevron" className="w-4.5" />
       </View>}
       {visible.map(([day, closures]) => {
-        const f = closures.length > 0 ? formatClosureDate(closures[0].opened_at, { timezone: 'device', locale }) : null;
-        const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : `${f!.weekday_short} ${Number(f!.day)} ${f!.month_short}`;
+        // The head names the business day itself: a closure stamped in the device's zone can open on another store day.
+        const f = formatClosureDate(`${day}T12:00:00Z`, { timezone: 'UTC', locale });
+        const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : `${f.weekday_short} ${Number(f.day)} ${f.month_short}`;
         const counted = closures.reduce((sum, c) => sum + (c.counted.cash ?? 0), 0);
         const variance = closures.reduce((sum, c) => sum + (c.variance.cash ?? 0), 0);
         return <View key={day} testID={`closure-day-${day}`}>
@@ -142,8 +145,8 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
             {closures.length === 0 && showRows && <Text testID="closures-none-today" className="border-t border-border px-4 py-2 text-muted-foreground">No closures yet today</Text>}
           </>}
           {showRows && closures.map(c => {
-            const open = formatClosureDate(c.opened_at, { timezone: 'device', locale });
-            const closed = formatClosureDate(c.closed_at, { timezone: 'device', locale });
+            const open = formatClosureDate(c.opened_at, { timezone, locale });
+            const closed = formatClosureDate(c.closed_at, { timezone, locale });
             const v = c.variance.cash ?? 0;
             const corrected = (c.corrections_count ?? 0) > 0;
             // v2 closure-list.tsx:265: the stamped closer name first, as the panel, print and Closures CSV read it.
