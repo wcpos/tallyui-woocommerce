@@ -3,7 +3,8 @@ import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
 import type { CategoryFigures } from './category-figures';
 import type { ProductFigure } from './product-figures';
-import { rangeBounds, type Period } from './sales-room';
+import { zoneParts } from '../time/store-zone';
+import { inStoreRange, type Period } from './sales-room';
 
 export type SalesTable = {
   title: string;
@@ -73,13 +74,13 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
 export function ordersTable(
   orders: readonly PosOrder[],
   options: { range: DayRange; currency: string; money: (minor: number) => string | undefined; leftOut?: ReadonlySet<string>;
+    zone?: string;
     cashiers?: readonly { id: string; name: string }[] },
 ): SalesTable {
   const { range, currency, money, leftOut = new Set<string>(), cashiers = [] } = options;
   const format = (minor: number) => money(minor) ?? '';
-  const { startIso, endIso } = rangeBounds(range);
   // A refused order is no sale (sales-room.ts, sheet-figures.ts): not a row; the hero's "Not accepted" line counts it.
-  const today = orders.filter(order => order.currency === currency && order.createdAt >= startIso && order.createdAt < endIso
+  const today = orders.filter(order => order.currency === currency && inStoreRange(new Date(order.createdAt), range, options.zone)
     && order.syncStatus !== 'rejected')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   // v2 panels/specs.ts:188-222: every order in range is a row with a Counted Yes/No; the footer sums the counted ones.
@@ -92,8 +93,8 @@ export function ordersTable(
     head: ['Order', 'Time', 'Cashier', 'Paid by', 'Total', 'Counted'],
     align: ['left', 'left', 'left', 'left', 'right', 'left'],
     rows: today.map(order => {
-      const date = new Date(order.createdAt);
-      const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      const { hour, minute } = zoneParts(new Date(order.createdAt), options.zone);
+      const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
       const paidBy = [...new Set(order.payments.map(payment => payment.method))]
         .map(method => method === 'cash' ? 'Cash' : 'Card terminal').join(' + ');
       return { key: order.id, cells: [orderReference(order), time, cashierLabel(cashiers, order.cashierRef ?? ''), paidBy,
