@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder } from '@tallyui/core';
+import type { OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -65,10 +65,11 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function openOrder(allowed = true, listed = order) {
+const onePage = (...orders: StoreOrder[]) => async (_page: number): Promise<StoreOrderPage> => ({ orders, hasMore: false });
+async function openOrder(allowed = true, listed = order, list = onePage(listed)) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>();
   const storage = getRxStorageMemory();
-  const history = { list: async () => ({ orders: [listed], hasMore: false }), get: sync };
+  const history = { list, get: sync };
   const connector = {
     getOrders,
     orderEdit: { fields: ['customerNote', 'status', 'customer', 'billingAddress', 'shippingAddress'] as const, read, update },
@@ -274,9 +275,9 @@ const text = (id: string) => screen.getByTestId(id).textContent;
 const toasts = () => getToasts().map(({ type, title }) => ({ type, title }));
 const updates = () => update.mock.calls.map(call => call[2]);
 
-async function openAddresses(listed = ada) {
+async function openAddresses(listed = ada, list = onePage(listed)) {
   read.mockResolvedValue(snapshot);
-  const redraw = await openOrder(true, listed);
+  const redraw = await openOrder(true, listed, list);
   await screen.findByTestId('order-edit-form-billing-fields-city');
   return redraw;
 }
@@ -424,6 +425,12 @@ function hold<T>(mock: { mockImplementationOnce(run: () => Promise<T>): unknown 
   return (value: T) => act(async () => { answer(value); });
 }
 
+/** The order as the store held it at `time`; every call makes a new copy, as every read does. */
+const dated = (time: string, totalMinor: number, more: Partial<StoreOrder> = {}): StoreOrder =>
+  ({ ...ada, modifiedAt: `2026-10-15T${time}:00.000Z`, totalMinor, ...more });
+const both = (total: string) => [`Total${total}`, expect.stringContaining(total)];
+const saveCity = async (city: string) => { type('billing', 'city', city); await pressSaveOf('billing'); };
+
 test('a billing address without an email can get one', async () => {
   const { email: _none, ...bare } = billing;
   read.mockResolvedValue({ ...snapshot, billingAddress: bare });
@@ -453,13 +460,13 @@ test('an email the store removed is still seen after a conflict and can be clear
 test('a Sync asked for before a save never brings the older order back', async () => {
   const answerSync = hold(sync);
   willSave({ billingAddress: paris });
-  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
-  await openAddresses();
+  getOrders.mockResolvedValue([dated('10:05', 900)]);
+  await openAddresses(dated('10:00', 600));
   await press('order-modal-sync');
   type('billing', 'city', 'Paris');
   await pressSaveOf('billing');
   expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
-  await answerSync(ada);
+  await answerSync(dated('10:00', 600));
   expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
   expect(toasts()).toEqual([]);
   expect(disabled('order-modal-sync')).toBe(false);
@@ -472,6 +479,8 @@ test('a Sync asked for before a refused save is still shown', async () => {
   await press('order-modal-sync');
   type('billing', 'city', 'Paris');
   await pressSaveOf('billing');
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(text('order-edit-form-billing-error')).toBe('This order is closed');
   await answerSync({ ...ada, totalMinor: 700 });
   expect(totals()).toEqual(['Total$7.00', expect.stringContaining('$7.00')]);
 });
@@ -538,4 +547,84 @@ test('a second save whose order cannot be read keeps the total of the first', as
   expect(update).toHaveBeenCalledTimes(2);
   expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
   expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
+for (const first of ['Sync', 'recovery read'] as const) {
+  test(`a recovery read older than a Sync never wins when the ${first} answers first`, async () => {
+    const [answerRead, answerSync] = [hold(getOrders), hold(sync)];
+    update.mockRejectedValueOnce(new Error('Disconnected'));
+    await openAddresses(dated('10:00', 600));
+    await saveCity('Paris');
+    expect(getOrders).toHaveBeenCalledTimes(1);
+    await press('order-modal-sync');
+    expect(sync).toHaveBeenCalledTimes(1);
+    if (first === 'recovery read') await answerRead([dated('10:00', 600)]);
+    await answerSync(dated('10:05', 900));
+    expect(totals()).toEqual(both('$9.00'));
+    if (first === 'Sync') await answerRead([dated('10:00', 600)]);
+    expect(totals()).toEqual(both('$9.00'));
+    expect(toasts()).toEqual([]);
+  });
+}
+
+test('a Sync of one order is shown after an address of another was saved', async () => {
+  const answerSync = hold(sync);
+  const [first, second] = [dated('10:00', 600), dated('10:00', 600, { id: '902', reference: '902' })];
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([{ ...second, modifiedAt: '2026-10-15T10:10:00.000Z', totalMinor: 700 }]);
+  await openAddresses(first, onePage(first, second));
+  await press('order-modal-sync');
+  await press('dialog-footer-close');
+  await press('history-open-902');
+  await press('order-modal-tabs-tab-edit');
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  await saveCity('Paris');
+  expect(text('order-modal-total-total')).toBe('Total$7.00');
+  await answerSync(dated('10:05', 900));
+  expect([text('order-modal-total-total'), text('history-902-total')]).toEqual(both('$7.00'));
+  expect(text('history-901-total')).toContain('$9.00');
+  await press('dialog-footer-close');
+  await press('history-open-901');
+  expect(totals()).toEqual(both('$9.00'));
+});
+
+// RNW attaches onLayout to the node and jsdom has no ResizeObserver: rows shorter than the list ask for the next page.
+type Measured = Element & { __reactLayoutHandler(event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }): void };
+const report = (node: Element | null, height: number) =>
+  (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width: 900, height } } });
+
+test('a page asked for before a save never brings the older order back to the list or its receipt', async () => {
+  const list = vi.fn<(page: number) => Promise<StoreOrderPage>>().mockResolvedValueOnce({ orders: [dated('10:00', 600)], hasMore: true });
+  const answerPage = hold(list);
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([dated('10:05', 900)]);
+  await openAddresses(undefined, list);
+  const scroll = screen.getByTestId('orders-scroll');
+  await act(async () => { report(scroll.firstElementChild, 300); report(scroll, 600); });
+  expect(list.mock.calls.map(([page]) => page)).toEqual([1, 2]);
+  await saveCity('Paris');
+  expect(totals()).toEqual(both('$9.00'));
+  await answerPage({ orders: [dated('10:00', 600), dated('10:00', 500, { id: '902', reference: '902' })], hasMore: false });
+  expect(text('history-902-total')).toContain('$5.00');
+  expect(totals()).toEqual(both('$9.00'));
+  await press('order-modal-receipt');
+  expect(text('receipt-print-area')).toContain('$9.00');
+});
+
+test('a Sync answer that is not known to be older is shown', async () => {
+  const undated = (totalMinor: number): StoreOrder => ({ ...ada, totalMinor });
+  await openAddresses(dated('10:00', 600));
+  // An equal date, none on the incoming copy, none on the held one.
+  for (const [answer, total] of [[dated('10:00', 700), '$7.00'], [undated(800), '$8.00'], [dated('09:00', 900), '$9.00']] as const) {
+    sync.mockResolvedValueOnce(answer);
+    await press('order-modal-sync');
+    expect(totals()).toEqual(both(total));
+  }
+});
+
+test('a refund made at the store is shown by a Sync', async () => {
+  await openAddresses(dated('10:00', 600));
+  sync.mockResolvedValueOnce(dated('10:05', 600, { status: 'refunded' }));
+  await press('order-modal-sync');
+  expect([text('order-modal-status'), text('history-901-status')]).toEqual(['Refunded', 'Refunded']);
 });

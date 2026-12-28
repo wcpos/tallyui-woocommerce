@@ -71,6 +71,12 @@ export function wooStatusLabel(status: string): string {
   return WOO_STATUS_LABELS[status] ?? status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+// WooCommerce moves date_modified_gmt on every save of an order; a partial or full refund at the store moves its parent's too.
+// The connector makes modifiedAt from it as an ISO string in UTC, or leaves it out, so two of them compare as text.
+export function laterCopy(held: StoreOrder, incoming: StoreOrder): StoreOrder {
+  return held.modifiedAt && incoming.modifiedAt && incoming.modifiedAt < held.modifiedAt ? held : incoming;
+}
+
 export function toHistoryRow(order: StoreOrder): OrderHistoryRow {
   return {
     id: order.id, ...(order.clientOrderId !== undefined ? { clientOrderId: order.clientOrderId } : {}),
