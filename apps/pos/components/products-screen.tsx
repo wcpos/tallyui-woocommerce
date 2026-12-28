@@ -532,7 +532,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           </ScrollView>
         ) : (
           // In the doc's order, as v2's pane lists them (menu_order); its head row has no sort.
-          <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} showUnsellable />
+          <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} resizableColumns showUnsellable />
         )}</ListErrorBoundary>
       </TableSurface>
     </LevelBack>
@@ -580,7 +580,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
           ))}
         </ScrollView>
       ) : (
-        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={changeSort} showUnsellable />
+        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={changeSort} resizableColumns showUnsellable />
       );
 
   return (

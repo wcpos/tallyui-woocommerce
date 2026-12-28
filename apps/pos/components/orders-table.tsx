@@ -4,6 +4,7 @@ import { Path, Polyline } from 'react-native-svg';
 import { createSvgIcon, GlobeIcon, HelpIcon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, WordpressIcon } from '@tallyui/components';
 import { type StoreOrder } from '@tallyui/core';
 import { useStoreMoney } from '../lib/money/store-money';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { PosOrder } from '@tallyui/pos';
 import type { AreaColumn } from '../lib/area-columns';
 import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
@@ -15,6 +16,7 @@ import { createdViaLabel } from '../lib/orders/order-identity';
 import { useRowKeyboard } from '../lib/orders/use-row-keyboard';
 import { BAR } from './customers-screen';
 import { RegisterIcon } from './icons';
+import { useResizableHeads } from './resizable-heads';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
 
 const ChevronRightIcon = createSvgIcon('ChevronRightIcon', () => <Polyline points="9 18 15 12 9 6" />);
@@ -60,6 +62,12 @@ export const ORDERS_COLUMNS: readonly AreaColumn<OrdersColumnId>[] = [
 ];
 const DEFAULT_COLUMNS = ORDERS_COLUMNS.filter(column => column.visible).map(column => column.id);
 
+export function useOrdersResize(visible: readonly OrdersColumnId[]) {
+  const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
+  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'created_via'));
+  return { columns, resize };
+}
+
 /** The status cell's tone dot and label (v2 cells/status.tsx), in the table and on the phone row. */
 function OrderStatus({ cells }: { cells: OrderRowCells }) {
   return <View className="flex-row items-center gap-1.5">
@@ -82,7 +90,7 @@ function OrderTotal({ cells, orderId, testID, payment }: { cells: OrderRowCells;
 /** The wide table's filter taps (v2 setFilter through the table's actions). */
 type CellFilters = { onFilterStatus?(status: string): void; onFilterCustomer?(id: string, name: string): void; onFilterCashier?(id: string, name: string): void };
 
-function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, rowId: string, row: OrderTableRow, filters: CellFilters, showPayment: boolean, cashiers: readonly CashierName[]): JSX.Element {
+function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, rowId: string, row: OrderTableRow, filters: CellFilters, showPayment: boolean, cashiers: readonly CashierName[], style: ViewProps['style']): JSX.Element {
   const { onFilterStatus, onFilterCustomer, onFilterCashier } = filters;
   const chip = 'h-8 max-w-full flex-row items-center self-start rounded-full border border-border px-2.5';
   const chipText = 'shrink text-sm font-normal text-foreground';
@@ -91,23 +99,23 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
     // v2's status-filter-cell.tsx:24-32: pressed, it filters to the row's own Woo status. A local row's status is its
     // sync state, which is no Woo status, so it stays plain. A Pressable stops Enter's propagation (react-native-web
     // PressResponder), so Enter on either cell never reaches the table's open-the-row key.
-    case 'status': return <TableCell key={id} testID={`${rowId}-status`} className={`${CELL} ${FLEX.status}`}>
+    case 'status': return <TableCell key={id} style={style} testID={`${rowId}-status`} className={`${CELL} ${FLEX.status}`}>
       {onFilterStatus && row.kind === 'store' ? <Pressable accessibilityRole="button" accessibilityLabel={cells.statusLabel}
         testID={`${rowId}-status-filter`} className="self-start" onPress={() => onFilterStatus(row.order.status)}>
         <OrderStatus cells={cells} />
       </Pressable> : <OrderStatus cells={cells} />}
     </TableCell>;
-    case 'number': return <TableCell key={id} testID={`${rowId}-number`} className={`${CELL} ${ALIGN.number}`}><Text>{cells.number}</Text></TableCell>;
+    case 'number': return <TableCell key={id} style={style} testID={`${rowId}-number`} className={`${CELL} ${ALIGN.number}`}><Text>{cells.number}</Text></TableCell>;
     // v2's Customer cell (components/order/customer.tsx:32) is a `size="sm"` Chip with no avatar: h-8 (32 px), px-2.5,
     // and a one-line text-sm (13 px) label (components chip/index.tsx:125, 158). Pressed, it filters to the customer
     // (customer.tsx:39); a guest has no id, v2's customer_id 0.
-    case 'customer_id': return <TableCell key={id} className={CELL}>
+    case 'customer_id': return <TableCell key={id} style={style} className={CELL}>
       {onFilterCustomer ? <Pressable accessibilityRole="button" testID={`${rowId}-customer-chip`} className={`${chip} web:hover:bg-accent`}
         onPress={() => onFilterCustomer(row.order.customer?.id ?? '0', cells.customer)}>{name}</Pressable>
         : <View testID={`${rowId}-customer-chip`} className={chip}>{name}</View>}
     </TableCell>;
-    case 'date_created_gmt': return <TableCell key={id} testID={`${rowId}-date`} className={CELL}><Text>{cells.date}</Text></TableCell>;
-    case 'date_paid_gmt': return <TableCell key={id} testID={`${rowId}-date-paid`} className={CELL}><Text>{cells.datePaid}</Text></TableCell>;
+    case 'date_created_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date`} className={CELL}><Text>{cells.date}</Text></TableCell>;
+    case 'date_paid_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-paid`} className={CELL}><Text>{cells.datePaid}</Text></TableCell>;
     // v2's Created Via cell: a muted icon with its word in a tooltip, and no filter. A till sale is this till's own.
     case 'created_via': {
       const via = row.kind === 'store' ? row.order.createdVia : 'woocommerce-pos';
@@ -127,14 +135,14 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
       const cashierId = String((row.kind === 'store' ? row.order.cashierId : row.order.cashierRef) || '0');
       const cashier = cashierNameFor(cashiers, cashierId);
       const text = <Text numberOfLines={1} className={chipText}>{cashier}</Text>;
-      return <TableCell key={id} testID={`${rowId}-cashier`} className={`${CELL} ${FLEX.cashier}`}>
+      return <TableCell key={id} style={style} testID={`${rowId}-cashier`} className={`${CELL} ${FLEX.cashier}`}>
         {cashierId === '0' ? null : onFilterCashier ? <Pressable accessibilityRole="button" testID={`${rowId}-cashier-chip`}
           className={`${chip} web:hover:bg-accent`} onPress={() => onFilterCashier(cashierId, cashier)}>{text}</Pressable>
           : <View testID={`${rowId}-cashier-chip`} className={chip}>{text}</View>}
       </TableCell>;
     }
-    case 'payment_method': return <TableCell key={id} testID={`${rowId}-payment`} className={CELL}><Text>{cells.payment}</Text></TableCell>;
-    case 'total': return <TableCell key={id} testID={`${rowId}-total`} className={`${CELL} ${ALIGN.total}`}><OrderTotal cells={cells} orderId={row.order.id} payment={showPayment ? cells.payment : undefined} /></TableCell>;
+    case 'payment_method': return <TableCell key={id} style={style} testID={`${rowId}-payment`} className={CELL}><Text>{cells.payment}</Text></TableCell>;
+    case 'total': return <TableCell key={id} style={style} testID={`${rowId}-total`} className={`${CELL} ${ALIGN.total}`}><OrderTotal cells={cells} orderId={row.order.id} payment={showPayment ? cells.payment : undefined} /></TableCell>;
   }
 }
 
@@ -187,24 +195,27 @@ function dayHeadingView(item: Extract<OrderTableItem, { type: 'day' }>) {
 /** v2's DataTableHeader (data-table/header.tsx:62-79): the sorted column shows its SortIcon after the label. The list
  *  is always newest first (v2's default, initial-settings.json:376-377) and offers no other sort, so the chevron on
  *  Date Created is a static down. */
-function headCell({ id, label }: AreaColumn<OrdersColumnId>): JSX.Element {
+function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<typeof useResizableHeads>): JSX.Element {
   // v2's `hideLabel`: the 46 px head is named but draws no text.
   if (id === 'created_via') return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
   if (id !== 'date_created_gmt') {
-    return <TableHead key={id} testID={`orders-head-${id}`} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
+    return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
       <Text>{label}</Text>
+      {resize.handle('orders', id, label)}
     </TableHead>;
   }
-  return <TableHead key={id} testID={`orders-head-${id}`}>
+  return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)}>
     <View testID={`data-table-sort-${id}-desc`} className="max-w-full flex-row items-center gap-1">
       <Text numberOfLines={1} className="shrink">{label}</Text>
       <SortDownIcon testID="orders-sort-chevron" size={14} strokeWidth={1.5} className="text-foreground" />
     </View>
+    {resize.handle('orders', id, label)}
   </TableHead>;
 }
 
 /** v2's orders table (screens/main/orders/index.tsx): grouped by day, newest first; the chevron opens the order. */
-export function OrdersTable({ local, store, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+export function OrdersTable({ local, store, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+  resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
   /** Total's Payment Method display line is on: the table's Total cell shows the payment title (v2 cells/total.tsx:25). */
@@ -234,7 +245,8 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const touchRows = width < NARROW_WIDTH || pointer === 'coarse';
   const today = now();
   const storeMoney = useStoreMoney();
-  const items = orderTableItems(local, store, today);
+  const zone = useStoreZone();
+  const items = orderTableItems(local, store, today, zone);
   const rows = items.filter(item => item.type === 'order');
   const ids = rows.map(row => row.id);
   // On web the row's focus() already scrolls it into view inside the ScrollView (the browser's default
@@ -242,7 +254,8 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const keyboard = useRowKeyboard(ids, id => { const row = rows.find(r => r.id === id); if (row) onOpen(row); }, () => {});
   const webProps: ViewProps & { onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void } = Platform.OS === 'web'
     ? { tabIndex: 0, onKeyDown: keyboard.onKeyDown } : {};
-  const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
+  const tableResize = useOrdersResize(screenResize ? [] : visible);
+  const { columns, resize } = screenResize ?? tableResize;
   const frame = (
     <>
       <TableSurface testID="orders-table-surface">
@@ -257,31 +270,31 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
             ))}
             {items.map(item => item.type === 'day' ? dayHeadingView(item) : (
               <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${item.kind === 'store' ? 'history' : 'order'}-keyrow-${item.order.id}`}>
-              <OrderPhoneRow item={item} cells={orderRowCells(item, today, storeMoney)}
+              <OrderPhoneRow item={item} cells={orderRowCells(item, today, storeMoney, zone)}
                 prefix={item.kind === 'store' ? 'history' : 'order'} onOpen={onOpen} />
               </KeyboardRow>
             ))}
           </View> : (
-          <Table testID="orders-table">
+          <Table testID="orders-table" className={resize.className}>
             <TableHeader>
               <TableRow>
-                {columns.map(headCell)}
+                {columns.map(column => headCell(column, resize))}
                 <TableHead className="w-14 flex-none" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {placeholder && SKELETON_ROWS.map(i => <TableRow key={i} testID={`orders-skeleton-row-${i}`} className={ROW}>
-                {columns.map(({ id }) => <TableCell key={id} className={[CELL, FLEX[id]].filter(Boolean).join(' ')}><View className={BAR} /></TableCell>)}
+                {columns.map(({ id }) => <TableCell key={id} style={resize.style(id)} className={[CELL, FLEX[id]].filter(Boolean).join(' ')}><View className={BAR} /></TableCell>)}
                 <TableCell className="w-14 flex-none" />
               </TableRow>)}
               {items.map(item => {
                 if (item.type === 'day') return dayHeadingView(item);
-                const cells = orderRowCells(item, today, storeMoney);
+                const cells = orderRowCells(item, today, storeMoney, zone);
                 const prefix = item.kind === 'store' ? 'history' : 'order';
                 return (
                   <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${prefix}-keyrow-${item.order.id}`}>
                   <TableRow testID={`${prefix}-row-${item.order.id}`} className={ROW}>
-                    {columns.map(({ id }) => orderCell(id, cells, `${prefix}-${item.order.id}`, item, filters, showPayment, cashiers))}
+                    {columns.map(({ id }) => orderCell(id, cells, `${prefix}-${item.order.id}`, item, filters, showPayment, cashiers, resize.style(id)))}
                     <TableCell className="w-14 flex-none items-center justify-center px-0 py-0">
                       <Pressable accessibilityRole="button" accessibilityLabel="Open order" testID={`${prefix}-open-${item.order.id}`}
                         onPress={() => onOpen(item)} className="size-9 items-center justify-center rounded-md web:hover:bg-accent">

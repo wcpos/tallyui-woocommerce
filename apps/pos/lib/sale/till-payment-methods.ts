@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultPaymentMethods, paymentMethodOf, type PaymentMethodDescriptor, type SyncContext, type TallyConnector } from '@tallyui/core';
 import { deepEqual } from 'rxdb/plugins/utils';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
@@ -37,6 +37,18 @@ function storedMethods(baseUrl: string) {
     ? tillPaymentMethods(list) : null;
 }
 
+// The store's newest answer per address, for every reader on the page (#766): the read that STARTED last wins, whichever
+// answers last. Storage only carries it over a page load.
+const newest = new Map<string, { read: number; methods: readonly PaymentMethodDescriptor[]; tiles: readonly PaymentMethodDescriptor[]; again: boolean }>();
+const readers = new Set<(baseUrl: string) => void>();
+let started = 0;
+
+/** The list to fall back on. */
+const keptTiles = (baseUrl: string) => newest.get(baseUrl)?.tiles ?? storedMethods(baseUrl);
+
+/** For tests only: empties the record, as a page load does. */
+export function forgetPaymentMethods() { newest.clear(); }
+
 export function useTillPaymentMethods(
   connector: Pick<TallyConnector, 'paymentMethods'> | undefined,
   context: () => SyncContext,
@@ -47,6 +59,10 @@ export function useTillPaymentMethods(
   // undefined while loading, null after a failure with no list to fall back on.
   const [answer, setAnswer] = useState<{ connector: typeof connector; methods: readonly PaymentMethodDescriptor[] | null }>();
   const result = answer?.connector === connector ? answer?.methods : undefined;
+  // The page's record or the list kept from an earlier session, for the single pane while the first read runs.
+  const stored = useMemo(() => {
+    try { return connector?.paymentMethods ? keptTiles(context().baseUrl) : null; } catch { return null; }
+  }, [connector, context]);
   const [held, setHeld] = useState<readonly PaymentMethodDescriptor[]>();
   const [reading, setReading] = useState(false);
   const retry = useRef<() => void>(() => {});
@@ -54,15 +70,25 @@ export function useTillPaymentMethods(
   useEffect(() => {
     let cancelled = false;
     let running = false;
+    let address: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setAnswer(undefined);
     setHeld(undefined);
     setReading(false);
+    function show(baseUrl: string) {
+      const record = newest.get(baseUrl);
+      if (cancelled || baseUrl !== address || !record) return;
+      setAnswer({ connector, methods: record.tiles });
+      clearTimeout(timer);
+      // No rows, or nothing to take a payment with, is an answer, but not one to sell on for long: ask again, as after a failure.
+      if (record.again) timer = setTimeout(read, 60_000);
+    }
     async function read() {
       if (cancelled || running || !connector?.paymentMethods) return;
       clearTimeout(timer);
       running = true;
       setReading(true);
+      const number = ++started;
       let request: SyncContext | undefined;
       let notFound = false;
       let empty = false;
@@ -81,30 +107,42 @@ export function useTillPaymentMethods(
       };
       try {
         request = context();
-        const methods = await connector.paymentMethods({ ...request, fetch: notingFetch });
+        address = request.baseUrl;
+        const sent = await connector.paymentMethods({ ...request, fetch: notingFetch });
         if (cancelled) return;
+        // No rows is Cash alone, kept like any other answer: the store's newest answer outranks the kept list (front desk, 27 Dec 2026).
+        const methods = empty ? [APP_PAYMENT_METHODS[0]] : sent;
         const tiles = tillPaymentMethods(methods);
         const builtIn = tiles === APP_PAYMENT_METHODS && methods !== tiles;
-        // A plugin update answers 404 for some seconds: with a stored list that is a failed read, not an old plugin.
+        // A plugin update answers 404 for some seconds: with a list to fall back on that is a failed read, not an old plugin.
         // Rows not switched off and none left is one too: the connector could not read them.
-        if ((builtIn && (!notFound || storedMethods(request.baseUrl))) || (notSwitchedOff && methods.length === 0)) {
+        if ((builtIn && (!notFound || keptTiles(request.baseUrl))) || (notSwitchedOff && methods.length === 0)) {
           throw new Error('The store sent no usable payment list.');
         }
-        setAnswer({ connector, methods: tiles });
-        // Nothing to take a payment with is an answer, but the till cannot sell on it: ask again, as after a failure.
-        if (tiles.length === 0) timer = setTimeout(read, 60_000);
-        // Only an answer with a readable row replaces the stored list.
-        if (builtIn || empty) return;
+        // Every answer of the store can be the record; the till's own Cash and Card are not one.
+        if (builtIn) {
+          clearTimeout(timer);
+          setAnswer({ connector, methods: tiles });
+          return;
+        }
+        if (number < (newest.get(address)?.read ?? 0)) {
+          show(address);
+          return;
+        }
+        newest.set(address, { read: number, methods, tiles, again: empty || tiles.length === 0 });
         const lists = storedLists();
-        lists[request.baseUrl] = methods;
-        try { globalThis.localStorage.setItem(KEY, JSON.stringify(lists)); } catch {}
+        lists[address] = methods;
+        try { globalThis.localStorage.setItem(KEY, JSON.stringify(lists)); } catch { /* The record has it. */ }
+        for (const reader of readers) reader(address);
       } catch (error) {
         if (cancelled) return;
         if (!warned.current) console.warn('till payment methods:', error);
         warned.current = true;
-        // A failed read never takes away the list the till has in memory.
-        const kept = request ? storedMethods(request.baseUrl) : null;
+        // A failed read never takes away the list this reader shows; the page's record or the stored list comes first.
+        const kept = request ? keptTiles(request.baseUrl) : null;
         setAnswer(now => ({ connector, methods: kept ?? (now?.connector === connector ? now?.methods : null) ?? null }));
+        // Another reader's answer may have armed it while this read ran.
+        clearTimeout(timer);
         timer = setTimeout(read, 60_000);
       } finally {
         running = false;
@@ -112,8 +150,9 @@ export function useTillPaymentMethods(
       }
     }
     retry.current = read;
+    readers.add(show);
     void read();
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => { cancelled = true; readers.delete(show); clearTimeout(timer); };
   }, [connector, context]);
   // After the effect above: on mount its first read is already running, so this adds none.
   useEffect(() => { if (saleId) retry.current(); }, [saleId]);
@@ -126,7 +165,22 @@ export function useTillPaymentMethods(
   const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && held && result !== undefined ? held : result;
   const problem = shown === null ? 'unread' as const : shown?.length === 0 ? 'none' as const : undefined;
   return {
-    methods: shown ?? [], ready: !!shown?.length, problem, reading,
+    methods: shown ?? [], ready: !!shown?.length, problem, reading, stored,
     retry: () => { retry.current(); },
   };
+}
+
+/** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, its kept list; with none, Cash alone. */
+export function useSinglePaymentMethods(
+  list: Pick<ReturnType<typeof useTillPaymentMethods>, 'methods' | 'ready' | 'problem' | 'stored'>,
+  /** A payment is on the sale. */
+  entered: boolean,
+): readonly PaymentMethodDescriptor[] {
+  const rows = list.ready ? list.methods : list.problem === 'none' ? [] : list.stored ?? [APP_PAYMENT_METHODS[0]];
+  const offered = APP_PAYMENT_METHODS.flatMap(({ id }) => rows.find(method => method.id === id && method.capture.mode === 'manual' && !method.unavailable) ?? []);
+  // A payment on the sale keeps the tiles it was taken with.
+  const [kept, setKept] = useState<readonly PaymentMethodDescriptor[]>();
+  if (!entered && kept) setKept(undefined);
+  if (entered && !kept && offered.length > 0) setKept(offered);
+  return (entered && kept) || offered;
 }

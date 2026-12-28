@@ -1,9 +1,11 @@
 import { createElement } from 'react';
-import { useEffect, useState, type ReactNode } from 'react';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, createOrderBuilder, TaxProvider, useSale } from '@tallyui/pos';
+import { createRxDatabase, type RxCollection } from 'rxdb';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { catalogueEntries, createOrderBuilder, orderDraftSchema, TaxProvider, useSale } from '@tallyui/pos';
 import { parkCart, restoreCart } from '../lib/sale/parked-carts';
 import { useCartRestore, type CartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import products from './fixtures/products.json';
@@ -35,18 +37,30 @@ const walkIn = { id: '9', name: 'Walk-in' };
 const linesBack = async () => {};
 type Till = Pick<CartRestore, 'restoring'> & { sale: ReturnType<typeof useSale>; setDefaultCustomer(customer: typeof walkIn): void };
 
+/** While `current` is true the next render gives the restore the sale of the render before, notes both ids and sets it back. */
+type Older = { current: boolean; handed: { given: string; newest: string }[] };
+
 // `afterStep` runs after the restore's own effect of each render, so what it does arrives with the next step.
-function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, afterStep }: {
+function setup(catalogue = products, { defaultCustomer: firstDefault, productTraits = traits, applyCoupon, beforeStep, afterStep, drafts, onFilling, older }: {
   defaultCustomer?: { id: string; name: string }; productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>;
-  afterStep?: (till: Till) => void;
+  beforeStep?: (till: Till) => void; afterStep?: (till: Till) => void; drafts?: RxCollection; onFilling?: (filling: boolean) => void;
+  older?: Older;
 } = {}) {
   const { result } = renderHook(() => {
     const [defaultCustomer, setDefaultCustomer] = useState(firstDefault);
     const real = useSale({ currency: 'USD' }, {
-      registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer,
+      registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, defaultCustomer, drafts,
     });
     const sale = applyCoupon ? { ...real, applyCoupon } : real;
-    const till = { sale, setDefaultCustomer, ...useCartRestore(sale, catalogue, productTraits, 'USD') };
+    const before = useRef(sale);
+    const given = older?.current ? before.current : sale;
+    if (older?.current) {
+      older.current = false;
+      older.handed.push({ given: given.order.id, newest: sale.order.id });
+    }
+    before.current = sale;
+    useEffect(() => { beforeStep?.(till); });
+    const till = { sale, setDefaultCustomer, ...useCartRestore(given, catalogue, productTraits, 'USD', onFilling) };
     useEffect(() => { afterStep?.(till); });
     return till;
   }, {
@@ -212,4 +226,116 @@ test('C6: restoreCart ends a sale parked as Guest without the customer it finds 
   expect(problems).toEqual([]);
   expect(result.current.sale.order.customer).toBeNull();
   expect(result.current.sale.order.lineItems).toHaveLength(2);
+});
+
+test('C7: a sale the library puts back meanwhile is kept, not cleared or filled', async () => {
+  const db = await createRxDatabase({ name: `restore_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  const draft = orderFixture();
+  await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const query = drafts.findOne(draft.id);
+  const read = query.exec.bind(query);
+  vi.spyOn(query, 'exec').mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return read();
+  });
+  vi.spyOn(drafts, 'findOne').mockReturnValueOnce(query);
+  const onFilling = vi.fn();
+  let asked: Promise<string | null> | undefined;
+  // The first step only sets the customer, so the cart is still empty when the library starts to put the draft into it.
+  const { result } = setup(products, { drafts, onFilling, afterStep: till => {
+    if (till.restoring && !asked) asked = till.sale.resume(draft.id);
+  } });
+  let pending!: Promise<RestoreResult>;
+  act(() => { pending = result.current.restore({ ...parkCart(orderFixture()), customer: gee }, linesBack); });
+  // Let React render the next restore step once the delayed draft read finishes.
+  let answer: RestoreResult | undefined;
+  void pending.then(value => { answer = value; });
+  await waitFor(() => expect(answer).toEqual({ restored: false, message: 'The sale could not be resumed: another sale was started.' }));
+  expect(await asked).toBeNull();
+  expect([result.current.sale.order.id, result.current.sale.order.lineItems.length]).toEqual([draft.id, 2]);
+  expect(result.current.restoring).toBeUndefined();
+  expect(onFilling).toHaveBeenLastCalledWith(false);
+  await db.close();
+});
+
+test.each([
+  [49, 'while the draft read is pending'],
+  [49, 'after the draft arrives but before React draws it'],
+  [50, 'when the draft read starts between render and the first restore step'],
+] as const)('row %i: the parked cart stays parked %s', async (row, when) => {
+  const db = await createRxDatabase({ name: `restore_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  const draft = orderFixture(true);
+  await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const query = drafts.findOne(draft.id);
+  const read = query.exec.bind(query);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(query, 'exec').mockImplementationOnce(async () => { await held; return read(); });
+  vi.spyOn(drafts, 'findOne').mockReturnValueOnce(query);
+  const onFilling = vi.fn();
+  const onLinesBack = vi.fn(linesBack);
+  let asked!: Promise<string | null>;
+  const { result } = setup(products, { drafts, onFilling, beforeStep: till => {
+    if (row === 50 && till.restoring && !asked) asked = till.sale.resume(draft.id);
+  } });
+  const cart = parkCart(orderFixture());
+  const newSale = vi.spyOn(result.current.sale, 'newSale');
+  let pending!: Promise<RestoreResult>;
+  await act(async () => {
+    if (row === 49) {
+      asked = result.current.sale.resume(draft.id);
+      if (when === 'while the draft read is pending') {
+        expect(result.current.sale.registerView().saving).toBe(true);
+      } else {
+        release();
+        await asked;
+        expect(result.current.sale.registerView().saleId).toBe(draft.id);
+        expect(result.current.sale.order.id).not.toBe(draft.id);
+      }
+    }
+    pending = result.current.restore(cart, onLinesBack);
+  });
+  if (row === 49) expect(newSale).not.toHaveBeenCalled();
+  expect(onFilling).not.toHaveBeenCalledWith(true);
+  await act(async () => { release(); expect(await asked).toBeNull(); });
+  expect(await pending).toEqual({ restored: false, message: expect.stringMatching(/^The sale could not be resumed:/) });
+  expect(onLinesBack).not.toHaveBeenCalled();
+  expect(result.current.sale.order).toMatchObject({ id: draft.id, lineItems: draft.lineItems, discounts: draft.discounts, totalMinor: draft.totalMinor });
+  expect(result.current.restoring).toBeUndefined();
+  await db.close();
+});
+
+test('row 51: a parked cart is not filled into the sale that arrived when the hook still holds the render before', async () => {
+  const db = await createRxDatabase({ name: `restore_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  const draft = orderFixture(true);
+  await drafts.insert({ id: draft.id, data: JSON.stringify(draft) });
+  const onFilling = vi.fn();
+  const onLinesBack = vi.fn(linesBack);
+  const older: Older = { current: false, handed: [] };
+  const { result } = setup(products, { drafts, onFilling, older });
+  const emptyId = result.current.sale.order.id;
+  // No customer, so the first step already adds a line.
+  const cart = parkCart(orderFixture());
+  expect(cart.customer).toBeUndefined();
+  let pending!: Promise<RestoreResult>;
+  await act(async () => {
+    expect(await result.current.sale.resume(draft.id)).toBeNull();
+    // Only the id tells that the drawn sale is behind: nothing is being saved any more.
+    expect(result.current.sale.registerView()).toMatchObject({ saving: false, saleId: draft.id });
+    expect(result.current.sale.order.id).toBe(emptyId);
+    expect(emptyId).not.toBe(draft.id);
+    older.current = true;
+    pending = result.current.restore(cart, onLinesBack);
+  });
+  // Handed over once, in the render that drew the draft.
+  expect(older).toEqual({ current: false, handed: [{ given: emptyId, newest: draft.id }] });
+  expect(await pending).toEqual({ restored: false, message: expect.stringMatching(/^The sale could not be resumed:/) });
+  expect(onLinesBack).not.toHaveBeenCalled();
+  expect(onFilling).not.toHaveBeenCalledWith(true);
+  expect(result.current.sale.order).toMatchObject({ id: draft.id, lineItems: draft.lineItems, discounts: draft.discounts, totalMinor: draft.totalMinor });
+  expect(result.current.restoring).toBeUndefined();
+  await db.close();
 });

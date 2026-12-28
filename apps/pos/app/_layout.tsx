@@ -19,6 +19,7 @@ import { RootErrorBoundary } from '../components/root-error-screen';
 import { AppFrame } from '../components/app-rail';
 import { ReceiptEmailSender } from '../components/receipt-email-sender';
 import { UpdateRequiredGate } from '../components/update-required';
+import { UpgradeRequiredGate } from '../components/upgrade-required';
 import { railNavigation } from '../lib/layout/rail-routes';
 import { useIsWide } from '../lib/layout/wide';
 import { applyStoredTheme } from '../lib/theme/theme-setting';
@@ -63,7 +64,9 @@ export default function RootLayout() {
                 <RegisterProvider>
                   <UnreadLogsProvider>
                     {/* v2 (app)/_layout.tsx:306-322: the gate sits below every provider, so it never unmounts the catalogue. */}
-                    <UpdateRequiredGate><ReceiptEmailSender /><RailFrame><Stack screenOptions={{ headerShown: false }} /></RailFrame></UpdateRequiredGate>
+                    <UpdateRequiredGate><UpgradeRequiredGate>
+                      <ReceiptEmailSender /><RailFrame><Stack screenOptions={{ headerShown: false }} /></RailFrame>
+                    </UpgradeRequiredGate></UpdateRequiredGate>
                     <PortalHost />
                   </UnreadLogsProvider>
                 </RegisterProvider>

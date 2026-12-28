@@ -1,13 +1,17 @@
 // #728: the store refuses only the tax settings. The session is held, and a new token asks for them again by itself.
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { SessionHoldBanner } from '../components/session-hold-banner';
 import { StoreSettingsGate } from '../components/store-settings-gate';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
+import { useTillStoreSettings } from '../lib/sale/use-till-store-settings';
 import stores from './fixtures/stores.json';
+import taxedStores from './fixtures/taxes/stores.json';
+import rates from './fixtures/taxes/taxes.json';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { memoryStorage } from './memory-storage';
 
 vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => ({ enabled: false }) }));
@@ -19,7 +23,7 @@ let asked: { path: string; auth: string | undefined }[];
 let heldSeen: boolean[];
 let sessionsSeen: ReturnType<typeof useSession>['session'][];
 let statesSeen: ReturnType<typeof useTillStoreSettingsState>[];
-let switchCashier: (uuid: string) => Promise<void>;
+let switchCashier: (uuid: string) => Promise<string | null>;
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -78,7 +82,8 @@ function Till() {
   switchCashier = session.switchCashier;
   return <>
     <span data-testid="held">{String(held)}</span>
-    <StoreSettingsGate store={store}>{() => <span data-testid="sale" />}</StoreSettingsGate>
+    <StoreSettingsGate store={store}>{settings => <button data-testid="sale" onClick={store.state === 'ready' ? store.refresh : undefined}>
+      {settings.taxRatesPpm.default / 10_000}</button>}</StoreSettingsGate>
   </>;
 }
 const renderTill = () => render(<SessionProvider><StoreSettingsProvider><Till /><SessionHoldBanner /></StoreSettingsProvider></SessionProvider>);
@@ -141,6 +146,35 @@ function later() {
   const answer = new Promise<Response>(done => { give = done; });
   return { answer, give };
 }
+
+test.each(['current', 'renewed', 'older'])('Sync 401: %s token', async when => {
+  const refusal = later();
+  storeAnswers(() => askedFor('/taxes/classes').length === 2 ? refusal.answer : Response.json([]), {
+    other: (path, auth) => {
+      if (path === '/stores') return Response.json(taxedStores);
+      if (path === '/taxes') return Response.json([{ ...rates[0], rate: auth === 'Bearer t2' ? '20.0000' : '10.0000' }]);
+    },
+  });
+  dismissToast();
+  render(<SessionProvider><StoreSettingsProvider><Till /></StoreSettingsProvider></SessionProvider>);
+  expect((await screen.findByTestId('sale')).textContent).toBe('10');
+  await pass(RENEWAL_MS - 10_000);
+  fireEvent.click(screen.getByTestId('sale'));
+  await waitFor(() => expect(askedFor('/taxes/classes')).toEqual(['Bearer t1', 'Bearer t1']));
+  if (when === 'older') await pass(11_000);
+  await act(async () => { refusal.give(new Response(null, { status: 401 })); });
+  expect(getToasts()).toEqual([]);
+  if (when !== 'older') expect(screen.getByTestId('sale').textContent).toBe('10');
+  if (when === 'current') {
+    expect(screen.getByTestId('held').textContent).toBe('true');
+    return;
+  }
+  if (when === 'renewed') await pass(11_000);
+  expect(askedFor('/taxes/classes')).toEqual(['Bearer t1', 'Bearer t1', 'Bearer t2']);
+  expect(screen.getByTestId('sale').textContent).toBe('20');
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  if (when === 'older') expect(heldSeen).not.toContain(true);
+});
 
 test('a refusal of the other cashier, switched to and away from during one read, does not hold this one', async () => {
   const mine = loadSession()!;
@@ -238,6 +272,76 @@ test('a renewal that answers with the refused token again brings the banner back
   expect(screen.getByTestId('held').textContent).toBe('true');
   expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
   expect(askedFor('/taxes/classes')).toEqual(['Bearer t1']);
+});
+
+test.each(['', 't1 '])('a stored token %j, which no request can carry, offers Log in and is not asked with again and again', async accessToken => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  storeAnswers(() => new Response(null, { status: 401 }));
+  renderTill();
+  await screen.findByText(REFUSED);
+  await pass(60_000);
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  // The connector sends nothing at all with an empty token.
+  expect(askedFor('/taxes/classes')).toEqual(accessToken === '' ? [] : ['Bearer t1']);
+});
+
+test('an empty token, which the connector itself refuses, tells the session to hold', async () => {
+  const stored = loadSession()!;
+  const session = { ...stored, tokens: { ...stored.tokens, accessToken: '' } };
+  const hold = vi.fn();
+  storeAnswers(() => new Response(null, { status: 401 }));
+  renderHook(() => useTillStoreSettings(session, hold));
+  await waitFor(() => expect(hold).toHaveBeenCalledWith(''));
+  expect(asked).toEqual([]);
+});
+
+test.each([
+  { accessToken: '', asks: [] },
+  // The settings' refusal of `Bearer t1` is what the later token is compared with.
+  { accessToken: 't1 ', asks: ['Bearer t1'] },
+])('a stored token "$accessToken", which no request can carry, gives way to a good renewed one, and the till opens by itself', async ({ accessToken, asks }) => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  storeAnswers(auth => auth === 'Bearer t2' ? Response.json([]) : new Response(null, { status: 401 }));
+  renderTill();
+  await screen.findByText(REFUSED);
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  await pass(RENEWAL_MS);
+  await screen.findByTestId('sale');
+  await pass(1000);
+  expect(askedFor('/taxes/classes')).toEqual([...asks, 'Bearer t2']);
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  expect(screen.queryByTestId('session-hold-banner')).toBeNull();
+  expect(loadSession()!.tokens.accessToken).toBe('t2');
+});
+
+test('a renewed token no request can carry is never asked with, and Log in stays', async () => {
+  storeAnswers(() => new Response(null, { status: 401 }), { renewed: 't2 ' });
+  renderTill();
+  await screen.findByText(REFUSED);
+  await pass(RENEWAL_MS);
+  // Without this the test would pass with the unusable token stored: the settings hook holds that one too.
+  expect(loadSession()!.tokens.accessToken).toBe('t1');
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  const requests = asked.length;
+  await pass(60_000);
+  expect(asked).toHaveLength(requests);
+  expect(asked.filter(({ auth }) => auth?.includes('t2'))).toEqual([]);
+  expect(screen.getByTestId('session-hold-login')).toBeTruthy();
+});
+
+test.each(['t1', 't1 '])('a renewal that brings a token no request can carry holds the session stored with %j and leaves its token', async accessToken => {
+  const stored = loadSession()!;
+  saveSession({ ...stored, tokens: { ...stored.tokens, accessToken } });
+  // The settings are never refused, so only the renewal can hold.
+  storeAnswers(() => Response.json([]), { renewed: 't2 ' });
+  renderTill();
+  await screen.findByTestId('sale');
+  await pass(RENEWAL_MS);
+  expect(screen.getByTestId('held').textContent).toBe('true');
+  expect(screen.getByTestId('session-hold-login').textContent).toBe('Log in');
+  expect(loadSession()!.tokens.accessToken).toBe(accessToken);
 });
 
 test.each([

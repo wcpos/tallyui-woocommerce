@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CustomerSummary } from '@tallyui/pos';
 import type { StoreInfo } from '../catalogue/store-info';
+import { saleTaxIds } from './sale-tax-ids';
 
 // v2's default_customer / default_customer_is_cashier: v2 writes an edit to its local store record only, never to
 // the server, so here it is per-device. Customer ids belong to one site: the stored object is keyed by site home URL.
@@ -49,7 +50,7 @@ export function effectiveDefaultCustomerSetting(store: Store, stored: DefaultCus
   return stored ?? { customerId: store.defaultCustomerId ?? 0, isCashier: store.defaultCustomerIsCashier ?? false };
 }
 
-const summary = ({ id, name, email }: CustomerSummary): CustomerSummary => ({ id, name, ...(email ? { email } : {}) });
+const summary = ({ id, name, email, taxIds }: CustomerSummary): CustomerSummary => ({ id, name, ...(email ? { email } : {}), ...saleTaxIds(taxIds) });
 
 /** v2's use-default-customer-id: the signed-in user when isCashier, else the chosen customer; null is Guest. */
 export async function resolveDefaultCustomer(
@@ -84,9 +85,10 @@ const noLookup = async () => null;
 /** The resolved customer, null for Guest; undefined while it resolves, and again while a changed setting re-resolves. */
 export function useDefaultCustomer(
   setting: DefaultCustomerSetting | undefined, user: { id: number; displayName: string } | undefined,
-  getCustomer?: (id: string) => Promise<CustomerSummary | null>,
+  getCustomer?: (id: string) => Promise<CustomerSummary | null>, site?: string,
 ): CustomerSummary | null | undefined {
-  const key = setting && user ? JSON.stringify([setting.customerId, setting.isCashier, user.id, user.displayName]) : undefined;
+  // The site is in the key: a till that stays mounted while another store opens must not keep the first one's customer.
+  const key = setting && user ? JSON.stringify([site, setting.customerId, setting.isCashier, user.id, user.displayName]) : undefined;
   const [resolved, setResolved] = useState<{ key: string; customer: CustomerSummary | null }>();
   useEffect(() => {
     if (!key) return;

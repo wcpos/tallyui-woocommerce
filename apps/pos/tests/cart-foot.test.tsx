@@ -89,6 +89,7 @@ async function renderTill(multiplePayments?: boolean) {
           <OrderStoreReady />
           <SaleScreen {...props} multiplePayments={multiplePayments} />
           <PortalHost />
+          <Toaster />
         </RegisterProvider>
       </OutboxProvider>
     </SessionProvider>,
@@ -151,7 +152,7 @@ test('(b) Checkout opens the tender on Cash, and picking Card there takes a card
   await screen.findByTestId('checkout-keypad');
   expect(screen.getByTestId('checkout-method-pos_cash').getAttribute('aria-selected')).toBe('true');
   expect(text('checkout-commit')).toBe('Take $3.00 in Cash');
-  fireEvent.click(screen.getByTestId('checkout-method-pos_card'));
+  fireEvent.click(await screen.findByTestId('checkout-method-pos_card'));
   expect(text('checkout-commit')).toBe('Take $3.00 in Card');
   fireEvent.click(screen.getByTestId('checkout-commit'));
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
@@ -165,7 +166,7 @@ test('(c) with the register on and no session open, Checkout asks to open the re
   act(() => app.register.setSetting(true));
   expect(app.register.enabled).toBe(true);
   fireEvent.click(checkoutButton());
-  expect(await screen.findByText('Open the register to take payment.')).not.toBeNull();
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
   expect(checkoutButton()).not.toBeNull();
   expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();

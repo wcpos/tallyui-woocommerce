@@ -279,6 +279,15 @@ test('T9: a bound register removed at the store gives way to the one left', asyn
   expect(await storedBinding()).toEqual(FRONT);
 });
 
+test.each(['superseded', 'abandoned'] as const)('#797: a removed register whose last session is %s gives way to the one left', async status => {
+  await bindTo(GONE);
+  await seedSession('over', GONE.id, status);
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+});
+
 test('T9: with several registers left the cashier chooses, and the old binding is gone', async () => {
   await bindTo(GONE);
   const app = start(lists(FRONT, BACK));
@@ -435,7 +444,7 @@ test('N3: Alt+P on a sale with lines opens no checkout while the till has no reg
   await act(async () => pressChord('KeyP'));
   expect(screen.queryByTestId('checkout-method-pos_cash')).toBeNull();
   expect(screen.queryByTestId('checkout-tender')).toBeNull();
-  expect(screen.getByText(NO_REGISTER)).not.toBeNull();
+  expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-till-message', title: NO_REGISTER }));
   expect(espressoInCart()).toBe('1');
 });
 
@@ -1026,3 +1035,126 @@ test('W6: the wait of a request that was replaced never ends', async () => {
   expect(app.register.registerList).toBe('ready');
   expect(app.register.registers).toEqual([FRONT]);
 });
+
+const BACK_OTHER: RegisterInfo = { ...BACK, currencyMismatch: 'other' };
+const runningBinding = (app: ReturnType<typeof start>) => readBoundRegister(app.collections.register_sessions, ordersDatabaseName(loadSession()!));
+
+test('C1, C2: a register in another currency says so and cannot be picked; the other one can', async () => {
+  const app = start(lists(FRONT, BACK_OTHER));
+  const row = await screen.findByTestId(`register-picker-row-${BACK.id}`);
+  expect(screen.getByTestId(`register-picker-row-${BACK.id}-status`).textContent).toBe('Another store\'s currency');
+  expect(row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(row);
+  await settle();
+  expect(await runningBinding(app)).toBeNull();
+  act(() => app.register.pickRegister(BACK.id));
+  await settle();
+  expect(await runningBinding(app)).toBeNull();
+  expect(app.register.boundRegisterId).toBeNull();
+  fireEvent.click(screen.getByTestId(`register-picker-row-${FRONT.id}`));
+  expect(await screen.findByTestId('open-register-button')).not.toBeNull();
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  app.stop();
+  expect(await storedBinding()).toEqual(FRONT);
+}, 20_000);
+
+test('C3: the only register, in another currency, is offered in the picker and not bound', async () => {
+  const app = start(lists(BACK_OTHER));
+  expect(await screen.findByTestId(`register-picker-row-${BACK.id}`)).not.toBeNull();
+  expect(screen.getAllByTestId(/^register-picker-row-.*-status$/)).toHaveLength(1);
+  expectNoCart();
+  expect(app.register.boundRegisterId).toBeNull();
+  app.stop();
+  expect(await storedBinding()).toBeNull();
+});
+
+test.each([
+  ['C4: a till bound to a register in another currency', BACK.name],
+  ['C8: the same till, its register renamed at the store,', 'Old name'],
+])('%s cannot open; the cashier chooses another', async (_row, name) => {
+  await bindTo({ id: BACK.id, name });
+  const app = start(lists(FRONT, BACK_OTHER));
+  expect(await screen.findByTestId('open-register-refused')).not.toBeNull();
+  expect(screen.queryByTestId('open-register-button')).toBeNull();
+  expectNoCart();
+  expect(await runningBinding(app)).toEqual(BACK);
+  expect(app.register.registerName).toBe(BACK.name);
+  fireEvent.click(screen.getByTestId('open-register-choose'));
+  const front = await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  expect(await runningBinding(app)).toBeNull();
+  fireEvent.click(front);
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app);
+}, 20_000);
+
+test.each(['superseded', 'abandoned'] as const)('#797: a till refused at a register whose last session is %s can choose another', async status => {
+  await bindTo(BACK);
+  await seedSession('over', BACK.id, status);
+  const app = start(lists(FRONT, BACK_OTHER));
+  expect(await screen.findByTestId('open-register-refused')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('open-register-choose'));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app, { others: [expect.objectContaining({ id: 'over', status, register_id: BACK.id })] });
+}, 20_000);
+
+test('C5: a session open at a register in another currency goes on, and is counted and closed there', async () => {
+  await bindTo(BACK);
+  await seedSession('open-there', BACK.id, 'open');
+  const app = start(lists(FRONT, BACK_OTHER));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(await screen.findByTestId('cart-empty')).not.toBeNull();
+  act(() => app.register.chooseAnotherRegister());
+  await settle();
+  expect(app.register.boundRegisterId).toBe(BACK.id);
+  expect(await runningBinding(app)).toEqual(BACK);
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  await act(async () => {
+    await expect(app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 })).rejects.toMatchObject({ name: 'RegisterOtherCurrencyError' });
+  });
+  app.stop();
+  expect(await storedBinding()).toEqual(BACK);
+  const closures = await atRest(collections => readFresh(collections.closures, { selector: {} }));
+  expect(closures).toEqual([expect.objectContaining({ session_id: 'open-there', register_id: BACK.id })]);
+}, 20_000);
+
+test('C6: a register whose currency is unknown is bound without asking and opens', async () => {
+  const app = start(lists({ ...FRONT, currencyMismatch: 'unknown' }));
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  await expectOpenAt(FRONT, app);
+});
+
+test('C7: Choose does not leave a register whose session was stored but is not drawn yet', async () => {
+  const { app, answer } = await waitingAt(BACK);
+  const snapshot = holdReads(app.collections.cash_movements);
+  await pressOpen();
+  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
+  await settle();
+  expect(app.register.session).toBeNull();
+  answer(FRONT, BACK_OTHER);
+  fireEvent.click(await screen.findByTestId('open-register-choose'));
+  await settle();
+  expect(await runningBinding(app)).toEqual(BACK);
+  await act(async () => snapshot.release());
+  await expectOpenAt(BACK, app);
+}, 20_000);
+
+test('C9: nor one whose session was closed without its closure', async () => {
+  const { app, answer } = await waitingAt(BACK);
+  const snapshot = holdReads(app.collections.cash_movements);
+  await app.collections.register_sessions.insert({ id: 'half-closed', closure_id: 'half-closed', register_id: BACK.id, store_key: ordersDatabaseName(loadSession()!),
+    status: 'closed', opened_at_gmt: '2026-12-01T09:00:00Z', counted_float_minor: 10000 });
+  await waitFor(() => expect(snapshot.held).toHaveBeenCalled());
+  answer(FRONT, BACK_OTHER);
+  fireEvent.click(await screen.findByTestId('open-register-choose'));
+  await settle();
+  expect(await runningBinding(app)).toEqual(BACK);
+  await act(async () => snapshot.release());
+  expect(await screen.findByTestId('register-column-finish-close-button')).not.toBeNull();
+}, 20_000);

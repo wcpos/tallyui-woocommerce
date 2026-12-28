@@ -22,7 +22,7 @@ export default function Products() {
   // The till's tax settings (sale-screen.tsx's TaxProvider props) for the Price cell's tax line, gated on calcTaxes as
   // v2's PriceWithTax is (price-with-tax.tsx:43).
   const settings = store.state === 'ready' ? store.settings : undefined;
-  const calcTaxes = catalogue?.store.calcTaxes === true;
+  const calcTaxes = settings?.taxBasedOn !== undefined;
   const tax = useMemo(() => settings && calcTaxes ? createTaxContext(taxProviderProps(settings)) : undefined, [settings, calcTaxes]);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
@@ -33,6 +33,6 @@ export default function Products() {
     </>
   );
   return <><SessionHoldBanner /><ProductsScreen products={products} connector={catalogue.connector} currency={catalogue.store.currency} locale={catalogue.store.locale}
-    captionStart={store.state === 'ready' ? <ProductsTaxBasedOn settings={store.settings} calcTaxes={catalogue.store.calcTaxes} /> : undefined} tax={tax} stock={stock}
+    captionStart={store.state === 'ready' ? <ProductsTaxBasedOn settings={store.settings} calcTaxes={calcTaxes} /> : undefined} tax={tax} stock={stock}
     onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }} /></>;
 }

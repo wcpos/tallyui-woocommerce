@@ -98,6 +98,16 @@ test.each([
   await expect(resolveDefaultCustomer({ customerId: 7, isCashier: false }, user, getCustomer)).resolves.toBeNull();
 });
 
+test.each([
+  ['a chosen customer', { customerId: 7, isCashier: false }, gee],
+  ['the cashier', { customerId: 0, isCashier: true }, cashierCustomer],
+])('#626: %s resolves with their tax ids, and without them when there are eleven', async (_name, setting, customer) => {
+  const taxIds = Array.from({ length: 11 }, (_, index) => ({ type: 'eu_vat', value: `DE${index}` }));
+  await expect(resolveDefaultCustomer(setting, user, async () => ({ ...customer, taxIds: taxIds.slice(1) })))
+    .resolves.toStrictEqual({ ...customer, taxIds: taxIds.slice(1) });
+  await expect(resolveDefaultCustomer(setting, user, async () => ({ ...customer, taxIds }))).resolves.toStrictEqual(customer);
+});
+
 test('useDefaultCustomerSetting follows a save made elsewhere without a reload', () => {
   const store = { defaultCustomerId: 7 };
   const first = renderHook(() => useDefaultCustomerSetting(siteA, store));
@@ -129,6 +139,40 @@ test('useDefaultCustomer is undefined while resolving, and re-resolves when the 
   expect(result.current).toBeUndefined();
   await act(async () => { release(); });
   expect(result.current).toEqual(gee);
+});
+
+test('D1: another site with the same setting and user has no customer until its own is read', async () => {
+  const answers: Record<string, (customer: typeof gee) => void> = {};
+  const lookup = (site: string) => vi.fn(() => new Promise<typeof gee>(done => { answers[site] = done; }));
+  const lookups: Record<string, ReturnType<typeof lookup>> = { [siteA]: lookup(siteA), [siteB]: lookup(siteB) };
+  const fromB = { id: '7', name: 'Bea Seven', email: 'bea@example.invalid' };
+  const { result, rerender } = renderHook(
+    ({ site }) => useDefaultCustomer({ customerId: 7, isCashier: false }, user, lookups[site], site), { initialProps: { site: siteA } });
+  await act(async () => { answers[siteA]!(gee); });
+  expect(result.current).toEqual(gee);
+  rerender({ site: siteB });
+  expect(result.current).toBeUndefined();
+  await act(async () => { answers[siteB]!(fromB); });
+  expect(result.current).toEqual(fromB);
+  // A is asked again, and answers only after B is open again.
+  rerender({ site: siteA });
+  const lateA = answers[siteA]!;
+  rerender({ site: siteB });
+  // B's own customer is still known, and A's late answer does not replace it.
+  await act(async () => { lateA(gee); });
+  expect(result.current).toEqual(fromB);
+  await act(async () => { answers[siteB]!(fromB); });
+  expect(result.current).toEqual(fromB);
+});
+
+test('D2: the same site rendered again keeps the customer and asks once', async () => {
+  const getCustomer = vi.fn(async () => gee);
+  const { result, rerender } = renderHook(() => useDefaultCustomer({ customerId: 7, isCashier: false }, { ...user }, getCustomer, siteA));
+  await waitFor(() => expect(result.current).toEqual(gee));
+  rerender();
+  expect(result.current).toEqual(gee);
+  await act(async () => {});
+  expect(getCustomer).toHaveBeenCalledTimes(1);
 });
 
 test('useDefaultCustomer with isCashier and no lookup gives the signed-in user', async () => {

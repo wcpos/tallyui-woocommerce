@@ -7,6 +7,7 @@ import { StoreSettingsGate } from '../components/store-settings-gate';
 import { useTillStoreSettingsState } from '../lib/sale/store-settings-context';
 import { useSession } from '../lib/auth/session-context';
 import { useRequestContext } from '../lib/auth/request-context';
+import { cashierOptions } from '../lib/cashier/cashier-options';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { customerSource } from '../lib/customers/customer-source';
 import { useDefaultCustomer, useDefaultCustomerSetting } from '../lib/customers/default-customer';
@@ -21,7 +22,7 @@ export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-scr
 const HELD_CART_PREFIX = 'tallywoo.held-cart.';
 
 export default function Catalogue() {
-  const { session, ready, signOut, cashiers, switchCashier, removeCashier, startAddCashier } = useSession();
+  const { session, ready, signOut, leaveAndSignOut, cashiers, switchCashier, removeCashier, startAddCashier } = useSession();
   const store = useTillStoreSettingsState();
   const { catalogue, products, productsLoaded, status, notice, error } = useCatalogue();
   const router = useRouter();
@@ -33,7 +34,7 @@ export default function Catalogue() {
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);
   const mailer = useMemo(() => connector ? receiptMailer(connector, context) : null, [connector, context]);
   const [defaultSetting] = useDefaultCustomerSetting(session?.site.home, catalogue?.store);
-  const defaultCustomer = useDefaultCustomer(defaultSetting, session?.tokens.user, customers?.get);
+  const defaultCustomer = useDefaultCustomer(defaultSetting, session?.tokens.user, customers?.get, session?.site.home);
   const couponCollections = useMemo(() => catalogue ? { coupons: catalogue.coupons, products: catalogue.db.products } : undefined, [catalogue]);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
@@ -72,12 +73,11 @@ export default function Catalogue() {
       scanActive={tillShown}
       cashierName={session.tokens.user.displayName}
       cashierRef={String(session.tokens.user.id)}
-      cashiers={cashiers.map(c => ({ uuid: c.tokens.user.uuid, name: c.tokens.user.displayName }))}
+      cashiers={cashierOptions(cashiers)}
       onSwitchCashier={async uuid => {
-        const name = cashiers.find(c => c.tokens.user.uuid === uuid)!.tokens.user.displayName;
+        const name = cashiers.find(c => c.tokens.user.uuid === uuid)?.tokens.user.displayName ?? 'This cashier';
         try {
-          await switchCashier(uuid);
-          return null;
+          return await switchCashier(uuid);
         } catch (error) {
           return error instanceof SessionExpiredError
             ? `${name}'s sign-in has expired. Use Another account to sign them in again.`
@@ -91,7 +91,7 @@ export default function Catalogue() {
       notice={notice}
       onSync={catalogue ? async () => { catalogue.replication.reSync(); await catalogue.replication.awaitInSync(); } : undefined}
       onClearAndSync={catalogue ? () => catalogue.clearAndSync('products') : undefined}
-      onSignOut={() => { signOut(); router.replace('/connect'); }}
+      onSignOut={leaveAndSignOut}
       onOpenProducts={() => router.push('/products')}
       onOpenOrders={() => router.push('/orders')}
       onOpenCoupons={() => router.push('/coupons')}

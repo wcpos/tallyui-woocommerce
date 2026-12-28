@@ -73,9 +73,9 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 3 | Cloudflare bot-challenge handling | auth/hooks/bot-challenge.ts | none | MISSING | behaviour | S | A store behind a challenge just fails to connect |
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker. Sites with several Pro stores are not supported yet: orders do not say which store they were sold in, so WCPOS taxes them at the site's base address and they are missing from every store's reports (TallyUI/tallyui#3339; read in the code of plugin 2.0.11, not yet seen on a store). Sites with one store are not affected |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
-| 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:199 | MISSING | behaviour | M | "One store, no Switch"; the library sheet has the rows, the app does not mount it |
+| 6 | User sheet: switch store, switch register, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store, switch register and desktop app are still missing. |
 | 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
-| 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No server versions, licence status or release-notes link |
+| 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No licence status or release-notes link (WCPOS product facts) |
 
 ### Shell and layouts
 
@@ -103,7 +103,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 23 | Online, offline and unreachable toasts and pill | core/components/online-status | W/lib/online/online-status-logger.tsx | MATCH | – | – | |
 | 24 | Session hold banner | core/components/session-hold-banner | W/components/session-hold-banner.tsx | MATCH | – | – | |
 | 25 | App-too-old gate | core/update-required.tsx | W/components/update-required.tsx | MATCH | – | – | |
-| 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | none | MISSING | behaviour | M | No "update the plugin to continue" |
+| 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | W/components/upgrade-required.tsx | MATCH | behaviour | M | Checked when the till cannot start; the minimum is 1.10, not v2's 2.0 |
 | 27 | Root error screen with reset and unsent count | root error | W/components/root-error-screen.tsx | MATCH | behaviour | M | Try again remounts; reset counts unsent and asks first (v2 root-error.tsx) |
 | 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | MATCH | behaviour | S | The till, Products, Coupons, Customers, Orders and Reports have the route error screen. The four lists also have the inline bar around the list and any filter row; on Reports the hero, each card, an open table and the closures list each have their own. Settings and Store health pages have the inline bar. Not caught inline, on purpose: a damaged order in the figures above the markup shows the route error screen. |
 | 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
@@ -111,7 +111,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Long press opens Sync and Clear and Refresh on the till, Products and Coupons (#674). Orders and Customers are tap only; both are read online here, so there is no local copy to clear yet |
 | 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Conflicted, Attention or Registers panels |
 | 33 | Store health: performance | core/health | W/app/health/performance.tsx | MATCH | – | – | Content not compared line by line |
-| 34 | Logs | core/logs | W/components/logs-screen.tsx | PARTIAL | behaviour | S | Today's counts and Copy debug info are there. With Verbose on, debug rows count as events today (v2 never counts them), and the copied text lacks the WordPress, WooCommerce and WCPOS versions, the platform, connectivity and the last server check |
+| 34 | Logs | core/logs | W/components/logs-screen.tsx | MATCH | – | – | The copied debug info names the app version, the platform, the WordPress, WooCommerce, WCPOS and WCPOS Pro versions, connectivity and the time of the last sync tick (v2 names the last server check and its result, which our cadence does not hear), with today's counts; v2's Share is for the native apps only |
 | 35 | Support (embedded Discord) | core/support | W/components/support-screen.tsx | MISSING | behaviour | M | Two GitHub links |
 | 36 | Mini-apps, printer wizard | core/mini-apps | none | MISSING | behaviour | L | No host |
 | 37 | Pro upgrade strip | core/components/upgrade-notice | none | MISSING | behaviour | S | No Pro or licence surface (may be a deliberate omission) |
@@ -129,7 +129,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 44 | Products display options | core/pos/products/ui-settings-form.tsx | W/components/catalogue-display-options.tsx | PARTIAL | look | S | No meta-data keys field |
 | 45 | Cart display options | core/pos/cart ui-settings-form | W/components/cart-settings.tsx | PARTIAL | behaviour | S | Auto-show and auto-print receipt are there. Missing: "Open the cash drawer for Paid in and Paid out" with its drawer line, which needs a printer that can kick a drawer |
 | 46 | Column switches with "Restore default settings" | core/components/ui-settings | W/components/area-display-options.tsx | MATCH | – | – | |
-| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts | PARTIAL | look | S | Order moves by buttons, not by drag; no resize in any table |
+| 47 | Column drag reorder and resize | columns-form.tsx, data-table/resize.tsx | W/lib/area-columns.ts, W/components/resizable-heads.tsx | PARTIAL | look | S | Order moves by buttons, not by drag; widths change by drag or arrow keys |
 
 ### Catalogue, search, barcode, variations
 
@@ -165,7 +165,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 70 | Line edit dialog (name, SKU, regular price, tax status and class, meta) | cells/edit-line-item/form.tsx | L `updateLine` unwired | MISSING | money | M | No form in the app; library covers name, SKU, regular price only |
 | 71 | Line attributes, meta, notes | product-name | L CartLine | PARTIAL | look | S | Attributes and SKU show; meta and line notes not verified |
 | 72 | Remove line with Undo | use-remove-line-item | W/lib/toast/removed-from-cart-toast.ts | PARTIAL | behaviour | S | Undo is mounted since wiring pass 3 (`useSale().removal/restore`, 4.2.0) for product, fee and shipping lines. Once the sale is parked, finished or replaced, Undo says "This item can no longer be put back. Add it again."; v2 puts the line back into the order it left (use-remove-line-item.ts:36-40). v2 re-adds the line at the end through `cart.line.add`, so its stock guard runs again (:75-78); TallyUI puts it back at its old index with no stock check, and a second Undo is refused where v2 quietly replaces the line |
-| 73 | Miscellaneous product | cart/add-misc-product.tsx | W/components/cart-add-menu.tsx | PARTIAL | money | S | No virtual, downloadable, categories; needs orderCreate 5. "+ SKU" is mounted since wiring pass 2 |
+| 73 | Miscellaneous product | cart/add-misc-product.tsx | W/components/cart-add-menu.tsx | PARTIAL | money | S | No categories; needs orderCreate 5. "+ SKU" is mounted since wiring pass 2; "+ Virtual" and "+ Downloadable" show when the store records them (orderCreate 14 and `customLineFacts`) |
 | 74 | Fee: fixed or percent, includes tax, tax class | cart/add-fee.tsx | cart-add-menu.tsx ChargeForm | PARTIAL | money | S | Amount Includes Tax starts in the store's tax mode (v2: on; Desk Q4, ADR-075) and is hidden on a percent fee, which then follows the store's mode (v2 shows it). The % toggle and the switch are mounted since wiring pass 2 |
 | 75 | Shipping: method, amount, tax | cart/add-shipping.tsx | cart-add-menu.tsx | PARTIAL | money | S | No method select; Amount Includes Tax starts in the store's tax mode (v2: on). The switch and "No tax" (orderCreate 6) are mounted since wiring pass 2 |
 | 76 | Order-level discount | cart/add-discount-sheet.tsx (pos-discount coupon line) | cart-add-menu.tsx | PARTIAL | money | M | A library discount, not v2's server coupon line; reconciliation with Woo totals not traced |
@@ -194,7 +194,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | tender-pane.tsx:16-20 | MISSING | behaviour | L | `pos_cash` and `pos_card` only |
+| 95 | Payment methods from the store (gateway tiles, per-method fields) | checkout/tender/tiles.ts | W/lib/sale/till-payment-methods.ts, tender-pane.tsx | PARTIAL | behaviour | L | Tiles follow the store's list; no per-method fields |
 | 96 | Order-pay webview (Legacy tab) | PaymentWebview | none | MISSING | behaviour | L | |
 | 97 | Checkout title bar and tabs | checkout-body-view.tsx | W/components/checkout-title-bar.tsx | NOT PLANNED | look | S | No Legacy tab, so no tabs: the store's payment methods (row 95) replace it (ruled 26 Dec 2026) |
 | 98 | Cash keypad | tender/tender-pane.tsx | tender-pane.tsx | MATCH | – | – | |
@@ -227,7 +227,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 120 | Download PDF | receipt | none | MISSING | behaviour | S | |
 | 121 | Email receipt and the offline queue | receipt/email-queue | W/components/receipt-email.tsx | MATCH | – | – | |
 | 122 | Sync order from the receipt | receipt | W/components/receipt-sync-order.tsx | MATCH | – | – | |
-| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store), and the time is the device's, not the store's zone |
+| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store); the time is in the store's zone |
 | 124 | Auto print | receipt/headless-auto-print.tsx | W/components/auto-print-setting.tsx | PARTIAL | behaviour | S | Opens the browser dialog; v2 prints silently to a printer |
 | 125 | Built-in receipt layout | packages/receipt-renderer | L/components/src/sale/receipt.tsx | PARTIAL | look | S | No logo or QR outside store templates |
 | 126 | Real printer output (network, USB, Bluetooth, ePOS, Star, cloud) | packages/printer | W/lib/receipts/print-receipt.ts:64; L/pos/src/print/escpos unused | MISSING | behaviour | L | Everything is `window.print`; the library's ESC/POS code is not used |
@@ -312,7 +312,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands or Refunds cards |
 | 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
-| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | PARTIAL | look | S | A Select for classes, not tabs; sync icon disabled |
+| 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
 

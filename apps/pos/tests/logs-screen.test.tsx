@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
 import type { OutboxState } from '@tallyui/pos';
 import { addRxPlugin, createRxDatabase, type RxDatabase } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
@@ -487,8 +488,9 @@ test("buildDebugInfo lists the store, today's counts, verbose diagnostics and th
   ];
   expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: debugRows, verbose: false, sync: idle })).toBe([
     `${SOFTWARE_NAME} debug info — ${new Date(now()).toISOString()}`,
-    `App version: ${SOFTWARE_VERSION}`, 'Platform: ios', `Store: ${storeName}`, `Site: ${siteUrl}`,
-    'Connectivity: online-website-unavailable',
+    `App version: ${SOFTWARE_VERSION}`, 'Platform: ios', 'WordPress: unknown', 'WooCommerce: unknown', 'WCPOS: unknown',
+    `Store: ${storeName}`, `Site: ${siteUrl}`,
+    'Connectivity: online-website-unavailable', 'Last sync tick: none yet',
     'Events today: 3', 'Errors today: 2', 'Stuck records: 0', 'Changes waiting to send: 0', 'Verbose diagnostics: off',
     '', 'Recent errors (3):',
     `  - ${new Date(now()).toISOString()} | tax_failed | tax | Tax failed`,
@@ -500,6 +502,44 @@ test("buildDebugInfo lists the store, today's counts, verbose diagnostics and th
     .toMatch(/Recent errors \(0\):\n  none\n\nStuck records \(0\):\n  none$/);
   expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: true, sync: idle }))
     .toContain('Errors today: 0\nStuck records: 0\nChanges waiting to send: 0\nVerbose diagnostics: on\n');
+});
+
+test("buildDebugInfo names the store's versions after the platform and the last check after connectivity", () => {
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: false, sync: idle,
+    siteInfo: { wordpress: '6.9', woocommerce: '10.4.2', wcpos: '2.0.11', wcposPro: '2.0.8' },
+    lastCheck: { atMs: now() - 30_000 } });
+  expect(text.split('\n').slice(1, 11)).toEqual([
+    `App version: ${SOFTWARE_VERSION}`, 'Platform: ios',
+    'WordPress: 6.9', 'WooCommerce: 10.4.2', 'WCPOS: 2.0.11', 'WCPOS Pro: 2.0.8',
+    `Store: ${storeName}`, `Site: ${siteUrl}`, 'Connectivity: online-website-unavailable',
+    `Last sync tick: ${new Date(now() - 30_000).toISOString()}`,
+  ]);
+  expect(text.split('\n')[11]).toBe('Events today: 0');
+});
+
+test('buildDebugInfo has no Pro line without a Pro version, and a missing version reads unknown', () => {
+  const build = (siteInfo: WooSiteInfo) => buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [],
+    verbose: false, sync: idle, siteInfo, lastCheck: null });
+  expect(build({ woocommerce: '10.4.2' })).toContain(
+    `\nPlatform: ios\nWordPress: unknown\nWooCommerce: 10.4.2\nWCPOS: unknown\nStore: ${storeName}\n`);
+  expect(build({ wordpress: '6.9', wcpos: '2.0.11' })).toContain(
+    `\nPlatform: ios\nWordPress: 6.9\nWooCommerce: unknown\nWCPOS: 2.0.11\nStore: ${storeName}\n`);
+  expect(build({})).toContain('\nLast sync tick: none yet\n');
+});
+
+test('the copy has the given versions and the last check as it stands at the press, and is made during the press', () => {
+  const copyText = vi.fn().mockResolvedValue(undefined);
+  let tick: { atMs: number; status: 'ok' | 'error' } = { atMs: now() - 60_000, status: 'ok' };
+  const runner = { nextDueAtMs$: new BehaviorSubject<number | undefined>(now() + 42_000), lastTick: () => tick };
+  render(<LogsScreen {...props} collection={collection} copyText={copyText} runner={runner}
+    siteInfo={{ wordpress: '6.9', woocommerce: '10.4.2', wcpos: '2.0.11' }} />);
+  tick = { atMs: now() - 5000, status: 'error' };
+  fireEvent.click(screen.getByTestId('logs-copy-debug'));
+  // No awaited turn between the press and this: the browser would refuse a later copy.
+  expect(copyText).toHaveBeenCalledTimes(1);
+  const text = copyText.mock.calls[0][0] as string;
+  expect(text).toContain('\nWordPress: 6.9\nWooCommerce: 10.4.2\nWCPOS: 2.0.11\nStore: ');
+  expect(text).toContain(`\nLast sync tick: ${new Date(now() - 5000).toISOString()}\n`);
 });
 
 test('buildDebugInfo prints the outbox stats it is given, with the refused line, not records derived from rows', () => {
