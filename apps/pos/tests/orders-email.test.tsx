@@ -123,6 +123,22 @@ test('a receipt emailed from a store order goes to that order', async () => {
   expect(await rows()).toEqual([{ id: '901', email: emailOf('901'), status: 'queued', storeOrderId: '901' }]);
 });
 
+test.each([
+  ['sent', emailOf('901')],
+  ['failed', emailOf('901')],
+  ['sent', ''],
+] as const)('after a %s request to an earlier address, the dialog opens with the order email "%s"', async (status, email) => {
+  await collection.insert({ id: '901', storeOrderId: '901', email: emailOf('earlier'), status,
+    queuedAt: '2026-10-15T10:01:00Z', attempts: 1, ...(status === 'failed' ? { error: 'Previous error' } : {}) });
+  await setup([{ ...storeOrder, customer: { id: '7', name: 'Gee Four', email } }]);
+  await openStoreReceipt('901');
+  const button = await screen.findByTestId('receipt-email-button');
+  await act(async () => {});
+  fireEvent.click(button);
+  expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(email);
+  if (status === 'failed') expect(screen.getByText('Previous error')).not.toBeNull();
+});
+
 test("a store order rung on this till shares the sale's row", async () => {
   await setup([{ ...storeOrder, clientOrderId: 'sale' }]);
   await addSale('sale', '901');
