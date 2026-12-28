@@ -10,25 +10,33 @@ function takenCash(id: string, amountMinor: number): Payment {
 
 function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'afterClose'> = {}, kind: 'receipt' | 'tender' = 'tender', parts: ReturnType<ReturnType<typeof useSale>['cashRoundingParts']> = [],
   finished: { finishedElsewhere: string | null; heldElsewhere: string[] } = { finishedElsewhere: null, heldElsewhere: [] }, keep = false) {
-  const order = { id: 'sale-1', currency: 'USD', payments, ...fields };
-  const voidTender = vi.fn((id: string) => {
+  let order = { id: 'sale-1', currency: 'USD', payments, ...fields };
+  const markVoided = (id: string) => {
+    if (!order.payments.some(p => p.id === id && p.status !== 'voided')) return false;
     if (cashVoidRefusal(order, id, parts)) return false;
     order.payments = order.payments.map(leg => leg.id === id ? { ...leg, status: 'voided' } : leg);
     return true;
-  });
+  };
+  const voidTender = vi.fn(markVoided);
   const removeTender = vi.fn((id: string) => {
     if (!keep) order.payments = order.payments.filter(p => p.id !== id);
   });
   const tenderAmount = (id: string) => order.payments.find(p => p.id === id)?.amountMinor ?? null;
   const cancelTender = vi.fn(), complete = vi.fn(async () => {});
-  const isEarlierCash = (id: string) => payments.some(p => p.id === id && p.sessionId === 'earlier' && p.method === 'cash');
-  const voidEarlierCash = vi.fn(async (_id: string) => true);
-  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, order, voidRefusal: () => undefined, voidTender, removeTender, tenderAmount, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
+  const isEarlierCash = (id: string) => order.payments.some(p => p.id === id && p.sessionId === 'earlier' && p.method === 'cash');
+  const voidEarlierCash = vi.fn(async (id: string) => markVoided(id));
+  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, voidRefusal: () => undefined, voidTender, removeTender, tenderAmount, cancelTender, cashRoundingParts: () => parts };
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] as { status: number; documentId: string }[] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
-  const { result, rerender } = renderHook(() => useTenderCancel(sale, context));
-  return { result, order, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
+  const { result, rerender } = renderHook(() => useTenderCancel({ ...sale, order } as unknown as ReturnType<typeof useSale>, context));
+  const changeSale = (id: string) => {
+    order = { ...order, id, payments };
+    rerender();
+    return order;
+  };
+  const showReceipt = () => { sale.stage = { kind: 'receipt' }; rerender(); };
+  return { result, order, changeSale, showReceipt, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -280,6 +288,184 @@ test.each<{
 });
 
 const timed = takenCash('r', 400);
+
+test.each([
+  { row: 1, payment: timed, method: 'voidTender' },
+  { row: 2, payment: timed, method: 'voidTender' },
+  { row: 3, payment: untimed(400), method: 'removeTender' },
+  { row: 4, payment: earlier, method: 'voidEarlierCash' },
+] as const)('831c row $row', async ({ row, payment, method }) => {
+  const till = setup([payment]);
+  const { result, changeSale, voidTender, removeTender, voidEarlierCash, cancelTender } = till;
+  await act(async () => { await result.current.removeLeg(payment.id); });
+  expect(till[method].mock.calls).toEqual([[payment.id]]);
+  for (const call of [voidTender, removeTender, voidEarlierCash]) call.mockClear();
+
+  const open = changeSale('sale-2');
+  if (row === 2) {
+    act(() => result.current.requestCancel());
+    await act(async () => { await result.current.confirmCancel(); });
+  } else {
+    await act(async () => { await result.current.removeLeg(payment.id); });
+  }
+  expect(voidTender.mock.calls).toEqual(method === 'voidTender' ? [[payment.id]] : []);
+  expect(removeTender.mock.calls).toEqual(method === 'removeTender' ? [[payment.id]] : []);
+  expect(voidEarlierCash.mock.calls).toEqual(method === 'voidEarlierCash' ? [[payment.id]] : []);
+  expect(open.payments.filter(p => p.status !== 'voided')).toEqual([]);
+  expect(cancelTender).toHaveBeenCalledTimes(row === 2 ? 1 : 0);
+  expect(result.current.cancelling).toBe(false);
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test.each([5, 8, 9])('831c row %i', async row => {
+  const { result, changeSale, bulkInsert, voidTender, removeTender, voidEarlierCash, cancelTender, complete } = setup([timed]);
+  const write = Promise.withResolvers<Awaited<ReturnType<typeof bulkInsert>>>();
+  bulkInsert.mockReturnValueOnce(write.promise);
+  if (row === 8) act(() => result.current.requestCancel());
+  const pending = row === 8 ? result.current.confirmCancel() : result.current.removeLeg(timed.id);
+  const [rows] = bulkInsert.mock.calls[0];
+  expect(rows).toMatchObject([{ saleId: 'sale-1', paymentId: timed.id }]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    if (row === 9) write.reject(new Error('disk full'));
+    else write.resolve({ success: rows, error: [] });
+    await pending;
+  });
+  expect(open.payments).toEqual([timed]);
+  for (const call of [voidTender, removeTender, voidEarlierCash, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(result.current.cancelling).toBe(row === 8);
+  expect(result.current.voidError).toBeUndefined();
+  if (row === 5) {
+    await act(async () => { await result.current.removeLeg(timed.id); });
+    expect(voidTender.mock.calls).toEqual([[timed.id]]);
+    expect(open.payments[0].status).toBe('voided');
+    expect(result.current.voidError).toBeUndefined();
+  }
+});
+
+test('831c row 6', async () => {
+  const { result, changeSale, voidTender } = setup([timed]);
+  await act(async () => { await result.current.removeLeg(timed.id); });
+  changeSale('sale-2');
+  const reopened = changeSale('sale-1');
+  await act(async () => { await result.current.removeLeg(timed.id); });
+  expect(voidTender.mock.calls).toEqual([[timed.id], [timed.id]]);
+  expect(reopened.payments[0].status).toBe('voided');
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test('831c row 7', async () => {
+  const { result, changeSale, voidTender } = setup([timed]);
+  await act(async () => { await result.current.removeLeg(timed.id); });
+  const open = changeSale('sale-2');
+  voidTender.mockReturnValueOnce(false);
+  await act(async () => { await result.current.removeLeg(timed.id); });
+  expect(voidTender.mock.calls).toEqual([[timed.id], [timed.id]]);
+  expect(open.payments).toEqual([timed]);
+  expect(result.current.voidError).toBe(VOID_RECORDED_KEPT);
+});
+
+test('831c row 10', async () => {
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender, removeTender, cancelTender, complete } = setup([earlier]);
+  const payout = Promise.withResolvers<boolean>();
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  const pending = result.current.removeLeg(earlier.id);
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    payout.resolve(false);
+    await pending;
+  });
+  expect(open.payments).toEqual([earlier]);
+  expect(voidEarlierCash).toHaveBeenCalledTimes(1);
+  for (const call of [bulkInsert, voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test('831c row 11', async () => {
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender, removeTender, cancelTender, complete } = setup([earlier]);
+  const payout = Promise.withResolvers<boolean>();
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  const pending = result.current.removeLeg(earlier.id);
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    payout.resolve(true);
+    await pending;
+  });
+  expect(bulkInsert).toHaveBeenCalledTimes(1);
+  expect(bulkInsert.mock.calls[0][0]).toMatchObject([{ saleId: 'sale-1', paymentId: earlier.id }]);
+  expect(open.payments).toEqual([earlier]);
+  expect(voidEarlierCash).toHaveBeenCalledTimes(1);
+  for (const call of [voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(result.current.voidError).toBeUndefined();
+
+  await act(async () => { await result.current.removeLeg(earlier.id); });
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id], [earlier.id]]);
+});
+
+test('831c row 12', async () => {
+  const { result, showReceipt, bulkInsert, voidTender } = setup([timed]);
+  const write = Promise.withResolvers<Awaited<ReturnType<typeof bulkInsert>>>();
+  bulkInsert.mockReturnValueOnce(write.promise);
+  const pending = result.current.removeLeg(timed.id);
+  const [rows] = bulkInsert.mock.calls[0];
+  showReceipt();
+  expect(voidTender).not.toHaveBeenCalled();
+  await act(async () => {
+    write.resolve({ success: rows, error: [] });
+    await pending;
+  });
+  expect(voidTender.mock.calls).toEqual([[timed.id]]);
+});
+
+test.each([{ payments: [earlier] }, { payments: [timed, earlier] }])('831c row 13: Cancel payments on $payments.length', async ({ payments }) => {
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender, removeTender, cancelTender, complete } = setup(payments);
+  const payout = Promise.withResolvers<boolean>();
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  act(() => result.current.requestCancel());
+  const pending = result.current.confirmCancel();
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    payout.resolve(true);
+    await pending;
+  });
+  expect(voidEarlierCash).toHaveBeenCalledTimes(1);
+  expect(bulkInsert).toHaveBeenCalledTimes(1);
+  expect(bulkInsert.mock.calls[0][0]).toMatchObject([{ saleId: 'sale-1', paymentId: earlier.id, reason: 'cancelled' }]);
+  for (const call of [voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(open.payments).toEqual(payments);
+  expect(result.current.cancelling).toBe(true);
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test.each([
+  { late: 'a journal write that succeeds', payment: timed },
+  { late: 'a payout that answers false', payment: earlier },
+])('831c row 14: $late', async ({ payment }) => {
+  const locked: Payment = { ...takenCash('k', 300), locked: true };
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender } = setup([payment, locked]);
+  const write = Promise.withResolvers<Awaited<ReturnType<typeof bulkInsert>>>(), payout = Promise.withResolvers<boolean>();
+  bulkInsert.mockReturnValueOnce(write.promise);
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  const pending = result.current.removeLeg(payment.id);
+  expect(bulkInsert).toHaveBeenCalledTimes(payment === timed ? 1 : 0);
+  expect(voidEarlierCash).toHaveBeenCalledTimes(payment === earlier ? 1 : 0);
+  const open = changeSale('sale-2');
+  await act(async () => { await result.current.removeLeg(locked.id); });
+  const sentence = `The payment was kept: ${lockedReason}`;
+  expect(result.current.voidError).toBe(sentence);
+  await act(async () => {
+    write.resolve({ success: [], error: [] });
+    payout.resolve(false);
+    await pending;
+  });
+  expect(result.current.voidError).toBe(sentence);
+  expect(voidTender).not.toHaveBeenCalled();
+  expect(open.payments).toEqual([payment, locked]);
+});
+
 const server: Payment = { ...untimed(400), method: 'external', captureMode: 'server' };
 test.each<{
   row: number; payments: Payment[]; remove?: string; held?: string[]; journal: [string, number][][];
