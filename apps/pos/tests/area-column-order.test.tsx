@@ -102,7 +102,7 @@ test("Products: Price moved before Product changes the header, and Product's dis
     stock_status: 'instock', stock_quantity: null, manage_stock: false, categories: [], tags: [], images: [], variations: [], meta_data: [] };
   render(<><ProductsScreen products={[tea]} connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} /><PortalHost /></>);
   open('products');
-  for (let i = 0; i < 8; i++) move('products', 'price', 'up');
+  for (let i = 0; i < 9; i++) move('products', 'price', 'up');
   expect(headers()).toEqual(['Price', 'Product', 'Stock', 'Stock Status', 'Categories', 'Regular Price', 'Sale Price']);
   expect(sheetIds('products').slice(0, 8)).toEqual(['image', 'id', 'price', 'price-tax', 'name', 'name-sku', 'name-barcode', 'name-attributes']);
 });

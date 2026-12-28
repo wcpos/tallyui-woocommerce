@@ -22,10 +22,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderEditor(initial: QuickFilter | null = null, { starters = false } = {}) {
+function renderEditor(initial: QuickFilter | null = null, { starters = false, docs = products as any[] } = {}) {
   const onSave = vi.fn();
   const onCancel = vi.fn();
-  render(<><QuickFilterEditor initial={initial} products={products} connector={createWooCommerceConnector()}
+  render(<><QuickFilterEditor initial={initial} products={docs} connector={createWooCommerceConnector()}
     currency={stores[0].currency} baselineSort={{ field: 'name', dir: 'asc' }} onSave={onSave} onCancel={onCancel} /><PortalHost /></>);
   // A new quick filter opens on the starter list; the form tests start from scratch.
   if (initial === null && !starters) fireEvent.click(screen.getByTestId('quick-filter-start-scratch'));
@@ -251,9 +251,9 @@ test('each field can be used once', () => {
   }
   expect(add.getAttribute('aria-disabled')).toBe('true');
   expect(screen.getAllByTestId(/^quick-filter-condition-field-/).map(row => row.textContent)).toEqual([
-    'Category', 'Tag', 'Price', 'On Sale', 'Featured', 'Stock Status', 'Type', 'Search',
+    'Category', 'Tag', 'Brand', 'Price', 'On Sale', 'Featured', 'Stock Status', 'Type', 'Search',
   ]);
-  expect(screen.getAllByText('and')).toHaveLength(7);
+  expect(screen.getAllByText('and')).toHaveLength(8);
   fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
   expect(screen.getAllByTestId(/^quick-filter-condition-option-0-/)).toHaveLength(1);
   expect(screen.getByTestId('quick-filter-condition-option-0-categories').textContent).toBe('Category');
@@ -269,6 +269,37 @@ test('removing a condition frees its field', () => {
   fireEvent.click(screen.getByTestId('quick-filter-add-condition'));
   expect(screen.getByTestId('quick-filter-condition-field-1').textContent).toBe('Category');
   expect(screen.getAllByTestId(/^quick-filter-term-categories-/).map(term => term.textContent)).toEqual(['Coffee', 'Merch']);
+});
+
+test('a Brand condition lists the synced brands and saves the picked id', () => {
+  const docs = [{ ...products[0], tags: [{ id: 7, name: 'Vegan' }] }, { ...products[1], brands: [{ id: 51, name: 'Zenith' }] },
+    { ...products[2], brands: [{ id: 52, name: 'Acme' }] }];
+  const { onSave } = renderEditor(null, { docs });
+  fireEvent.change(screen.getByTestId('quick-filter-name'), { target: { value: 'Zenith' } });
+  fireEvent.click(screen.getByTestId('quick-filter-add-condition'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-option-0-brands'));
+  expect(screen.getByTestId('quick-filter-condition-field-0').textContent).toBe('Brand');
+  expect(screen.getAllByTestId(/^quick-filter-term-/).map(term => term.textContent)).toEqual(['Acme', 'Zenith']);
+  fireEvent.click(screen.getByTestId('quick-filter-term-brands-51'));
+  fireEvent.click(screen.getByTestId('quick-filter-save'));
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({
+    id: expect.any(String), type: 'quick', label: 'Zenith', conditions: [{ field: 'brands', value: [51] }],
+  });
+});
+
+test('a brand button reads as typed, not as HTML', () => {
+  renderEditor({ id: 'smith', type: 'quick', label: 'Smith', conditions: [{ field: 'brands', value: [51] }] },
+    { docs: [{ ...products[0], brands: [{ id: 51, name: 'Smith &amp; Sons' }] }] });
+  expect(screen.getByTestId('quick-filter-term-brands-51').textContent).toBe('Smith & Sons');
+});
+
+test('a Brand condition with no brands synced says so', () => {
+  renderEditor();
+  fireEvent.click(screen.getByTestId('quick-filter-add-condition'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
+  fireEvent.click(screen.getByTestId('quick-filter-condition-option-0-brands'));
+  expect(screen.getByText('No brands on synced products')).not.toBeNull();
 });
 
 test('price bounds: blank, zero and garbage mean no bound', () => {

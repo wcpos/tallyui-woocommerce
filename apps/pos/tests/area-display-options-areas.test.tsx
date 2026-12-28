@@ -234,7 +234,7 @@ test("Products: Product Settings lists v2's columns in order with v2's defaults"
     // The Product column's display switches (v2's name `display`) follow its own, off.
     ['image', true], ['id', false], ['name', true], ['name-sku', false], ['name-barcode', false], ['name-attributes', false],
     ['type', false], ['sku', false], ['barcode', false],
-    ['stock_quantity', true], ['stock_status', true], ['categories', true], ['tags', false], ['price', true], ['price-tax', false],
+    ['stock_quantity', true], ['stock_status', true], ['categories', true], ['tags', false], ['brands', false], ['price', true], ['price-tax', false],
     ['regular_price', true], ['sale_price', true], ['date_created_gmt', false], ['date_modified_gmt', false],
   ]);
   expect(headers()).toEqual(PRODUCT_DEFAULT_HEADERS);
@@ -266,6 +266,30 @@ test('Products: SKU, Tags and Date Modified switched on draw their headers in pl
   expect(screen.getByTestId('product-sku-2').textContent).toBe('SKU-2');
   expect(screen.getByTestId('product-tags-1').textContent).toBe('Hot');
   expect(screen.getByTestId('product-date_modified_gmt-1').textContent).toBe('October 5, 2026');
+});
+
+test('Products: Brands switched on sits where v2 has it, before Price, reads the brand names and does not sort', () => {
+  render(<ProductsScreen products={[product(1, 'Tea', { brands: [{ id: 51, name: 'Zenith' }, { id: 52, name: 'Acme' }] }), product(2, 'Americano')]}
+    connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} />, { wrapper: ({ children }) => <>{children}<PortalHost /></> });
+  expect(headers()).toEqual(PRODUCT_DEFAULT_HEADERS);
+  openPanel('products');
+  toggle('products', 'brands');
+  expect(headers()).toEqual(['Product', 'Stock', 'Stock Status', 'Categories', 'Brands', 'Price', 'Regular Price', 'Sale Price']);
+  expect(screen.getByTestId('product-brands-1').textContent).toBe('Zenith, Acme');
+  expect(screen.getByTestId('product-brands-2').textContent).toBe('—');
+  expect(screen.queryByTestId('product-table-sort-brands')).toBeNull();
+});
+
+test('Products: the Categories, Tags and Brands cells read the names as typed, not as HTML', () => {
+  render(<ProductsScreen products={[product(1, 'Tea', { categories: [{ id: 3, name: 'Coffee &amp; Tea' }], tags: [{ id: 4, name: 'Tea &#8211; loose' }],
+    brands: [{ id: 51, name: 'Smith &amp; Sons' }, { id: 52, name: 'Acme' }] })]}
+    connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} />, { wrapper: ({ children }) => <>{children}<PortalHost /></> });
+  openPanel('products');
+  toggle('products', 'tags');
+  toggle('products', 'brands');
+  expect(within(screen.getByTestId('product-row-1')).queryByText('Coffee & Tea')).not.toBeNull();
+  expect(screen.getByTestId('product-tags-1').textContent).toBe('Tea – loose');
+  expect(screen.getByTestId('product-brands-1').textContent).toBe('Smith & Sons, Acme');
 });
 
 test("Products: Date Modified reads v2's relative words under a day, else the long-month date", () => {

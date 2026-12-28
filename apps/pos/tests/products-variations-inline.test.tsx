@@ -4,6 +4,7 @@ import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { ProductsScreen } from '../components/products-screen';
+import { areaColumnsKey } from '../lib/area-columns';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { memoryStorage } from './memory-storage';
 import products from './fixtures/products.json';
@@ -74,6 +75,16 @@ test('inline expands and collapses the variations under the table with no crumb'
   toggle();
   expect(variationIds()).toEqual([]);
   expect(expanded()).toBe('false');
+});
+
+test('with the Brands column on, the parent reads its brand and its variation rows leave the cell empty', () => {
+  inline();
+  localStorage.setItem(areaColumnsKey('products'), JSON.stringify([{ id: 'brands', visible: true }]));
+  renderScreen([{ ...shirt, brands: [{ id: 51, name: 'Zenith' }] }]);
+  toggle();
+  expect(variationIds()).toEqual([104, 105, 106]);
+  expect(screen.getByTestId(`product-brands-${shirt.id}`).textContent).toBe('Zenith');
+  for (const id of variationIds()) expect(screen.queryByTestId(`product-brands-${id}`)).toBeNull();
 });
 
 test('the In stock chip excludes the sold-out variation from expanded rows', () => {

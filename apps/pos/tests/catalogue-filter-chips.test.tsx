@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
-import { activeConditionLabels, CatalogueFilterChips } from '../components/catalogue-filter-chips';
+import { activeConditionLabels, CatalogueFilterChips, termOptions } from '../components/catalogue-filter-chips';
 import type { CatalogueViewProps } from '../components/catalogue-view';
 import { BUILT_IN_PILL_IDS } from '../lib/catalogue/filter-bar-pills';
 import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
@@ -60,6 +60,13 @@ test.each<[number[], string]>([
   expect(activeConditionLabels({ ...labelArgs, filters: { categories } })).toEqual([label]);
 });
 
+// 84 carries tag 8 and brand 52. By name the brands run 52, 51.
+const branded = catalogue.map(doc => ({ ...doc, brands: doc.id === 84 ? [{ id: 52, name: 'Acme' }] : doc.id === 102 ? [{ id: 51, name: 'Zenith' }] : [] }));
+
+test.each<[number[], string]>([[[52], 'Acme'], [[999], 'Brand']])('active condition labels name brands %j', (brands, label) => {
+  expect(activeConditionLabels({ ...labelArgs, products: branded, filters: { brands } })).toEqual([label]);
+});
+
 test('active condition labels leave out the place field', () => {
   expect(activeConditionLabels({ ...labelArgs, filters: { categories: [25] }, placeField: 'categories' })).toEqual([]);
 });
@@ -89,7 +96,7 @@ const coffee = { id: 'coffee', type: 'quick', label: 'Coffee', conditions: [{ fi
 
 test('the filter chips show under the search with In Stock on', () => {
   renderView();
-  expect(screen.getByTestId('filter-chips').textContent).toBe('In StockFeaturedOn SaleCategoryTag');
+  expect(screen.getByTestId('filter-chips').textContent).toBe('In StockFeaturedOn SaleCategoryTagBrand');
   expect(screen.getByTestId('filter-pill-remove-stock_status')).not.toBeNull();
   for (const name of ['Espresso', 'Cold Brew', 'T-Shirt']) expect(visible(name)).toBe(true);
   for (const name of ['Banana Bread', 'Iced Latte']) expect(visible(name)).toBe(false);
@@ -171,7 +178,7 @@ test('Featured turns its filter on, and off again by taking its key away', () =>
 test('the row draws one Featured chip, right after Stock Status, and one Tag chip', () => {
   renderView();
   expect(screen.getAllByTestId(/^filter-pill-(?!remove-)/).map(chip => chip.getAttribute('data-testid')))
-    .toEqual(['stock_status', 'featured', 'on_sale', 'categories', 'tags'].map(id => `filter-pill-${id}`));
+    .toEqual(['stock_status', 'featured', 'on_sale', 'categories', 'tags', 'brands'].map(id => `filter-pill-${id}`));
   expect(screen.getAllByText('Featured')).toHaveLength(1);
   expect(screen.getAllByText('Tag')).toHaveLength(1);
 });
@@ -243,6 +250,43 @@ test('the Tag chip searches with Search Tags and says No tag found on a miss', (
   fireEvent.click(screen.getByTestId('tag-option-8'));
   expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Cold');
   expect(visible('Espresso')).toBe(false);
+});
+
+test('the Brand chip searches with Search Brands, narrows the grid, takes the brand\'s name and clears', () => {
+  renderView({ products: branded });
+  const chip = () => screen.getByTestId('filter-pill-brands');
+  expect(chip().textContent).toBe('Brand');
+  fireEvent.click(chip());
+  expect(screen.getByTestId('filter-pill-brands-search').getAttribute('placeholder')).toBe('Search Brands');
+  expect(options('brand')).toEqual(['brand-option-52', 'brand-option-51']);
+  type('brands', 'zzz');
+  expect(options('brand')).toEqual([]);
+  expect(screen.getByTestId('filter-pill-brands-empty').textContent).toBe('No brand found');
+  type('brands', 'zen');
+  fireEvent.click(screen.getByTestId('brand-option-51'));
+  expect(chip().textContent).toBe('Zenith');
+  expect(visible('T-Shirt')).toBe(true);
+  expect(visible('Espresso')).toBe(false);
+  expect(visible('Cold Brew')).toBe(false);
+  fireEvent.click(screen.getByTestId('filter-pill-remove-brands'));
+  expect(chip().textContent).toBe('Brand');
+  for (const name of ['Espresso', 'Cold Brew', 'T-Shirt']) expect(visible(name)).toBe(true);
+});
+
+test('a brand is found and shown as typed, not as HTML', () => {
+  renderView({ products: catalogue.map(doc => doc.id === 102 ? { ...doc, brands: [{ id: 51, name: 'Smith &amp; Sons' }] } : doc) });
+  fireEvent.click(screen.getByTestId('filter-pill-brands'));
+  type('brands', 'h & s');
+  expect(options('brand')).toEqual(['brand-option-51']);
+  fireEvent.click(screen.getByTestId('brand-option-51'));
+  expect(screen.getByTestId('filter-pill-brands').textContent).toBe('Smith & Sons');
+  expect(visible('T-Shirt')).toBe(true);
+  expect(visible('Espresso')).toBe(false);
+});
+
+test.each([['categories', 'category'], ['tags', 'tag']] as const)('the options of %s read as typed, not as HTML', (field, prefix) => {
+  expect(termOptions([{ id: 1, [field]: [{ id: 32, name: 'Smith &amp; Sons' }] }], field, prefix))
+    .toEqual([{ value: '32', label: 'Smith & Sons', testID: `${prefix}-option-32` }]);
 });
 
 test('Stock status keeps its plain select with no search box, and On Sale stays a toggle', () => {

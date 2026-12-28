@@ -9,6 +9,7 @@ export interface QuickFilterPriceRange { min?: number; max?: number }
 export type QuickFilterCondition =
   | { field: 'categories'; value: number[] }
   | { field: 'tags'; value: number[] }
+  | { field: 'brands'; value: number[] }
   | { field: 'price'; value: QuickFilterPriceRange }
   | { field: 'on_sale'; value: boolean }
   | { field: 'featured'; value: boolean }
@@ -16,9 +17,9 @@ export type QuickFilterCondition =
   | { field: 'type'; value: QuickFilterProductType }
   | { field: 'search'; value: string };
 export type QuickFilterConditionField = QuickFilterCondition['field'];
-// v2's condition order, without brands.
+// v2's condition order.
 export const QUICK_FILTER_CONDITION_FIELDS: readonly QuickFilterConditionField[] =
-  ['categories', 'tags', 'price', 'on_sale', 'featured', 'stock_status', 'type', 'search'];
+  ['categories', 'tags', 'brands', 'price', 'on_sale', 'featured', 'stock_status', 'type', 'search'];
 export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'type' | 'price' | 'date_created_gmt' | 'date_modified_gmt'
   | 'total_sales' | 'stock' | 'stock_status' | 'menu_order';
 export const SORT_LABELS: Record<QuickFilterSortField, string> = {
@@ -40,6 +41,7 @@ export interface QuickFilter {
 export interface CatalogueFilters {
   categories?: number[];
   tags?: number[];
+  brands?: number[];
   price?: QuickFilterPriceRange;
   on_sale?: boolean;
   featured?: boolean;
@@ -68,7 +70,7 @@ export function isQuickFilterValid(quickFilter: QuickFilter): boolean {
   return quickFilter.label.trim() !== '' && (quickFilter.conditions.length > 0 || quickFilter.sort !== undefined)
     && quickFilter.conditions.every(condition => {
       switch (condition.field) {
-        case 'categories': case 'tags':
+        case 'categories': case 'tags': case 'brands':
           return Array.isArray(condition.value) && condition.value.length > 0 && condition.value.every(Number.isFinite);
         case 'search': return condition.value.trim() !== '';
         case 'price': {
@@ -95,7 +97,7 @@ export function normalizeQuickFilters(raw: unknown): QuickFilter[] {
       if (typeof condition !== 'object' || condition === null || Array.isArray(condition)) continue entries;
       const { field, value } = condition;
       switch (field) {
-        case 'categories': case 'tags':
+        case 'categories': case 'tags': case 'brands':
           if (!Array.isArray(value) || !value.every(id => typeof id === 'number')) continue entries;
           conditions.push({ field, value: [...new Set<number>(value)] });
           break;
@@ -197,7 +199,7 @@ export function captureQuickFilter(
 export function matchesCatalogueFilters(doc: any, filters: CatalogueFilters): boolean {
   return Object.entries(filters).every(([field, value]) => {
     switch (field) {
-      case 'categories': case 'tags':
+      case 'categories': case 'tags': case 'brands':
         return Array.isArray(doc[field]) && doc[field].some((item: { id: number }) => value.includes(item.id));
       case 'price': {
         const { min, max } = value;
@@ -251,6 +253,7 @@ export function describeQuickFilter(quickFilter: QuickFilter, formatPrice: (valu
     switch (condition.field) {
       case 'categories': return `Category: ${condition.value.length} selected`;
       case 'tags': return `Tag: ${condition.value.length} selected`;
+      case 'brands': return `Brand: ${condition.value.length} selected`;
       case 'on_sale': return condition.value ? 'On Sale' : 'Not on sale';
       case 'featured': return condition.value ? 'Featured' : 'Not featured';
       case 'stock_status': return { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' }[condition.value];

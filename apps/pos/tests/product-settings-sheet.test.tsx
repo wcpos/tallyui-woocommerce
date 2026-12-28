@@ -177,7 +177,7 @@ test('Browse by draws v2\'s sources with All products and Categories available',
   for (const value of ['tags', 'brands', 'shortcuts']) expect(row(value).getAttribute('aria-disabled')).toBe('true');
   expect(row('categories').textContent).toContain('2 categories');
   expect(row('tags').textContent).toContain('No tags yet');
-  expect(row('brands').textContent).toBe('Brands');
+  expect(row('brands').textContent).toContain('No brands yet');
   expect(row('shortcuts').textContent).toContain('No shortcuts yet');
   const before = tiles();
   fireEvent.click(row('tags'));

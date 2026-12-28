@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { browseTerms, categoriesLabel, categoryTerms, filtersAtBaseline, productsInCategory, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
+import { browseTerms, categoriesLabel, categoryTerms, filtersAtBaseline, productsInCategory, productsInTerm, productsLabel, tagsLabel, termsOf } from '../lib/catalogue/browse-terms';
 import { CATALOGUE_VIEW_DEFAULTS, CATALOGUE_VIEW_KEY, loadCatalogueView, readBrowseBy } from '../lib/catalogue/catalogue-view-state';
 import { tintOf } from '../lib/catalogue/tile-words';
 
@@ -65,6 +65,17 @@ test('productsInTerm keeps only products carrying the tag', () => {
   expect(productsInTerm(products, 'tags', 99)).toEqual([]);
 });
 
+test.each(['categories', 'tags', 'brands'] as const)('termsOf reads the %s as typed, not as HTML, and keeps the ids numbers', field => {
+  const doc = { id: 1, [field]: [{ id: 32, name: 'Smith &amp; Sons' }, { id: 33, name: 'Tea &#8211; loose' }] };
+  expect(termsOf(doc, field)).toEqual([{ id: 32, name: 'Smith & Sons' }, { id: 33, name: 'Tea – loose' }]);
+  expect(browseTerms([doc], field).map(term => term.name)).toEqual(['Smith & Sons', 'Tea – loose']);
+  expect(productsInTerm([doc], field, 32)).toEqual([doc]);
+});
+
+test.each(['categories', 'tags', 'brands'] as const)('termsOf gives nothing for %s that are no list', field => {
+  for (const doc of [undefined, null, {}, { [field]: null }, { [field]: 'Coffee' }]) expect(termsOf(doc, field)).toEqual([]);
+});
+
 test('tagsLabel uses the singular for one', () => {
   expect(tagsLabel(1)).toBe('1 tag');
   expect(tagsLabel(2)).toBe('2 tags');
@@ -82,7 +93,8 @@ test('browseBy defaults to categories, and a missing or unknown stored value rea
   expect(CATALOGUE_VIEW_DEFAULTS.browseBy).toBe('categories');
   expect(readBrowseBy(undefined)).toBe('categories');
   expect(readBrowseBy('tags')).toBe('tags');
-  expect(readBrowseBy('brands')).toBe('categories');
+  expect(readBrowseBy('brands')).toBe('brands');
+  expect(readBrowseBy('vendors')).toBe('categories');
   expect(readBrowseBy('all')).toBe('all');
   const storage = new Map<string, string>();
   const store = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } } as Storage;

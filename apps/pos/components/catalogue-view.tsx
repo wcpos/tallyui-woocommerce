@@ -28,9 +28,9 @@ import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
 import { SEARCH_DEBOUNCE_MS } from '../lib/search-term';
 import { toast } from '../lib/toast/toast';
-import { type BrowseField, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
+import { type BrowseField, brandsLabel, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
 import type { BrowsePlace } from './browse-terms-view';
-import { BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, SHORTCUTS_LABEL, TAGS_LABEL } from './browse-terms-view';
+import { BRANDS_LABEL, BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, SHORTCUTS_LABEL, TAGS_LABEL } from './browse-terms-view';
 import { CatalogueDisplayOptions, CatalogueSettingsButton } from './catalogue-display-options';
 import { activeConditionLabels, CatalogueFilterChips } from './catalogue-filter-chips';
 import { LockedNotice } from './locked-notice';
@@ -438,7 +438,7 @@ export function CatalogueView({
     .map(quickFilter => ({ quickFilter, description: describe(quickFilter) }));
   const rootEntries = { terms, shortcuts, onOpen: (place: BrowsePlace) => dispatch({ type: 'open', place }),
     onOpenShortcut: (quickFilter: QuickFilter) => dispatch({ type: 'openShortcut', quickFilter, baseline }) };
-  const rootLabel = viewState.browseBy === 'shortcuts' ? SHORTCUTS_LABEL : field === 'tags' ? TAGS_LABEL : CATEGORIES_LABEL;
+  const rootLabel = viewState.browseBy === 'shortcuts' ? SHORTCUTS_LABEL : field === 'tags' ? TAGS_LABEL : field === 'brands' ? BRANDS_LABEL : CATEGORIES_LABEL;
   const syncing = status === 'syncing' || status === 'starting';
   // The term set shows at the root, until a search, a chip or a quick filter displaces it with the products they match.
   const atRoot = browsing && level === null && !conditionsOn;
@@ -446,7 +446,7 @@ export function CatalogueView({
   // root it is v2's root tally (browse-root-footer.tsx); in a level, the level's products are the total.
   const shown = items.length, total = levelProducts.length;
   const countLabel = status === 'error' ? 'Sync failed' : notice ? notice.message ?? notice.code
-    : syncing ? 'Syncing products…' : drilled ? optionsLabel(drillEntries.length) ?? '0 options' : atRoot ? `${field === null ? '' : `${(field === 'tags' ? tagsLabel : categoriesLabel)(terms.length)} · `}${productsLabel(baselineProducts.length)}`
+    : syncing ? 'Syncing products…' : drilled ? optionsLabel(drillEntries.length) ?? '0 options' : atRoot ? `${field === null ? '' : `${(field === 'tags' ? tagsLabel : field === 'brands' ? brandsLabel : categoriesLabel)(terms.length)} · `}${productsLabel(baselineProducts.length)}`
     : shown < total ? `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}`
     : total === 1 ? '1 product' : `${total.toLocaleString()} products`;
   // One level back from a level: the crumb's previous step and the parent tile's. The browse is flat, so that is the root.

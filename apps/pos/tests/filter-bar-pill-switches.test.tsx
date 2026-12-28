@@ -36,8 +36,8 @@ const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products,
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
 };
-const PILLS = ['stock_status', 'featured', 'on_sale', 'categories', 'tags'];
-const LABELS = ['Stock Status', 'Featured', 'On Sale', 'Categories', 'Tags'];
+const PILLS = ['stock_status', 'featured', 'on_sale', 'categories', 'tags', 'brands'];
+const LABELS = ['Stock Status', 'Featured', 'On Sale', 'Categories', 'Tags', 'Brands'];
 
 function renderView() {
   return render(<><CatalogueView {...props} /><PortalHost /></>);
@@ -126,6 +126,13 @@ test('a hidden filter stays hidden after a remount, and junk in storage shows ev
     for (const id of PILLS) expect(screen.getByTestId(`filter-pill-${id}`)).not.toBeNull();
     view.unmount();
   }
+});
+
+test('a hidden list saved before the Brand chip still shows it', () => {
+  localStorage.setItem(FILTER_BAR_PILLS_KEY, '["tags"]');
+  renderView();
+  expect(screen.getByTestId('filter-pill-brands').textContent).toBe('Brand');
+  expect(screen.queryByTestId('filter-pill-tags')).toBeNull();
 });
 
 test('quick filters keep their move, edit, delete and add controls beside the switches', () => {

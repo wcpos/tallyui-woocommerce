@@ -14,7 +14,7 @@ against TallyUI 3.10 to 3.19 and the monorepo's old `next` lane. Those versions 
 - **The pin:** the till pins `@tallyui/*` 4.2.0. The library has moved on since (cash rounding ADR-094, cart hover
   peek, later removal undo rules); none of that is in the till until a release is bumped.
 
-**Where it stands: 52 of 176 judged rows match (30%); 79 partial, 45 missing, 5 not reached.** The frame is v2's:
+**Where it stands: 56 of 176 judged rows match (32%); 75 partial, 45 missing, 5 not reached.** The frame is v2's:
 rail, sale screen, cash tender, register and browse screens. Most of what a v2 cashier does beyond a plain cash sale
 is not there yet.
 
@@ -142,9 +142,9 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
-| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | PARTIAL | behaviour | M | Browse by Brands is listed but disabled: the connector stores no brands |
-| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | PARTIAL | behaviour | S | No Brands |
-| 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | PARTIAL | behaviour | S | No brand condition |
+| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MATCH | – | – | All of v2's sources |
+| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills |
+| 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | MATCH | – | – | Brand condition included |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
 | 59 | Wedge scan detection and settings | use-barcode.ts | L scan-settings, wedge | MATCH | – | – | |
 | 60 | Scanner transports | hid, serial, BLE, camera | L app-scan-hub, camera scan | PARTIAL | behaviour | S | No BLE (iOS) |
@@ -285,13 +285,13 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 159 | Products columns | core/products/products.tsx | W/components/products-screen.tsx | PARTIAL | look | S | No brands, cost |
+| 159 | Products columns | core/products/products.tsx | W/components/products-screen.tsx | PARTIAL | look | S | No cost; the till's name cell has no Brands line |
 | 160 | Inline price and sale price edit | products/cells EditablePrice | products-screen.tsx:1-11 "read-only" | MISSING | money | L | |
 | 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MATCH | behaviour | M | Someone who may not edit sees the count as text, where v2 draws the field and switch disabled. A plugin before 2.0.8 cannot take a count |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
 | 163 | Products sort | products.tsx | products-screen.tsx | MATCH | – | – | The same columns sort as in v2, and Products, Coupons and Customers remember the choice |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
-| 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Brands |
+| 165 | Products filter chips | filter bar | products-screen.tsx | MATCH | – | – | The same pills as the till |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
 | 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | Role, username and date modified remain open because the connector's `Customer` does not carry them. |
 | 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | MATCH | – | – | Loads 20 more near the end of the list; the store's count shows from the first page |

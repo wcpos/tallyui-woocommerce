@@ -5,11 +5,12 @@ import { Pressable, View } from 'react-native';
 import { moneyFromMajor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { Checkbox, FeaturedIcon, Input, SearchIcon, Text } from '@tallyui/components';
+import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
 import { createQuickFilterId, describeQuickFilter, QUICK_FILTER_CONDITION_FIELDS } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter, QuickFilterConditionField } from '../lib/catalogue/quick-filters';
 import { ArrowDownIcon, CategoryIcon, CurrencyIcon, GridIcon, TagIcon, WarehouseIcon } from './icons';
 
-const KIND_ICONS = { categories: CategoryIcon, tags: TagIcon, price: CurrencyIcon, on_sale: CurrencyIcon, featured: FeaturedIcon, stock_status: WarehouseIcon, type: GridIcon, search: SearchIcon, sort: ArrowDownIcon };
+const KIND_ICONS = { categories: CategoryIcon, tags: TagIcon, brands: CategoryIcon, price: CurrencyIcon, on_sale: CurrencyIcon, featured: FeaturedIcon, stock_status: WarehouseIcon, type: GridIcon, search: SearchIcon, sort: ArrowDownIcon };
 // v2's NAMED_ORDERS (filter-bar-layout.ts:228-275) the app's sort fields can reach; the rest read "<field> ↑|↓".
 const NAMED_ORDERS: Record<string, string> = { 'name-asc': 'Name, A to Z', 'name-desc': 'Name, Z to A', 'price-asc': 'Price, low to high', 'price-desc': 'Price, high to low' };
 
@@ -25,8 +26,11 @@ export function CaptureQuickFilter({ captured, products, currency, onDraftChange
     conditions: captured.conditions.filter(condition => condition.field !== 'search') }));
   const change = (next: QuickFilter) => { setDraft(next); onDraftChange(next); };
   const formatPrice = (value: number) => { const money = moneyFromMajor(value, currency); return (money && formatMoney(money)) ?? String(value); };
-  // Term names from the synced products, as the editor reads them (WooCommerce term ids are unique across taxonomies).
-  const termNames = new Map<number, string>(products.flatMap(doc => [...(doc.categories ?? []), ...(doc.tags ?? [])]).map(term => [term.id, term.name]));
+  // Term names from the synced products, as the editor reads them, each id within its own field.
+  const termNames = (field: BrowseField, ids: number[]) => {
+    const names = new Map<number, string>(products.flatMap(doc => termsOf(doc, field)).map(term => [term.id, term.name]));
+    return ids.map(id => names.get(id) ?? `#${id}`).join(', ');
+  };
   const line = (field: QuickFilterConditionField | 'sort', checked: boolean, body: string, toggle: () => void) => {
     const Glyph = KIND_ICONS[field];
     return <Pressable key={field} testID={`quick-filter-capture-${field}`} role="checkbox" aria-checked={checked} onPress={toggle}
@@ -42,8 +46,8 @@ export function CaptureQuickFilter({ captured, products, currency, onDraftChange
     const condition = captured.conditions.find(entry => entry.field === field);
     if (!condition) return [];
     const checked = draft.conditions.some(entry => entry.field === field);
-    const body = condition.field === 'categories' || condition.field === 'tags'
-      ? `${condition.field === 'categories' ? 'In category' : 'Tagged'}: ${condition.value.map(id => termNames.get(id) ?? `#${id}`).join(', ')}`
+    const body = condition.field === 'categories' || condition.field === 'tags' || condition.field === 'brands'
+      ? `${{ categories: 'In category', tags: 'Tagged', brands: 'From brand' }[condition.field]}: ${termNames(condition.field, condition.value)}`
       : describeQuickFilter({ ...draft, conditions: [condition], sort: undefined }, formatPrice);
     return [line(field, checked, body, () => change({ ...draft,
       conditions: checked ? draft.conditions.filter(entry => entry.field !== field) : [...draft.conditions, condition] }))];

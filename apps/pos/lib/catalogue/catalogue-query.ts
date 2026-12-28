@@ -1,5 +1,6 @@
 import type { ProductSort } from '@tallyui/pos';
 import type { BrowsePlace } from '../../components/browse-terms-view';
+import type { BrowseField } from './browse-terms';
 import { BUILT_IN_PILL_IDS, type BuiltInPillId } from './filter-bar-pills';
 import { catalogueFilterBaseline, isQuickFilterActive, quickFilterToQueryPatch, rebaseStockStatus } from './quick-filters';
 import type { CatalogueFilters, QuickFilter, QuickFilterCondition } from './quick-filters';
@@ -29,14 +30,14 @@ export type CatalogueQueryAction =
   /** Close a deleted or changed shortcut, keeping another applied chip in full, or reset a lost applied chip.
    *  Restore the baseline for any remaining limit that no chip, pill or open level shows. */
   | { type: 'quickFilterGone'; previous: QuickFilter[]; saved: QuickFilter[]; goneIds: string[]; baseline: CatalogueFilters;
-      baselineSort: ProductSort | null; hiddenPills: readonly BuiltInPillId[]; placeField?: 'categories' | 'tags' }
+      baselineSort: ProductSort | null; hiddenPills: readonly BuiltInPillId[]; placeField?: BrowseField }
   /** The applied quick filter was deleted or changed in the filter bar, or the empty state's Clear filters was pressed,
    *  so the catalogue resets to the baseline but stays in its browse place. An open shortcut goes back to how it opened. */
   | { type: 'appliedQuickFilterGone'; baseline: CatalogueFilters }
   /** v2's clearConditions (browse/level-place.ts:86-104), the chip row's Clear all: the filters go back to the baseline
    *  and the search clears; the open level's own field (`keep`), or its shortcut's own conditions, stays, and so do the sort and the place.
    *  Without `keep` a shortcut's level closes. */
-  | { type: 'clearAll'; baseline: CatalogueFilters; keep?: 'categories' | 'tags' | 'shortcut' };
+  | { type: 'clearAll'; baseline: CatalogueFilters; keep?: BrowseField | 'shortcut' };
 
 export function initialCatalogueQuery(baseline: CatalogueFilters): CatalogueQuery {
   return { draft: '', term: '', filters: baseline, sortOverride: null, place: null };

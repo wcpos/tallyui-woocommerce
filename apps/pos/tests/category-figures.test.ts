@@ -28,6 +28,14 @@ test('categoryFigures sums lines by their product\'s first category, largest amo
   });
 });
 
+test('a category reads as the shop owner typed it, not as HTML', () => {
+  const orders: PosOrder[] = [{ ...base, id: 'A', totalMinor: 300, payments: [], syncStatus: 'applied', lines: [
+    { id: 'a1', productId: '1', name: 'Espresso', sku: '', quantity: 1, unitPriceMinor: 300, discountMinor: 0, netMinor: 300, taxLines: [] },
+  ] }];
+  expect(categoryFigures(orders, [{ id: 1, categories: [{ id: 10, name: 'Coffee &amp; Tea' }] }], { currency: 'USD', range }).parts)
+    .toEqual([{ key: '10', label: 'Coffee & Tea', amountMinor: 300, quantity: 1 }]);
+});
+
 test('a product with no categories goes under Uncategorised', () => {
   const orders: PosOrder[] = [{ ...base, id: 'A', totalMinor: 600, payments: [], syncStatus: 'applied', lines: [
     { id: 'a1', productId: '1', name: 'Espresso', sku: '', quantity: 2, unitPriceMinor: 300, discountMinor: 0, netMinor: 600, taxLines: [] },
