@@ -20,13 +20,10 @@ export function useStoreBuyer(opened: Opening | null, orders: RxCollection<PosOr
   const eligible = sale?.syncStatus === 'applied' && sale.serverRefs?.orderId && read;
   useEffect(() => {
     if (!opened || !eligible) {
-      setAnswer(null);
+      setAnswer(opened ? { opened, buyer: {} } : null);
       return;
     }
-    if (!online) {
-      setAnswer({ opened, buyer: { note: UNREAD } });
-      return;
-    }
+    if (!online) return;
     let active = true;
     const show = (buyer: Buyer) => {
       clearTimeout(timer);
@@ -38,7 +35,13 @@ export function useStoreBuyer(opened: Opening | null, orders: RxCollection<PosOr
       () => show({ note: UNREAD }),
     );
     return () => { active = false; clearTimeout(timer); };
-  }, [opened]); // Sample connectivity and the source once per opening, including a reprint of the same sale.
+  }, [opened]); // Start at most one read per opening, including a reprint of the same sale.
+
+  useEffect(() => {
+    if (opened && !online) {
+      setAnswer(current => current?.opened === opened ? current : { opened, buyer: { note: UNREAD } });
+    }
+  }, [opened, online]);
 
   if (answer?.opened === opened) return answer.buyer;
   return !eligible ? {} : online ? { checking: true } : { note: UNREAD };

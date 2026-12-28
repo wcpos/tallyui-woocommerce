@@ -28,12 +28,28 @@ const full = { customer: other, billingAddress: { ...billing, email }, shippingA
 const tess = { id: '12', name: 'Tess Town', email, billing, shipping };
 const omitted: PosOrder = { ...sale, localWarnings: [{ code: 'customer_omitted', field: 'id' }] };
 const replacement = [{ type: 'eu_vat', value: '789', country: 'GB', label: 'Tax number' }];
+const guestSale = { ...sale, customer: { name: vera.name, email: vera.email, taxIds: ids } };
+const veraBilling = { firstName: 'Vera', lastName: 'Vat' };
 
 const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
   ['another buyer, only allowed non-empty address parts', sale, full, tess],
   ['same id, changed billing name', sale, { customer: same, billingAddress: billing },
-    { ...vera, name: 'Tess Town', billing, taxIds: ids }],
-  ['same id, no billing or shipping', sale, { customer: same, billingAddress: { email: '', city: '' } }, { ...vera, taxIds: ids }],
+    { id: vera.id, name: 'Tess Town', billing, taxIds: ids }],
+  ['same id, no billing or shipping', sale, { customer: same, billingAddress: { email: '', city: '' } },
+    { id: vera.id, name: vera.name, taxIds: ids }],
+  ['same guest with email', guestSale, { customer: guest, billingAddress: { ...veraBilling, email: vera.email } },
+    { ...guestSale.customer, billing: veraBilling }],
+  ['another guest without email', guestSale, { customer: guest, billingAddress: billing },
+    { name: tess.name, billing }],
+  ['another guest with email', guestSale, { customer: guest, billingAddress: { ...billing, email } },
+    { name: tess.name, billing, email }],
+  ['guest with empty billing', guestSale, { customer: guest, readOnly: { billingAddress: { value: {}, reason: 'Old' } } },
+    { name: vera.name, taxIds: ids }],
+  ['guest previously known only by email', { ...sale, customer: { email: vera.email } }, { customer: guest, billingAddress: billing },
+    { name: tess.name, billing }],
+  ['same id and billing name without email', sale, { customer: same, billingAddress: veraBilling },
+    { id: vera.id, name: vera.name, billing: veraBilling, taxIds: ids }],
+  ['same id without a billing address', sale, { customer: same }, { ...vera, taxIds: ids }],
   ['same id keeps the name ahead of shipping', sale, { customer: same, shippingAddress: shipping }, { ...vera, shipping, taxIds: ids }],
   ['guest with nothing left', sale, { customer: guest, billingAddress: {}, taxIds: [] }, null],
   ['guest with a billing name', sale, { customer: guest, billingAddress: { lastName: 'Town' } },
@@ -76,6 +92,15 @@ describe('refreshBuyer', () => {
     expect(await refreshBuyer(orders, sale, read)).toEqual({ customer });
     expect(read).toHaveBeenCalledExactlyOnceWith('901');
     expect((await orders.findOne(sale.id).exec(true)).toJSON()).toStrictEqual({ ...sale, customer });
+  });
+
+  test('repeating a read that changed the buyer leaves the revision alone', async () => {
+    const read = async () => full;
+    await refreshBuyer(orders, sale, read);
+    const row = await orders.findOne(sale.id).exec(true);
+    expect(row.toJSON().customer).toEqual(tess);
+    await refreshBuyer(orders, sale, read);
+    expect((await orders.findOne(sale.id).exec(true)).revision).toBe(row.revision);
   });
 
   test('equal content in another key order leaves the revision alone', async () => {

@@ -23,12 +23,14 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
   if (!customer && !bill && !ship) return old;
 
   const id = customer?.id ?? null;
-  const same = id === (old?.id ?? null);
+  const billingName = person(bill);
+  const same = id === (old?.id ?? null) &&
+    (id !== null || !billingName || billingName === (old?.name?.trim() || person(old?.billing)));
   const billing = address(bill), shipping = address(ship);
   if (!id && !billing && !shipping && !bill?.email && held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
 
-  const email = bill?.email || (same && old?.email);
-  const name = person(bill) || (same && old?.name) || person(ship);
+  const email = bill ? bill.email : same && old?.email;
+  const name = billingName || (same && old?.name) || person(ship);
   const taxIds = snapshot.taxIds === undefined ? (same ? old?.taxIds : undefined)
     : sameOrderEditTaxIds(snapshot.taxIds, old?.taxIds ?? []) ? old?.taxIds
     : snapshot.taxIds.map(({ type, value, country, label }) => ({ type, value,
@@ -54,7 +56,7 @@ export async function refreshBuyer(orders: RxCollection<PosOrder> | null, sale: 
     const customer = storeBuyer(sale, snapshot);
     try {
       const row = await orders?.findOne(sale.id).exec();
-      if (row?.syncStatus === 'applied' && latest.get(sale.id) === mine && !deepEqual(row.customer, customer)) {
+      if (row?.syncStatus === 'applied' && latest.get(sale.id) === mine && !deepEqual(row.toJSON().customer, customer)) {
         await row.incrementalModify(data => data.syncStatus === 'applied' && latest.get(sale.id) === mine
           ? { ...data, customer } : data);
       }
