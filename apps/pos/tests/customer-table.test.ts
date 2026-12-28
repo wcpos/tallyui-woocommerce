@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Customer } from '@tallyui/core';
-import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
+import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers, storeSort } from '../lib/customers/customer-table';
 import { nextSort } from '../lib/table-sort';
 
 test('initials take the first and last word, two letters of one word, and ? for none', () => {
@@ -61,4 +61,19 @@ test('date created sorts by time with no date first ascending, and descending re
   ];
   expect(sortCustomers(list, { field: 'date_created_gmt', direction: 'asc' }).map(c => c.name)).toEqual(['none', 'oldest', 'newer', 'newest']);
   expect(sortCustomers(list, { field: 'date_created_gmt', direction: 'desc' }).map(c => c.name)).toEqual(['newest', 'newer', 'oldest', 'none']);
+});
+
+const SORTS = ['first_name', 'last_name', 'email', 'date_created'];
+test.each([
+  ['first_name', 'first_name'], ['last_name', 'last_name'], ['email', 'email'], ['date_created_gmt', 'date_created'],
+] as const)("%s is the store's %s, both ways, and nothing when the store does not list it", (field, name) => {
+  expect(storeSort({ field, direction: 'asc' }, SORTS)).toEqual({ field: name, dir: 'asc' });
+  expect(storeSort({ field, direction: 'desc' }, SORTS)).toEqual({ field: name, dir: 'desc' });
+  expect(storeSort({ field, direction: 'asc' }, SORTS.filter(other => other !== name))).toBeUndefined();
+  expect(storeSort({ field, direction: 'asc' })).toBeUndefined();
+});
+
+test('the store never sorts by id', () => {
+  expect(storeSort({ field: 'id', direction: 'asc' }, SORTS)).toBeUndefined();
+  expect(storeSort({ field: 'id', direction: 'desc' }, [...SORTS, 'id'])).toBeUndefined();
 });

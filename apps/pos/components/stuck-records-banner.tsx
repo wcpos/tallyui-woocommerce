@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Button, Text, orderReference } from '@tallyui/components';
 import { IDLE_OUTBOX_STATE, outboxSyncStats } from '../lib/logs/log-view';
-import { useOutbox } from '../lib/sale/outbox-context';
+import { storeStuckText, useOutbox } from '../lib/sale/outbox-context';
 
 /**
  * v2's Database attention panel (packages/core/src/screens/main/health/attention-panel.tsx): the stuck count, the oldest
@@ -34,7 +34,8 @@ export function StuckRecordsBanner(): JSX.Element | null {
         <Text testID="db-attention-title" className="font-semibold text-destructive">
           {`${n} ${n === 1 ? 'record needs' : 'records need'} attention`}</Text>
         {/* Never the raw command id: support reads that from the log. */}
-        {unread && <Text testID="db-attention-reason">This till could not read the store's settings, so its sales wait here.</Text>}
+        {unread && <Text testID="db-attention-reason">{outbox.storeStuck ? storeStuckText('its sales')
+          : "This till could not read the store's settings, so its sales wait here."}</Text>}
         {first && <Text testID="db-attention-reason">{`"${name ?? 'A sale'}" can't upload — ${first.reason}`}</Text>}
       </View>
       <View className="flex-row items-center gap-1">

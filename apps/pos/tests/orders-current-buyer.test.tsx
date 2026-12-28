@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { OrderEdit, OrderEditSnapshot, StoreOrder } from '@tallyui/core';
+import type { Customer, OrderEdit, OrderEditSnapshot, StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -20,6 +20,7 @@ addRxPlugin(RxDBMigrationSchemaPlugin);
 
 const unread = 'This till could not check this order in WooCommerce. The receipt names the customer this till last knew.';
 const gone = 'This order is no longer in WooCommerce. It may be in the trash. The receipt names the customer this till last knew.';
+const noAccount = "This till could not read this customer's account in WooCommerce. The receipt names the customer this till last knew.";
 const vera = { id: '7', name: 'Vera Vat', email: 'vera@example.invalid', billing: { firstName: 'Vera', lastName: 'Vat' },
   taxIds: [{ type: 'eu_vat', value: 'GB123' }, { type: 'other', label: 'Member', value: 'M456' }] };
 const tess = { id: '12', name: 'Tess Town', email: 'tess@example.invalid', billing: { firstName: 'Tess', lastName: 'Town' } };
@@ -33,6 +34,15 @@ const sale: PosOrder = {
   customer: vera, subtotalMinor: 300, discountMinor: 0, taxMinor: 0, totalMinor: 300,
   taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: 'command',
   syncStatus: 'applied', serverRefs: { orderId: '901', totalMinor: 300 },
+};
+// Vera's sale went out without a name; Olga was typed on the order and is what the till last stored.
+const olgaSale: PosOrder = { ...sale, sentVersion: 4, customer: { id: vera.id, name: 'Olga Other', email: vera.email, taxIds: vera.taxIds } };
+const unnamed: OrderEditSnapshot = { customer: { id: vera.id, label: vera.name }, billingAddress: { email: vera.email } };
+const veraAccount: Customer = { id: vera.id, name: vera.name, email: 'account@example.invalid' };
+const order: StoreOrder = {
+  id: '901', reference: '901', clientOrderId: sale.id, status: 'completed', placedAt: now, currency: 'USD',
+  pricesIncludeTax: false, customer: vera, lines: [], fees: [], shipping: [], coupons: [], taxLines: [], refunds: [],
+  payments: [], discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 300,
 };
 let db: RxDatabase, emails: ReceiptEmailCollection, sales: RxCollection<PosOrder> | null;
 const stored = async () => (await sales!.findOne(sale.id).exec(true)).toJSON();
@@ -69,10 +79,10 @@ function Sales() {
   return null;
 }
 
-async function setup({ offline = false, row = sale, withoutBuyer = false, orders = [], orderEdit }: {
-  offline?: boolean; row?: PosOrder; withoutBuyer?: boolean; orders?: StoreOrder[]; orderEdit?: ComponentProps<typeof OrdersScreen>['orderEdit'];
+async function setup({ offline = false, row = sale, withoutBuyer = false, orders = [], orderEdit, account }: {
+  account?(id: string): Promise<Customer | null>; offline?: boolean; row?: PosOrder; withoutBuyer?: boolean; orders?: StoreOrder[]; orderEdit?: ComponentProps<typeof OrdersScreen>['orderEdit'];
 } = {}) {
-  const history = { list: async () => ({ orders, hasMore: false }), buyer: withoutBuyer ? undefined : buyer };
+  const history = { list: async () => ({ orders, hasMore: false }), buyer: withoutBuyer ? undefined : buyer, account };
   const storage = getRxStorageMemory();
   const tree = (off: boolean, source = history) => (
     <SessionProvider>
@@ -275,11 +285,6 @@ test('a source without buyer opens the till receipt immediately', async () => {
 });
 
 test('changing the customer in Edit refreshes the sale without opening a receipt', async () => {
-  const order: StoreOrder = {
-    id: '901', reference: '901', clientOrderId: sale.id, status: 'completed', placedAt: now, currency: 'USD',
-    pricesIncludeTax: false, customer: vera, lines: [], fees: [], shipping: [], coupons: [], taxLines: [], refunds: [],
-    payments: [], discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 300,
-  };
   const update = vi.fn<OrderEdit['update']>().mockResolvedValue({ status: 'saved', snapshot });
   const connector = {
     getOrders: async () => [{ ...order, customer: tess }],
@@ -296,5 +301,83 @@ test('changing the customer in Edit refreshes the sale without opening a receipt
   await vi.waitFor(async () => expect((await stored()).customer).toEqual(tess));
   expect(update).toHaveBeenCalledOnce();
   expect(buyer).toHaveBeenCalledWith('901');
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
+});
+
+test("a name typed and cleared gives way to the account's, also on an offline reprint", async () => {
+  buyer.mockResolvedValue(unnamed);
+  const account = vi.fn(async () => veraAccount);
+  const setOffline = await setup({ row: olgaSale, account });
+  open();
+  const area = await screen.findByTestId('receipt-print-area');
+  expect(area.textContent).toContain('Customer: Vera Vat');
+  expect(area.textContent).not.toContain('Olga');
+  expect(note()).toBeNull();
+  expect(account).toHaveBeenCalledExactlyOnceWith(vera.id);
+  close();
+  await screen.findByText('Vera Vat');
+  setOffline(true);
+  open();
+  expect(screen.getByText('Customer: Vera Vat')).not.toBeNull();
+  expect((await stored()).customer).toEqual({ ...olgaSale.customer, name: vera.name });
+  fireEvent.click(screen.getByTestId('receipt-email-button'));
+  expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(vera.email);
+  expect(account).toHaveBeenCalledOnce();
+});
+
+test('an account that cannot be read leaves the last known name with a note, and the receipt prints', async () => {
+  buyer.mockResolvedValue(unnamed);
+  await setup({ row: olgaSale, account: async () => { throw new Error('refused'); } });
+  open();
+  const area = await screen.findByTestId('receipt-print-area');
+  expect(area.textContent).toContain('Customer: Olga Other');
+  expect(note()?.textContent).toBe(noAccount);
+  expect(area.contains(note())).toBe(false);
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  fireEvent.click(within(area).getByRole('button', { name: 'Print receipt' }));
+  expect(print).toHaveBeenCalledOnce();
+});
+
+test('the five seconds cover the account read too, and its late answer names the customer', async () => {
+  let answer!: (customer: Customer) => void;
+  buyer.mockResolvedValue(unnamed);
+  const account = vi.fn(() => new Promise<Customer>(resolve => { answer = resolve; }));
+  await setup({ row: olgaSale, account });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  open();
+  await act(async () => {}); // The order answers; the account is still on its way.
+  expect(account).toHaveBeenCalledOnce();
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(screen.getByTestId('receipt-checking')).not.toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(screen.getByText('Customer: Olga Other')).not.toBeNull();
+  expect(note()?.textContent).toBe(unread);
+  vi.useRealTimers();
+  await act(async () => { answer(veraAccount); });
+  expect(await screen.findByText('Customer: Vera Vat')).not.toBeNull();
+  expect(note()).toBeNull();
+});
+
+test("clearing the typed name in Edit puts the account's name on the sale without opening a receipt", async () => {
+  buyer.mockResolvedValue(unnamed);
+  const account = vi.fn(async () => veraAccount);
+  const update = vi.fn<OrderEdit['update']>().mockResolvedValue({ status: 'saved', snapshot: unnamed });
+  const connector = {
+    getOrders: async () => [{ ...order }],
+    orderEdit: { fields: ['customer', 'billingAddress', 'shippingAddress'] as const, update,
+      read: async () => ({ ...unnamed, billingAddress: { firstName: 'Olga', lastName: 'Other', email: vera.email } }) },
+  };
+  await setup({ row: olgaSale, account, orders: [order], orderEdit: { connector,
+    context: { connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} }, customers: null, storageDegraded: false, canEditOrderStatus: false } });
+  fireEvent.click(screen.getByTestId('history-open-901'));
+  fireEvent.click(screen.getByTestId('order-modal-tabs-tab-edit'));
+  for (const part of ['firstName', 'lastName']) {
+    fireEvent.change(await screen.findByTestId(`order-edit-form-billing-fields-${part}`), { target: { value: '' } });
+  }
+  expect(buyer).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('order-edit-form-billing-save'));
+  await vi.waitFor(async () => expect((await stored()).customer).toEqual({ ...olgaSale.customer, name: vera.name }));
+  expect(update).toHaveBeenCalledOnce();
+  expect(account).toHaveBeenCalledExactlyOnceWith(vera.id);
   expect(screen.queryByTestId('receipt-order')).toBeNull();
 });

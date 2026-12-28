@@ -1,4 +1,4 @@
-import { sameOrderEditTaxIds, type OrderEditAddress, type OrderEditSnapshot } from '@tallyui/core';
+import { sameOrderEditTaxIds, type Customer, type OrderEditAddress, type OrderEditSnapshot } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { deepEqual } from 'rxdb/plugins/utils';
@@ -23,7 +23,8 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
   const billingName = person(bill);
   // A guest's name from the store stays only in the address, so clearing it there clears it here.
   // A name the store had is the store's to clear. On a sale sent without its addresses,
-  // a name the till had, typed again in the Edit tab and then cleared, still prints.
+  // a name the till had, typed again in the Edit tab and then cleared, is kept: it still prints for a guest,
+  // and for a registered customer whose account could not be read (refreshBuyer reads it).
   const version = held.sentVersion ?? 0;
   const codeOnly = held.coupons?.some(coupon => !coupon.carried && !coupon.lines);
   const sentAddresses = (version >= 11 && !codeOnly) || (version >= 8 && !!held.taxAddress);
@@ -62,13 +63,22 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
 const latest = new Map<string, symbol>();
 
 export async function refreshBuyer(orders: RxCollection<PosOrder> | null, sale: PosOrder,
-  read: (id: string) => Promise<OrderEditSnapshot | null>) {
+  read: (id: string) => Promise<OrderEditSnapshot | null>, account?: (id: string) => Promise<Customer | null>) {
   const mine = Symbol();
   latest.set(sale.id, mine);
   try {
     const snapshot = await read(sale.serverRefs!.orderId);
     if (!snapshot) return 'gone' as const;
-    const customer = storeBuyer(sale, snapshot);
+    let customer = storeBuyer(sale, snapshot), accountUnread = false;
+    // A registered customer's name in neither address is the till's memory: the account has the name.
+    // Only a customer the store's order names: storeBuyer can also give the till's own buyer back.
+    const named = snapshot.customer ?? snapshot.readOnly?.customer?.value;
+    if (account && customer?.id && named?.id === customer.id && customer.name &&
+      !person(customer.billing) && !person(customer.shipping)) {
+      const name = await account(customer.id).then(found => found?.name, () => undefined);
+      if (name?.trim()) customer = { ...customer, name };
+      else accountUnread = true;
+    }
     try {
       const row = await orders?.findOne(sale.id).exec();
       if (row?.syncStatus === 'applied' && latest.get(sale.id) === mine && !deepEqual(row.toJSON().customer, customer)) {
@@ -76,7 +86,7 @@ export async function refreshBuyer(orders: RxCollection<PosOrder> | null, sale: 
           ? { ...data, customer } : data);
       }
     } catch { /* The receipt can still use the store's answer. */ }
-    return { customer };
+    return { customer, ...(accountUnread ? { accountUnread } : {}) };
   } finally {
     if (latest.get(sale.id) === mine) latest.delete(sale.id);
   }

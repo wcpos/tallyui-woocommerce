@@ -13,6 +13,11 @@ const SORT_KEY: Record<Exclude<CustomerSortField, 'id' | 'date_created_gmt'>, 'f
   email: 'email',
 };
 
+export function storeSort({ field, direction }: CustomerSort, sorts?: readonly string[]) {
+  const name = field === 'date_created_gmt' ? 'date_created' as const : field;
+  return name !== 'id' && sorts?.includes(name) ? { field: name, dir: direction } : undefined; // Core's CustomerSort, which has no ID.
+}
+
 // v2 packages/components/src/avatar/index.tsx getInitials, with cells/avatar.tsx's email-local-part fallback.
 export function customerInitials(customer: Pick<Customer, 'name' | 'email'>): string {
   const email = customer.email ?? '';

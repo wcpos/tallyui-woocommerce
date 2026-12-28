@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@tallyui/components';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
 import { type PaymentMethodDescriptor, type StoreOrder, type SyncContext } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
@@ -103,6 +104,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   }
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(0); // A count: a save can outlive its closed sheet and overlap the next one's.
+  const [unsaved, setUnsaved] = useState<readonly string[]>([]);
+  const [asking, setAsking] = useState<'close' | 'receipt' | null>(null);
+  if (asking && !unsaved.length) setAsking(null);
   const { term, query: search, type, set } = useSearchTerm();
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
   const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
@@ -113,7 +117,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const receiptId = opened ? opened.posOrder?.id ?? opened.data.header.orderNumber : null;
   const copies = useReceiptPrintCount(receiptId);
   const localOrders = outbox.enabled ? outbox.orders : null;
-  const buyer = useStoreBuyer(opened, localOrders, history?.buyer);
+  const buyer = useStoreBuyer(opened, localOrders, history?.buyer, history?.account);
   const data = useMemo(() => opened?.posOrder && buyer.customer !== undefined
     ? buildReceiptDataFromPosOrder({ ...opened.posOrder, customer: buyer.customer }, opened.config)
     : opened?.data, [opened, buyer.customer]);
@@ -180,7 +184,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     if (read && localOrders && fresh.clientOrderId) {
       void localOrders.findOne(fresh.clientOrderId).exec().then(async row => {
         if (row?.syncStatus === 'applied' && row.serverRefs?.orderId && row.serverRefs.orderId === fresh.id) {
-          await refreshBuyer(localOrders, row.toMutableJSON(), read);
+          await refreshBuyer(localOrders, row.toMutableJSON(), read, history.account);
         }
       }).catch(() => { /* Opening the receipt checks again. */ });
     }
@@ -204,6 +208,12 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       const storeOrder = orders.find(order => order.id === row.id)!;
       setOpened({ data: buildReceiptDataFromStoreOrder(storeOrder, config), config, storeOrder });
     } else setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
+  }
+
+  function leave(action: 'close' | 'receipt', confirmed = false) {
+    if (unsaved.length && !confirmed) return setAsking(action);
+    if (action === 'receipt' && viewing) open(toHistoryRow(viewing));
+    else setViewing(null);
   }
 
   const local = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, timezone)) : [];
@@ -288,10 +298,25 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               } : undefined}
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
-      {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show} onSaving={on => setSaving(n => n + (on ? 1 : -1))} /> : undefined}
+      {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => leave('receipt')} onClose={() => leave('close')}
+        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show}
+          onUnsaved={setUnsaved} onSaving={on => setSaving(n => n + (on ? 1 : -1))} /> : undefined}
         onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} saving={saving > 0}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
+      {outbox.enabled && viewing && !opened && asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(null); }}>
+        <AlertDialogContent testID="order-unsaved">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+            <AlertDialogDescription>{`Not saved yet: ${unsaved.join(', ')}.`}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel asChild><Button variant="outline" testID="order-unsaved-keep"><Text>Keep editing</Text></Button></AlertDialogCancel>
+            <AlertDialogAction asChild onPress={() => leave(asking, true)}>
+              <Button variant="destructive" testID="order-unsaved-leave"><Text>Leave without saving</Text></Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
     </View>
   );
 }
