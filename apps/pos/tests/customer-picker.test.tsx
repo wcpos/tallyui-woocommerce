@@ -160,6 +160,42 @@ test('on a phone the panel stays anchored, and a typed search still attaches the
   expect(screen.queryByTestId('customer-select-panel')).toBeNull();
 });
 
+test('onPick gets the whole store customer and only Guest goes to onChange', async () => {
+  const onPick = vi.fn();
+  const customer = { ...gee, firstName: 'Gee', lastName: 'Four',
+    taxIds: Array.from({ length: 11 }, (_, i) => ({ type: 'eu_vat', value: `DE${i}` })) };
+  search.mockResolvedValue([customer]);
+  render(<><CustomerPicker source={source} customer={null} onPick={onPick} onChange={onChange} /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('cart-customer-name'));
+  fireEvent.click(await screen.findByLabelText(geeLabel));
+  expect(onPick.mock.calls[0][0]).toBe(customer);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('cart-customer-name'));
+  fireEvent.click(screen.getByTestId('customer-option-guest'));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  expect(onPick).toHaveBeenCalledTimes(1);
+});
+
+test.each(['chip', 'select'] as const)('disabling the %s closes the panel and prevents opening it', async face => {
+  const tree = (disabled: boolean) => <>
+    <CustomerPicker source={source} customer={null} face={face} onChange={onChange} disabled={disabled} /><PortalHost />
+  </>;
+  const { rerender } = render(tree(true));
+  const id = face === 'chip' ? 'cart-customer-name' : 'customer-select-trigger';
+  expect(screen.getByTestId(id).getAttribute('aria-disabled')).toBe('true');
+  if (face === 'select') expect(classesOf(id)).toEqual(expect.arrayContaining(['opacity-45', 'web:cursor-not-allowed']));
+  fireEvent.click(screen.getByTestId(id));
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  rerender(tree(false));
+  fireEvent.click(screen.getByTestId(id));
+  await screen.findByLabelText(annaLabel);
+  rerender(tree(true));
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  rerender(tree(false));
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test('picking a customer preserves billing and shipping addresses', async () => {
   const billing = { country: 'GB', city: 'London', postcode: 'N1 1AA' };
   const shipping = { country: 'US', state: 'CA', city: 'Los Angeles', postcode: '90001' };
