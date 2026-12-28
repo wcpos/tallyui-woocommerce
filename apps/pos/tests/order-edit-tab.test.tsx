@@ -981,6 +981,8 @@ const apart: PosOrder = { ...rejected, subtotalMinor: 1200, totalMinor: 1200, pa
 const apartReason = 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again. Send again is in Health, under Database.';
 const completed = { value: 'completed', label: 'Completed' };
 const posOpen = { value: 'pos-open', label: 'Open' };
+const partPaid = { value: 'pos-partial', label: 'Partially paid' };
+const unreadable = "This till can't check its own sales right now. Try again in a moment.";
 
 test.each([
   { name: 'unsent', listed: pendingOrder, status: pending, rows: [sale], reason: unsentAddress, saveNote: true },
@@ -994,6 +996,17 @@ test.each([
     status: { value: 'pos-partial', label: 'Partially paid' }, rows: [sale], reason: unsentAddress },
   { name: 'unsent pending order listed as completed', listed: { ...pendingOrder, status: 'completed' },
     status: pending, rows: [sale], reason: unsentAddress },
+  { name: 'unsent open order', listed: { ...posPending, status: 'pos-open' }, status: posOpen, rows: [sale], reason: unsentAddress },
+  { name: 'refused open order', listed: { ...posPending, status: 'pos-open' }, status: posOpen, rows: [rejected], reason: refused },
+  { name: 'open order refused over the total', listed: { ...posPending, status: 'pos-open' }, status: posOpen, rows: [apart], reason: apartReason },
+  { name: 'refused on hold', listed: { ...pendingOrder, status: 'on-hold' }, status: onHold, rows: [rejected], reason: refused },
+  { name: 'refused part payment', listed: { ...posPending, status: 'pos-partial' }, status: partPaid, rows: [rejected], reason: refused },
+  { name: 'missing POS sale on hold', listed: { ...posPending, status: 'on-hold' }, status: onHold, rows: [], reason: absent },
+  { name: 'missing POS sale on a part payment', listed: { ...posPending, status: 'pos-partial' }, status: partPaid, rows: [], reason: absent },
+  { name: 'unreadable POS sale on hold', listed: { ...posPending, status: 'on-hold' }, status: onHold, rows: [applied], fail: true, reason: unreadable },
+  { name: 'unreadable POS sale on a part payment', listed: { ...posPending, status: 'pos-partial' }, status: partPaid, rows: [applied],
+    fail: true, reason: unreadable },
+  { name: 'online order refused over the total', listed: pendingOrder, status: pending, rows: [apart], reason: apartReason },
 ])('the customer and both addresses are read-only for $name', async ({ listed, status, rows, reason, fail, saveNote }) => {
   saleRead.fail = !!fail;
   read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer, status: { ...status, options } });
@@ -1003,7 +1016,7 @@ test.each([
   expect(text(`${customerRow}-reason`)).toBe(reason === unsentAddress ? unsentCustomer : reason);
   expect(screen.queryByTestId(customerSelect)).toBeNull();
   expect(screen.queryByTestId(customerSave)).toBeNull();
-  if (reason === apartReason) expectReadOnly('Pending payment', reason);
+  if (reason === apartReason) expectReadOnly(status.label, reason);
   for (const row of ['billing', 'shipping']) {
     const id = `order-edit-form-${row}`;
     expect(text(`${id}-value`)).toBe(row === 'billing' ? 'London, GB' : 'Leeds');
@@ -1025,6 +1038,8 @@ test.each([
   { name: 'online order with an unreadable queue', listed: pendingOrder, status: pending, rows: [applied], fail: true },
   { name: 'completed POS order without a sale', listed: posPending, status: completed, rows: [], reason: absent },
   { name: 'open POS order without a sale', listed: posPending, status: posOpen, rows: [], reason: absent },
+  { name: 'open POS order with an unreadable queue', listed: posPending, status: posOpen, rows: [applied], fail: true, reason: unreadable },
+  { name: 'open POS order whose sale was sent', listed: posPending, status: posOpen, rows: [applied] },
   { name: 'completed POS order with an unsent sale', listed: posPending, status: completed, rows: [sale], reason: unsent },
   { name: 'applied POS sale without status permission', listed: posPending, status: pending, rows: [applied],
     reason: permission, allowed: false },
@@ -1051,6 +1066,48 @@ test.each([
     { field: 'billingAddress', from: billing, to: paris },
     { field: 'shippingAddress', from: shipping, to: york },
   ]);
+});
+
+function expectUnsentRows() {
+  for (const row of ['billing', 'shipping']) {
+    expect(text(`order-edit-form-${row}-reason`)).toBe(unsentAddress);
+    expect(screen.queryAllByTestId(new RegExp(`^order-edit-form-${row}-fields-`))).toHaveLength(0);
+  }
+  expect(text(`${customerRow}-reason`)).toBe(unsentCustomer);
+  expect(screen.queryByTestId(customerSelect)).toBeNull();
+}
+
+test('an answer without a status keeps the customer and both addresses read-only while the sale waits', async () => {
+  read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer });
+  await openOrder(true, pendingOrder, undefined, true, [sale]);
+  await screen.findByText(unsentAddress, { selector: '[data-testid="order-edit-form-billing-reason"]' });
+  expect(screen.queryByTestId(statusRow)).toBeNull();
+  expectUnsentRows();
+});
+
+test('without status permission the addresses and the customer still give the waiting sale as the reason', async () => {
+  read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer, status: { ...pending, options } });
+  await openOrder(true, pendingOrder, undefined, false, [sale]);
+  await screen.findByText(unsentAddress, { selector: '[data-testid="order-edit-form-billing-reason"]' });
+  expectReadOnly('Pending payment', permission);
+  expectUnsentRows();
+});
+
+test.each([pending, posOpen])('a city can be saved as soon as the sale is sent with Edit open ($label)', async status => {
+  const current = { ...posPending, status: status.value };
+  const value = { ...status, options };
+  read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer, status: value });
+  getOrders.mockResolvedValue([current]);
+  await openOrder(true, current, undefined, true, [sale]);
+  await screen.findByText(unsentAddress, { selector: '[data-testid="order-edit-form-billing-reason"]' });
+  expectUnsentRows();
+  if (!shown.enabled || !shown.orders) throw new Error('The order store is not open.');
+  const row = await shown.orders.findOne(sale.id).exec();
+  await row!.incrementalPatch({ syncStatus: 'applied' });
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  willSave({ status: value, billingAddress: paris });
+  await saveCity('Paris');
+  expect(updates()).toEqual([{ field: 'billingAddress', from: billing, to: paris }]);
 });
 
 test('the store reasons for both addresses come before the unsent sale reason', async () => {
