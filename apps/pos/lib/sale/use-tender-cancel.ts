@@ -55,6 +55,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   const [cancelling, setCancelling] = useState(false);
   const [voidError, setVoidError] = useState<string>();
   const removing = useRef(new Set<string>());
+  const takenOff = useRef(new Set<string>());
   const cancelRunning = useRef(false);
   useEffect(() => {
     if (sale.stage.kind !== 'tender') { setCancelling(false); setVoidError(undefined); }
@@ -81,14 +82,22 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   }
 
   function takeOff(leg: Payment): boolean {
-    if (leg.takenAt !== undefined) return sale.voidTender(leg.id);
-    sale.removeTender(leg.id);
-    return sale.tenderAmount(leg.id) === null || ((leg.captureMode ?? 'manual') === 'manual' && sale.voidTender(leg.id));
+    if (takenOff.current.has(leg.id)) return true;
+    let off: boolean;
+    if (leg.takenAt !== undefined) off = sale.voidTender(leg.id);
+    else {
+      sale.removeTender(leg.id);
+      off = sale.tenderAmount(leg.id) === null || ((leg.captureMode ?? 'manual') === 'manual' && sale.voidTender(leg.id));
+    }
+    if (off) takenOff.current.add(leg.id);
+    return off;
   }
   async function removePayment(payment: Payment, reason: TenderVoid['reason']): Promise<boolean> {
     const { id } = payment;
     if (sale.isEarlierCash(id)) {
+      if (takenOff.current.has(id)) return true;
       if (!(await sale.voidEarlierCash(id))) { setVoidError(undefined); return false; }
+      takenOff.current.add(id);
       await voidTenders([payment], reason, true);
       return true;
     }
