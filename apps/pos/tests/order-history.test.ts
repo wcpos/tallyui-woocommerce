@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
+import type { Customer, StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
 
 const order: StoreOrder = {
@@ -47,6 +47,16 @@ test('buyer reads the edit snapshot with the current context and is absent witho
   expect(await source.buyer!('901')).toBe(snapshot);
   expect(read).toHaveBeenCalledExactlyOnceWith(context, '901');
   expect(orderHistorySource({ ...connector, orderEdit: undefined }, () => context)!.buyer).toBeUndefined();
+});
+
+test('account asks the connector for the customer by id and is absent without getCustomer', async () => {
+  const connector = createWooCommerceConnector();
+  const vera: Customer = { id: '7', name: 'Vera Vat' };
+  const getCustomer = vi.fn<NonNullable<TallyConnector['getCustomer']>>(async () => vera);
+  const source = orderHistorySource({ ...connector, getCustomer }, () => context)!;
+  expect(await source.account!('7')).toBe(vera);
+  expect(getCustomer).toHaveBeenCalledExactlyOnceWith(context, '7');
+  expect(orderHistorySource({ ...connector, getCustomer: undefined }, () => context)!.account).toBeUndefined();
 });
 
 test('initialOrderFilters scopes only supported fields and a given cashier', () => {

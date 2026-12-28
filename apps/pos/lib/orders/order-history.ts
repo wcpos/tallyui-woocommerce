@@ -1,4 +1,4 @@
-import type { ListOrdersQuery, OrderEditSnapshot, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
+import type { Customer, ListOrdersQuery, OrderEditSnapshot, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
 import type { OrderHistoryRow } from '@tallyui/components';
 import { orderFiltersQuery, type OrderFilterValue, type PosOrder } from '@tallyui/pos';
 import { storedBuyerName } from './customer-name';
@@ -11,6 +11,8 @@ export interface OrderHistorySource {
   /** One order by store id, through the connector's getOrders; undefined when the store has no such order. */
   get?(id: string): Promise<StoreOrder | undefined>;
   buyer?(id: string): Promise<OrderEditSnapshot | null>;
+  /** A customer's account, through the connector's getCustomer; null when the store has none. */
+  account?(id: string): Promise<Customer | null>;
 }
 
 export function orderHistorySource(connector: TallyConnector, context: () => SyncContext): OrderHistorySource | null {
@@ -18,6 +20,7 @@ export function orderHistorySource(connector: TallyConnector, context: () => Syn
   return { fields: connector.orderFilters ?? [],
     list: (page, search, filters) => connector.listOrders!(context(), { page, perPage: 25, ...(search ? { search } : {}), ...filters }),
     ...(connector.orderEdit ? { buyer: (id: string) => connector.orderEdit!.read(context(), id) } : {}),
+    ...(connector.getCustomer ? { account: async (id: string) => connector.getCustomer!(context(), id) } : {}),
     ...(connector.getOrders ? { get: async (id: string) => (await connector.getOrders!(context(), [id])).find(order => order.id === id) } : {}) };
 }
 
