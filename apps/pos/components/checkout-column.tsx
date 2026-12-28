@@ -16,7 +16,7 @@ import { heldMinor, TenderPane, type useSingleSave } from './tender-pane';
 export function leaveCheckout(sale: ReturnType<typeof useSale>, multi: boolean, requestCancel: () => void): void {
   if (sale.saving) return;
   if (multi) return requestCancel();
-  if (heldMinor(sale.order.payments) === 0) return sale.cancelTender();
+  if (heldMinor(sale) === 0) return sale.cancelTender();
   sale.setTender(null);
   requestCancel();
 }
@@ -49,7 +49,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
   // A sale paid in full or free takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
-  const held = heldMinor(sale.order.payments);
+  const held = heldMinor(sale);
   const free = sale.order.totalMinor === 0;
   const tiles = singleMethods.length === 0 && (held > 0 || free) && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
   // A free sale needs no method of the store, so its split pane does not wait for the list.

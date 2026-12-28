@@ -151,6 +151,7 @@ test('each charge form shows its v2 controls', async () => {
   fireEvent.click(fee.getByRole('button', { name: 'Cancel' }));
   openAddMenuItem('shipping');
   const shipping = within(screen.getByRole('group', { name: 'Add shipping' }));
+  expect(shipping.queryByTestId('charge-form-method')).toBeNull();
   expect(shipping.getByRole('switch', { name: 'Amount Includes Tax' })).not.toBeNull();
   expect(shipping.getByRole('switch', { name: 'No tax' })).not.toBeNull();
   fireEvent.click(shipping.getByRole('button', { name: 'Cancel' }));
@@ -212,6 +213,45 @@ test('Add Fee, Add Shipping and Add custom item each open a form fixed to their 
   expect(shippingRow.getByTestId('cart-charge-total').textContent).toBe('$5.00');
   expect(screen.getByLabelText('Edit quantity of Gift wrap')).not.toBeNull();
   expect(total().getByText('$11.20')).not.toBeNull();
+}, 20_000);
+
+test.each([true, false])('SaleScreen offers store methods on add and edit, with the same total (method chosen: %s)', async pick => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => String(input).endsWith('/shipping_methods')
+    ? Response.json([{ id: 'flat_rate', title: 'Flat rate' }, { id: 'local_pickup', title: 'Local pickup' }])
+    : new Response(null, { status: 404 })));
+  const { send } = await renderTill();
+  await addEspresso();
+  openAddMenuItem('shipping');
+  const form = within(screen.getByTestId('charge-form'));
+  const method = await form.findByTestId('charge-form-method');
+  if (pick) {
+    fireEvent.click(method);
+    expect((await screen.findByTestId('charge-form-method-flat_rate')).textContent).toContain('Flat rate');
+    fireEvent.click(screen.getByTestId('charge-form-method-local_pickup'));
+  }
+  fireEvent.change(form.getByLabelText('Shipping Method Title'), { target: { value: 'Delivery' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+  expect(total().getByText('$8.00')).not.toBeNull();
+  if (pick) {
+    const row = within(screen.getByTestId('cart-shipping-0'));
+    fireEvent.click(row.getByTestId('cart-line-total'));
+    fireEvent.click(row.getByTestId('cart-line-edit'));
+    const edit = row.getByTestId('charge-form-method');
+    expect(edit.textContent).toContain('Local pickup');
+    fireEvent.click(edit);
+    expect((await screen.findByTestId('charge-form-method-flat_rate')).textContent).toContain('Flat rate');
+    fireEvent.click(screen.getByTestId('charge-form-method-local_pickup'));
+    fireEvent.click(row.getByTestId('charge-form-cancel'));
+  }
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(800);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  const { payload } = send.mock.calls[0][0][0];
+  expect(payload.totalMinor).toBe(800);
+  expect(payload.shipping).toHaveLength(1);
+  if (pick) expect(payload.shipping![0].methodId).toBe('local_pickup');
+  else expect(payload.shipping![0]).not.toHaveProperty('methodId');
 }, 20_000);
 
 // PARITY 73: v2's Virtual and Downloadable rows, each only when the store records the fact (ADR-099: order.create 14 and `customLineFacts`).

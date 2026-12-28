@@ -637,6 +637,14 @@ test('D1: a parked draft comes back into an empty cart with its payment, before 
   expect([result.current.parked, result.current.currentOpenedAt, await draftIds()]).toEqual([[], parkedSale.parkedAt, []]);
 });
 
+test('resuming a parked draft into an empty cart dismisses the old till message', async () => {
+  const { result } = await setupDrafts([draftOf('draft')]);
+  sayAtTill('Old message');
+  expect(said()).toEqual(['Old message']);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(said()).toEqual([]);
+});
+
 test('D2: a parked draft takes the place of the open sale, which is parked', async () => {
   const { result, lines, addColdBrew, draftIds } = await setupDrafts([draftOf('draft')]);
   addColdBrew();
