@@ -13,6 +13,20 @@ import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import stores from './fixtures/stores.json';
 
+const saleRead = vi.hoisted(() => ({ fail: false }));
+vi.mock('@tallyui/pos', async importOriginal => {
+  const pos = await importOriginal<typeof import('@tallyui/pos')>();
+  const { throwError } = await import('rxjs');
+  const watchFresh: typeof pos.watchFresh = (collection, query) => {
+    const { selector } = query;
+    if (saleRead.fail && selector && 'id' in selector && selector.id === 'sale-901' && Object.keys(selector).length === 1) {
+      return throwError(() => new Error('storage fault'));
+    }
+    return pos.watchFresh(collection, query);
+  };
+  return { ...pos, watchFresh };
+});
+
 const order: StoreOrder = {
   id: '901', reference: '901', status: 'completed', placedAt: '2026-10-15T10:00:00Z', currency: 'USD',
   pricesIncludeTax: false, customer: null,
@@ -52,6 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  saleRead.fail = false;
   dismissToast();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -684,6 +699,15 @@ test.each([
   expect(update.mock.calls).toEqual([[context, '901', change]]);
 });
 
+test('a sale this till cannot read blocks status but not the note', async () => {
+  saleRead.fail = true;
+  await openPending(true, [{ ...sale, syncStatus: 'applied' }]);
+  expectReadOnly('Pending payment', "This till can't check its own sales right now. Try again in a moment.");
+  await typeNote();
+  await pressSave();
+  expect(update.mock.calls).toEqual([[context, '901', change]]);
+});
+
 test.each([
   { name: 'rejected permanently', rows: [{ ...sale, syncStatus: 'rejected' as const, error: { code: 'underpaid', message: 'Underpaid' } }] },
   { name: 'applied', rows: [{ ...sale, syncStatus: 'applied' as const }] },
@@ -732,6 +756,20 @@ test.each([false, true])('Update status refreshes View and the list with a draft
   if (draft) expect(note().value).toBe('Side door');
 });
 
+test('Receipt and Sync wait for the status being saved', async () => {
+  const answerSave = hold(update);
+  await openPending();
+  getOrders.mockResolvedValueOnce([{ ...pendingOrder, status: 'on-hold', totalMinor: 900 }]);
+  await updateStatus('on-hold');
+  expect(['order-modal-receipt', 'order-modal-sync', 'dialog-footer-close', 'order-modal-close'].map(disabled)).toEqual([true, true, false, false]);
+  await press('order-modal-receipt');
+  expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+  await answerSave({ status: 'saved', snapshot: { ...snapshot, status: { ...onHold, options } } });
+  expect(['order-modal-receipt', 'order-modal-sync'].map(disabled)).toEqual([false, false]);
+  await press('order-modal-receipt');
+  expect(text('receipt-print-area')).toContain('$9.00');
+});
+
 test('an unavailable status is explained and cannot be picked', async () => {
   const unavailable = [{ ...cancelled, reason: 'Refund the payment first' }];
   read.mockResolvedValueOnce({ status: { ...pending, options, unavailable } });
@@ -764,6 +802,19 @@ test('a refused status says why and leaves View and the list alone', async () =>
   await updateStatus('on-hold');
   expect(text(`${statusRow}-error`)).toBe('Order is closed');
   expect(statuses()).toEqual(['Pending payment', 'Pending payment']);
+});
+
+test('a disconnected status save keeps View and the list unchanged and can be tried again', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected'));
+  await openPending();
+  getOrders.mockResolvedValueOnce([pendingOrder]);
+  await updateStatus('on-hold');
+  expect(text(`${statusRow}-error`)).toBe('Could not save. Check the connection and try again.');
+  expect(statuses()).toEqual(['Pending payment', 'Pending payment']);
+  willSave({ status: { ...onHold, options } });
+  await press(`${statusRow}-save`);
+  const statusChange = { field: 'status', from: 'pending', to: 'on-hold' };
+  expect(updates()).toEqual([statusChange, statusChange]);
 });
 
 test('a conflict uses the store status for the next update', async () => {
