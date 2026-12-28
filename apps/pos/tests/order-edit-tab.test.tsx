@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { Customer, OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
+import type { Customer, OrderCreateEnvelope, OrderEdit, OrderEditResult, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -92,13 +92,14 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed),
   };
   const customers = choices && { search: async () => choices, create: vi.fn() };
   const orderEdit = { connector, context, customers, storageDegraded: false, canEditOrderStatus };
-  const tree = (lock?: 'offline' | 'storage', source = history) => (
+  // 'denied': the cashier may no longer reopen sales, so the app passes no `orderEdit`.
+  const tree = (lock?: 'offline' | 'storage' | 'denied', source = history) => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={storage}>
         <OrderStoreReady />
         <OnlineStatusContext.Provider value={{ status: lock === 'offline' ? 'offline' : 'online-website-available' }}>
           <OrdersScreen onBack={() => {}} history={source} storeName={stores[0].name} cashierName="Paul"
-            orderEdit={!allowed ? undefined : lock === 'storage' ? { ...orderEdit, storageDegraded: true } : orderEdit} />
+            orderEdit={!allowed || lock === 'denied' ? undefined : lock === 'storage' ? { ...orderEdit, storageDegraded: true } : orderEdit} />
           <PortalHost />
         </OnlineStatusContext.Provider>
       </OutboxProvider>
@@ -114,7 +115,7 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed),
     await vi.waitFor(() => expect(shown.enabled && shown.recent).toHaveLength(Math.min(50, sales.length)));
   }
   if (allowed) fireEvent.click(screen.getByTestId('order-modal-tabs-tab-edit'));
-  return (lock?: 'offline' | 'storage', source?: typeof history) => rerender(tree(lock, source));
+  return (lock?: 'offline' | 'storage' | 'denied', source?: typeof history) => rerender(tree(lock, source));
 }
 
 const note = () => screen.getByTestId('order-edit-form-note-input') as HTMLTextAreaElement;
@@ -450,6 +451,163 @@ const dated = (time: string, totalMinor: number, more: Partial<StoreOrder> = {})
   ({ ...ada, modifiedAt: `2026-10-15T${time}:00.000Z`, totalMinor, ...more });
 const both = (total: string) => [`Total${total}`, expect.stringContaining(total)];
 const saveCity = async (city: string) => { type('billing', 'city', city); await pressSaveOf('billing'); };
+
+test.each(['dialog-footer-close', 'order-modal-close', 'Escape', 'order-modal-receipt'])(
+  '%s asks before leaving a typed note', async action => {
+    await openOrder();
+    await typeNote();
+    if (action === 'Escape') fireEvent.keyDown(note(), { key: 'Escape' });
+    else await press(action);
+    expect(screen.getByTestId('order-modal')).not.toBeNull();
+    expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+    const question = screen.getByTestId('order-unsaved');
+    expect(question.contains(screen.getByText('Leave without saving?'))).toBe(true);
+    expect(question.contains(screen.getByText('Not saved yet: note.'))).toBe(true);
+    expect(text('order-unsaved-keep')).toBe('Keep editing');
+    expect(text('order-unsaved-leave')).toBe('Leave without saving');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+test.each(['Keep editing', 'Escape'])('%s dismisses the question and keeps the note ready to save', async action => {
+  await openOrder();
+  await typeNote();
+  await press('dialog-footer-close');
+  const question = screen.getByTestId('order-unsaved');
+  if (action === 'Escape') fireEvent.keyDown(question, { key: 'Escape' });
+  else await press('order-unsaved-keep');
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(note().value).toBe('Side door');
+  expect(update).not.toHaveBeenCalled();
+  await pressSave();
+  expect(updates()).toEqual([change]);
+  expect(save().getAttribute('aria-disabled')).toBe('true');
+});
+
+test.each(['dialog-footer-close', 'order-modal-receipt'])('Leave without saving follows %s', async action => {
+  await openOrder();
+  await typeNote();
+  await press(action);
+  await press('order-unsaved-leave');
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+  if (action === 'order-modal-receipt') expect(text('receipt-print-area')).toContain('$6.00');
+  else expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('the question lists the note and billing address in form order', async () => {
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await typeNote();
+  await press('dialog-footer-close');
+  expect(text('order-unsaved')).toContain('Not saved yet: note, billing address.');
+});
+
+test.each(['untouched', 'typed back', 'saved'])('Close leaves an order with a note %s without asking', async state => {
+  await openOrder();
+  await screen.findByTestId('order-edit-form-note-input');
+  if (state !== 'untouched') await typeNote();
+  if (state === 'typed back') fireEvent.change(note(), { target: { value: 'Front door' } });
+  if (state === 'saved') await pressSave();
+  await press('dialog-footer-close');
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+  expect(updates()).toEqual(state === 'saved' ? [change] : []);
+});
+
+test.each(['refused', 'conflict', 'rejected', 'saved'])('Close during a note save, then %s', async outcome => {
+  const answer = Promise.withResolvers<OrderEditResult>();
+  update.mockReturnValueOnce(answer.promise);
+  await openOrder();
+  await typeNote();
+  await pressSave();
+  expect(updates()).toEqual([change]);
+  await press('dialog-footer-close');
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+  expect(getToasts()).toEqual([]);
+  await act(async () => {
+    if (outcome === 'rejected') answer.reject(new Error('Disconnected'));
+    else if (outcome === 'refused') answer.resolve({ status: 'refused', code: 'forbidden', message: 'Not allowed' });
+    else if (outcome === 'conflict') answer.resolve({ status: 'conflict', snapshot: { customerNote: 'Back door' } });
+    else answer.resolve({ status: 'saved', snapshot: { customerNote: 'Side door' } });
+  });
+  expect(getToasts()).toEqual(outcome === 'saved' ? [] : [expect.objectContaining({
+    type: 'error', title: 'Order #901: the note was not saved.', description: 'Open the order again to check it.',
+  })]);
+});
+
+test('while the note saves the question names only the unsaved billing address', async () => {
+  const answerSave = hold(update);
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await typeNote();
+  await pressSave();
+  expect(updates()).toEqual([change]);
+  await press('dialog-footer-close');
+  expect(text('order-unsaved')).toContain('Not saved yet: billing address.');
+  await answerSave({ status: 'saved', snapshot: { ...snapshot, customerNote: 'Side door' } });
+});
+
+test('the question goes when the order is gone at the store', async () => {
+  const answer = hold(update);
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await typeNote();
+  await pressSaveOf('billing');
+  await press('dialog-footer-close');
+  expect(text('order-unsaved')).toContain('Not saved yet: note.');
+  await answer({ status: 'refused', code: 'not_found' });
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(screen.getByTestId('order-modal')).not.toBeNull();
+  expect(screen.getByTestId('order-edit-not-found')).not.toBeNull();
+});
+
+test('losing the Edit tab with a typed note asks nothing', async () => {
+  const redraw = await openOrder();
+  await typeNote();
+  redraw('denied');
+  expect(screen.queryByTestId('order-modal-tabs-tab-edit')).toBeNull();
+  await press('dialog-footer-close');
+  expect(screen.queryByTestId('order-unsaved')).toBeNull();
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+});
+
+test('a refused note still counts as not saved', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'forbidden', message: 'Not allowed' });
+  await openOrder();
+  await typeNote();
+  await pressSave();
+  expect(note().value).toBe('Side door');
+  await press('dialog-footer-close');
+  expect(text('order-unsaved')).toContain('Not saved yet: note.');
+  expect(screen.getByTestId('order-modal')).not.toBeNull();
+});
+
+test('a refused note while editing shows the error in the form without a toast', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'forbidden', message: 'Not allowed' });
+  await openOrder();
+  await typeNote();
+  await pressSave();
+  expect(text('order-edit-form-note-error')).toBe('Not allowed');
+  expect(toasts()).toEqual([]);
+});
+
+test('a saved note does not repeat the warning from a failed order read after an address save', async () => {
+  willSave({ billingAddress: paris });
+  willSave({ billingAddress: paris, customerNote: 'Side door' });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  await openAddresses();
+  await saveCity('Paris');
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+  dismissToast();
+  await typeNote();
+  await pressSave();
+  expect(updates()[1]).toEqual(change);
+  expect(save().getAttribute('aria-disabled')).toBe('true');
+  expect(getOrders).toHaveBeenCalledTimes(1);
+  expect(toasts()).toEqual([]);
+});
 
 test('a billing address without an email can get one', async () => {
   const { email: _none, ...bare } = billing;
