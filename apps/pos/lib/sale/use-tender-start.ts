@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { RegisterSessionRequiredError, type useSale } from '@tallyui/pos';
 import type { useRegister } from '../register/register-context';
 import { cartLogger } from './cart-log';
@@ -9,11 +9,17 @@ export interface TenderStartContext {
   orderStore?: 'ready' | 'opening' | 'failed';
   register: ReturnType<typeof useRegister> | undefined;
   say(message: string | undefined): void;
+  unsay?(message: string): void;
 }
 
 /** Opens the tender: behind the register's sale session when sessions are on, and tells the register a payment is in progress. */
 export function useTenderStart(sale: ReturnType<typeof useSale>, context: TenderStartContext): (method: 'cash' | 'external') => Promise<void> {
   const { register } = context;
+  const store = useRef({ state: context.orderStore, message: '' }).current;
+  store.state = context.orderStore;
+  useLayoutEffect(() => {
+    if (store.state === 'ready' && store.message) { context.unsay?.(store.message); store.message = ''; }
+  }, [context.orderStore]);
   const inProgress = sale.stage.kind === 'tender' || hasPaymentInProgress(sale);
   useEffect(() => {
     register?.setTenderInProgress(inProgress);
@@ -33,16 +39,19 @@ export function useTenderStart(sale: ReturnType<typeof useSale>, context: Tender
 
   async function gatedStartTender(method: 'cash' | 'external') {
     // Until the order store opens, the till cannot save a sale or tell whether it needs a register.
-    if (context.orderStore === 'opening' || context.orderStore === 'failed') {
-      context.say(context.orderStore === 'opening' ? 'The till is still starting. Try again in a moment.'
-        : "This till can't save sales right now. Reload the page before you take payment.");
-      return;
+    function storeRefused() {
+      store.message = store.state === 'opening' ? 'The till is still starting. Try again in a moment.'
+        : store.state === 'failed' ? "This till can't save sales right now. Reload the page before you take payment."
+          + (sale.order.lineItems.length ? ' The items in this cart will have to be added again.' : '') : '';
+      if (store.message) { context.say(store.message); return true; }
     }
+    if (storeRefused()) return;
     // With no register the sale would belong to no session, and its cash would miss every closure.
     if (register?.unbound) { context.say(LOCKED_COPY.unbound); return; }
     if (!register?.enabled) { register?.setTenderInProgress(true); return beginTender(method); }
     try {
       const session = await register.requireSaleSession();
+      if (storeRefused()) return;
       register?.setTenderInProgress(true);
       beginTender(method, { session: session ?? undefined });
     } catch (error) {

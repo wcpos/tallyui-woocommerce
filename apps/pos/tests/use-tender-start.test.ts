@@ -26,7 +26,7 @@ test('the register hears whether the sale is at tender', () => {
 const taxed = ({ children }: { children?: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children });
 
 const opening = 'The till is still starting. Try again in a moment.';
-const failed = "This till can't save sales right now. Reload the page before you take payment.";
+const failed = "This till can't save sales right now. Reload the page before you take payment. The items in this cart will have to be added again.";
 test.each([
   { row: 1, orderStore: 'opening', sessions: 'on', message: opening },
   { row: 2, orderStore: 'opening', sessions: 'off', message: opening },
@@ -39,6 +39,7 @@ test.each([
 ] as const)('Checkout row $row: store $orderStore, sessions $sessions', async ({ orderStore, sessions, message }) => {
   const info = vi.spyOn(cartLogger, 'info');
   const say = vi.fn();
+  const unsay = vi.fn();
   const session = { id: 'at-checkout', sessions: {} };
   const register = {
     setting: sessions !== 'off', enabled: sessions === 'open' || sessions === 'closed', unbound: sessions === 'unbound',
@@ -48,11 +49,11 @@ test.each([
     }),
   };
   const startTender = vi.fn();
-  const { result } = renderHook(() => {
+  const { result, rerender } = renderHook(({ store }: { store: typeof orderStore }) => {
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2' });
     startTender.mockImplementation(sale.startTender);
-    return { sale, start: useTenderStart({ ...sale, startTender }, { register: register as never, orderStore, say }) };
-  }, { wrapper: taxed });
+    return { sale, start: useTenderStart({ ...sale, startTender }, { register: register as never, orderStore: store, say, unsay }) };
+  }, { wrapper: taxed, initialProps: { store: orderStore } });
   act(() => { result.current.sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
   const cart = structuredClone(result.current.sale.order);
   await act(async () => { await result.current.start('cash'); });
@@ -63,10 +64,66 @@ test.each([
     expect(info).not.toHaveBeenCalled();
     expect(result.current.sale.order).toEqual(cart);
     expect(result.current.sale.stage).toEqual({ kind: 'cart' });
+    expect(unsay).not.toHaveBeenCalled();
+    rerender({ store: 'ready' });
+    const dismissed = orderStore === 'ready' ? [] : [[message]];
+    expect(unsay.mock.calls).toEqual(dismissed);
+    rerender({ store: 'ready' });
+    expect(unsay.mock.calls).toEqual(dismissed);
   } else {
     expect(startTender.mock.calls).toEqual([['cash', sessions === 'open' ? { session } : undefined]]);
     expect(result.current.sale.stage).toEqual({ kind: 'tender', method: 'cash' });
   }
+});
+
+test.each([
+  { store: 'failed', message: failed },
+  { store: 'opening', message: opening },
+  { store: 'ready', message: undefined },
+] as const)('Checkout finds the store $store after waiting for the register session', async ({ store, message }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const session = { id: 'at-checkout', sessions: {} };
+  const register = {
+    enabled: true, setTenderInProgress: vi.fn(),
+    requireSaleSession: vi.fn(async () => { await held; return session; }),
+  };
+  const say = vi.fn();
+  const startTender = vi.fn();
+  const { result, rerender } = renderHook(({ orderStore }: { orderStore: typeof store }) => {
+    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2' });
+    startTender.mockImplementation(sale.startTender);
+    return { sale, start: useTenderStart({ ...sale, startTender }, { register: register as never, orderStore, say }) };
+  }, { wrapper: taxed, initialProps: { orderStore: 'ready' } });
+  act(() => { result.current.sale.addCustomLine({ name: 'Bag', priceMinor: 300 }); });
+  const cart = structuredClone(result.current.sale.order);
+  const pending = result.current.start('cash');
+  expect(register.requireSaleSession).toHaveBeenCalledTimes(1);
+  rerender({ orderStore: store });
+  await act(async () => { release(); await pending; });
+  if (message) {
+    expect(say.mock.calls).toEqual([[message]]);
+    expect(startTender).not.toHaveBeenCalled();
+    expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
+    expect(result.current.sale.order).toEqual(cart);
+    expect(result.current.sale.stage).toEqual({ kind: 'cart' });
+  } else {
+    expect(say).not.toHaveBeenCalled();
+    expect(startTender.mock.calls).toEqual([['cash', { session }]]);
+    expect(result.current.sale.stage).toEqual({ kind: 'tender', method: 'cash' });
+  }
+});
+
+test('a failed store with an empty cart says to reload without warning about items', async () => {
+  const say = vi.fn();
+  const startTender = vi.fn();
+  const { result } = renderHook(() => {
+    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2' });
+    return useTenderStart({ ...sale, startTender }, { register: undefined, orderStore: 'failed', say });
+  }, { wrapper: taxed });
+  await act(async () => { await result.current('cash'); });
+  expect(say.mock.calls).toEqual([["This till can't save sales right now. Reload the page before you take payment."]]);
+  expect(startTender).not.toHaveBeenCalled();
 });
 
 /** The real sale with a $3.00 bag on it, and the app's Checkout. */
