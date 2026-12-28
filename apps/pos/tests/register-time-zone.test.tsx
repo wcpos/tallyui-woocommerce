@@ -18,6 +18,7 @@ import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { drawerVerbs } from '../lib/cashier/sheet-figures';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
+import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
@@ -25,6 +26,7 @@ import { sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
 import { memoryStorage } from './memory-storage';
+import { takeCash } from './tender-helpers';
 
 const [tokyo, losAngeles, unknown] = ['Asia/Tokyo', 'America/Los_Angeles', 'Not/AZone'];
 /** A device time in November 2026. An unknown zone, and none, must answer as the device whatever zone the tests run in. */
@@ -270,6 +272,32 @@ test.each<[Zone, string, string, string, string, string]>([
   setNow(later);
   await act(async () => { await till.register.actions.startCounting(); });
   await waitFor(() => expect(text('user-sheet-drawer-verbs-text')).toBe(`Counting since ${countingTime} · back to the count`));
+}, 20_000);
+
+// The store's own receipt template: its printed stamp, beside the tax display the same context carries.
+test.each<[Zone, string, string]>([
+  [tokyo, '2026-11-11T20:30:00Z', 'Nov 12, 2026, 5:30 AM'],
+  [losAngeles, '2026-11-11T20:30:00Z', 'Nov 11, 2026, 12:30 PM'],
+  [unknown, local(11, 20, 30), 'Nov 11, 2026, 8:30 PM'],
+  [undefined, local(11, 20, 30), 'Nov 11, 2026, 8:30 PM'],
+])("the store's receipt template prints its stamp in zone %s", async (storeZone, now, printed) => {
+  setNow(now);
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
+  const connector = { ...createWooCommerceConnector(), receiptTemplates: async () => [{ id: 'stamp', kind: 'receipt' as const,
+    title: 'Stamp', engine: 'html' as const, dataModel: 'wcpos' as const, body: '<p>{{order.printed.datetime}} TAX:{{tax.display}}</p>' }] };
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  await show(<OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'retry', reason: 'network' }) })}>
+    <OrderStoreReady />
+    <SaleScreen storeSettings={{ ...noTaxSettings, taxBasedOn: 'base' }} storeTax={{ taxDisplayCart: 'incl', calcTaxes: true }}
+      connector={connector} currency="USD" products={products} storeName="Shop" cashierName="Paul" cashierRef="2" status="ready" onSignOut={vi.fn()} />
+    <PortalHost />
+  </OutboxProvider>, storeZone);
+  await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  const frame = await screen.findByTestId('store-receipt-frame');
+  expect(frame.getAttribute('srcdoc')).toContain(`<p>${printed} TAX:incl</p>`);
 }, 20_000);
 
 const reports = () => {
