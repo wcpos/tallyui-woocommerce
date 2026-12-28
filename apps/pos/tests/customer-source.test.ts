@@ -52,6 +52,24 @@ test('searchPage forwards the page call with limit 20 and a fresh context, keepi
   expect(searchCustomers).not.toHaveBeenCalled();
 });
 
+test('search and searchPage forward the sort only when it is given', async () => {
+  const sort = { field: 'email', dir: 'desc' } as const;
+  const searchCustomers = vi.fn<NonNullable<TallyConnector['searchCustomers']>>(async () => [customer]);
+  const searchCustomersPage = vi.fn<NonNullable<TallyConnector['searchCustomersPage']>>(async () => ({ customers: [customer] }));
+  const source = customerSource({ ...createWooCommerceConnector(), searchCustomers, searchCustomersPage }, () => context)!;
+  await source.searchPage!('gee', 2, sort);
+  await source.searchPage!('', undefined, sort);
+  await source.search('gee', sort);
+  expect(searchCustomersPage.mock.calls).toEqual([[context, 'gee', { limit: 20, page: 2, sort }], [context, '', { limit: 20, sort }]]);
+  expect(searchCustomers.mock.calls).toEqual([[context, 'gee', { limit: 20, sort }]]);
+});
+
+test("sorts is the connector's list, and absent when it has none", () => {
+  const connector = createWooCommerceConnector();
+  expect([...customerSource(connector, () => context)!.sorts!].sort()).toEqual(['date_created', 'email', 'first_name', 'last_name']);
+  expect(customerSource({ ...connector, customerSorts: undefined }, () => context)).not.toHaveProperty('sorts');
+});
+
 test('no searchPage when the connector cannot count', () => {
   const source = customerSource({ ...createWooCommerceConnector(), searchCustomersPage: undefined }, () => context)!;
   expect(source.searchPage).toBeUndefined();

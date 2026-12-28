@@ -784,7 +784,7 @@ function measure(viewport: number, content: number) {
 }
 function scrollTo(offset: number, content: number, viewport = 600) {
   const scroll = screen.getByTestId('customers-body');
-  Object.defineProperties(scroll, { scrollTop: { value: offset, configurable: true },
+  Object.defineProperties(scroll, { scrollTop: { value: offset, configurable: true, writable: true },
     scrollHeight: { value: content, configurable: true }, offsetHeight: { value: viewport, configurable: true } });
   fireEvent.scroll(scroll);
 }
@@ -983,4 +983,506 @@ test('a customer row that throws shows the bar; Sync, which returns a healthy cu
   expect(await screen.findByTestId('customers-row-7')).not.toBeNull();
   expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
   expect(search.mock.calls).toEqual([[''], ['']]);
+});
+
+// The store's own order (PARITY 169). In last-name order gee, ada, bea; by email ada (none), bea, gee.
+const byLast = { field: 'last_name', dir: 'asc' } as const;
+const byEmail = { field: 'email', dir: 'asc' } as const;
+const rowIds = () => screen.getAllByTestId(/^customers-row-\d+$/).map(r => r.getAttribute('data-testid')!.slice('customers-row-'.length));
+const press = (id: string) => fireEvent.click(screen.getByTestId(`data-table-header-${id}`));
+function deferred() {
+  let resolve!: (page: CustomerPage) => void;
+  let reject!: (cause: Error) => void;
+  return { promise: new Promise<CustomerPage>((r, j) => { resolve = r; reject = j; }), settle: (page: CustomerPage) => resolve(page),
+    resolve: (page: CustomerPage) => act(async () => { resolve(page); }), reject: (cause: Error) => act(async () => { reject(cause); }) };
+}
+// Answers the given pages in turn, then never.
+type Page = CustomerPage | Promise<CustomerPage> | Error;
+const renderSorted = (...pages: Page[]) => renderEditable(undefined, ...pages);
+// With an `update`, the cashier may edit.
+function renderEditable(update: CustomerSource['update'], ...pages: Page[]) {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>(() => new Promise(() => {}));
+  for (const page of pages) searchPage.mockImplementationOnce(async () => { if (page instanceof Error) throw page; return page; });
+  render(<><CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn(), update, sorts: ['first_name', 'last_name', 'email', 'date_created'] }}
+    onBack={vi.fn()} createBlockedReason={undefined} canEditCustomers={update !== undefined} /><PortalHost /></>);
+  return searchPage;
+}
+// Opens the customer, changes one field and presses Save.
+function saveEdit(id: string, field: string, value: string) {
+  fireEvent.click(within(screen.getByTestId(`customers-row-${id}`)).getByTestId('customer-open-button'));
+  fireEvent.change(within(screen.getByTestId('edit-customer-dialog')).getByPlaceholderText(field), { target: { value } });
+  fireEvent.click(screen.getByTestId('customer-editor-save'));
+}
+// A store that answers the edit when the test says so.
+function heldUpdate() {
+  let store!: (customer: Customer) => void;
+  let refuse!: (cause: Error) => void;
+  const update = vi.fn<NonNullable<CustomerSource['update']>>(() => new Promise((resolve, reject) => { store = resolve; refuse = reject; }));
+  return { update, store: (customer: Customer) => store(customer), refuse: (cause: Error) => refuse(cause) };
+}
+const byMail = (from: number, count = 20) => Array.from({ length: count }, (_, i): Customer => ({ ...gee, id: String(from + i), email: `c${from + i}@example.com` }));
+const sortByEmail = () => localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify({ field: 'email', direction: 'asc' }));
+const emailPages = [['', undefined, byEmail], ['', 2, byEmail], ['', 3, byEmail]];
+const ids = (...pages: Customer[][]) => pages.flat().map(c => c.id);
+const editorClosed = () => waitFor(() => expect(screen.queryByTestId('edit-customer-dialog')).toBeNull());
+
+test.each([
+  [null, byLast],
+  [{ field: 'date_created_gmt', direction: 'desc' }, { field: 'date_created', dir: 'desc' }],
+])('with the stored sort %j the first page is asked in that order', async (stored, sort) => {
+  if (stored) localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify(stored));
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  expect(searchPage.mock.calls).toEqual([['', undefined, sort]]);
+});
+
+test('a press with more in the store sorts the rows, loads page 1 again in that order, and page 2 follows it', async () => {
+  const again = deferred();
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, again.promise);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 1200);
+  press('email');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byEmail]]);
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(screen.queryByTestId('customers-skeleton')).toBeNull();
+  expect(screen.getByTestId('data-table-sync-active')).not.toBeNull();
+  scrollTo(600, 1200);
+  expect(searchPage).toHaveBeenCalledTimes(2);
+  await again.resolve({ customers: [bea], total: 57 });
+  expect(rowIds()).toEqual(['11']);
+  expect(screen.queryByTestId('data-table-sync-active')).toBeNull();
+  // The new rows are as tall as the old ones, whose end was already reached.
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  // The list is the same element, so RNW may send this scroll 100 ms late (ScrollViewBase.js handleScrollEnd).
+  await waitFor(() => expect(searchPage.mock.calls.slice(2)).toEqual([['', 2, byEmail]]));
+});
+
+test("a press on ID asks nothing, and page 2 keeps the first page's order", async () => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'id', visible: true }]));
+  const searchPage = renderSorted({ customers: [{ ...gee, id: '20' }, ada], total: 57 });
+  await screen.findByTestId('customers-row-20');
+  expect(rowIds()).toEqual(['20', '9']);
+  press('id');
+  expect(rowIds()).toEqual(['9', '20']);
+  expect(searchPage).toHaveBeenCalledTimes(1);
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', 2, byLast]]);
+});
+
+test('with every match loaded a press only sorts the rows', async () => {
+  const searchPage = renderSorted({ customers: [gee, ada], total: 2 });
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(searchPage).toHaveBeenCalledTimes(1);
+});
+
+test('a second press before the answer drops the first one\'s late answer', async () => {
+  const [up, down] = [deferred(), deferred()];
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, up.promise, down.promise);
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  press('email');
+  expect(searchPage.mock.calls.slice(1)).toEqual([['', undefined, byEmail], ['', undefined, { field: 'email', dir: 'desc' }]]);
+  await down.resolve({ customers: [bea], total: 57 });
+  await up.resolve({ customers: [ada], total: 57 });
+  expect(rowIds()).toEqual(['11']);
+});
+
+test('a press while the first page loads asks again and keeps the placeholder rows', () => {
+  const searchPage = renderSorted();
+  press('email');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byEmail]]);
+  expect(screen.getByTestId('customers-skeleton')).not.toBeNull();
+});
+
+test('a typed search asks in the current order over placeholder rows', async () => {
+  localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify({ field: 'email', direction: 'desc' }));
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  expect(await screen.findByTestId('customers-skeleton')).not.toBeNull();
+  expect(searchPage.mock.calls.slice(1)).toEqual([['gee', undefined, { field: 'email', dir: 'desc' }]]);
+});
+
+test('a failed load after a press says so, and Try again asks in the pressed order', async () => {
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, new Error('Offline'), { customers: [bea], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  expect((await screen.findByTestId('customers-error')).textContent).toBe("Could not reach the store's customers: Offline");
+  await act(async () => {});
+  fireEvent.click(screen.getByTestId('customers-retry'));
+  await screen.findByTestId('customers-row-11');
+  expect(searchPage.mock.calls.slice(1)).toEqual([['', undefined, byEmail], ['', undefined, byEmail]]);
+});
+
+test('without searchPage the plain search is asked in the order too', async () => {
+  const search = vi.fn<CustomerSource['search']>().mockResolvedValue([gee, ada]);
+  render(<CustomersScreen source={{ search, create: vi.fn(), sorts: ['last_name'] }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  expect(search.mock.calls).toEqual([['', byLast]]);
+});
+
+test.each(['answer', 'failure'])("a press on ID during a reload loads page 1 without a sort, and the earlier press's late %s changes nothing", async outcome => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'id', visible: true }]));
+  const [email, id] = [deferred(), deferred()];
+  const searchPage = renderSorted({ customers: [ada, gee], total: 57 }, email.promise, id.promise);
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  expect(rowIds()).toEqual(['9', '7']);
+  press('id');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byEmail], ['']]);
+  await (outcome === 'answer' ? email.resolve({ customers: [bea], total: 57 }) : email.reject(new Error('Offline')));
+  expect(screen.queryByTestId('customers-error')).toBeNull();
+  expect(rowIds()).toEqual(['7', '9']);
+  await id.resolve({ customers: [bea, gee], total: 57 });
+  expect(rowIds()).toEqual(['7', '11']);
+});
+
+test('an edit that moves a customer past the loaded page loads page 1 again over the old rows', async () => {
+  stubMatchMedia({ ...FINE });
+  localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify({ field: 'email', direction: 'asc' }));
+  const all = Array.from({ length: 21 }, (_, i): Customer => ({ ...gee, id: String(100 + i), email: `c${100 + i}@example.com` }));
+  const moved = { ...all[0], email: 'z@example.com' };
+  const again = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue(moved);
+  const searchPage = renderEditable(update, { customers: all.slice(0, 20), total: 21 }, again.promise);
+  await screen.findByTestId('customers-row-100');
+  saveEdit('100', 'email@example.com', 'z@example.com');
+  await editorClosed();
+  expect(searchPage.mock.calls).toEqual([['', undefined, byEmail], ['', undefined, byEmail]]);
+  expect(rowIds()).toEqual([...all.slice(1, 20), moved].map(c => c.id));
+  await again.resolve({ customers: all.slice(1), total: 21 });
+  expect(rowIds()).toEqual(all.slice(1).map(c => c.id));
+});
+
+test('an edit of the phone alone reads the three pages again in order, and keeps the rows and the place until then', async () => {
+  stubMatchMedia({ ...FINE });
+  sortByEmail();
+  const [one, two, three, newTwo] = [byMail(100), byMail(200), byMail(300), byMail(400)];
+  const edited = { ...one[0], phone: '456' };
+  const again = [deferred(), deferred(), deferred()];
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue(edited);
+  const searchPage = renderEditable(update, ...[one, two, three].map(customers => ({ customers, total: 80 })), ...again.map(page => page.promise));
+  await screen.findByTestId('customers-row-100');
+  measure(600, 500);
+  await screen.findByTestId('customers-row-200');
+  measure(600, 600);
+  await screen.findByTestId('customers-row-300');
+  scrollTo(900, 2400);
+  const jump = vi.fn();
+  const list = screen.getByTestId('customers-body');
+  list.scroll = jump;
+  saveEdit('100', 'Phone number', '456');
+  await editorClosed();
+  for (const [i, customers] of [[edited, ...one.slice(1)], newTwo, three].entries()) {
+    expect(searchPage.mock.calls.slice(3)).toEqual(emailPages.slice(0, i + 1));
+    expect(rowIds()).toEqual(ids(one, two, three));
+    await again[i].resolve({ customers, total: 80 });
+  }
+  expect(rowIds()).toEqual(ids(one, three, newTwo));
+  expect(searchPage).toHaveBeenCalledTimes(6);
+  expect(jump).not.toHaveBeenCalled();
+  expect(screen.getByTestId('customers-body')).toBe(list);
+  expect(list.scrollTop).toBe(900);
+  fireEvent.click(within(screen.getByTestId('customers-row-100')).getByTestId('customer-open-button'));
+  expect((within(screen.getByTestId('edit-customer-dialog')).getByPlaceholderText('Phone number') as HTMLInputElement).value).toBe('456');
+});
+
+test('with every match loaded a new last name moves the row at once, and the page is read again', async () => {
+  stubMatchMedia({ ...FINE });
+  const renamed = { ...gee, name: 'Gee Zed', lastName: 'Zed' };
+  const again = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue(renamed);
+  const searchPage = renderEditable(update, { customers: [gee, ada], total: 2 }, again.promise);
+  await screen.findByTestId('customers-row-7');
+  expect(rowIds()).toEqual(['7', '9']);
+  saveEdit('7', 'Last name', 'Zed');
+  await editorClosed();
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(within(screen.getByTestId('customers-row-7')).getByText('Zed')).not.toBeNull();
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byLast]]);
+  await again.resolve({ customers: [ada, renamed], total: 2 });
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(searchPage).toHaveBeenCalledTimes(2);
+});
+
+test('page 2 holds the edited customer before the save answers: both pages are read again and nobody is missing', async () => {
+  stubMatchMedia({ ...FINE });
+  sortByEmail();
+  const all = byMail(100, 21);
+  const edited = { ...all[0], email: 'z@example.com' };
+  const [first, second] = [deferred(), deferred()];
+  const { update, store } = heldUpdate();
+  const searchPage = renderEditable(update, { customers: all.slice(0, 20), total: 21 }, { customers: [edited], total: 21 }, first.promise, second.promise);
+  await screen.findByTestId('customers-row-100');
+  saveEdit('100', 'email@example.com', 'z@example.com');
+  await act(async () => { measure(600, 500); });
+  expect(searchPage.mock.calls).toEqual(emailPages.slice(0, 2));
+  await act(async () => { store(edited); });
+  await editorClosed();
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, 1));
+  await first.resolve({ customers: all.slice(1), total: 21 });
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, 2));
+  expect(rowIds()).toEqual(ids(all.slice(1, 20), [edited]));
+  await second.resolve({ customers: [edited], total: 21 });
+  expect(rowIds()).toEqual(ids(all.slice(1), [edited]));
+  expect(searchPage).toHaveBeenCalledTimes(4);
+});
+
+test.each([1, 2])('an older page %i that lands right after the save changes nothing', async page => {
+  stubMatchMedia({ ...FINE });
+  if (page === 2) sortByEmail();
+  const [one, two] = [byMail(100), byMail(200)];
+  const edited = { ...one[0], email: 'a@example.com' };
+  const [older, first, second] = [deferred(), deferred(), deferred()];
+  const { update, store } = heldUpdate();
+  const searchPage = renderEditable(update, { customers: one, total: 57 }, older.promise, first.promise, second.promise);
+  await screen.findByTestId('customers-row-100');
+  if (page === 1) press('email'); else measure(600, 500);
+  expect(searchPage.mock.calls.slice(1)).toEqual([emailPages[page - 1]]);
+  saveEdit('100', 'email@example.com', 'a@example.com');
+  await act(async () => {
+    store(edited);
+    await new Promise(resolve => setTimeout(resolve)); // The editor has told the screen; React has not rendered yet.
+    older.settle({ customers: [one[0], bea], total: 57 });
+  });
+  await editorClosed();
+  expect(screen.getByTestId('customer-email-a@example.com')).not.toBeNull();
+  expect(rowIds()).toEqual(ids(one));
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, 1));
+  await first.resolve({ customers: [edited, ...two.slice(1)], total: 57 });
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, page));
+  if (page === 2) await second.resolve({ customers: [two[0]], total: 57 });
+  expect(rowIds()).toEqual(ids([edited], page === 2 ? two : two.slice(1)));
+});
+
+test("a search that takes effect with a press's answer asks its page 2 only after its page 1", async () => {
+  const [pressed, typed] = [deferred(), deferred()];
+  const searchPage = renderSorted({ customers: fullPage, total: 57 }, new Promise<CustomerPage>(() => {}), pressed.promise, typed.promise);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 500);
+  press('email');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fireEvent.change(searchBox(), { target: { value: 'smith' } });
+  await act(async () => { vi.advanceTimersByTime(250); pressed.settle({ customers: fullPage, total: 57 }); });
+  expect(searchPage.mock.calls.slice(2)).toEqual([['', undefined, byEmail], ['smith', undefined, byEmail]]);
+  await typed.resolve({ customers: fullPage, total: 57 });
+  measure(600, 500);
+  expect(searchPage.mock.calls.slice(4)).toEqual([['smith', 2, byEmail]]);
+});
+
+test.each([new CustomerServiceError('invalid', 'Bad phone'), new CustomerServiceError('network', 'Offline')])('a save that fails with %s keeps the list and its page 2', async cause => {
+  stubMatchMedia({ ...FINE });
+  const page2 = deferred();
+  const { update, refuse } = heldUpdate();
+  const searchPage = renderEditable(update, { customers: fullPage, total: 57 }, page2.promise);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 500);
+  saveEdit('100', 'Phone number', '456');
+  await act(async () => { refuse(cause); });
+  expect(await screen.findByTestId('customer-editor-error')).not.toBeNull();
+  expect(rowIds()).toEqual(ids(fullPage));
+  await page2.resolve({ customers: [{ ...gee, id: '200' }], total: 57 });
+  expect(rowIds()).toEqual([...ids(fullPage), '200']);
+  expect(searchPage).toHaveBeenCalledTimes(2);
+});
+
+test.each([1, 2])('a save whose page %i cannot be read again keeps the rows, and Try again reads both pages', async failing => {
+  stubMatchMedia({ ...FINE });
+  sortByEmail();
+  const [one, two] = [byMail(100), byMail(200)];
+  const edited = { ...one[0], email: 'a@example.com' };
+  const [first, second] = [{ customers: [edited, ...one.slice(1)], total: 57 }, { customers: two, total: 57 }];
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue(edited);
+  const searchPage = renderEditable(update, { customers: one, total: 57 }, second, ...(failing === 2 ? [first] : []), new Error('Offline'), first, second);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 500);
+  await screen.findByTestId('customers-row-200');
+  saveEdit('100', 'email@example.com', 'a@example.com');
+  await editorClosed();
+  expect(await screen.findByText("More customers couldn't be loaded.")).not.toBeNull();
+  expect(screen.queryByTestId('customers-error')).toBeNull();
+  expect(screen.getByTestId('customer-email-a@example.com')).not.toBeNull();
+  expect(rowIds()).toEqual(ids(one, two));
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, failing));
+  fireEvent.click(screen.getByTestId('customers-more-retry'));
+  await waitFor(() => expect(searchPage.mock.calls.slice(2 + failing)).toEqual(emailPages.slice(0, 2)));
+  await waitFor(() => expect(screen.queryByTestId('data-table-sync-active')).toBeNull());
+  expect(screen.queryByText("More customers couldn't be loaded.")).toBeNull();
+  expect(rowIds()).toEqual(ids(one, two));
+});
+
+test('after a save whose pages could not be read again a press asks the store, although every match was loaded', async () => {
+  stubMatchMedia({ ...FINE });
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  const searchPage = renderEditable(update, { customers: [gee, ada], total: 2 }, new Error('Offline'));
+  await screen.findByTestId('customers-row-7');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  await screen.findByText("More customers couldn't be loaded.");
+  press('email');
+  expect(searchPage.mock.calls.slice(2)).toEqual(emailPages.slice(0, 1));
+});
+
+test('an edit after a press on ID reads the pages in the store order they had', async () => {
+  stubMatchMedia({ ...FINE });
+  sortByEmail();
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'id', visible: true }]));
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  const searchPage = renderEditable(update, { customers: [gee, ada], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  press('id');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  expect(searchPage.mock.calls).toEqual([emailPages[0], emailPages[0]]);
+});
+
+test("the end of the list reached while a save's page is read asks the next page after it", async () => {
+  stubMatchMedia({ ...FINE });
+  sortByEmail();
+  const [one, two] = [byMail(100), byMail(200)];
+  const edited = { ...one[0], phone: '456' };
+  const [first, second] = [deferred(), deferred()];
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue(edited);
+  const searchPage = renderEditable(update, { customers: one, total: 57 }, first.promise, second.promise);
+  await screen.findByTestId('customers-row-100');
+  saveEdit('100', 'Phone number', '456');
+  await editorClosed();
+  measure(600, 500);
+  expect(searchPage.mock.calls.slice(1)).toEqual(emailPages.slice(0, 1));
+  await first.resolve({ customers: [edited, ...one.slice(1)], total: 57 });
+  expect(searchPage.mock.calls.slice(1)).toEqual(emailPages.slice(0, 2));
+  await second.resolve({ customers: two, total: 57 });
+  expect(rowIds()).toEqual(ids(one, two));
+});
+
+test('an edit saved while a first page is on its way loads it again and drops the older answer', async () => {
+  stubMatchMedia({ ...FINE });
+  const held = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  const searchPage = renderEditable(update, { customers: [gee, ada], total: 57 }, held.promise);
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  expect(searchPage.mock.calls.slice(1)).toEqual([['', undefined, byEmail], ['', undefined, byEmail]]);
+  await held.resolve({ customers: [gee, bea], total: 57 });
+  expect(rowIds()).toEqual(['9', '7']);
+});
+
+test.each(['answer', 'failure'])("an edit saved while a press loads: the %s of its own first page counts as the press's would", async outcome => {
+  stubMatchMedia({ ...FINE });
+  const again = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  renderEditable(update, { customers: [gee, ada], total: 57 }, new Promise<CustomerPage>(() => {}), again.promise);
+  await screen.findByTestId('customers-row-7');
+  scrollTo(300, 1200);
+  press('email');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  expect(screen.getByTestId('customers-body').scrollTop).toBe(300);
+  await (outcome === 'answer' ? again.resolve({ customers: [bea], total: 57 }) : again.reject(new Error('Offline')));
+  if (outcome === 'failure') return expect(screen.getByTestId('customers-error')).not.toBeNull();
+  expect(rowIds()).toEqual(['11']);
+  expect(screen.getByTestId('customers-body').scrollTop).toBe(0);
+});
+
+test.each(['before', 'during'])('an edit with page 2 asked for %s the save reads page 1 and then page 2 again, and drops the older page', async when => {
+  stubMatchMedia({ ...FINE });
+  const [page2, again] = [deferred(), deferred()];
+  const { update, store } = heldUpdate();
+  const searchPage = renderEditable(update, { customers: fullPage, total: 57 }, page2.promise, again.promise);
+  await screen.findByTestId('customers-row-100');
+  if (when === 'before') measure(600, 500);
+  saveEdit('100', 'Phone number', '456');
+  if (when === 'during') measure(600, 500);
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', 2, byLast]]);
+  await act(async () => { store({ ...fullPage[0], phone: '456' }); });
+  await editorClosed();
+  expect(searchPage.mock.calls.slice(2)).toEqual([['', undefined, byLast]]);
+  await page2.resolve({ customers: [fullPage[0], ada], total: 57 });
+  expect(rowIds()).toEqual(fullPage.map(c => c.id));
+  expect(searchPage).toHaveBeenCalledTimes(3);
+  await again.resolve({ customers: fullPage, total: 57 });
+  expect(searchPage.mock.calls.slice(3)).toEqual([['', 2, byLast]]);
+});
+
+test('a new first page as tall as the old one asks for its page 2 without a layout, size or scroll event', async () => {
+  const again = deferred();
+  const searchPage = renderSorted({ customers: fullPage, total: 57 }, new Promise<CustomerPage>(() => {}), again.promise);
+  await screen.findByTestId('customers-row-100');
+  measure(600, 500);
+  press('email');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', 2, byLast], ['', undefined, byEmail]]);
+  await again.resolve({ customers: fullPage, total: 57 });
+  expect(searchPage.mock.calls.slice(3)).toEqual([['', 2, byEmail]]);
+});
+
+test('a pressed head keeps the focus when the new first page arrives, and the list starts at its top', async () => {
+  const again = deferred();
+  renderSorted({ customers: [gee, ada], total: 57 }, again.promise);
+  await screen.findByTestId('customers-row-7');
+  scrollTo(300, 1200);
+  const head = screen.getByTestId('data-table-header-email');
+  act(() => head.focus());
+  fireEvent.click(head);
+  expect(screen.getByTestId('customers-body').scrollTop).toBe(300);
+  await again.resolve({ customers: [bea], total: 57 });
+  expect(rowIds()).toEqual(['11']);
+  expect(screen.getByTestId('data-table-header-email')).toBe(head);
+  expect(document.activeElement).toBe(head);
+  expect(screen.getByTestId('customers-body').scrollTop).toBe(0);
+});
+
+test('a create that answers after Cancel and a cleared search loads the empty search, not the old one', async () => {
+  let created!: (customer: Customer) => void;
+  const create = vi.fn<CustomerSource['create']>(() => new Promise(resolve => { created = resolve; }));
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>(async query =>
+    query ? { customers: [gee, ada], total: 2 } : { customers: [bea], total: 1 });
+  render(<><CustomersScreen source={{ search: vi.fn(), searchPage, create }} onBack={vi.fn()} createBlockedReason={undefined} /><PortalHost /></>);
+  await screen.findByTestId('customers-row-11');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  await screen.findByTestId('customers-row-7');
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.change(screen.getByPlaceholderText('email@example.com'), { target: { value: 'new@example.com' } });
+  fireEvent.click(screen.getByTestId('customer-form-add'));
+  expect(create).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('customer-form-close'));
+  await screen.findByTestId('customers-row-7');
+  fireEvent.change(searchBox(), { target: { value: '' } });
+  await screen.findByTestId('customers-row-11');
+  expect(searchPage.mock.calls).toEqual([[''], ['gee'], ['gee'], ['']]);
+  await act(async () => { created({ ...gee, id: '12' }); });
+  await screen.findByTestId(/^customers-row-\d+$/);
+  expect(searchPage.mock.calls.slice(4)).toEqual([['']]);
+  expect(rowIds()).toEqual(['11']);
+});
+
+test('a save whose reload fails over an empty list says so, and Try again reads page 1', async () => {
+  stubMatchMedia({ ...FINE });
+  const again = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  const found = { customers: [gee], total: 1 };
+  const searchPage = renderEditable(update, { customers: [bea], total: 1 }, found, again.promise, new Error('Offline'), found);
+  await screen.findByTestId('customers-row-11');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  await screen.findByTestId('customers-row-7');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  // The row is opened again before the first reload answers without it.
+  fireEvent.click(within(screen.getByTestId('customers-row-7')).getByTestId('customer-open-button'));
+  await again.resolve({ customers: [], total: 0 });
+  expect(screen.getByTestId('no-data-message-title').textContent).toBe('No customers match your search');
+  fireEvent.change(within(screen.getByTestId('edit-customer-dialog')).getByPlaceholderText('Phone number'), { target: { value: '789' } });
+  fireEvent.click(screen.getByTestId('customer-editor-save'));
+  await editorClosed();
+  expect((await screen.findByTestId('customers-error')).textContent).toBe("Could not reach the store's customers: Offline");
+  await act(async () => {});
+  fireEvent.click(screen.getByTestId('customers-retry'));
+  await screen.findByTestId('customers-row-7');
+  expect(screen.queryByTestId('customers-error')).toBeNull();
+  expect(searchPage.mock.calls.slice(1)).toEqual(Array(4).fill(['gee', undefined, byLast]));
 });
