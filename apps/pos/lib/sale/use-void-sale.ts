@@ -15,12 +15,14 @@ export interface VoidSale {
 export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeCart(cart: ParkedCart): Promise<string | null>; say(message: string | undefined): void; openedAt?: string }): VoidSale {
   const stageNow = useRef(sale.stage);
   stageNow.current = sale.stage;
+  const finishedNow = useRef(sale.finishedElsewhere);
+  finishedNow.current = sale.finishedElsewhere;
 
   function voidSale() {
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
     if (sale.registerView().saleId === sale.order.id) return;
-    if (sale.finishedElsewhere) return context.say(FINISHED_CLEARED);
+    if (finishedNow.current) return context.say(FINISHED_CLEARED);
     context.say(undefined);
     toast({ type: 'success', title: 'Order removed', action: { label: 'Undo', onPress: () => { void undoVoid(voided); } } });
   }

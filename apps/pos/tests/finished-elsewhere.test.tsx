@@ -132,10 +132,11 @@ async function expectNothingTaken(send: Awaited<ReturnType<typeof openTill>>, he
   expect(till.real!.stage.kind).toBe('tender');
   expect(send).not.toHaveBeenCalled();
 }
-async function expectSold(send: Awaited<ReturnType<typeof openTill>>, amountMinor = 1200) {
+async function expectSold(send: Awaited<ReturnType<typeof openTill>>, amountMinor = 1200, cash: { tenderedMinor?: number; changeMinor?: number } = {}) {
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-  expect(send.mock.calls[0][0][0].payload.payments).toEqual([expect.objectContaining({ method: 'cash', amountMinor })]);
+  expect(send.mock.calls[0][0]).toHaveLength(1);
+  expect(send.mock.calls[0][0][0].payload.payments).toEqual([expect.objectContaining({ method: 'cash', amountMinor, ...cash })]);
 }
 const disabled = (testID: string) => { const button = screen.getByTestId(testID); return button.getAttribute('aria-disabled') === 'true' || button.hasAttribute('disabled'); };
 const escape = () => act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
@@ -229,15 +230,16 @@ test.each(panes)('row 5, %s: finished elsewhere comes and goes, then $12.00 comp
 }, 20_000);
 
 test.each([
-  ['single', 2000, 'checkout-entry', '$20.00'], ['split', 1200, 'tender-entry-amount', '$12.00'],
-] as const)('row 5, %s: %d entered before the sale was finished elsewhere still stands after it, and completes the sale', async (pane, minor, entry, shown) => {
+  // Neither is the $12.00 the pane fills in by itself, so an entry that was reset shows.
+  ['single', 2000, 'checkout-entry', '$20.00', 800], ['split', 1500, 'tender-entry-amount', '$15.00', 300],
+] as const)('row 5, %s: %d entered before the sale was finished elsewhere still stands after it, and completes the sale', async (pane, minor, entry, shown, changeMinor) => {
   const send = await openTill(pane);
   enter(pane, minor);
   lay({ finishedElsewhere: FINISHED });
   lay({ finishedElsewhere: null });
   expect(screen.getByTestId(entry).textContent).toBe(shown);
   fireEvent.click(screen.getByTestId(ids[pane].take));
-  await expectSold(send);
+  await expectSold(send, 1200, { tenderedMinor: minor, changeMinor });
 }, 20_000);
 
 test.each(panes)('row 6, %s: a sale paid in full can still be completed, with no payment added', async pane => {

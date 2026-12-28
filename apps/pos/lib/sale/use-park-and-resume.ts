@@ -108,9 +108,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Clears a sale another order finished. No copy of it is stored: its new id would bring it back as an unpaid sale.
   function clearFinished(): boolean {
     if (!finished.current) return false;
-    const { id } = latestOrder.current;
     sale.newSale();
-    if (sale.registerView().saleId === id) throw new Error(NOT_LEFT);
+    if (sale.registerView().saleId === latestOrder.current.id) throw new Error(NOT_LEFT);
     latest.current.say(FINISHED_CLEARED);
     return true;
   }
@@ -174,6 +173,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const failure = await alone(async () => {
       const { store } = latest.current;
       if (paying.current) return PAYING;
+      const cleared = finished.current;
       try {
         const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
         const copy = open && await storeCopy(open, store);
@@ -183,11 +183,11 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         }
         const refusal = await sale.resume(id);
         if (refusal !== null) return refusal;
-        if (open !== null) latest.current.say(undefined);
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
       setOpened({ id, at: parkedAt });
+      if (!cleared) latest.current.say(undefined);
       return null;
     }, id);
     if (failure !== null) setResumingId(undefined);

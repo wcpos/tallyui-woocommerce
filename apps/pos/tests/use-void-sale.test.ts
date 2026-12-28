@@ -31,6 +31,19 @@ test('#817b row 7: Void of a sale finished as another order says it was cleared 
   expect(getToasts().map(({ title, action }) => [title, action])).toEqual([['This sale was already finished as another order, so it was cleared.', undefined]]);
 });
 
+test('#817d row 1: a Void handler kept from before the sale was finished as another order clears it and offers no Undo', () => {
+  const sale = {
+    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }), finishedElsewhere: null as string | null,
+    order: { id: 'finished', lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
+  };
+  const { result, rerender } = renderHook(drawn => useVoidSale(drawn as never, { resumeCart: vi.fn(), say: sayAtTill }), { initialProps: sale });
+  const { voidSale } = result.current;
+  rerender({ ...sale, finishedElsewhere: 'Order 115 finished this sale.' });
+  act(() => voidSale());
+  expect(sale.newSale).toHaveBeenCalledOnce();
+  expect(getToasts().map(({ title, action }) => [title, action])).toEqual([['This sale was already finished as another order, so it was cleared.', undefined]]);
+});
+
 test('row 30: refused Void offers no Undo', () => {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
   builder.addLine({ productId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 300, currency: 'USD' } });
