@@ -52,8 +52,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let shown: ReturnType<typeof useOutbox>;
 function OrderStoreReady() {
   const outbox = useOutbox();
+  shown = outbox;
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
@@ -185,6 +187,32 @@ test('offline and failing storage lock the form', async () => {
     await pressSave();
     expect(update).not.toHaveBeenCalled();
   }
+});
+
+// Refused and able to be sent again: it waits until a person sends it, so the outbox never moves it during the test.
+async function insertWaitingSale(storeOrderId: string) {
+  if (!shown.enabled || !shown.orders) throw new Error('The order store is not open.');
+  await shown.orders.insert({ id: `sale-${storeOrderId}`, storeOrderId, createdAt: '2026-10-15T11:00:00.000Z',
+    updatedAt: '2026-10-15T11:00:00.000Z', currency: 'USD', pricesIncludeTax: false, lines: [], payments: [], customer: null,
+    subtotalMinor: 600, discountMinor: 0, taxMinor: 0, totalMinor: 600,
+    taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: crypto.randomUUID(),
+    syncStatus: 'rejected', error: { code: 'store_configuration', message: 'Not set up' } });
+  await vi.waitFor(() => expect(shown.enabled && shown.recent.map(row => row.storeOrderId)).toContain(storeOrderId));
+}
+
+test('a sale of this order waiting in the outbox locks the form', async () => {
+  await openOrder();
+  await typeNote();
+  await insertWaitingSale('902');
+  expect(screen.queryByTestId('order-edit-form-locked')).toBeNull();
+  expect(save().getAttribute('aria-disabled')).not.toBe('true');
+  await insertWaitingSale('901');
+  expect((await screen.findByTestId('order-edit-form-locked')).textContent)
+    .toContain('Editing waits until the reopened sale has been sent.');
+  expect(note().value).toBe('Side door');
+  expect(save().getAttribute('aria-disabled')).toBe('true');
+  await pressSave();
+  expect(update).not.toHaveBeenCalled();
 });
 
 test('without the permission there is no Edit tab', async () => {
