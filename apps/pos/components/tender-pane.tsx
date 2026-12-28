@@ -94,7 +94,7 @@ export function TenderPane({ sale, methods, voiding, singleSave }: {
   /** The caller's, which outlives this pane; without one the pane keeps its own. */
   singleSave?: ReturnType<typeof useSingleSave>;
   voiding?: () => boolean;
-  /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full; never empty. */
+  /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full or free; never empty. */
   methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element | null {
   const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
@@ -120,7 +120,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   // once card presets its payment).
   const paid = heldMinor(sale.order.payments);
   const balance = sale.order.totalMinor - paid;
-  const settled = paid > 0 && balance <= 0;
+  const settled = balance <= 0 && (paid > 0 || sale.order.totalMinor === 0);
   /** Then there is no money entry: only the button and Close. */
   const nothingDue = balance <= 0;
   const from = tiles.some(m => m.id === kept?.state.methodId) ? kept : undefined;

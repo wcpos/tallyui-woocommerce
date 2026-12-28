@@ -6,7 +6,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { initTenderState, TAX_IDS_INVALID, TaxProvider, useSale, type CommandTransport, type PosOrder } from '@tallyui/pos';
+import { catalogueEntries, initTenderState, TAX_IDS_INVALID, TaxProvider, useSale, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SplitTenderPane } from '../components/split-tender-pane';
@@ -883,7 +883,7 @@ function storeSends(rows: object[] | null, hold?: Promise<unknown>) {
 const listRead = () => waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
 
 /** Checkout on a till that has the store's list. `started` has the method of each checkout press, `stage` the sale's stage. */
-async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>) {
+async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>, price?: string) {
   const started: string[] = [];
   let sale!: Parameters<typeof TenderStart.useTenderStart>[0];
   const { useTenderStart } = TenderStart;
@@ -893,31 +893,31 @@ async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi 
     return method => { started.push(method); return start(method); };
   });
   const change = storeSends(rows, hold);
-  const send = await openCart(status, multi);
+  const send = await openCart(status, multi, price);
   if (!hold) await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
-  return { send, change, started, stage: () => sale.stage };
+  return { send, change, started, stage: () => sale.stage, sale: () => sale };
 }
 const tiles = () => screen.queryAllByTestId(/^checkout-method-pos_(cash|card)$/).map(tile => tile.dataset.testid);
 const CASH_TILE = 'checkout-method-pos_cash';
 const CARD_TILE = 'checkout-method-pos_card';
 /** No payment is on the sale: the whole total is due, nothing reads as taken and there is nothing to remove. */
-function emptyLedger() {
+function emptyLedger(due = '$3.00') {
   expect(text('checkout-ledger-empty')).toBe('No payments yet');
   expect(screen.queryAllByTestId(/^checkout-(remove-)?leg-/)).toEqual([]);
   expect(screen.queryByTestId('checkout-ledger-paid-in-full')).toBeNull();
-  expect(text('checkout-ledger-remaining')).toBe('$3.00');
+  expect(text('checkout-ledger-remaining')).toBe(due);
 }
 
-test('row 46: a $0.00 sale without a payment offers disabled Take $0.00 in Cash', async () => {
+test('row 46: a $0.00 sale without a payment offers Complete sale (#809)', async () => {
   storeSends([cashRow]);
   await openCart(undefined, false, '0.00');
   await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
-  expect(text('checkout-commit')).toBe('Take $0.00 in Cash');
-  expect(disabled()).toBe('true');
+  expect(text('checkout-commit')).toBe('Complete sale');
+  expect(disabled()).not.toBe('true');
 });
 
 test('#793 row 4: a $0.00 sale takes no typed amount and shows no change', async () => {
@@ -930,18 +930,100 @@ test('#793 row 4: a $0.00 sale takes no typed amount and shows no change', async
   expect(screen.queryByText(/^Change/)).toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
   expect(tiles()).toEqual([]);
-  expect([text('checkout-entry'), text('checkout-commit'), disabled()]).toEqual(['$0.00', 'Take $0.00 in Cash', 'true']);
+  expect([text('checkout-entry'), text('checkout-commit')]).toEqual(['$0.00', 'Complete sale']);
+  expect(disabled()).not.toBe('true');
 });
 
-test('row 47: a $0.00 sale without a payment or methods shows the message and no tile', async () => {
+test('row 47: a $0.00 sale without a payment or methods offers Complete sale, with no message and no tile (#809)', async () => {
   storeSends([off(cashRow), off(cardRow)]);
   await openCart(undefined, false, '0.00');
   await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
   expect(tiles()).toEqual([]);
-  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
+  expect(text('checkout-commit')).toBe('Complete sale');
+  expect(disabled()).not.toBe('true');
 });
+
+const completeId = (multi: boolean) => multi ? 'tender-complete' : 'checkout-commit';
+/** Presses Complete sale of a free sale: it is stored and sent once, with a total of 0 and no payment, and asks nothing. */
+async function completesFree(send: Awaited<ReturnType<typeof openCart>>, multi: boolean) {
+  const button = await screen.findByTestId(completeId(multi));
+  expect([button.textContent, button.getAttribute('aria-disabled') === 'true']).toEqual(['Complete sale', false]);
+  fireEvent.click(button);
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(await sentPayments(send)).toEqual([]);
+  expect((await stored()).map(({ totalMinor, payments }) => ({ totalMinor, payments }))).toEqual([{ totalMinor: 0, payments: [] }]);
+}
+
+// Before #809 the single pane's button was off and read "Take $0.00 in Cash" (or Card); with no method on, NO_METHOD stood in its place.
+test.each([
+  { row: '1 single, cash', rows: [cashRow, cardRow], multi: false, started: 'cash' },
+  { row: '2 single, card', rows: [off(cashRow), cardRow], multi: false, started: 'external' },
+  // Guard: the split pane completed such a sale before too.
+  { row: '3 split', rows: [cashRow, cardRow], multi: true, started: 'cash' },
+  { row: '4 single, no method on', rows: [off(cashRow), off(cardRow)], multi: false, started: 'cash' },
+  { row: '4 split, no method on', rows: [off(cashRow), off(cardRow)], multi: true, started: 'cash' },
+  { row: '1 offline, which asks nothing', rows: [cashRow, cardRow], multi: false, started: 'cash', status: 'offline' as const },
+])('#809 row $row: a free sale completes with no payment', async ({ rows, multi, started, status }) => {
+  const till = await checkoutWith(rows, status, multi, undefined, '0.00');
+  expect(till.started).toEqual([started]);
+  await completesFree(till.send, multi);
+}, 20_000);
+
+/** Split checkout of a free sale before the store has answered; `answer` lets its list in. */
+async function freeSplitBeforeAnswer() {
+  let letIn!: () => void;
+  const till = await checkoutWith([cashRow, cardRow], undefined, true, new Promise<void>(resolve => { letIn = resolve; }), '0.00');
+  expect(localStorage.getItem('tallywoo.payment_methods.v1')).toBeNull();
+  return { ...till, answer: async () => { letIn(); await listRead(); } };
+}
+/** Adds a Cold Brew of $12.00 to the open sale. */
+function addTwelve(sale: ReturnType<typeof useSale>) {
+  const { product } = createWooCommerceConnector().traits;
+  sale.add(catalogueEntries([{ ...products[1], price: '12.00', regular_price: '12.00' }], product, { currency: 'USD' })[0], product);
+}
+
+// Before #809 "Loading payment methods…" stood in place of the pane.
+test('#809 row 5: a free sale completes in the split pane before the store has answered', async () => {
+  const { send } = await freeSplitBeforeAnswer();
+  expect(screen.queryByTestId('tender-methods-loading')).toBeNull();
+  await completesFree(send, true);
+}, 20_000);
+
+// Without its key the pane keeps the method it opened with, which no tile of the store has, so there is no Take.
+test("#809 the split pane opened before the store has answered takes the store's Cash once the sale has a price", async () => {
+  const { send, sale, answer } = await freeSplitBeforeAnswer();
+  await screen.findByTestId('tender-complete');
+  await answer();
+  act(() => addTwelve(sale()));
+  expect((await screen.findByTestId('tender-method-pos_cash')).getAttribute('aria-selected')).toBe('true');
+  expect(text('tender-take')).toBe('Take $12.00 in Cash');
+  await pressTake(true);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 })]);
+}, 20_000);
+
+// Single: before #809 the free frame's button was off, so nothing reached the library and it refused nothing. Split: guard.
+test.each([false, true])('#809 row 6, split %s: a price that arrives as Complete sale is pressed leaves no payment, and the button asks for the money', async multi => {
+  const { send, sale, stage } = await checkoutWith([cashRow, cardRow], undefined, multi, undefined, '0.00');
+  const button = await screen.findByTestId(completeId(multi));
+  // One act: the press runs on the free frame, before the price is drawn.
+  act(() => { addTwelve(sale()); fireEvent.click(button); });
+  expect(await screen.findAllByText(/underpaid/)).not.toEqual([]);
+  emptyLedger('$12.00');
+  expect(stage()).toEqual({ kind: 'tender', method: 'cash' });
+  expect(await stored()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  if (!multi) {
+    // The single pane opened on nothing due and does not follow the balance.
+    expect([text('checkout-commit'), disabled()]).toEqual(['Take $0.00 in Cash', 'true']);
+    fireEvent.click(screen.getByTestId('checkout-quick-exact'));
+  }
+  expect(text(multi ? 'tender-take' : 'checkout-commit')).toBe('Take $12.00 in Cash');
+  await pressTake(multi);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 1200 })]);
+}, 20_000);
 
 test('only pos_card switched on: Card is the one tile, selected at once, and Take sends one external payment', async () => {
   const { send, started } = await checkoutWith([off(cashRow), cardRow]);
@@ -1524,7 +1606,7 @@ const COLD_BREW = [...'2000000000039', 'Enter'];
 test('#802 row 10 a scan with nothing due shows no line', async () => {
   await dueNothing(false);
   typeKeys(SCAN, 5);
-  expect(shown()).toEqual({ ...cleared, line: undefined });
+  expect(shown()).toEqual({ ...cleared, line: undefined, off: false });
 }, 20_000);
 
 test('#802 row 10 split: a scan while nothing is due leaves no amount behind', async () => {

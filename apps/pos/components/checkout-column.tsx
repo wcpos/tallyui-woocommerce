@@ -47,11 +47,14 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
 }): JSX.Element {
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
-  // A sale paid in full takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
+  // A sale paid in full or free takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
   const held = heldMinor(sale.order.payments);
-  const tiles = singleMethods.length === 0 && held > 0 && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
+  const free = sale.order.totalMinor === 0;
+  const tiles = singleMethods.length === 0 && (held > 0 || free) && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
+  // A free sale needs no method of the store, so its split pane does not wait for the list.
+  const splitReady = methodsReady || free;
   // Both our TenderPane and the library's TenderPane already show sale.error.
-  const paneShowsError = !(cancelling && live.length > 0) && (multi ? methodsReady : tiles.length > 0);
+  const paneShowsError = !(cancelling && live.length > 0) && (multi ? splitReady : tiles.length > 0);
   const error = voidError || (paneShowsError ? null : sale.error);
   const voidLine = error ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
@@ -74,7 +77,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
           {live.length > 0 ? <Button variant="outline" className="border-destructive bg-card" size={wide ? 'sm' : undefined} disabled={sale.saving} testID="checkout-cancel-payment" onPress={requestCancel}><Text>Cancel payment</Text></Button> : null}
         </CheckoutTitleBar>
         {voidLine}
-        {methodsReady ? <SplitTenderPane sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+        {/* The pane picks its method when it opens, so it opens again when the store's list arrives. */}
+        {splitReady ? <SplitTenderPane key={methodsReady ? 'store' : 'free'} sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
