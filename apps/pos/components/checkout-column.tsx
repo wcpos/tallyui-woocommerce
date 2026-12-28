@@ -4,38 +4,69 @@ import { Button, Text } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
-import { TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
 import { LedgerPane } from './ledger-pane';
 import { SplitTenderPane } from './split-tender-pane';
-import { TenderPane } from './tender-pane';
+import { heldMinor, TenderPane, type useSingleSave } from './tender-pane';
+
+/** Close and Escape: a tender with a held payment asks first; an untaken Card preset goes, so only held payments are listed and voided. */
+export function leaveCheckout(sale: ReturnType<typeof useSale>, multi: boolean, requestCancel: () => void): void {
+  if (multi) return requestCancel();
+  if (heldMinor(sale.order.payments) === 0) return sale.cancelTender();
+  if (!sale.saving) sale.setTender(null);
+  requestCancel();
+}
+
+/** In place of the tender when the till has no payment method to show. */
+function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none'; reading: boolean; retry: () => void }): JSX.Element {
+  return <View className="gap-2 p-4">
+    <Text testID="tender-methods-problem" accessibilityRole="alert" className="text-center">
+      {problem === 'unread' ? 'The payment methods could not be read from the store.'
+        : "This store has no payment method the till can use. Switch one on in the store's POS settings."}
+    </Text>
+    <Button variant="outline" testID="tender-methods-retry" disabled={reading} onPress={retry}><Text>Try again</Text></Button>
+  </View>;
+}
 
 /**
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, methods, methodsReady }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, singleMethods, methods, methodsReady, problem, reading, retry }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
   cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
+  singleSave: ReturnType<typeof useSingleSave>;
+  /** The single path's descriptors (`useSinglePaymentMethods`): empty when the store has none switched on that it can take. */
+  singleMethods: readonly PaymentMethodDescriptor[];
   /** The split path's descriptors, and whether a connector has answered for them (ADR-094 D5). */
   methods: readonly PaymentMethodDescriptor[]; methodsReady: boolean;
+  problem: 'unread' | 'none' | undefined; reading: boolean; retry: () => void;
 }): JSX.Element {
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
-  const voidLine = voidError ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{voidError}</Text> : null;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
+  // A sale paid in full takes nothing more, so it can be completed when the store has no method switched on: Cash only opens the pane.
+  const held = heldMinor(sale.order.payments);
+  const tiles = singleMethods.length === 0 && held > 0 && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
+  // Both our TenderPane and the library's TenderPane already show sale.error.
+  const paneShowsError = !(cancelling && live.length > 0) && (multi ? methodsReady : tiles.length > 0);
+  const error = voidError || (paneShowsError ? null : sale.error);
+  const voidLine = error ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
   const body = outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
     // a height (checkout/LEDGER.md:49), so on a phone a tall pane scrolls to the commit button.
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
-      {!multi ? <>
-        <CheckoutTitleBar disabled={sale.saving} onClose={() => sale.cancelTender()} />
-        <TenderPane sale={sale} />
-      </> : cancelling && live.length > 0 ? <>
+      {cancelling && live.length > 0 ? <>
         {voidLine}
         <CancelPaymentView payments={live} currency={sale.order.currency} onKeep={keepPayments} onConfirm={confirmCancel} />
+      </> : !multi ? <>
+        <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
+        {voidLine}
+        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} singleSave={singleSave} />
+          : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>
           {/* v2's CancelPaymentButton (checkout-body-view.tsx:87-101): outline-destructive (button/index.tsx:53-54), sm beside
@@ -44,6 +75,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
         </CheckoutTitleBar>
         {voidLine}
         {methodsReady ? <SplitTenderPane sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+          : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
         {!wide ? <LedgerPane order={sale.order} recordedOffline={offlineLegs.ids} onRemove={sale.saving ? undefined : id => { void removeLeg(id); }} />

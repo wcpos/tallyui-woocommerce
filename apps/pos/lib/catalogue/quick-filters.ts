@@ -11,13 +11,14 @@ export type QuickFilterCondition =
   | { field: 'tags'; value: number[] }
   | { field: 'price'; value: QuickFilterPriceRange }
   | { field: 'on_sale'; value: boolean }
+  | { field: 'featured'; value: boolean }
   | { field: 'stock_status'; value: QuickFilterStockStatus }
   | { field: 'type'; value: QuickFilterProductType }
   | { field: 'search'; value: string };
 export type QuickFilterConditionField = QuickFilterCondition['field'];
-// v2's condition order, without brands and featured.
+// v2's condition order, without brands.
 export const QUICK_FILTER_CONDITION_FIELDS: readonly QuickFilterConditionField[] =
-  ['categories', 'tags', 'price', 'on_sale', 'stock_status', 'type', 'search'];
+  ['categories', 'tags', 'price', 'on_sale', 'featured', 'stock_status', 'type', 'search'];
 export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'type' | 'price' | 'date_modified_gmt' | 'stock' | 'stock_status';
 export const SORT_LABELS: Record<QuickFilterSortField, string> = {
   name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price',
@@ -39,6 +40,7 @@ export interface CatalogueFilters {
   tags?: number[];
   price?: QuickFilterPriceRange;
   on_sale?: boolean;
+  featured?: boolean;
   stock_status?: QuickFilterStockStatus;
   type?: QuickFilterProductType;
 }
@@ -93,14 +95,14 @@ export function normalizeQuickFilters(raw: unknown): QuickFilter[] {
       switch (field) {
         case 'categories': case 'tags':
           if (!Array.isArray(value) || !value.every(id => typeof id === 'number')) continue entries;
-          conditions.push({ field, value: [...value] });
+          conditions.push({ field, value: [...new Set<number>(value)] });
           break;
         case 'price':
           if (typeof value !== 'object' || value === null || Array.isArray(value)
             || ('min' in value && typeof value.min !== 'number') || ('max' in value && typeof value.max !== 'number')) continue entries;
           conditions.push({ field, value: { ...('min' in value ? { min: value.min } : {}), ...('max' in value ? { max: value.max } : {}) } });
           break;
-        case 'on_sale':
+        case 'on_sale': case 'featured':
           if (typeof value !== 'boolean') continue entries;
           conditions.push({ field, value });
           break;
@@ -201,7 +203,7 @@ export function matchesCatalogueFilters(doc: any, filters: CatalogueFilters): bo
         const p = Number.parseFloat(doc.price);
         return Number.isFinite(p) && (min === undefined || p >= min) && (max === undefined || p <= max);
       }
-      case 'on_sale': return (doc.on_sale === true) === value;
+      case 'on_sale': case 'featured': return (doc[field] === true) === value;
       case 'stock_status': return doc.stock_status === value;
       case 'type': return (doc.type ?? 'simple') === value;
       default: return true;
@@ -227,7 +229,7 @@ export function isQuickFilterActive(
   const patch = quickFilterToQueryPatch(quickFilter);
   const expectedFilters: CatalogueFilters = { ...baselineFilters, ...patch.filters };
   const expectedSort = quickFilter.sort ?? baselineSort;
-  if (state.search !== patch.search) return false;
+  if (state.search.trim() !== patch.search.trim()) return false;
   if (state.sort === null || expectedSort === null) {
     if (state.sort !== expectedSort) return false;
   } else if (state.sort.field !== expectedSort.field || state.sort.dir !== expectedSort.dir) return false;
@@ -246,6 +248,7 @@ export function describeQuickFilter(quickFilter: QuickFilter, formatPrice: (valu
       case 'categories': return `Category: ${condition.value.length} selected`;
       case 'tags': return `Tag: ${condition.value.length} selected`;
       case 'on_sale': return condition.value ? 'On Sale' : 'Not on sale';
+      case 'featured': return condition.value ? 'Featured' : 'Not featured';
       case 'stock_status': return { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' }[condition.value];
       case 'type': return { simple: 'Simple', variable: 'Variable', grouped: 'Grouped', external: 'External' }[condition.value];
       case 'search': return `Search: ${condition.value}`;

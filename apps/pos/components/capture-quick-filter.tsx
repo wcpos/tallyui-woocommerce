@@ -4,12 +4,12 @@ import type { JSX, ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { moneyFromMajor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
-import { Checkbox, Input, SearchIcon, Text } from '@tallyui/components';
+import { Checkbox, FeaturedIcon, Input, SearchIcon, Text } from '@tallyui/components';
 import { createQuickFilterId, describeQuickFilter, QUICK_FILTER_CONDITION_FIELDS } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter, QuickFilterConditionField } from '../lib/catalogue/quick-filters';
 import { ArrowDownIcon, CategoryIcon, CurrencyIcon, GridIcon, TagIcon, WarehouseIcon } from './icons';
 
-const KIND_ICONS = { categories: CategoryIcon, tags: TagIcon, price: CurrencyIcon, on_sale: CurrencyIcon, stock_status: WarehouseIcon, type: GridIcon, search: SearchIcon, sort: ArrowDownIcon };
+const KIND_ICONS = { categories: CategoryIcon, tags: TagIcon, price: CurrencyIcon, on_sale: CurrencyIcon, featured: FeaturedIcon, stock_status: WarehouseIcon, type: GridIcon, search: SearchIcon, sort: ArrowDownIcon };
 // v2's NAMED_ORDERS (filter-bar-layout.ts:228-275) the app's sort fields can reach; the rest read "<field> ↑|↓".
 const NAMED_ORDERS: Record<string, string> = { 'name-asc': 'Name, A to Z', 'name-desc': 'Name, Z to A', 'price-asc': 'Price, low to high', 'price-desc': 'Price, high to low' };
 

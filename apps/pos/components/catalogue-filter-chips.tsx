@@ -1,18 +1,18 @@
 // v2's always-visible catalogue filter chips (WCPOS monorepo
-// `packages/core/src/screens/main/pos/products/filter-bar/filter-bar.tsx`): Stock status, On Sale,
-// Category and Tag, in v2's `BUILT_IN_PILL_IDS` order without Featured and Brand, which need
+// `packages/core/src/screens/main/pos/products/filter-bar/filter-bar.tsx`): Stock status, Featured,
+// On Sale, Category and Tag, in v2's `BUILT_IN_PILL_IDS` order without Brand, which needs
 // connector data this app does not sync yet.
 import { Fragment, useRef, useState } from 'react';
 import type { ComponentType, JSX, ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import {
-  Combobox, ComboboxItem, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select, SelectContent, SelectGroup,
+  Combobox, ComboboxItem, ComboboxList, createSvgIcon, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FeaturedIcon, Select, SelectContent, SelectGroup,
   SelectItem, SelectTrigger, Text, Tooltip, TooltipContent, TooltipTrigger, XIcon,
 } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
 import { Combobox as ComboboxPrimitive, Popover } from '@tallyui/primitives';
-import { BUILT_IN_PILL_IDS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
+import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
 import type { CatalogueFilters, QuickFilter, QuickFilterStockStatus } from '../lib/catalogue/quick-filters';
 import { FiltersIcon, FolderIcon } from './icons';
 
@@ -127,7 +127,7 @@ export function activeConditionLabels({ products, filters, order, hidden, placeF
     }
     if (hidden.includes(id) || id === placeField) return [];
     if (id === 'stock_status') return filters.stock_status === undefined ? [] : [STOCK_LABELS[filters.stock_status]];
-    if (id === 'on_sale') return filters.on_sale === true ? ['On Sale'] : [];
+    if (id === 'featured' || id === 'on_sale') return filters[id] === true ? [BUILT_IN_PILL_LABELS[id]] : [];
     if (id === 'categories' || id === 'tags') {
       const ids = filters[id] ?? [];
       if (ids.length === 0) return [];
@@ -146,8 +146,8 @@ const TERM_SEARCH = { categories: 'Search Categories', tags: 'Search Tags' } as 
  *  by name, and the empty copy on a miss. Flat: v2's category tree needs parent data the connector does not sync.
  *  The primitives' Popover anchors it under the chip (TallyUI's ComboboxContent does no positioning), and its
  *  overlay closes it on an outside press, as menu-chip.tsx does; v2's panel is `max-h-75 w-80` (combobox.tsx:183). */
-function TermSearchMenu({ field, options, selected, emptyText, search, onChoose, onLongPress, children }: {
-  field: 'categories' | 'tags'; options: ChipOption[]; selected: { value: string; label: string } | undefined;
+export function TermSearchMenu({ testID, options, selected, emptyText, search, onChoose, onLongPress, children }: {
+  testID: string; options: ChipOption[]; selected: { value: string; label: string } | undefined;
   emptyText?: string; search: string; onChoose(value: string): void; onLongPress?(): void; children: ReactNode;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -157,11 +157,11 @@ function TermSearchMenu({ field, options, selected, emptyText, search, onChoose,
   const shown = options.filter(option => option.label.toLowerCase().includes(term));
   return <Popover.Root open={open} onOpenChange={toggle}>
     <Popover.Trigger asChild>
-      <Pressable testID={`filter-pill-${field}`} role="button" className="flex-row items-center gap-1.5" onLongPress={onLongPress}>{children}</Pressable>
+      <Pressable testID={testID} role="button" className="flex-row items-center gap-1.5" onLongPress={onLongPress}>{children}</Pressable>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Overlay testID={`filter-pill-${field}-overlay`} style={StyleSheet.absoluteFill} />
-      <Popover.Content testID={`filter-pill-${field}-menu`} align="start" sideOffset={4}
+      <Popover.Overlay testID={`${testID}-overlay`} style={StyleSheet.absoluteFill} />
+      <Popover.Content testID={`${testID}-menu`} align="start" sideOffset={4}
         className="z-50 max-h-75 w-80 rounded-md border border-border bg-popover p-1 shadow-md outline-none">
         {/* Inside the portal: the primitives' Portal carries only the Popover's own context across. */}
         <Combobox value={selected} onValueChange={option => { if (option) onChoose(option.value); }}
@@ -169,13 +169,15 @@ function TermSearchMenu({ field, options, selected, emptyText, search, onChoose,
           {/* v2's ComboboxInput: focused on open, `mb-2` above the rows (combobox.tsx:238-245), a 44 field. The unstyled
               primitive: TallyUI's styled one adds `flex-1`, which folds the field's height in this column. */}
           <ComboboxPrimitive.Input asChild placeholder={search}>
-            <TextInput testID={`filter-pill-${field}-search`} autoFocus placeholderTextColorClassName="accent-muted-foreground"
-              className="mb-2 h-11 rounded-md border border-border px-3 text-base text-foreground web:outline-none" />
+            <TextInput testID={`${testID}-search`} autoFocus placeholderTextColorClassName="accent-muted-foreground"
+              className="mb-2 h-11 shrink-0 rounded-md border border-border px-3 text-base text-foreground web:outline-none" />
           </ComboboxPrimitive.Input>
-          {shown.length ? shown.map(option => <ComboboxItem key={option.value} value={option.value} label={option.label}
-            testID={option.testID}><Text>{option.label}</Text></ComboboxItem>)
-            /* v2's ComboboxEmpty row (combobox.tsx:312-317); TallyUI's prints fixed copy. */
-            : <Text testID={`filter-pill-${field}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
+          <ComboboxList testID={`${testID}-list`}>
+            {shown.length ? shown.map(option => <ComboboxItem key={option.value} value={option.value} label={option.label}
+              testID={option.testID}><Text>{option.label}</Text></ComboboxItem>)
+              /* v2's ComboboxEmpty row (combobox.tsx:312-317); TallyUI's prints fixed copy. */
+              : <Text testID={`${testID}-empty`} className="px-2 py-1.5 text-base">{emptyText}</Text>}
+          </ComboboxList>
         </Combobox>
       </Popover.Content>
     </Popover.Portal>
@@ -213,7 +215,7 @@ function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, s
     {extra > 0 && <Text className={filterChipTextClassName(active)}>{`+${extra}`}</Text>}
   </>;
   return <View className={filterChipClassName(active)}>
-    {search && field !== 'stock_status' ? <TermSearchMenu field={field} options={options} selected={selected} emptyText={emptyText}
+    {search && field !== 'stock_status' ? <TermSearchMenu testID={`filter-pill-${field}`} options={options} selected={selected} emptyText={emptyText}
       search={search} onChoose={onChoose} onLongPress={onLongPress}>{face}</TermSearchMenu> : <Select value={selected} onValueChange={option => { if (option) onChoose(option.value); }}>
       {/* v2's filter chips draw no chevron (filter-bar). */}
       <SelectTrigger testID={`filter-pill-${field}`} chevron={false} onLongPress={onLongPress} className="h-auto w-auto justify-start gap-1.5 rounded-none border-0 bg-transparent px-0 py-0">
@@ -257,7 +259,6 @@ export interface CatalogueFilterChipsProps {
 export function CatalogueFilterChips({ products, filters, onChange, dimmed = false, placeField, trailing, hidden = [], menu, order, renderOther }: CatalogueFilterChipsProps): JSX.Element {
   const stock = filters.stock_status;
   const stockLabel = stock !== undefined && stock in STOCK_LABELS ? STOCK_LABELS[stock] : undefined;
-  const onSale = filters.on_sale === true;
   /** v2's BarSlot: a long press opens the chip's menu; a dimmed chip opens nothing (filter-bar.tsx:147-149). */
   function slot(id: BuiltInPillId, chip: (onLongPress?: () => void) => JSX.Element): JSX.Element {
     if (!menu || (dimmed && id !== 'stock_status')) return chip();
@@ -279,21 +280,28 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
       selected={firstId === undefined ? undefined : { value: String(firstId), label }} options={options} emptyText={emptyText} search={TERM_SEARCH[field]}
       onChoose={value => onChange({ ...filters, [field]: [Number(value)] })} onRemove={() => onChange(without(filters, field))} onLongPress={onLongPress} />);
   }
-  const onSaleChip = (onLongPress?: () => void) => <Pressable testID="filter-pill-on_sale" role="button" aria-pressed={onSale} disabled={dimmed}
-    className={filterChipClassName(onSale, dimmed)} onLongPress={onLongPress}
-    onPress={() => onChange(onSale ? without(filters, 'on_sale') : { ...filters, on_sale: true })}>
-    <CurrencyIcon size={16} className={chipGlyphClassName(onSale)} />
-    <Text className={filterChipTextClassName(onSale)}>On Sale</Text>
-  </Pressable>;
+  /** v2's toggle pills: a press turns the field on, or takes its key off the filters. */
+  function toggleChip(field: 'featured' | 'on_sale', Icon: ComponentType<SvgIconProps>): JSX.Element {
+    const on = filters[field] === true;
+    const chip = (onLongPress?: () => void) => <Pressable testID={`filter-pill-${field}`} role="button" aria-pressed={on} disabled={dimmed}
+      className={filterChipClassName(on, dimmed)} onLongPress={onLongPress}
+      onPress={() => onChange(on ? without(filters, field) : { ...filters, [field]: true })}>
+      <Icon size={16} className={chipGlyphClassName(on)} />
+      <Text className={filterChipTextClassName(on)}>{BUILT_IN_PILL_LABELS[field]}</Text>
+    </Pressable>;
+    return dimmed ? <DimmedChipTooltip>{chip()}</DimmedChipTooltip> : slot(field, chip);
+  }
   function pill(id: BuiltInPillId): JSX.Element | null {
     if (id === 'stock_status') return slot('stock_status', onLongPress => <SelectChip field="stock_status" icon={WarehouseIcon} active={'stock_status' in filters} label={stockLabel ?? 'Stock Status'} extra={0}
       selected={stockLabel === undefined ? undefined : { value: stock!, label: stockLabel }}
       options={(Object.keys(STOCK_LABELS) as QuickFilterStockStatus[]).map(value => ({ value, label: STOCK_LABELS[value], testID: `stock-status-option-${value}` }))}
       onChoose={value => onChange({ ...filters, stock_status: value as QuickFilterStockStatus })}
       onRemove={() => onChange(without(filters, 'stock_status'))} onLongPress={onLongPress} />);
-    if (id === 'on_sale') return dimmed ? <DimmedChipTooltip>{onSaleChip()}</DimmedChipTooltip> : slot('on_sale', onSaleChip);
+    if (id === 'featured') return toggleChip('featured', FeaturedIcon);
+    if (id === 'on_sale') return toggleChip('on_sale', CurrencyIcon);
     if (id === 'categories') return termChip('categories', 'category', 'Category', 'No category found');
-    return termChip('tags', 'tag', 'Tag', 'No tag found');
+    if (id === 'tags') return termChip('tags', 'tag', 'Tag', 'No tag found');
+    return null;
   }
   // Both callers (the till's catalogue-chip-row, the Products screen's products-chip-row) draw it in v2's horizontal ChipRow.
   return <View testID="filter-chips" className="flex-row items-center gap-2">

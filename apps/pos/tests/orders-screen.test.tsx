@@ -97,6 +97,9 @@ const applied = (envelope: OrderCreateEnvelope) => ({ id: envelope.id, status: '
   serverRefs: { orderId: '305', displayId: '305', totalMinor: 300 } });
 
 test('a sent sale is listed under Today', async () => {
+  // Midday of the real day, and running on: the sale is still today's when the list is read, at midnight too.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results', results: batch.map(applied) }));
   await setup(send);
   const reference = await payCash();

@@ -2,8 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
+import { productsScreenColumns } from '@tallyui/components';
 import { PortalHost } from '@tallyui/primitives';
 import { ProductsScreen } from '../components/products-screen';
+import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { scanLogger } from '../lib/scan/scan-log';
@@ -38,6 +40,7 @@ afterEach(() => {
   cleanup();
   dismissToast();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** The till under the Products route on the stack: it claimed the wedge first. */
@@ -147,4 +150,39 @@ test('a scan dropped while the display options panel is open writes no log row',
   wedge('11112222');
   expect(info).not.toHaveBeenCalled();
   expect(warn).not.toHaveBeenCalled();
+});
+
+// The screen draws no price keypad yet, so the library's own price cell stands beside it here.
+test('a four-digit scan closes an open product price keypad and sends nothing to the store (#794)', () => {
+  const cell = { phase: 'open' as const, snapshot: { basePrice: { amount: 1000, currency: 'USD', taxInclusive: false } }, notice: null };
+  const edit = { targetOf: () => ({ productId: '1' }), stateOf: () => cell, open: vi.fn(), commit: vi.fn(), dismiss: vi.fn() };
+  const column = productsScreenColumns(connector.traits.product, { currency: 'USD' }, { edit }).find(({ id }) => id === 'regularPrice')!;
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === SCAN_SETTINGS_KEY ? '{"minChars":4}' : null, setItem: vi.fn(), removeItem: vi.fn() });
+  render(<><ProductsScreen products={catalogue} connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} />
+    {column.render(catalogue[0])}<PortalHost /></>);
+  const trigger = screen.getByTestId('product-edit-basePrice');
+  const before = trigger.textContent;
+  fireEvent.click(trigger);
+  expect(screen.getByTestId('product-edit-basePrice-dialog').contains(document.activeElement)).toBe(true);
+  // The keypad has to go before the screen acts on the code: an Escape after it could close what the scan opened.
+  const toastsAtEscape: number[] = [];
+  const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') toastsAtEscape.push(getToasts().length); };
+  document.addEventListener('keydown', listen, true);
+  vi.useFakeTimers();
+  try {
+    for (const key of [...'4711', 'Enter']) {
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        vi.advanceTimersByTime(5);
+      });
+    }
+  } finally {
+    vi.useRealTimers();
+    document.removeEventListener('keydown', listen, true);
+  }
+  expect(toastsAtEscape).toEqual([0]);
+  expect(screen.queryByTestId('product-edit-basePrice-keypad')).toBeNull();
+  expect(edit.commit).not.toHaveBeenCalled();
+  expect(trigger.textContent).toBe(before);
+  expect(search()).toBe('4711');
 });

@@ -1,19 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, CustomerPage } from '@tallyui/core';
-import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, createSvgIcon } from '@tallyui/components';
+import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, addressLines, createSvgIcon } from '@tallyui/components';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
-import { DEFAULT_CUSTOMER_SORT, billingLines, customerInitials, sortCustomers } from '../lib/customers/customer-table';
+import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { useNearEnd } from '../lib/near-end';
 import { dayLabel } from '../lib/orders/order-days';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
 import { toast } from '../lib/toast/toast';
@@ -22,6 +24,7 @@ import { EditCustomerDialog } from './edit-customer-dialog';
 import { AreaDisplayOptions } from './area-display-options';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { EmptyState } from './empty-state';
+import { useResizableHeads } from './resizable-heads';
 import { SortHead } from './sort-head';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
 import { ListErrorBoundary } from './inline-error-boundary';
@@ -30,10 +33,10 @@ import { ListErrorBoundary } from './inline-error-boundary';
 // screen shows the store's default list, search(''), as the picker does and as v2's Customers screen opens.
 const MIN_QUERY_CHARS = 2;
 
-export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'billing' | 'date_created_gmt';
+export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'billing' | 'shipping' | 'date_created_gmt';
 // v2's customers columns (ui-settings/initial-settings.json `customers.columns`) that a store Customer carries, in
 // v2's order with its keys, `show` and labels (use-ui-label.ts); date_created_gmt reads Customer.createdAt
-// (connector-woocommerce sets it from the store's date_created_gmt). Not offered: role, username, shipping and
+// (connector-woocommerce sets it from the store's date_created_gmt). Not offered: role, username and
 // date_modified_gmt, which the connector's Customer does not carry, and Actions.
 export const CUSTOMERS_COLUMNS: readonly AreaColumn<CustomersColumnId>[] = [
   { id: 'avatar_url', label: 'Image', visible: true },
@@ -42,11 +45,12 @@ export const CUSTOMERS_COLUMNS: readonly AreaColumn<CustomersColumnId>[] = [
   { id: 'last_name', label: 'Last Name', visible: true },
   { id: 'email', label: 'Email', visible: true },
   { id: 'billing', label: 'Billing Address', visible: true },
+  { id: 'shipping', label: 'Shipping Address', visible: false },
   { id: 'date_created_gmt', label: 'Date Created', visible: true },
 ];
 // Each column's width in the row's flex layout.
 const COLUMN_CLASS: Partial<Record<CustomersColumnId, string>> = {
-  avatar_url: 'w-16 flex-none', email: 'flex-[2]', billing: 'flex-[2]',
+  avatar_url: 'w-16 flex-none', email: 'flex-[2]', billing: 'flex-[2]', shipping: 'flex-[2]',
 };
 // v2's cell (components/src/table/index.tsx:129 `justify-center px-3 py-1.5`) and head at ResizeHead's 44 px `min-h-row`
 // (core data-table/resize.tsx:40), as coupons-screen.tsx's CELL and HEAD.
@@ -59,23 +63,27 @@ const SKELETON_ROWS = Array.from({ length: 12 }, (_, i) => i);
 // v2's Skeleton shape="line" (`h-5`, `bg-muted rounded-lg`, skeleton/index.tsx:8,18) at w-3/4 (data-table/skeleton.tsx:59-62).
 export const BAR = 'h-5 w-3/4 rounded-lg bg-muted';
 // The columns the header sorts (customer-table.ts sorts the loaded rows on these): all but v2's `disableSort` ones
-// (initial-settings.json customers.columns: avatar_url, billing).
+// (initial-settings.json customers.columns: avatar_url, billing, shipping).
 function sortable(id: CustomersColumnId): id is CustomerSortField {
-  return id !== 'avatar_url' && id !== 'billing';
+  return id !== 'avatar_url' && id !== 'billing' && id !== 'shipping';
 }
 
-function customerCell(id: CustomersColumnId, c: Customer, now: Date): JSX.Element {
+function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: ViewProps['style'], zone?: string): JSX.Element {
   const className = cell(id);
   switch (id) {
     // v2 cells/avatar.tsx:19-23 draws size="lg", which is v2's size-10 (components/src/avatar/index.tsx:45): TallyUI's md, h-10.
     case 'avatar_url': return <TableCell key={id} className={className}><Avatar size="md" fallback={customerInitials(c)} /></TableCell>;
-    case 'id': return <TableCell key={id} className={className}><Text>{c.id}</Text></TableCell>;
-    case 'first_name': return <TableCell key={id} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
-    case 'last_name': return <TableCell key={id} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
-    case 'email': return <TableCell key={id} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
-    case 'billing': return <TableCell key={id} className={cell(id, 'gap-0.5')}>{billingLines(c).map(line => <Text key={line}>{line}</Text>)}</TableCell>;
+    case 'id': return <TableCell key={id} style={style} className={className}><Text>{c.id}</Text></TableCell>;
+    case 'first_name': return <TableCell key={id} style={style} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
+    case 'last_name': return <TableCell key={id} style={style} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
+    case 'email': return <TableCell key={id} style={style} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
+    case 'billing':
+    case 'shipping':
+      return <TableCell key={id} style={style} className={cell(id, 'gap-0.5')}>
+        {addressLines(c[id] ?? {}, { showName: true }).map((line, i) => <Text key={i}>{line}</Text>)}
+      </TableCell>;
     // v2 customers/cells/date.tsx:18 leaves a missing date empty.
-    case 'date_created_gmt': return <TableCell key={id} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now)) || ''}</Text></TableCell>;
+    case 'date_created_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now, zone)) || ''}</Text></TableCell>;
   }
 }
 
@@ -114,7 +122,14 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const [sort, setSort] = useState<CustomerSort>(DEFAULT_CUSTOMER_SORT);
+  // Restore the last sort even when its column is hidden.
+  const [sort, setSort] = useState<CustomerSort>(() =>
+    loadAreaSort('customers', CUSTOMERS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_CUSTOMER_SORT));
+  const sortBy = (field: CustomerSortField) => {
+    const next = nextSort(sort, field);
+    setSort(next);
+    saveAreaSort('customers', next);
+  };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
@@ -183,15 +198,18 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const shown = sortCustomers(results, sort);
   // The columns the display options leave on, in the area's order.
   const columns = visibleAreaColumns(CUSTOMERS_COLUMNS, settings);
+  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'avatar_url'));
   const now = new Date();
+  const zone = useStoreZone();
 
   const header = (
     <TableHeader><TableRow>
-      {columns.map(({ id, label }) => <TableHead key={id} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
+      {columns.map(({ id, label }) => <TableHead key={id} {...resize.head(id, label)} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
         {/* v2 hides the avatar column's label (`hideLabel`); the sortable heads are v2's (sort-head.tsx). */}
         {id === 'avatar_url' ? null : sortable(id)
-          ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => setSort(s => nextSort(s, id))} />
+          ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => sortBy(id)} />
           : <Text numberOfLines={1}>{label}</Text>}
+        {resize.handle('customers', id, label)}
       </TableHead>)}
       <TableHead className={`${HEAD} w-16 flex-none`} />
     </TableRow></TableHeader>
@@ -211,9 +229,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
           <View className="h-12 w-12 rounded-full bg-muted" />
           <View className="flex-1 gap-1"><View className={BAR} /><View className="h-5 w-1/2 rounded-lg bg-muted" /></View>
         </View>
-      )) : <Table>{header}<TableBody>
+      )) : <Table className={resize.className}>{header}<TableBody>
         {SKELETON_ROWS.map(i => <TableRow key={i} testID={`customers-skeleton-row-${i}`}>
-          {columns.map(({ id }) => <TableCell key={id} className={cell(id)}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>)}
+          {columns.map(({ id }) => <TableCell key={id} style={resize.style(id)} className={cell(id)}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>)}
           <TableCell className={`${CELL} w-16 flex-none`}><View testID="customers-skeleton-bar" className={BAR} /></TableCell>
         </TableRow>)}
       </TableBody></Table>}
@@ -234,11 +252,11 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             {/* v2 customers/row.tsx:27-35,50: the row opens the customer and ends in chevronRight. */}
             <ChevronRightIcon testID={`customers-row-chevron-${c.id}`} size={16} className="text-muted-foreground" />
           </Pressable>
-        )) : <Table>
+        )) : <Table className={resize.className}>
           {header}
           <TableBody>
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
-              {columns.map(({ id }) => customerCell(id, c, now))}
+              {columns.map(({ id }) => customerCell(id, c, now, resize.style(id), zone))}
               <TableCell className={`${CELL} w-16 flex-none`}>
                 <IconButton testID="customer-open-button" accessibilityLabel="Open customer" variant="ghost" size="sm" disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>
               </TableCell>

@@ -1,4 +1,5 @@
-import { daysOf, type DatePreset, type DayRange, type PosOrder } from '@tallyui/pos';
+import { daysOf, orderFiltersQuery, type DatePreset, type DayRange, type PosOrder } from '@tallyui/pos';
+import { zoneParts } from '../time/store-zone';
 import { roomOrdersFromLocal, type RoomOrder } from './room-orders';
 
 /** A device-local store day (`yyyy-MM-dd`) at midnight, `plus` days on. */
@@ -6,12 +7,20 @@ const localDay = (day: string, plus = 0) => {
   const [year, month, date] = day.split('-').map(Number);
   return new Date(year, month - 1, date + plus);
 };
-/** The device-local store day of a moment. */
-export const storeDay = (at: Date) =>
-  `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+export const storeDay = (at: Date, zone?: string) => zoneParts(at, zone).key;
+export function inStoreRange(at: Date, range: DayRange, zone?: string): boolean {
+  if (Number.isNaN(at.getTime())) return false;
+  const day = storeDay(at, zone);
+  return range.from <= day && day <= range.to;
+}
 /** A range's instants: its first day's midnight up to the midnight after its last day. */
-export const rangeBounds = (range: DayRange) =>
-  ({ startIso: localDay(range.from).toISOString(), endIso: localDay(range.to, 1).toISOString() });
+export const rangeBounds = (range: DayRange, zone?: string) => {
+  if (zone) try {
+    const { after, before } = orderFiltersQuery({ dateRange: range }, zone).dateRange!;
+    return { startIso: after!, endIso: before! };
+  } catch (error) { if (!(error instanceof RangeError)) throw error; }
+  return { startIso: localDay(range.from).toISOString(), endIso: localDay(range.to, 1).toISOString() };
+};
 /** A week or month preset (v2 context `period` other than `day`), or any range longer than a day. */
 export const isMultiDay = (range: DayRange, preset?: DatePreset) =>
   preset ? preset !== 'today' && preset !== 'yesterday' : range.from !== range.to;
@@ -63,10 +72,11 @@ const NICE_STEPS = [30, 60, 90, 120, 180, 240, 300, 360];
 const emptyBucket = (hour: number, minute: number): HourBucket =>
   ({ hour, minute, today: { count: 0, totalMinor: 0 }, yesterday: { count: 0, totalMinor: 0 } });
 
-export type SalesRoomOptions = { now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange };
+export type SalesRoomOptions = { now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange; zone?: string };
 
 export function salesRoom(orders: readonly PosOrder[], options: {
   now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange;
+  zone?: string;
   replaced?: ReadonlySet<string>;
 }): SalesRoom {
   return salesRoomOf(roomOrdersFromLocal(orders, options.replaced), options);
@@ -78,16 +88,14 @@ export function salesRoom(orders: readonly PosOrder[], options: {
  */
 export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOptions): SalesRoom {
   const { now, currency, range, preset, comparison } = options;
-  const ranges = [rangeBounds(range), rangeBounds(comparison)];
-  const last = localDay(comparison.to);
-  const cutoff = range.to !== storeDay(now) ? ranges[1].endIso
-    : new Date(last.getFullYear(), last.getMonth(), last.getDate(), now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).toISOString();
+  const clock = zoneParts(now, options.zone);
+  const cutoff = ((clock.hour * 60 + clock.minute) * 60 + now.getSeconds()) * 1000 + now.getMilliseconds();
   const days = isMultiDay(range, preset) ? [daysOf(range), daysOf(comparison)] : null;
   const yesterdaySoFar = { count: 0, totalMinor: 0, averageMinor: 0, items: 0 };
   const buckets = new Map<number, HourBucket>();
   // A single day's sales as minutes of their own day, both days on one clock.
   const sold: { minute: number; index: number; totalMinor: number }[] = [];
-  const [today, yesterday] = ranges.map(({ startIso, endIso }, index): Period => {
+  const [today, yesterday] = [range, comparison].map((span, index): Period => {
     const period: Period = {
       count: 0, totalMinor: 0, taxMinor: 0, averageMinor: 0, items: 0,
       medianMinor: 0, largestMinor: null, discountMinor: 0,
@@ -97,8 +105,7 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
     };
     const totals: number[] = [];
     for (const order of orders) {
-      const t = order.at.getTime();
-      if (order.currency !== currency || !(t >= Date.parse(startIso) && t < Date.parse(endIso))) continue;
+      if (order.currency !== currency || !inStoreRange(order.at, span, options.zone)) continue;
       // An order the store refused is not a sale (sheet-figures.ts); only an unreplaced one is "not accepted".
       if (order.state === 'rejected') {
         period.rejected++;
@@ -148,18 +155,20 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
         row.taxMinor += taxMinor;
         row.grossMinor = row.netMinor === null ? null : row.netMinor + row.taxMinor;
       }
-      if (index === 1 && order.at.getTime() < Date.parse(cutoff)) {
+      const sale = zoneParts(order.at, options.zone);
+      const minute = sale.hour * 60 + sale.minute;
+      const time = (minute * 60 + order.at.getSeconds()) * 1000 + order.at.getMilliseconds();
+      if (index === 1 && (range.to !== clock.key || sale.key !== comparison.to || time < cutoff)) {
         yesterdaySoFar.count++;
         yesterdaySoFar.totalMinor += order.totalMinor;
         yesterdaySoFar.items += items;
       }
-      const at = order.at;
       if (!days) {
-        sold.push({ minute: at.getHours() * 60 + at.getMinutes(), index, totalMinor: order.totalMinor });
+        sold.push({ minute, index, totalMinor: order.totalMinor });
         continue;
       }
       // A multi-day period buckets by the day's place in its range, so the comparison's days line up with the period's.
-      const hour = days[index].indexOf(storeDay(at));
+      const hour = days[index].indexOf(sale.key);
       if (hour >= days[0].length) continue;
       let bucket = buckets.get(hour);
       if (!bucket) {

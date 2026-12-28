@@ -18,6 +18,7 @@ import { SaleScreen as SaleScreenWithoutHost, syncLineShown } from '../component
 import { Toaster } from '../components/toaster';
 import { VariantChooser } from '../components/variant-chooser';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import { TILL_CASHIER_TOAST_ID, TILL_MESSAGE_TOAST_ID } from '../lib/toast/till-message';
 import { ADDED_TO_CART_TOAST_ID } from '../lib/toast/added-to-cart-toast';
 import { PortalHost } from '@tallyui/primitives';
 import type { SaleScreenProps } from '../components/sale-screen';
@@ -25,6 +26,8 @@ import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollect
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -34,6 +37,7 @@ import { cartPane, cartTabCount, openCartTab, openProductsTab, paneShown, produc
 import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
 import { installFakeAudio, tones } from './fake-audio-context';
 import { openAddMenuItem } from './cart-head-helpers';
+import { takeCash } from './tender-helpers';
 
 function SaleScreen(props: SaleScreenProps) {
   return <><SaleScreenWithoutHost {...props} /><PortalHost /></>;
@@ -126,6 +130,7 @@ const tableView = () => localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify(
 afterEach(() => {
   act(() => dismissToast());
   cleanup();
+  forgetPaymentMethods();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -236,9 +241,12 @@ test('with scan sound on, a scanned product the cart refuses plays failure, not 
   localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify({ enabled: true, theme: 'classic' }));
   render(<SaleScreen {...props} products={[{ ...products[0], price: '1e307', regular_price: '1e307', on_sale: false }]} />);
   scanInto(screen.getByPlaceholderText('Search products'), '2000000000015');
-  expect(productsPane().getByText('Price must be integer minor units')).not.toBeNull();
+  expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_MESSAGE_TOAST_ID, title: 'Price must be integer minor units' }));
   expect(screen.queryByText('Espresso added to cart')).toBeNull();
-  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', type: 'error', title: 'Couldn’t add to cart', description: 'Espresso' })]);
+  expect(getToasts()).toEqual([
+    expect.objectContaining({ id: 'pos-scan-alert', type: 'error', title: 'Couldn’t add to cart', description: 'Espresso' }),
+    expect.objectContaining({ id: TILL_MESSAGE_TOAST_ID }),
+  ]);
   expect(tones()).toEqual(['square 330', 'square 220']);
 });
 
@@ -372,13 +380,13 @@ test('narrow: adds, opens, changes quantity, removes and returns to products', (
   expect(cartTabCount()).toBe('New');
 });
 
-test('variable products without options add nothing; adding a simple product clears the message', () => {
-  render(<SaleScreen {...props} products={[products[0], { ...shirt, variation_docs: [] }]} />);
+test('variable products without options add nothing and say so in a toast, which stays when a simple product is added', () => {
+  render(<><SaleScreen {...props} products={[products[0], { ...shirt, variation_docs: [] }]} /><Toaster /></>);
   fireEvent.click(screen.getByText('T-Shirt'));
-  expect(productsPane().getByText('T-Shirt has no options to sell')).not.toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('T-Shirt has no options to sell')).not.toBeNull();
   expect(cartTabCount()).toBe('New');
   fireEvent.click(screen.getByText('Espresso'));
-  expect(screen.queryByText('T-Shirt has no options to sell')).toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('T-Shirt has no options to sell')).not.toBeNull();
   expect(cartTabCount()).toBe('1');
 });
 
@@ -744,6 +752,112 @@ test('wide: a tile counts its quantity in the cart and loses the badge when the 
   expect(screen.queryByTestId('in-cart-tile-80')).toBeNull();
 });
 
+test('Checkout waits for the order store, then starts in the open session on the next press', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => { await held; return create(params); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let register!: ReturnType<typeof useRegister>;
+  let outbox!: ReturnType<typeof useOutbox>;
+  function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+  </OutboxProvider></SessionProvider>);
+  expect(register.setting).toBe(true);
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  expect(warning()?.title).toBe('The till is still starting. Try again in a moment.');
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  release();
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
+  await waitFor(() => expect(register.session?.status).toBe('open'));
+  const sessionId = register.session!.id;
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
+  await takeCash(300);
+  await screen.findByTestId('receipt-order');
+  expect(warning()).toBeUndefined();
+  expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
+}, 20_000);
+
+test('Checkout says to reload when the order store has been opening for 20 seconds, and starts once it opens (#799)', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => { await held; return create(params); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let register!: ReturnType<typeof useRegister>;
+  function Probe() { register = useRegister(); return null; }
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+      <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+    </OutboxProvider></SessionProvider>);
+    act(() => { vi.advanceTimersByTime(19_999); });
+    fireEvent.click(screen.getByText('Espresso'));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()?.title).toBe('The till is still starting. Try again in a moment.');
+    expect(screen.queryByTestId('checkout-tender')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()?.title).toBe("This till can't save sales right now. Reload the page before you take payment.");
+    expect(screen.queryByTestId('checkout-tender')).toBeNull();
+    // The toast's own timer is a fake one, so it would never close by itself.
+    act(() => dismissToast());
+  } finally {
+    vi.useRealTimers();
+  }
+  release();
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
+  await waitFor(() => expect(register.session?.status).toBe('open'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
+  expect(warning()).toBeUndefined();
+}, 20_000);
+
+test('Checkout says the till cannot save sales when the order store failed to open', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const storage = getRxStorageMemory();
+  storage.createStorageInstance = async () => { throw new Error('storage failed'); };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let outbox!: ReturnType<typeof useOutbox>;
+  function Probe() { outbox = useOutbox(); return null; }
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+  </OutboxProvider></SessionProvider>);
+  await waitFor(() => expect(outbox.enabled && outbox.openFailed).toBe(true));
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID)?.title)
+    .toBe("This till can't save sales right now. Reload the page before you take payment.");
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+}, 20_000);
+
 test('with no order transport, Cash shows the payment placeholder and Back to cart keeps the cart', () => {
   const data = new Map<string, string>([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', {
@@ -864,16 +978,98 @@ test('a list row resumes before the list closes, and the list closes with the re
   expect(cartLine('Cold Brew')).toEqual(coldBrew);
 }, 20_000);
 
-test('resuming reports a missing product in the phone cart message line', async () => {
-  const view = render(<SaleScreen {...props} />);
+test('on a phone, resuming reports a missing product in a toast, not in either pane', async () => {
+  const view = render(<><SaleScreen {...props} /><Toaster /></>);
   fireEvent.click(screen.getByText('Espresso'));
   openCartTab();
   await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
-  view.rerender(<SaleScreen {...props} products={products.slice(1)} />);
+  view.rerender(<><SaleScreen {...props} products={products.slice(1)} /><Toaster /></>);
   await resumeFromList();
   await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
-  expect(cartPane().getByText('Espresso is no longer in the catalogue.')).not.toBeNull();
+  expect(within(screen.getByTestId('warning-toast')).getByText('Espresso is no longer in the catalogue.')).not.toBeNull();
+  expect(cartPane().queryByText(/no longer in the catalogue/)).toBeNull();
+  expect(productsPane().queryByText(/no longer in the catalogue/)).toBeNull();
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+}, 20_000);
+
+test.each(['empty cart', 'open sale', 'unmount', 'New order', 'receipt'])('missing product after resume: %s', async scenario => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  if (scenario === 'receipt') {
+    const home = `https://shop.example/${crypto.randomUUID()}`;
+    saveSession({
+      site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+      tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+    });
+  }
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = getRxStorageMemory();
+  const till = (catalogue: typeof products) => {
+    const sale = <SaleScreen {...props} products={catalogue} cashiers={[{ uuid: 'b', name: 'Sam' }]}
+      onSwitchCashier={async () => 'Could not switch cashier.'} />;
+    return scenario === 'receipt' ? <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+      <OrderStoreReady />{sale}
+    </OutboxProvider></SessionProvider> : sale;
+  };
+  const view = render(till(products));
+  if (scenario === 'receipt') await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await act(async () => {});
+  view.rerender(till(products.slice(1)));
+  if (scenario === 'open sale') fireEvent.click(screen.getByText('Cold Brew'));
+  openParkedList();
+  fireEvent.click(parkedRow());
+  await act(async () => {});
+  await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
+  expect(parkedTabs()).toHaveLength(scenario === 'open sale' ? 1 : 0);
+  const warning = () => getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID);
+  expect(warning()).toMatchObject({ title: 'Espresso is no longer in the catalogue.', duration: 4000 });
+  if (scenario === 'empty cart' || scenario === 'open sale') return;
+  fireEvent.click(screen.getByText('Cold Brew'));
+  expect(warning()?.title).toBe('Espresso is no longer in the catalogue.');
+  if (scenario === 'unmount') {
+    fireEvent.click(screen.getByTestId('register-bar-avatar'));
+    fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+    fireEvent.click(screen.getByTestId('switch-confirm-confirm'));
+    await act(async () => {});
+    expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_CASHIER_TOAST_ID, title: 'Could not switch cashier.' }));
+    expect(warning()).toBeDefined();
+    view.unmount();
+    expect(getToasts().map(item => item.id)).not.toContain(TILL_CASHIER_TOAST_ID);
+  } else if (scenario === 'New order') {
+    fireEvent.click(screen.getByTestId('new-order-tab'));
+    await act(async () => {});
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    expect(parkedTabs()).toHaveLength(1);
+  } else {
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(warning()).toBeDefined();
+    await takeCash(400);
+    await screen.findByTestId('receipt-order');
+  }
+  expect(warning()).toBeUndefined();
+}, 20_000);
+
+// #731: v2's add closes no other toast, so what a resumed sale lost stays until its own time is up.
+test('wide: a variation added from the open chooser leaves the warning about a resumed sale', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  tableView();
+  const view = render(<><SaleScreen {...props} products={[products[0], anyShirt]} /><Toaster /></>);
+  fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  view.rerender(<><SaleScreen {...props} products={[anyShirt]} /><Toaster /></>);
+  fireEvent.click(screen.getByText('T-Shirt'));
+  await resumeFromList();
+  const warning = () => within(screen.getByTestId('warning-toast')).getByText('Espresso is no longer in the catalogue.');
+  expect(warning()).not.toBeNull();
+  const chooser = within(screen.getByTestId('variation-picker'));
+  fireEvent.click(chooser.getByText('S'));
+  fireEvent.click(chooser.getByText('Black'));
+  fireEvent.click(chooser.getByTestId('variation-popover-add-to-cart'));
+  expect(screen.queryByTestId('variation-picker')).toBeNull();
+  expect(cartLine('T-Shirt · S / Black').quantity).toBe('1');
+  expect(warning()).not.toBeNull();
 }, 20_000);
 
 test('a failed park from + shows the error and keeps the cart line', async () => {
@@ -886,11 +1082,11 @@ test('a failed park from + shows the error and keeps the cart line', async () =>
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
     vi.spyOn(parkedCarts, 'insert').mockRejectedValue(new Error('disk full'));
-    render(<SaleScreen {...props} parkedCarts={parkedCarts} />);
+    render(<><SaleScreen {...props} parkedCarts={parkedCarts} /><Toaster /></>);
     fireEvent.click(screen.getByText('Espresso'));
     openCartTab();
     await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
-    expect(await cartPane().findByText('disk full')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('disk full')).not.toBeNull();
     expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
     expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: undefined, total: '$3.00' });
   } finally {
@@ -912,17 +1108,17 @@ test('a parked cart stays parked while syncing and resumes once the catalogue is
       id: crypto.randomUUID(), parkedAt: new Date().toISOString(), itemCount: 2, totalMinor: 600,
       lines: [{ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, discounts: [] }], orderDiscounts: [],
     });
-    const view = render(<SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" />);
+    const view = render(<><SaleScreen {...props} parkedCarts={parkedCarts} products={[]} status="syncing" /><Toaster /></>);
     openCartTab();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
-    // A refused resume shows its message on the screen's message line and closes the list, as v2's does.
+    // A refused resume shows its message in a toast and closes the list, as v2's does.
     await resumeFromList();
-    expect(await cartPane().findByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
+    expect(within(await screen.findByTestId('warning-toast')).getByText('The catalogue is still syncing. Try again in a moment.')).not.toBeNull();
     await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
     expect((await parkedCarts.find().exec()).map(doc => doc.toJSON())).toEqual([cart.toJSON()]);
     expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
 
-    view.rerender(<SaleScreen {...props} parkedCarts={parkedCarts} status="ready" />);
+    view.rerender(<><SaleScreen {...props} parkedCarts={parkedCarts} status="ready" /><Toaster /></>);
     await resumeFromList();
     await waitFor(() => expect(cartLine('Espresso')).toEqual({ quantity: '2', unitPrice: undefined, total: '$6.00' }));
     await waitFor(() => expect(screen.queryByTestId('open-orders-list')).toBeNull());
@@ -1173,7 +1369,8 @@ test('Undo while the next sale is at checkout restores nothing and says why', as
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(screen.getByText('Taking payment arrives in the next update')).not.toBeNull();
   fireEvent.click(screen.getByTestId('toast-action'));
-  expect((await screen.findAllByText('Finish the current sale first, then undo the void.')).length).toBeGreaterThan(0);
+  expect(within(await screen.findByTestId('warning-toast')).getByText('Finish the current sale first, then undo the void.')).not.toBeNull();
+  expect(screen.getAllByText('Finish the current sale first, then undo the void.')).toHaveLength(1);
   expect(screen.getByText('Taking payment arrives in the next update')).not.toBeNull();
   expect(screen.queryByTestId('cart-checkout')).toBeNull();
 }, 20_000);
@@ -1194,9 +1391,10 @@ test('a failed Undo of a void leaves the cart empty and says why', async () => {
     fireEvent.click(cartPane().getByTestId('cart-foot-more'));
     fireEvent.click(screen.getByText('Order details'));
     fireEvent.click(screen.getByTestId('order-details-void'));
-    vi.spyOn(parkedCarts, 'findOne').mockReturnValueOnce({ remove: () => Promise.reject(new Error('disk full')) } as never);
+    vi.spyOn(parkedCarts, 'insert').mockRejectedValueOnce(new Error('disk full'));
     await act(async () => { fireEvent.click(screen.getByTestId('toast-action')); });
-    expect((await screen.findAllByText('disk full')).length).toBeGreaterThan(0);
+    expect(within(await screen.findByTestId('warning-toast')).getByText('disk full')).not.toBeNull();
+    expect(screen.getAllByText('disk full')).toHaveLength(1);
     expect(queryCartItem('Espresso')).toBeNull();
   } finally {
     cleanup();
@@ -1292,7 +1490,7 @@ test('Undo after the catalogue left ready keeps the voided sale in Parked sales,
   }
 }, 30_000);
 
-test.each(['stored', 'in memory'])('a cashier switch that fails while the catalogue syncs keeps the held sale parked once (%s)', async kind => {
+test.each(['stored', 'in memory'])('a cashier switch that fails while the catalogue syncs leaves the sale open (%s)', async kind => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const db = await createRxDatabase({ name: `held_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
@@ -1309,14 +1507,44 @@ test.each(['stored', 'in memory'])('a cashier switch that fails while the catalo
     fireEvent.click(screen.getByTestId('register-bar-avatar'));
     fireEvent.click(screen.getByTestId('user-sheet-user-b'));
     await act(async () => { fireEvent.click(screen.getByTestId('switch-confirm-confirm')); });
-    expect(await screen.findByText(STILL_SYNCING)).not.toBeNull();
-    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
-    openParkedList();
-    expect(rowContents(parkedRow()).items).toBe('Espresso');
-    if (parkedCarts) expect(await parkedCarts.find().exec()).toHaveLength(1);
-    expect(queryCartItem('Espresso')).toBeNull();
+    await waitFor(() => {
+      expect(getToasts()).toContainEqual(expect.objectContaining({ id: TILL_CASHIER_TOAST_ID, title: 'Could not switch cashier.' }));
+    });
+    expect(queryCartItem('Espresso')).not.toBeNull();
+    expect(parkedTabs()).toHaveLength(0);
+    if (parkedCarts) expect(await parkedCarts.find().exec()).toEqual([]);
   } finally {
     cleanup();
     await db.remove();
   }
+}, 20_000);
+
+test('the first product of a sale asks the store for its payment list once more, a second product does not', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const read = vi.fn(async () => new Response(null, { status: 404 }));
+  const fetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => String(input).endsWith('/payment-methods') ? read() : fetch(input));
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <OrderStoreReady /><SaleScreen {...props} multiplePayments />
+  </OutboxProvider></SessionProvider>);
+  await screen.findByText('Order store ready');
+  const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 50); }); });
+  await settle();
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Espresso'));
+  await settle();
+  expect(queryCartItem('Espresso')).not.toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByText('Cold Brew'));
+  await settle();
+  expect(queryCartItem('Cold Brew')).not.toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
 }, 20_000);

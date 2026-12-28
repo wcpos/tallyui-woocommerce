@@ -191,6 +191,16 @@ test('Browse by counts saved quick filters as shortcuts', () => {
   expect(shortcuts).not.toContain('filters');
 });
 
+test('Browse by enables Shortcuts once a quick filter is saved, and saves the choice', () => {
+  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([sale]));
+  openSheet();
+  const row = screen.getByTestId('ui-settings-browse-by-shortcuts');
+  expect(row.getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(row);
+  expect(row.getAttribute('aria-checked')).toBe('true');
+  expect(stored().browseBy).toBe('shortcuts');
+});
+
 test("Variations offers Open in place and Popover; table view reads Expanded rows", () => {
   openSheet();
   expect(screen.getByTestId('products-variations-style-segment-drill').getAttribute('aria-checked')).toBe('true');

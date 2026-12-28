@@ -30,15 +30,17 @@ vi.mock('expo-router', () => ({
   Redirect: () => null, Slot: () => null,
   useRouter: () => mocks.router, usePathname: () => mocks.pathname,
 }));
-vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({
+vi.mock('../lib/auth/session-context', () => {
+  // The app keeps one session object between renders.
+  const value = {
     ready: true,
     session: {
       site: { name: 'Store', home: 'https://shop.example' },
       tokens: { user: { id: 2, displayName: 'Cashier' } },
     },
-  }),
-}));
+  };
+  return { useSession: () => value };
+});
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({
     catalogue: mocks.catalogueAvailable ? mocks.catalogue : null,
@@ -46,7 +48,10 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
   }),
 }));
 vi.mock('../lib/auth/request-context', () => ({ useRequestContext: () => ({}) }));
-vi.mock('../lib/sale/use-till-store-settings', () => ({ useTillStoreSettings: () => ({ state: 'loading' }) }));
+vi.mock('../lib/sale/use-till-store-settings', () => {
+  const store = { state: 'loading' };
+  return { useTillStoreSettings: () => store };
+});
 vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => ({ enabled: false }) }));
 vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => null }));
 vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));

@@ -691,3 +691,22 @@ test('a table variation row that throws shows the bar under the crumb', () => {
   expect(screen.queryByTestId('products-variations-body')).toBeNull();
   expect(screen.getByTestId('products-crumb-row')).not.toBeNull();
 });
+
+test('the strip stays usable when a variation throws and filtering it out restores the rows', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  setWidth(1280);
+  renderScreen([product(3, 'Shirt', { type: 'variable', variations: [31, 32],
+    attributes: [{ name: 'Size', variation: true, options: ['S', 'M'] }],
+    variation_docs: [
+      variation(31, { attributes: [{ name: 'Size', option: 42 }] }),
+      variation(32, { attributes: [{ name: 'Size', option: 'M' }] }),
+    ] })]);
+  fireEvent.click(screen.getByTestId('product-variations-3'));
+  expect(screen.getByTestId('error-boundary-fallback')).not.toBeNull();
+  const strip = screen.getByTestId('products-variation-filters');
+  fireEvent.click(within(strip).getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-M'));
+  expect(screen.getByTestId('products-variation-filters')).toBe(strip);
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  expect(rowIds()).toEqual(['product-row-32']);
+});

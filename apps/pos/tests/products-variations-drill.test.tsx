@@ -111,8 +111,8 @@ test('an option drills in with only the variations that match it; its chip clear
   fireEvent.click(screen.getByTestId(`product-attribute-${shirt.id}-Colour-White`));
   expect(text('products-breadcrumb-here')).toBe('T-Shirt');
   expect(rowIds()).toEqual([105]);
-  expect(text('products-variation-match')).toBe('Colour: White ×');
-  fireEvent.click(screen.getByTestId('products-variation-match'));
+  expect(text('variation-filter-Colour')).toBe('Colour: White');
+  fireEvent.click(screen.getByTestId('variation-filter-remove-Colour'));
   expect(rowIds()).toEqual([104, 105, 106]);
   fireEvent.click(screen.getByTestId('products-breadcrumb-back'));
   // Reopened from another option, the drill starts afresh with that option.
@@ -207,7 +207,7 @@ test('a variation search seeds the drill and its search chip clears the seed', a
   await waitFor(() => expect(rowIds()).toEqual([shirt.id]));
   fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
   expect(rowIds()).toEqual([104, 105]);
-  expect(text('products-variation-search')).toBe('Search: MER-TEE-S ×');
+  expect(screen.getByTestId('products-variation-search').parentElement!.textContent).toBe('MER-TEE-S');
   expect(screen.getByTestId('products-variation-search').getAttribute('aria-label')).toBe('Clear search: MER-TEE-S');
   fireEvent.click(screen.getByTestId('products-variation-search'));
   expect(rowIds()).toEqual([104, 105, 106]);
@@ -230,4 +230,116 @@ test('an option drill is not seeded by a variation search', async () => {
   fireEvent.click(screen.getByTestId(`product-attribute-${shirt.id}-Colour-Black`));
   expect(rowIds()).toEqual([104, 106]);
   expect(screen.queryByTestId('products-variation-search')).toBeNull();
+});
+
+test('"N variations" shows only variation chips, in position order above the rows', () => {
+  renderScreen([{ ...shirt, attributes: [...attributes].reverse() }]);
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  const surface = screen.getByTestId('products-variations-surface');
+  const strip = within(surface).getByTestId('products-variation-filters');
+  expect(within(strip).getAllByTestId(/^variation-filter-/).map(el => el.textContent)).toEqual(['Size', 'Colour']);
+  expect(strip.compareDocumentPosition(screen.getByTestId('products-variations-body')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('Size and Colour must both match, and removing Size leaves Colour on', () => {
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  fireEvent.click(screen.getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-S'));
+  expect(rowIds()).toEqual([104, 105]);
+  fireEvent.click(screen.getByTestId('variation-filter-Colour'));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour-option-Black'));
+  expect(rowIds()).toEqual([104]);
+  fireEvent.click(screen.getByTestId('variation-filter-remove-Size'));
+  expect(rowIds()).toEqual([104, 106]);
+  expect(text('variation-filter-Colour')).toBe('Colour: Black');
+  expect(text('variation-filter-Size')).toBe('Size');
+});
+
+test('choosing M replaces S in the Size chip', () => {
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-attribute-${shirt.id}-Size-S`));
+  fireEvent.click(screen.getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-M'));
+  expect(rowIds()).toEqual([106]);
+  expect(text('variation-filter-Size')).toBe('Size: M');
+  fireEvent.click(screen.getByTestId('variation-filter-remove-Size'));
+  expect(rowIds()).toEqual([104, 105, 106]);
+});
+
+test('M and White leave the strip above the empty result so Colour can be cleared', () => {
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-attribute-${shirt.id}-Size-M`));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour'));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour-option-White'));
+  expect(rowIds()).toEqual([]);
+  expect(screen.getByText('No variations found')).not.toBeNull();
+  const strip = screen.getByTestId('products-variation-filters');
+  fireEvent.click(within(strip).getByTestId('variation-filter-remove-Colour'));
+  expect(rowIds()).toEqual([106]);
+});
+
+test('a variation without Colour stays visible for both Colour choices', () => {
+  renderScreen([{ ...shirt, variation_docs: docs.map(doc => doc.id === 106
+    ? { ...doc, attributes: doc.attributes.filter(attribute => attribute.name !== 'Colour') } : doc) }]);
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour'));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour-option-White'));
+  expect(rowIds()).toEqual([105, 106]);
+  fireEvent.click(screen.getByTestId('variation-filter-Colour'));
+  fireEvent.click(screen.getByTestId('variation-filter-Colour-option-Black'));
+  expect(rowIds()).toEqual([104, 106]);
+});
+
+test('the variation search comes first and clearing it shows all variations of the chosen Size', async () => {
+  renderScreen();
+  fireEvent.change(screen.getByTestId('search-products'), { target: { value: 'MER-TEE-S-BLK' } });
+  await waitFor(() => expect(rowIds()).toEqual([shirt.id]));
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  const strip = screen.getByTestId('products-variation-filters');
+  expect(strip.firstElementChild!.textContent).toBe('MER-TEE-S-BLK');
+  fireEvent.click(screen.getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-S'));
+  expect(rowIds()).toEqual([104]);
+  fireEvent.click(screen.getByTestId('products-variation-search'));
+  expect(rowIds()).toEqual([104, 105]);
+  expect(text('variation-filter-Size')).toBe('Size: S');
+});
+
+test('Stock Status and Size narrow the variations together', () => {
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  fireEvent.click(screen.getByTestId('filter-pill-stock_status'));
+  fireEvent.click(screen.getByTestId('stock-status-option-instock'));
+  expect(rowIds()).toEqual([104, 106]);
+  fireEvent.click(screen.getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-S'));
+  expect(rowIds()).toEqual([104]);
+});
+
+test('going back and reopening the product starts with no attribute filter', () => {
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  fireEvent.click(screen.getByTestId('variation-filter-Size'));
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-M'));
+  expect(rowIds()).toEqual([106]);
+  fireEvent.click(screen.getByTestId('products-breadcrumb-back'));
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  expect(text('variation-filter-Size')).toBe('Size');
+  expect(rowIds()).toEqual([104, 105, 106]);
+});
+
+test('changing a filter leaves focus off the crumb, and Escape on a chip goes back', () => {
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  renderScreen();
+  fireEvent.click(screen.getByTestId(`product-variations-${shirt.id}`));
+  const size = screen.getByTestId('variation-filter-Size');
+  size.focus();
+  fireEvent.click(size);
+  fireEvent.click(screen.getByTestId('variation-filter-Size-option-M'));
+  expect(rowIds()).toEqual([106]);
+  expect(focus.mock.contexts.filter(el => el instanceof HTMLElement && el.getAttribute('data-testid') === 'products-breadcrumb-back')).toHaveLength(1);
+  fireEvent.keyDown(screen.getByTestId('variation-filter-Size'), { key: 'Escape' });
+  expect(crumb()).toBeNull();
+  expect(rowIds()).toEqual([coldBrew.id, espresso.id, shirt.id]);
 });

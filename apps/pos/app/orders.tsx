@@ -4,6 +4,7 @@ import type { SyncContext } from '@tallyui/core';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
+import { canViewOthersSales } from '../lib/auth/capabilities';
 import { deviceCashiers } from '../lib/auth/cashier-name';
 import { deriveUserCapabilities } from '../lib/auth/capabilities';
 import { useSession } from '../lib/auth/session-context';
@@ -53,6 +54,6 @@ export default function Orders() {
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
-    cashiers={deviceCashiers(session, cashiers ?? [])}
+    cashiers={deviceCashiers(session, cashiers ?? [])} canViewOthersSales={canViewOthersSales(catalogue.cashier)}
     onCustomerSearch={customers ? text => customers.search(text).then(found => found.map(({ id, name }) => ({ id, name }))) : undefined} /></>;
 }

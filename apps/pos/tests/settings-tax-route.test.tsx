@@ -1,4 +1,4 @@
-// The Tax settings route's wiring: the basis and Enable Taxes come from the catalogue's store.
+// The Tax settings route's wiring once the catalogue is up.
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
@@ -14,8 +14,9 @@ vi.mock('expo-router', () => ({
   Redirect: () => <span data-testid="redirect" />,
 }));
 
-vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({
+vi.mock('../lib/auth/session-context', () => {
+  // The app keeps one session object between renders.
+  const value = {
     session: {
       site: {
         name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -27,8 +28,9 @@ vi.mock('../lib/auth/session-context', () => ({
       },
     },
     ready: true,
-  }),
-}));
+  };
+  return { useSession: () => value };
+});
 
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ error: undefined, ...mocks.catalogueState }),
@@ -36,7 +38,8 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 
 vi.mock('../lib/sale/use-till-store-settings', async () => {
   const { noTaxSettings: settings } = await import('./fixtures/store-settings');
-  return { useTillStoreSettings: () => ({ state: 'ready', settings }) };
+  const store = { state: 'ready', settings: { ...settings, taxBasedOn: 'base', taxRatesPpm: { default: 200_000 } } };
+  return { useTillStoreSettings: () => store };
 });
 
 beforeEach(() => {
@@ -52,6 +55,13 @@ test('the route passes the catalogue store, so the basis and Enable Taxes read f
   render(<TaxSettingsRoute />, { wrapper: StoreSettingsProvider });
   expect(screen.getByTestId('settings-tax-locked-tax_based_on-value').textContent).toBe('Shop base address');
   expect(screen.getByTestId('settings-tax-locked-calc_taxes-switch').getAttribute('aria-checked')).toBe('true');
+});
+
+test('Settings sees taxes enabled since catalogue start', () => {
+  mocks.catalogueState = { catalogue: { store: { currency: 'USD', taxBasedOn: 'shipping', calcTaxes: false } } };
+  render(<TaxSettingsRoute />, { wrapper: StoreSettingsProvider });
+  expect(screen.getByTestId('settings-tax-locked-calc_taxes-switch').getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByTestId('settings-tax-locked-tax_based_on-value').textContent).toBe('Shop base address');
 });
 
 test('before the catalogue is up, the basis reads the dash and the rest of the page still renders', () => {

@@ -23,7 +23,7 @@ export function useRowKeyboard(ids: string[], open: (id: string) => void, scroll
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const control = event.target instanceof Element ? event.target.closest('button,[role="button"],input,textarea,select,a') : null;
+    const control = event.target instanceof Element ? event.target.closest('button,[role="button"],[role="separator"],input,textarea,select,a') : null;
     if (control && !control.matches(ORDER_ROW_SELECTOR)) return;
     if (event.key === 'Enter' && ids[focusIndex]) {
       event.preventDefault();

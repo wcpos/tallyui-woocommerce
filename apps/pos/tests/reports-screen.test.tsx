@@ -51,6 +51,11 @@ import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { classesOf } from './classes-of';
 
+// Midday: a run that crosses midnight would leave a register closed "yesterday", outside the Today the Closures room lists.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
+});
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const data = new Map<string, string>();
@@ -70,7 +75,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); broken.parts.clear(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); broken.parts.clear(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const text = (testID: string) => screen.getByTestId(testID).textContent;
 

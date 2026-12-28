@@ -1,7 +1,8 @@
 import { useEffect, useState, type JSX } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { Button, SearchInput, Text } from '@tallyui/components';
-import type { SyncCadenceRunner } from '@tallyui/database';
+import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
+import type { SyncCadenceRunner, SyncCadenceTicker } from '@tallyui/database';
 import { useCheckStatusLabel } from '../lib/health/use-check-status';
 import { errorCodeDocUrl } from '../lib/logs/error-code-docs';
 import { useIsWide } from '../lib/layout/wide';
@@ -126,14 +127,16 @@ function RowDetail({ row, phone, copyText }: { row: LogRecord; phone: boolean; c
 
 export function LogsScreen({ collection, storeName, siteUrl,
   copyText = typeof navigator !== 'undefined' && navigator.clipboard?.writeText
-    ? text => navigator.clipboard.writeText(text) : null, now = Date.now, sync, runner,
+    ? text => navigator.clipboard.writeText(text) : null, now = Date.now, sync, runner, siteInfo,
 }: {
   collection: LogCollection; storeName: string; siteUrl: string;
   copyText?: ((text: string) => Promise<void>) | null; now?: () => number;
   /** The outboxes' stuck records and changes waiting to send (outboxSyncStats); both stats are drawn only when given. */
   sync?: OutboxSyncStats;
-  /** The catalogue polling runner's next check time, when available. */
-  runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'>;
+  /** The catalogue polling runner's next check time and last check, when available. */
+  runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'> & Partial<Pick<SyncCadenceTicker, 'lastTick'>>;
+  /** The store's versions for Copy debug info, once the page has read them. */
+  siteInfo?: WooSiteInfo;
 }): JSX.Element {
   const phone = !useIsWide();
   const [rows, setRows] = useState<LogRecord[]>([]);
@@ -160,8 +163,9 @@ export function LogsScreen({ collection, storeName, siteUrl,
   async function copyDebugInfo() {
     if (!copyText) return;
     try {
+      // Nothing is awaited before the copy: a browser refuses one that comes too long after the press.
       await copyText(buildDebugInfo({ now: now(), storeName, siteUrl, rows: counted, verbose,
-        platform: Platform.OS, connectivity,
+        platform: Platform.OS, connectivity, siteInfo, lastCheck: runner?.lastTick?.(),
         sync: sync ?? outboxSyncStats(IDLE_OUTBOX_STATE) }));
       // v2 logs/index.tsx:308-316.
       toast({ type: 'success', title: 'Debug info copied' });

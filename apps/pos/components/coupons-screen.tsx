@@ -6,8 +6,7 @@
 // The Status, Discount Type and Expires filter chips and Clear all follow v2's coupons/filter-bar/, combined with the
 // search (AND). The bar's display options switch v2's columns (area-display-options.tsx). Deviations: no inline
 // editing, Add, Actions column or column reordering, since edits must go through the store's REST
-// API; the coupons collection is replicated from the server, so this screen never writes to it. The expiry date shows in the device's time zone, not the store's (v2's date-picker-input.tsx), and the
-// Expires chip opens v2's range calendar with its presets, using device days rather than the store's.
+// API. The collection is replicated from the server. The expiry date and Expires calendar use store days when the zone is known.
 import { useEffect, useState } from 'react';
 import type { ComponentType, JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
@@ -29,6 +28,8 @@ import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { dayLabel } from '../lib/orders/order-days';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { zoneParts } from '../lib/time/store-zone';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
 import type { TableSort } from '../lib/table-sort';
@@ -40,6 +41,7 @@ import {
 } from './catalogue-filter-chips';
 import { EmptyState } from './empty-state';
 import { ChevronRightIcon, InfoIcon } from './icons';
+import { useResizableHeads } from './resizable-heads';
 import { SortHead } from './sort-head';
 import { StatusDot } from './status-dot';
 import type { StatusTone } from './status-dot';
@@ -172,11 +174,15 @@ function usageText(coupon: CouponDoc): string {
 
 /** v2 date-picker-input.tsx shows `d MMM yyyy`; here the same parts in the locale, with no time. The expiry column reads
  *  this way; created and modified read v2's day words (`gmtDayWord`). */
-export function gmtDayText(value: string | null | undefined, locale: string | undefined): string {
+export function gmtDayText(value: string | null | undefined, locale: string | undefined, zone?: string): string {
   if (!value) return '';
   const date = utcDate(value);
   if (Number.isNaN(date.getTime())) return '';
-  const options = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+  return dayText(zoneParts(date, zone).key, locale, 'numeric');
+}
+
+function dayText(key: string, locale?: string, year?: 'numeric'): string {
+  const date = new Date(key), options = { day: 'numeric', month: 'short', year, timeZone: 'UTC' } as const;
   try {
     return date.toLocaleDateString(locale, options);
   } catch {
@@ -185,9 +191,9 @@ export function gmtDayText(value: string | null | undefined, locale: string | un
 }
 
 /** v2 coupons/cells/date.tsx: `day` of the UTC instant (Today, Yesterday, else 'EEE d MMM'); '' when empty or unreadable. */
-function gmtDayWord(value: string | null | undefined, now: Date): string {
+function gmtDayWord(value: string | null | undefined, now: Date, zone?: string): string {
   const date = value ? utcDate(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? dayLabel(date.toISOString(), now) : '';
+  return date && !Number.isNaN(date.getTime()) ? dayLabel(date.toISOString(), now, zone) : '';
 }
 
 // v2's sortable coupon columns, those without `disableSort` (initial-settings.json `coupons.columns`), and its default
@@ -218,15 +224,15 @@ function matches(coupon: CouponDoc, query: string): boolean {
 }
 
 /** The chips, each an equality on its field (AND); Expires keeps a coupon whose expiry, a UTC instant, falls on a
- *  device-local day of the range (a deviation from store days). Missing or unreadable expiry never matches. */
-function passes(coupon: CouponDoc, filters: CouponFilters): boolean {
+ *  store day in the range. Missing or unreadable expiry never matches. */
+function passes(coupon: CouponDoc, filters: CouponFilters, zone?: string): boolean {
   if (filters.status && coupon.status !== filters.status) return false;
   if (filters.discount_type && coupon.discount_type !== filters.discount_type) return false;
   const range = filters.date_expires_gmt;
   if (!range) return true;
   const expires = coupon.date_expires_gmt;
   if (!expires || Number.isNaN(utcDate(expires).getTime())) return false;
-  return inRange(expires, range, 'device');
+  return inRange(expires, range, zone ?? 'device');
 }
 
 /** One v2 filter pill in the catalogue chips' pattern: a select of choices, tinted when on, with a clear. */
@@ -259,35 +265,31 @@ function FilterPill({ field, icon: Icon, label, value, choices, onChoose, onRemo
   </View>;
 }
 
-export function expiresLabel(range: DayRange | undefined, now: Date, locale?: string): string {
+export function expiresLabel(range: DayRange | undefined, now: Date, locale?: string, zone?: string): string {
   if (!range) return 'Expires';
   for (const preset of ['today', 'yesterday'] as const) {
-    if (range.from === range.to && range.from === presetRange(preset, now, 'device').from) return PRESET_LABELS[preset];
+    if (range.from === range.to && range.from === presetRange(preset, now, zone ?? 'device').from) return PRESET_LABELS[preset];
   }
-  const day = (value: string) => {
-    const [year, month, date] = value.split('-').map(Number);
-    const local = new Date(year, month - 1, date), options = { day: 'numeric', month: 'short' } as const;
-    try { return local.toLocaleDateString(locale, options); } catch { return local.toLocaleDateString(undefined, options); }
-  };
+  const day = (key: string) => dayText(key, locale);
   return `${day(range.from)} - ${day(range.to)}`;
 }
 
-function ExpiresPill({ range, now, locale, onChange }: { range?: DayRange; now: Date; locale?: string; onChange(range: DayRange | undefined): void }) {
+function ExpiresPill({ range, now, locale, zone, onChange }: { range?: DayRange; now: Date; locale?: string; zone?: string; onChange(range: DayRange | undefined): void }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<DayRange>(() => presetRange('today', now, 'device'));
+  const [draft, setDraft] = useState<DayRange>(() => presetRange('today', now, zone ?? 'device'));
   const { width } = useWindowDimensions();
-  const wide = width >= NARROW_WIDTH, active = range !== undefined, today = presetRange('today', now, 'device').from;
+  const wide = width >= NARROW_WIDTH, active = range !== undefined, today = presetRange('today', now, zone ?? 'device').from;
   useEffect(() => {
     if (!open || Platform.OS !== 'web' || typeof document === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
-  return <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(presetRange('today', now, 'device')); setOpen(next); }}>
+  return <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(presetRange('today', now, zone ?? 'device')); setOpen(next); }}>
     <View className={filterChipClassName(active)}>
       <Popover.Trigger asChild><Pressable testID="filter-pill-date_expires_gmt" role="button" className="flex-row items-center gap-1.5">
         <CalendarIcon size={16} className={active ? chipInkClassName(true) : undefined} />
-        <Text className={filterChipTextClassName(active)}>{expiresLabel(range, now, locale)}</Text>
+        <Text className={filterChipTextClassName(active)}>{expiresLabel(range, now, locale, zone)}</Text>
       </Pressable></Popover.Trigger>
       {active && <Pressable testID="filter-pill-remove-date_expires_gmt" role="button" accessibilityLabel="Remove" className={CHIP_CLEAR_CELL_CLASS} onPress={() => onChange(undefined)}>
         <XIcon size={CHIP_CLEAR_GLYPH_SIZE} className={chipInkClassName(true)} />
@@ -299,7 +301,7 @@ function ExpiresPill({ range, now, locale, onChange }: { range?: DayRange; now: 
         className="z-50 rounded-md border border-border bg-popover p-1 shadow-md outline-none">
         <View className={wide ? 'flex-row' : 'flex-col'}>
           <View className="w-40 shrink-0 gap-1 p-1">{DATE_PRESETS.map(preset => {
-            const candidate = presetRange(preset, now, 'device'), on = candidate.from === draft.from && candidate.to === draft.to;
+            const candidate = presetRange(preset, now, zone ?? 'device'), on = candidate.from === draft.from && candidate.to === draft.to;
             return <Pressable key={preset} testID={`coupon-filter-expires-${preset}`} role="button" aria-pressed={on} className={filterChipClassName(on)} onPress={() => setDraft(candidate)}>
               <Text className={filterChipTextClassName(on)}>{PRESET_LABELS[preset]}</Text>
             </Pressable>;
@@ -322,7 +324,7 @@ function ActiveBadge({ coupon, now }: { coupon: CouponDoc; now: Date }): JSX.Ele
 
 /** One body cell's content; the table draws its TableCell. */
 function couponContent(id: CouponsColumnId, c: CouponDoc, now: Date, currency: string, locale: string | undefined,
-  onFilter: (field: FilterKey, value: string) => void, formatMoney: FormatMoney): JSX.Element {
+  onFilter: (field: FilterKey, value: string) => void, formatMoney: FormatMoney, zone?: string): JSX.Element {
   switch (id) {
     case 'active': return <ActiveBadge coupon={c} now={now} />;
     case 'code': return <Text className="font-medium">{c.code}</Text>;
@@ -335,7 +337,7 @@ function couponContent(id: CouponsColumnId, c: CouponDoc, now: Date, currency: s
     </Pressable>;
     case 'description': return <Text>{c.description ?? ''}</Text>;
     case 'usage_count': return <Text testID={`coupon-usage-${c.code}`}>{usageText(c)}</Text>;
-    case 'date_expires_gmt': return <Text testID={`coupon-expiry-${c.code}`}>{gmtDayText(c.date_expires_gmt, locale)}</Text>;
+    case 'date_expires_gmt': return <Text testID={`coupon-expiry-${c.code}`}>{gmtDayText(c.date_expires_gmt, locale, zone)}</Text>;
     case 'status': {
       const status = c.status ?? '';
       const label = STATUS_CHOICES.find(choice => choice.value === status)?.label ?? status;
@@ -347,7 +349,7 @@ function couponContent(id: CouponsColumnId, c: CouponDoc, now: Date, currency: s
     }
     case 'date_created_gmt':
     case 'date_modified_gmt':
-      return <Text testID={`coupon-${id}-${c.code}`}>{gmtDayWord(c[id], now)}</Text>;
+      return <Text testID={`coupon-${id}-${c.code}`}>{gmtDayWord(c[id], now, zone)}</Text>;
   }
 }
 
@@ -373,6 +375,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   const sync = useCatalogueSync('coupons');
   const locale = storeLocale?.replaceAll('_', '-');
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
 
   useEffect(() => {
     const subscription = coupons.find().$.subscribe(docs => {
@@ -396,10 +399,11 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   }
 
   const now = new Date();
-  const shown = all ? sortCoupons(all.filter(coupon => (!query || matches(coupon, query)) && passes(coupon, filters)), sort) : [];
+  const shown = all ? sortCoupons(all.filter(coupon => (!query || matches(coupon, query)) && passes(coupon, filters, zone)), sort) : [];
   const total = all?.length ?? 0;
   // The columns the display options leave on, in the area's order.
   const columns = visibleAreaColumns(COUPONS_COLUMNS, settings);
+  const resize = useResizableHeads(columns.map(({ id }) => id));
 
   // v2's syncing rows (data-table/index.tsx:198-200, :402-407), in products-screen's pattern: mid-sync an empty list is
   // rows in flight, not "No coupons yet". No header with no rows, so bars only.
@@ -428,7 +432,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
               <Text testID={`coupon-row-code-${c.code}`} numberOfLines={1} className="font-semibold text-foreground">{c.code}</Text>
               {c.description ? <Text testID={`coupon-row-description-${c.code}`} numberOfLines={1} className="text-muted-foreground">{c.description}</Text> : null}
               <Text testID={`coupon-row-meta-${c.code}`} numberOfLines={1} className="text-muted-foreground">
-                {[typeLabel(c), couponAmount(c, currency, locale, formatMoney), c.date_expires_gmt ? `Expires ${gmtDayWord(c.date_expires_gmt, now)}` : null].filter(Boolean).join(' · ')}
+                {[typeLabel(c), couponAmount(c, currency, locale, formatMoney), c.date_expires_gmt ? `Expires ${gmtDayWord(c.date_expires_gmt, now, zone)}` : null].filter(Boolean).join(' · ')}
               </Text>
             </View>
             <ActiveBadge coupon={c} now={now} />
@@ -436,20 +440,21 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
                 A mark only: this app has no coupon edit to open. */}
             <ChevronRightIcon testID={`coupons-row-chevron-${c.code}`} size={18} className="text-muted-foreground" />
           </View>
-        )) : <Table>
+        )) : <Table className={resize.className}>
           <TableHeader><TableRow>
             {columns.map(({ id, label, className }) => (
-              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)}>
+              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)} {...resize.head(id, label)}>
                 {sortable(id)
                   ? <SortHead id={id} label={label} sort={sort} chevronTestID="coupons-sort-chevron" onSort={() => sortBy(id)} />
                   : <Text testID={`coupons-header-${id}`}>{label}</Text>}
+                {resize.handle('coupons', id, label)}
               </TableHead>
             ))}
           </TableRow></TableHeader>
           <TableBody>
             {shown.map(c => <TableRow key={c.uuid} testID={`coupons-row-${c.code}`}>
-              {columns.map(({ id, className }) => <TableCell key={id} testID={`coupons-cell-${id}-${c.code}`}
-                className={classes(CELL, ALIGN[id], className)}>{couponContent(id, c, now, currency, locale, setFilter, formatMoney)}</TableCell>)}
+              {columns.map(({ id, className }) => <TableCell key={id} testID={`coupons-cell-${id}-${c.code}`} style={resize.style(id)}
+                className={classes(CELL, ALIGN[id], className)}>{couponContent(id, c, now, currency, locale, setFilter, formatMoney, zone)}</TableCell>)}
             </TableRow>)}
           </TableBody>
         </Table>}
@@ -468,7 +473,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
           contentContainerClassName="items-center gap-2">
           {pill('status', InfoIcon, 'Status', STATUS_CHOICES)}
           {pill('discount_type', PercentIcon, 'Discount Type', TYPE_CHOICES)}
-          <ExpiresPill range={filters.date_expires_gmt} now={now} locale={locale} onChange={range => setFilter('date_expires_gmt', range)} />
+          <ExpiresPill range={filters.date_expires_gmt} now={now} locale={locale} zone={zone} onChange={range => setFilter('date_expires_gmt', range)} />
           {Object.keys(filters).length >= 2 && (
             <Button testID="coupons-filter-clear-all" variant="ghost" size="sm" onPress={() => setFilters({})}><Text>Clear all</Text></Button>
           )}

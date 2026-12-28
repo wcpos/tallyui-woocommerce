@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -82,6 +82,18 @@ test('product editing requires all plural grants and variation editing also need
   expect(deriveUserCapabilities({ known: true, granted: granted.filter(c => c !== 'edit_others_products') }).canEditProducts).toBe(false);
 });
 
+test.each<{ name: string; cashier: CashierCapabilities; may: boolean }>([
+  { name: 'no registry, not listed', cashier: { known: true, granted: [] }, may: true },
+  { name: 'registry false, not listed', cashier: { known: true, granted: [], registry: false }, may: true },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable' }, may: true },
+  { name: 'registry false, unread list', cashier: { known: false, reason: 'Unavailable', registry: false }, may: true },
+  { name: 'registry, listed', cashier: { known: true, granted: ['edit_woocommerce_pos_stock'], registry: true }, may: true },
+  { name: 'registry, not listed', cashier: { known: true, granted: ['edit_products'], registry: true }, may: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, may: false },
+])('C1: editing stock with $name is $may', ({ cashier, may }) => {
+  expect(canEditStock(cashier)).toBe(may);
+});
+
 test('explains unknown and denied creation, and leaves permitted creation unblocked', () => {
   expect(createCustomersBlockedReason({ known: false, reason: 'Unavailable' })).toBe('Unavailable');
   expect(CREATE_CUSTOMERS_DENIED).toBe("You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.");
@@ -142,4 +154,15 @@ test.each<{ name: string; reply: () => Response; registry: boolean }>([
   const fetchImpl = vi.fn<typeof fetch>(async () => reply());
   expect(await fetchPermissionRegistry(session, headers, fetchImpl as unknown as typeof fetch)).toBe(registry);
   expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${session.site.wcposApiUrl}/site`, { headers });
+});
+
+const VIEW_OTHERS = 'view_others_woocommerce_pos_sales';
+test.each<{ name: string; cashier: CashierCapabilities; allowed: boolean }>([
+  { name: 'no registry, nothing granted', cashier: { known: true, granted: [] }, allowed: true },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: false }, allowed: true },
+  { name: 'registry, granted', cashier: { known: true, granted: [VIEW_OTHERS], registry: true }, allowed: true },
+  { name: 'registry, not granted', cashier: { known: true, granted: ['void_woocommerce_pos_sales'], registry: true }, allowed: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, allowed: false },
+])("others' sales: $name gives $allowed", ({ cashier, allowed }) => {
+  expect(canViewOthersSales(cashier)).toBe(allowed);
 });

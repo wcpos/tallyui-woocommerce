@@ -35,7 +35,7 @@ test('opens pos_orders and register collections in its own memory database and c
   const db = store.orders.database;
   try {
     expect(db.name).toBe(name);
-    expect(Object.keys(db.collections)).toEqual(['pos_orders', 'register_sessions', 'cash_movements', 'closures', 'tender_voids']);
+    expect(Object.keys(db.collections)).toEqual(['pos_orders', 'register_sessions', 'cash_movements', 'closures', 'tender_voids', 'drafts']);
     expect(store.orders.name).toBe('pos_orders');
     expect(await store.orders.find().exec()).toEqual([]);
     expect(db.closed).toBe(false);
@@ -45,11 +45,104 @@ test('opens pos_orders and register collections in its own memory database and c
   expect(db.closed).toBe(true);
 });
 
-test('opens pos_orders at schema version 35', async () => {
+test('waits for close and keeps the order', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = await openOrderStore(name, storage);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await first.orders.insert({
+    id, commandId: crypto.randomUUID(), createdAt: now, updatedAt: now, syncStatus: 'applied',
+    currency: 'EUR', pricesIncludeTax: false, lines: [], payments: [], customer: null,
+    subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 0,
+    taxRounding: { granularity: 'per_line_items', mode: 'half_up' },
+  });
+  const closing = first.close();
+  const second = await openOrderStore(name, storage);
+  try {
+    await closing;
+    expect((await second.orders.findOne(id).exec())?.id).toBe(id);
+  } finally {
+    await second.close();
+  }
+});
+
+test('waits for a pending open and its close', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = openOrderStore(name, storage).then(store => store.close());
+  const second = await openOrderStore(name, storage);
+  try {
+    await first;
+    expect(second.orders.database.closed).toBe(false);
+  } finally {
+    await second.close();
+  }
+});
+
+test('opens after a failed open', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const broken = getRxStorageMemory();
+  const error = new Error('storage failed');
+  broken.createStorageInstance = async () => { throw error; };
+  await expect(openOrderStore(name, broken)).rejects.toBe(error);
+  const second = await openOrderStore(name, getRxStorageMemory());
+  await second.close();
+});
+
+test('opens after a failed close', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = await openOrderStore(name, storage);
+  const error = new Error('close failed');
+  first.orders.database.onClose.push(() => { throw error; });
+  await expect(first.close()).rejects.toBe(error);
+  const second = await openOrderStore(name, storage);
+  await second.close();
+});
+
+test('opens three stores in order', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const opened: number[] = [];
+  await Promise.all([1, 2, 3].map(async index => {
+    const store = await openOrderStore(name, storage);
+    opened.push(index);
+    await store.close();
+  }));
+  expect(opened).toEqual([1, 2, 3]);
+});
+
+test('opens another name independently', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = await openOrderStore(name, storage);
+  try {
+    const other = await openOrderStore(`${name}_other`, storage);
+    await other.close();
+    expect(first.orders.database.closed).toBe(false);
+  } finally {
+    await first.close();
+  }
+});
+
+test('closes after a collection fails', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const broken = getRxStorageMemory();
+  const create = broken.createStorageInstance.bind(broken);
+  const error = new Error('collection failed');
+  broken.createStorageInstance = params => params.collectionName === 'pos_orders'
+    ? Promise.reject(error) : create(params);
+  await expect(openOrderStore(name, broken)).rejects.toBe(error);
+  const second = await openOrderStore(name, getRxStorageMemory());
+  await second.close();
+});
+
+test('opens pos_orders at schema version 36', async () => {
   const name = `tallywoo_orders_${crypto.randomUUID()}`;
   const store = await openOrderStore(name, getRxStorageMemory());
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
   } finally {
     await store.close();
   }
@@ -125,7 +218,7 @@ test("keeps a till's version-9 orders byte for byte when the store opens at the 
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === pending.id)?.syncStatus).toBe(pending.syncStatus);
@@ -205,7 +298,7 @@ test("keeps a till's version-11 orders byte for byte when the store opens at the
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(35);
+    expect(store.orders.schema.version).toBe(36);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === synced.id)?.sentVersion).toBe(7);

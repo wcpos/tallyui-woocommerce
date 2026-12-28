@@ -1,4 +1,4 @@
-// v2's Products area (WCPOS monorepo `packages/core/src/screens/main/products/products.tsx`), read-only: the default
+// v2's Products area (WCPOS monorepo `packages/core/src/screens/main/products/products.tsx`): the default
 // shown columns of ui-settings `initial-settings.json` "products" without Actions, name asc, and the cell rules of
 // cells/name.tsx, stock-quantity.tsx, stock-status.tsx and price.tsx, with v2's English strings from core.json.
 // Its filter chips are the catalogue's (v2 passes `chips={<FilterBar />}`), starting with none on, as v2 does. The
@@ -8,23 +8,23 @@
 // (`products-variations-surface`) under the table's labels, with the Stock Status chip applied to them; a search
 // change drops the drill for good. The variations are the product doc's own `variation_docs`, as the catalogue's.
 // The inline style expands rows in place (v2 `getRowCanExpand`); an attribute option chip opens the row unfiltered.
-// Deviations: no inline editing, Manage toggle, Actions column or column reordering, since
-// edits must go through the store's REST API; the products collection is replicated from the server, so this
-// screen takes plain docs and never touches it. The Featured and Brands chips are still missing: they need
-// connector data the app does not sync. The drilled view has no per-attribute variation selects or variation
-// search: an option's match shows as one chip that clears it.
+// Stock is edited in its cell through the store's API (lib/products/use-stock-edit.ts) and comes back with the next
+// pull: the products collection is replicated from the server, so this screen takes plain docs and never touches it.
+// Deviations: prices are not edited here, and there is no Actions column. The Brands chip is still missing: it needs
+// connector data the app does not sync. The drill's search and attribute filters sit above the table's labels.
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { ConnectorProvider, moneyFromDecimalString } from '@tallyui/core';
 import { useFormatStoreMoney, useStoreMoney, type StoreMoney, type FormatStoreMoney } from '../lib/money/store-money';
 import type { ProductTraits, TallyConnector } from '@tallyui/core';
-import { Button, ProductImage, ProductTable, SearchInput, Table, TableBody, TableCell, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger } from '@tallyui/components';
+import { Button, ProductImage, ProductTable, productsScreenColumns, SearchInput, Table, TableBody, TableCell, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger } from '@tallyui/components';
 import type { ProductTableColumn } from '@tallyui/components';
 import { searchProducts, sortProducts } from '@tallyui/pos';
 import type { ProductSort } from '@tallyui/pos';
 import { resolveStock, STOCK_LABEL } from '../lib/products/resolve-stock';
 import type { StockState } from '../lib/products/resolve-stock';
+import type { StockEdit } from '../lib/products/use-stock-edit';
 import { matchesCatalogueFilters } from '../lib/catalogue/quick-filters';
 import type { CatalogueFilters } from '../lib/catalogue/quick-filters';
 import { useCatalogueView, type VariationsStyle } from '../lib/catalogue/catalogue-view-state';
@@ -44,6 +44,7 @@ import { AreaDisplayOptions } from './area-display-options';
 import { AreaToolbar, useAreaGutter } from './area-header';
 import { BrowseCrumb } from './browse-terms-view';
 import { CatalogueFilterChips } from './catalogue-filter-chips';
+import { VariationFilterStrip } from './variation-filter-strip';
 import { EmptyState } from './empty-state';
 import { LevelBack } from './level-back';
 import { foundVariations, PlainAttributes, ProductAttributes, variationMatches, variationName, variationsFoundFor } from './product-attributes';
@@ -119,8 +120,8 @@ interface ProductDoc {
   variation_docs?: VariationDoc[];
 }
 
-/** v2's Drill: the product, the search it was opened under, and an option's match. */
-interface Drill { id: number; query: string; match?: VariationMatch; found: boolean }
+/** v2's Drill: the product, the search it was opened under, and the selected options. */
+interface Drill { id: number; query: string; matches: VariationMatch[]; found: boolean }
 type OnDrill = (doc: ProductDoc, match?: VariationMatch) => void;
 type ProductRow = ProductDoc | { id: string; variationOf: ProductDoc; variation: VariationDoc };
 
@@ -136,6 +137,8 @@ export interface ProductsScreenProps {
   /** The till's tax settings for the Price cell's tax line (v2 PriceWithTax); none while taxes are off or the store
    *  settings are not in. */
   tax?: TileTax;
+  /** Stock edits in the table's Stock column (v2 cells/stock-quantity.tsx); without it the column is text. */
+  stock?: StockEdit;
   onBack(): void;
 }
 
@@ -256,11 +259,11 @@ function VariationTouchRow({ variation, parent, currency, locale }: { variation:
   </View>;
 }
 
-/** v2's DrillPane rows: the drilled product's published variations that pass the Stock Status chip and the match. */
-function drilledVariations(parent: ProductDoc, filters: CatalogueFilters, match: VariationMatch | undefined, term: string): VariationDoc[] {
+/** v2's DrillPane rows: the drilled product's published variations that pass the Stock Status chip and all selected options. */
+function drilledVariations(parent: ProductDoc, filters: CatalogueFilters, matches: readonly VariationMatch[], term: string): VariationDoc[] {
   const published = (parent.variation_docs ?? []).filter(variation => variation.status === undefined || variation.status === 'publish');
   return foundVariations(published, term, v => v).filter(variation => (filters.stock_status === undefined || resolveStock(variation) === filters.stock_status)
-    && variationMatches(variation, match));
+    && variationMatches(variation, matches));
 }
 
 function termNames(terms: { name?: string }[] | undefined): string {
@@ -278,12 +281,33 @@ function PriceCell({ id, text, line, showTax }: { id: number | string; text: str
     <TooltipContent><Text>{line}</Text></TooltipContent></Tooltip>;
 }
 
+/** The Stock cell of a product row, or of a variation row with its parent. */
+type StockCell = (doc: ProductDoc | VariationDoc, parent?: ProductDoc) => ReactNode;
+
+/** v2's StockQuantity (cells/stock-quantity.tsx): the library's field and Manage switch for a row the cashier may edit,
+ *  else the count as text, with the reason as its tooltip. */
+function stockCell(traits: ProductTraits, stock: StockEdit | undefined): StockCell {
+  // The library exports its stock cell only as this column's render.
+  const editable = stock?.edit ? productsScreenColumns(traits, undefined, { edit: stock.edit }).find(column => column.id === 'stock') : undefined;
+  return (doc, parent) => {
+    const quantity = stockQuantity(doc);
+    const denied = parent ? stock?.variationDenied : stock?.productDenied;
+    // The copy's count is the one this screen shows, so a variation on its parent's stock has none.
+    if (editable && !denied) return editable.render({ ...doc, stock_quantity: quantity ?? null, ...(parent && { variationOf: parent.id }) });
+    const count = <Text testID={`product-stock-quantity-${doc.id}`}>{String(quantity ?? '—')}</Text>;
+    if (!denied) return count;
+    // The hover wrapper is PriceCell's.
+    return <Tooltip><TooltipTrigger asChild><Pressable testID={`product-stock-trigger-${doc.id}`} role="none" focusable={false}>{count}</Pressable></TooltipTrigger>
+      <TooltipContent><Text>{denied}</Text></TooltipContent></Tooltip>;
+  };
+}
+
 /** The Price cell's tax: the till's settings, the product traits, and whether Price's Tax line is on. */
 interface PriceTax { tax?: TileTax; traits: ProductTraits; showTax: boolean }
 
 /** Every column of PRODUCTS_COLUMNS, in its order; the screen hands ProductTable the ones left on. */
 function productColumns(currency: string, locale: string | undefined, onDrill: OnDrill, lines: NameLines, { tax, traits, showTax }: PriceTax, inline: boolean, expanded: ReadonlySet<number>, term: string,
-  formatMoney: FormatMoney, storeMoney: StoreMoney | undefined): (ProductTableColumn<ProductDoc> & { id: ProductsColumnId })[] {
+  formatMoney: FormatMoney, storeMoney: StoreMoney | undefined, stock: StockCell): (ProductTableColumn<ProductDoc> & { id: ProductsColumnId })[] {
   // The tile's tax words for one price (tile-words.ts tileTaxLine) with the doc's own tax status and class, so a variable
   // product's range ends take the parent's, as v2's VariableProductPrice passes them (variable-price.tsx:23-24).
   const taxLine = (doc: ProductDoc, price: string | undefined): string | null => {
@@ -331,7 +355,7 @@ function productColumns(currency: string, locale: string | undefined, onDrill: O
     textColumn('sku', 1),
     textColumn('barcode', 1.2),
     { id: 'stock_quantity', header: LABEL.stock_quantity, flex: 1, align: 'center',
-      render: doc => <Text testID={`product-stock-quantity-${doc.id}`}>{String(stockQuantity(doc) ?? '—')}</Text>,
+      render: doc => stock(doc),
       sortValue: doc => stockQuantity(doc) },
     // Sortable in v2; the raw values order instock < onbackorder < outofstock.
     { id: 'stock_status', header: LABEL.stock_status, flex: 1.4, align: 'center', render: doc => <StockBadge doc={doc} />,
@@ -382,18 +406,19 @@ function centred<Doc extends { id: number }>(columns: ProductTableColumn<Doc>[])
 
 /** v2's variationCells over the products table's shown columns, under plain labels (DrillPane's PaneHeadRow): the
  *  variation's own fields where it has them, the parent's image, ProductVariationName, and empty terms. */
-function variationColumns(columns: (ProductTableColumn<ProductDoc> & { id: ProductsColumnId })[], parent: ProductDoc)
+function variationColumns(columns: (ProductTableColumn<ProductDoc> & { id: ProductsColumnId })[], parent: ProductDoc, stock: StockCell)
   : ProductTableColumn<VariationDoc>[] {
   return columns.map(({ id, header, flex, align, hideHeader, render }) => ({
     id, header, flex, align, hideHeader,
     render: (variation: VariationDoc) => id === 'image' ? <ProductImage doc={parent} size={IMAGE_SIZE} />
       : id === 'name' ? <VariationNameCell variation={variation} parent={parent} />
         : id === 'categories' || id === 'tags' ? null
-          : render({ ...variation, name: variationName(variation, parent.name) }),
+          : id === 'stock_quantity' ? stock(variation, parent)
+            : render({ ...variation, name: variationName(variation, parent.name) }),
   }));
 }
 
-export function ProductsScreen({ products, connector, currency, locale: storeLocale, captionStart, tax, onBack }: ProductsScreenProps): JSX.Element {
+export function ProductsScreen({ products, connector, currency, locale: storeLocale, captionStart, tax, stock, onBack }: ProductsScreenProps): JSX.Element {
   const { term, query, type, set } = useSearchTerm();
   // v2's page gutter (ground.ts:46-72): the crumb and chip rows sit on the bar's 12 in a window, 16 on a phone.
   const gutter = useAreaGutter();
@@ -428,7 +453,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
       if (match || !next.has(doc.id)) next.add(doc.id); else next.delete(doc.id);
       return next;
     });
-    else setDrill({ id: doc.id, query, match, found: !match && variationsFoundFor(connector.traits.product.getVariants?.(doc) ?? [], query) > 0 });
+    else setDrill({ id: doc.id, query, matches: match ? [match] : [], found: !match && variationsFoundFor(connector.traits.product.getVariants?.(doc) ?? [], query) > 0 });
   }, [inline, query, connector.traits.product]);
 
   function clear() { set(''); setFilters({}); }
@@ -453,8 +478,9 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
 
   const [sku, barcode, attributes] = (['sku', 'barcode', 'attributes'] as const).map(key => areaDisplayShown(settings, 'name', key));
   const showTax = areaDisplayShown(settings, 'price', 'tax');
-  const columns = useMemo(() => productColumns(currency, locale, drillTo, { sku, barcode, attributes }, { tax, traits: connector.traits.product, showTax }, inline, expanded, query, formatMoney, storeMoney),
-    [currency, locale, drillTo, sku, barcode, attributes, tax, connector.traits.product, showTax, inline, expanded, query, formatMoney, storeMoney]);
+  const stockOf = useMemo(() => stockCell(connector.traits.product, stock), [connector.traits.product, stock]);
+  const columns = useMemo(() => productColumns(currency, locale, drillTo, { sku, barcode, attributes }, { tax, traits: connector.traits.product, showTax }, inline, expanded, query, formatMoney, storeMoney, stockOf),
+    [currency, locale, drillTo, sku, barcode, attributes, tax, connector.traits.product, showTax, inline, expanded, query, formatMoney, storeMoney, stockOf]);
   // The columns the display options leave on, in the area's order; the narrow list keeps sorting on every column.
   const tableColumns = useMemo(() => visibleAreaColumns(columns, settings), [columns, settings]);
   const searched = useMemo(() => query ? searchProducts(products, query, connector.traits.product) : products,
@@ -472,49 +498,43 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
   const listed = useMemo(() => sortProducts([...shown], sort,
     (doc, field) => columns.find(column => column.id === field)?.sortValue?.(doc)) as ProductDoc[], [shown, columns, sort]);
   const items = useMemo(() => listed.flatMap<ProductRow>(doc => inline && expanded.has(doc.id) && doc.type === 'variable'
-    ? [doc, ...drilledVariations(doc, filters, undefined, query).map(variation => ({ id: `variation-${variation.id}`, variationOf: doc, variation }))]
+    ? [doc, ...drilledVariations(doc, filters, [], query).map(variation => ({ id: `variation-${variation.id}`, variationOf: doc, variation }))]
     : [doc]), [listed, inline, expanded, filters, query]);
-  const variations = useMemo(() => drilled ? drilledVariations(drilled, filters, drill?.match, drill?.found ? query : '') : [], [drilled, filters, drill?.match, drill?.found, query]);
+  const variationSearch = drill?.found ? query.trim() : '';
+  const variations = useMemo(() => drilled && drill ? drilledVariations(drilled, filters, drill.matches, variationSearch) : [],
+    [drilled, filters, drill, variationSearch]);
   const bodyColumns = useMemo(() => centred(tableColumns).map(column => ({ ...column, render: (item: ProductRow) => {
     if (!('variationOf' in item)) return column.render(item);
-    const cell = centred(variationColumns(tableColumns, item.variationOf)).find(cell => cell.id === column.id)!.render(item.variation);
+    const cell = centred(variationColumns(tableColumns, item.variationOf, stockOf)).find(cell => cell.id === column.id)!.render(item.variation);
     return column.id === 'name' ? <View testID={`products-variation-row-${item.variation.id}`} className="flex-1 pl-6">{cell}</View> : cell;
-  } })), [tableColumns]);
-  const paneColumns = useMemo(() => drilled ? centred(variationColumns(tableColumns, drilled)) : [], [drilled, tableColumns]);
+  } })), [tableColumns, stockOf]);
+  const paneColumns = useMemo(() => drilled ? centred(variationColumns(tableColumns, drilled, stockOf)) : [], [drilled, tableColumns, stockOf]);
 
   const noVariations = (
     <EmptyState kind="no-results" title="No variations found" />
   );
   // v2's DrillIn: the crumb, then the pane on its own card, the variations under the table's labels.
-  const pane = drilled ? (
+  const pane = drilled && drill ? (
     // v2's drill-in.tsx:58-70: the focused crumb and variations share Escape-to-back.
     <LevelBack testID="products-variations-pane" onBack={() => setDrill(null)}>
       <View testID="products-crumb-row" className={`flex-row flex-wrap items-center gap-2 pb-2 ${gutter}`}>
         <BrowseCrumb key={drilled.id} autoFocus place={null} onRoot={() => setDrill(null)} product={{ name: drilled.name, onBack: () => setDrill(null) }} />
-        {drill?.match ? (
-          <Button testID="products-variation-match" accessibilityLabel={`Clear ${drill.match.name}: ${drill.match.option}`}
-            variant="outline" size="sm" onPress={() => setDrill({ ...drill, match: undefined })}>
-            <Text>{`${drill.match.name}: ${drill.match.option} ×`}</Text>
-          </Button>
-        ) : null}
-        {drill?.found ? (
-          <Button testID="products-variation-search" accessibilityLabel={`Clear search: ${query.trim()}`}
-            variant="outline" size="sm" onPress={() => setDrill({ ...drill, found: false })}>
-            <Text>{`Search: ${query.trim()} ×`}</Text>
-          </Button>
-        ) : null}
       </View>
-      {/* Only the list: a broken row leaves the crumb and Escape, the way back. */}
-      <ListErrorBoundary resetKey={query}>{() => <TableSurface testID="products-variations-surface">
-        {variations.length === 0 ? noVariations : touchRows ? (
+      {/* A broken row leaves the filters available as well as the crumb and Escape. */}
+      <TableSurface testID="products-variations-surface">
+        <ListErrorBoundary>
+          <VariationFilterStrip attributes={drilled.attributes ?? []} matches={drill.matches} search={variationSearch}
+            onChange={matches => setDrill({ ...drill, matches })} onClearSearch={() => setDrill({ ...drill, found: false })} />
+        </ListErrorBoundary>
+        <ListErrorBoundary resetKey={JSON.stringify([variationSearch, drill.matches])}>{() => variations.length === 0 ? noVariations : touchRows ? (
           <ScrollView testID="products-variations-body">
             {variations.map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={drilled} currency={currency} locale={locale} />)}
           </ScrollView>
         ) : (
           // In the doc's order, as v2's pane lists them (menu_order); its head row has no sort.
-          <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} showUnsellable />
-        )}
-      </TableSurface>}</ListErrorBoundary>
+          <ProductTable testID="products-variations-body" items={variations} columns={paneColumns} sortItems={false} resizableColumns showUnsellable />
+        )}</ListErrorBoundary>
+      </TableSurface>
     </LevelBack>
   ) : null;
 
@@ -555,12 +575,12 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
                 {rowChevron(doc.id)}
               </View>
             </View>
-            {inline && expanded.has(doc.id) && doc.type === 'variable' && drilledVariations(doc, filters, undefined, query)
+            {inline && expanded.has(doc.id) && doc.type === 'variable' && drilledVariations(doc, filters, [], query)
               .map(variation => <VariationTouchRow key={variation.id} variation={variation} parent={doc} currency={currency} locale={locale} />)}</Fragment>
           ))}
         </ScrollView>
       ) : (
-        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={changeSort} showUnsellable />
+        <ProductTable testID="products-body" items={items} columns={bodyColumns} sortItems={false} sort={sort} onSortChange={changeSort} resizableColumns showUnsellable />
       );
 
   return (

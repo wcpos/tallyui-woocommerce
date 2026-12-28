@@ -63,29 +63,29 @@ async function renderOrders() {
 }
 
 async function renderCustomers() {
-  const customers = [{ id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid' }];
+  const customers = [{ id: '7', name: 'Gee Four', firstName: 'Gee', lastName: 'Four', email: 'gee@example.invalid', billing: { firstName: 'Gee', lastName: 'Four' } }];
   render(<><CustomersScreen source={{ search: vi.fn(async () => customers), create: vi.fn() }} onBack={vi.fn()} createBlockedReason={undefined} /><PortalHost /></>);
   await screen.findByTestId('customers-row-7');
 }
 
 test('Orders: Move up on Total draws it before Payment Method, stores it, keeps it over a remount, and Restore undoes it', async () => {
   await renderOrders();
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Payment Method', 'Total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
   expect(cells('history-row-901').slice(-2)).toEqual(['Cash', '$6.00']);
-  const moved = ['Status', 'Order Number', 'Customer', 'Date Created', 'Total', 'Payment Method'];
+  const moved = ['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Total', 'Payment Method'];
   open('orders');
   move('orders', 'total', 'up');
   expect(headers()).toEqual(moved);
   expect(cells('history-row-901').slice(-2)).toEqual(['$6.00', 'Cash']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'total', 'payment_method']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'total', 'payment_method']);
 
   cleanup();
   await renderOrders();
   expect(headers()).toEqual(moved);
   open('orders');
   fireEvent.click(screen.getByTestId('orders-display-restore'));
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Payment Method', 'Total']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method', 'total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total']);
 });
 
 test('Customers: Move down on First Name puts Last Name first, in the header and the cells', async () => {
@@ -144,7 +144,7 @@ test('a switch keeps the moved order, and a hidden column moves and shows at its
   expect(headers()).toEqual(['Last Name', 'First Name', 'Billing Address', 'Date Created']);
   fireEvent.click(screen.getByTestId('customers-display-column-id'));
   expect(headers()).toEqual(['Last Name', 'ID', 'First Name', 'Billing Address', 'Date Created']);
-  expect(storedIds('customers')).toEqual(['avatar_url', 'last_name', 'id', 'first_name', 'email', 'billing', 'date_created_gmt']);
+  expect(storedIds('customers')).toEqual(['avatar_url', 'last_name', 'id', 'first_name', 'email', 'billing', 'shipping', 'date_created_gmt']);
 });
 
 test('normalizeAreaColumns keeps the stored order and puts a missing column after its default neighbour', () => {
