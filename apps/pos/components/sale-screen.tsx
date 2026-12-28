@@ -17,7 +17,7 @@ import { inCartCounts } from '../lib/catalogue/tile-words';
 import { needsAnyPick } from '../lib/catalogue/variation-match';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import { useIsSaleSplit } from '../lib/layout/wide';
-import { useRegister } from '../lib/register/register-context';
+import { closeBeforeSwitching, useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { buildReceiptIdentity } from '../lib/receipts/receipt-identity';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
@@ -81,6 +81,7 @@ import { CheckoutColumn, leaveCheckout } from './checkout-column';
 import { useSingleSave } from './tender-pane';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
+import { sheetRegister } from './cashier-sheet-register';
 import { CouponRows } from './coupon-entry';
 import { OpenOrderTabs, stripCartIds } from './open-order-tabs';
 import { OpenOrdersList } from './open-orders-list';
@@ -419,6 +420,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
 
   const drawerFigure = drawerFigureText(register, minor => sheetMoney(minor, currency, props.locale, storeMoney));
   const signOutTitle = signOutQuestion(register, drawerFigure);
+  const cartEmpty = !sale.order.lineItems.length;
+  // The next register starts at its own opening card, so nothing of this one is left behind: its drawer first, then the cart.
+  const switchBlocked = register?.session ? closeBeforeSwitching(register.registerName)
+    : cartEmpty ? undefined : 'Finish or park the current sale before switching registers.';
   const cashierControl = props.onSwitchCashier ? <CashierSheet name={props.cashierName} cashiers={props.cashiers ?? []}
       onSwitch={changeCashier} onAddAnother={() => changeCashier()} onSignOut={signOut}
       openRegister={register && signOutTitle ? { title: signOutTitle, onClose: () => startCountThen(register, () => setCartOpen(true)) } : undefined}
@@ -426,6 +431,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       drawerRegister={signOutTitle ? register?.registerName ?? 'This till' : undefined}
       paying={sale.stage.kind === 'tender' || sale.saving}
       storeName={props.storeName}
+      register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: id => register.switchRegister(id) })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
@@ -575,7 +581,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
 
   const cart = (
     <View className="flex-1">
-      <RegisterControls currency={currency} storeName={props.storeName} locale={props.locale} cartEmpty={!sale.order.lineItems.length}
+      <RegisterControls currency={currency} storeName={props.storeName} locale={props.locale} cartEmpty={cartEmpty}
         panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen}>{cartPane}</RegisterControls>
       <KeyboardShortcutsSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} enabled={shortcuts} />
     </View>

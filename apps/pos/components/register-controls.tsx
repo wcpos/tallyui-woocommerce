@@ -110,6 +110,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       </View> : <RegisterColumn register={withOpenToast} registerId={register.boundRegisterId}
         registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
+        pickerSwitchHint
         configuredFloatMinor={register.configuredFloatMinor} openCard={{ onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency} />}>
         {children}

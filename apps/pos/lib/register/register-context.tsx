@@ -34,7 +34,11 @@ type Register = ReturnType<typeof useRegisterSession> & {
   pickRegister: (id: string) => void;
   /** Leaves a bound register that refuses to open because its store has another currency. */
   chooseAnotherRegister: () => void;
+  /** Moves a bound till with no unfinished session to another register; true only when it moved. Never rejects. */
+  switchRegister: (id: string) => Promise<boolean>;
   retryRegisters: () => void;
+  /** Asks for a list that is `ready` once more; the one on screen stays until a new one is read. */
+  refreshRegisters: () => void;
   /** The register this device made for itself, used at a store without registers. */
   deviceRegisterId: string | null;
   /** The float the store configured on the bound register. */
@@ -44,6 +48,8 @@ type Host = RegisterSessionCollection;
 const NO_REGISTERS: RegisterInfo[] = [];
 /** How long the store may take to send its register list before the till offers Try again; v2 waits as long (use-api-discovery.ts:230). */
 export const REGISTER_LIST_WAIT_MS = 15_000;
+/** Why a till with an unfinished session keeps its register; the cashier sheet says the same. */
+export const closeBeforeSwitching = (name: string | null) => `Close ${name ?? 'This till'} before switching registers.`;
 const RegisterContext = createContext<Register | null>(null);
 
 export function RegisterProvider({ children }: { children: ReactNode }) {
@@ -112,7 +118,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
     let wait: ReturnType<typeof setTimeout> | undefined;
-    const unreachable = () => setListed({ host, catalogue, registers: [], state: 'unreachable' });
+    // A list that was read stays when a refresh of it fails.
+    const unreachable = () => setListed(current => current?.host === host && current.catalogue === catalogue && current.state === 'ready'
+      ? current : { host, catalogue, registers: [], state: 'unreachable' });
     requesting.current = true;
     void (async () => {
       try {
@@ -149,6 +157,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   }, [host, storeKey, own, collections, deviceOnly, catalogue, listContext, attempt]);
 
   const retryRegisters = () => { if (registerList === 'unreachable' && !requesting.current) setAttempt(n => n + 1); };
+  const refreshRegisters = () => { if (registerList === 'ready' && !requesting.current) setAttempt(n => n + 1); };
   const online = useIsOnline();
   const wasOnline = useRef(online);
   useEffect(() => {
@@ -170,6 +179,30 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
+  };
+
+  const switchRegister = async (id: string): Promise<boolean> => {
+    const target = registers.find(register => register.id === id);
+    if (!host || !collections || !boundRegisterId || !target || id === boundRegisterId || target.currencyMismatch === 'other' || picking.current.has(host)) return false;
+    picking.current.add(host);
+    try {
+      return await inTurn(host, async () => {
+        if ((await readBoundRegister(host, storeKey))?.id !== boundRegisterId) return false;
+        // Read from the store: a session just opened may not be in the snapshot yet, and its drawer is never left behind.
+        if (await unfinishedOutside(host, collections.closures, storeKey, [], boundRegisterId) === boundRegisterId) {
+          toast({ type: 'error', title: closeBeforeSwitching(registerName) });
+          return false;
+        }
+        await bindRegister(host, storeKey, { id: target.id, name: target.name });
+        if (latestHost.current === host) setBinding({ host, id: target.id, name: target.name });
+        return true;
+      });
+    } catch {
+      saveFailed();
+      return false;
+    } finally {
+      picking.current.delete(host);
+    }
   };
 
   const boundRegister = registers.find(register => register.id === boundRegisterId);
@@ -216,7 +249,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const closeSession: typeof hookResult.actions.closeSession = input => hookResult.actions.closeSession(input).catch(rethrow);
   return <RegisterContext.Provider value={{
     ...hookResult, actions: { ...hookResult.actions, openSession, startCounting, closeSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
-    registers, registerList, unbound, pickRegister, chooseAnotherRegister, retryRegisters, deviceRegisterId: own?.id ?? null,
+    registers, registerList, unbound, pickRegister, chooseAnotherRegister, switchRegister, retryRegisters, refreshRegisters, deviceRegisterId: own?.id ?? null,
     configuredFloatMinor: boundRegister?.defaultFloatMinor ?? null,
   }}>{children}</RegisterContext.Provider>;
 }

@@ -22,6 +22,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkedTabs, resumeFromList } from './open-orders-helpers';
 import { takeCash } from './tender-helpers';
 import { CashierSheet } from '../components/cashier-sheet';
+import type { SheetRegister } from '../components/cashier-sheet-register';
 import { Toaster } from '../components/toaster';
 import { dismissToast } from '../lib/toast/toast';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
@@ -1011,4 +1012,147 @@ test('the hand-over says the drawer stays open only when given a register', () =
   const without = askToHandOver().dialog;
   expect(within(without).getByText('The POS reloads as Sam.')).not.toBeNull();
   expect(without.textContent).not.toContain('drawer stays open');
+});
+
+// PARITY 134: the register's row and its pane. The till is at the second register: neither the first nor the last.
+const REGISTERS: SheetRegister['registers'] = [
+  { id: 'r1', name: 'Front', counters: { lastClosureNumber: 3 } },
+  { id: 'r2', name: 'Bar', counters: { lastClosureNumber: 12 } },
+  { id: 'r3', name: 'Lane', counters: { lastClosureNumber: 7 }, currencyMismatch: 'other' },
+  { id: 'r4', name: 'Yard', counters: { lastClosureNumber: 0 } },
+  { id: 'r5', name: 'Kiosk', currencyMismatch: 'unknown' },
+];
+const isOff = (testID: string) => {
+  const element = screen.getByTestId(testID);
+  return element.getAttribute('aria-disabled') === 'true' || element.hasAttribute('disabled');
+};
+/** The sheet of a till at Bar, open; `set` draws it again with other props. */
+function sheetAtBar(first: Partial<SheetRegister> = {}, extra: Partial<Parameters<typeof CashierSheet>[0]> = {}) {
+  let answer!: (moved: boolean) => void;
+  const onSwitch = vi.fn((_id: string) => new Promise<boolean>(resolve => { answer = resolve; }));
+  const onOpen = vi.fn();
+  const sheet = (register: Partial<SheetRegister>, more: typeof extra) => <>
+    <CashierSheet name="Bob Ross" cashiers={[]} onSwitch={() => {}} onAddAnother={() => {}} onSignOut={() => {}} adminUrl="https://shop.example/wp-admin"
+      register={{ name: 'Bar', registers: REGISTERS, boundId: 'r2', onOpen, onSwitch, ...register }} {...extra} {...more} /><PortalHost /></>;
+  const view = render(sheet(first, {}));
+  const open = () => fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  open();
+  return { onOpen, onSwitch, open, answer: (moved: boolean) => act(async () => answer(moved)),
+    set: (register: Partial<SheetRegister>, more: typeof extra = {}) => view.rerender(sheet(register, more)) };
+}
+const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
+function expectFirstPage() {
+  for (const testID of ['user-sheet-avatar', 'user-sheet-row-register', 'user-sheet-foot', 'user-sheet-sign-out']) expect(screen.getByTestId(testID)).not.toBeNull();
+  expect(screen.queryByTestId('user-sheet-register-band')).toBeNull();
+}
+
+test('134: the register stands under the store, and in the description between the store and the sign-in', () => {
+  sheetAtBar({}, { storeName: 'Shop', signedInAt: Date.now() });
+  const store = screen.getByTestId('user-sheet-row-store');
+  const row = screen.getByTestId('user-sheet-row-register');
+  expect(store.nextElementSibling).toBe(row);
+  expect(row.textContent).toBe('RegisterBarSwitch');
+  expect(screen.getByTestId('user-sheet-description').textContent).toMatch(/^Shop · Bar · since /);
+  cleanup();
+  sheetAtBar();
+  expect(screen.queryByTestId('user-sheet-row-store')).toBeNull();
+  expect(screen.getByTestId('user-sheet-row-register')).not.toBeNull();
+  cleanup();
+  openSheet({ storeName: 'Shop' });
+  expect(screen.queryByTestId('user-sheet-row-register')).toBeNull();
+  expect(screen.getByTestId('user-sheet-description').textContent).toBe('Shop');
+});
+
+test('134: a till that may not move says why under the name; while paying the sheet\'s own reason stands alone', () => {
+  const { set, onOpen } = sheetAtBar({ blocked: 'Not now.' });
+  expect(screen.getByTestId('user-sheet-register-blocked').textContent).toBe('Not now.');
+  expect(isOff('user-sheet-register-switch')).toBe(true);
+  set({ blocked: 'Not now.' }, { paying: true });
+  expect(screen.queryByTestId('user-sheet-register-blocked')).toBeNull();
+  expect(isOff('user-sheet-register-switch')).toBe(true);
+  press('user-sheet-register-switch');
+  expect(onOpen).not.toHaveBeenCalled();
+  set({});
+  expect(isOff('user-sheet-register-switch')).toBe(false);
+});
+
+test('134: the pane lists the registers in the store\'s order; the till\'s own and one of another currency cannot be picked', () => {
+  const { onOpen } = sheetAtBar();
+  press('user-sheet-register-switch');
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(within(screen.getByTestId('user-sheet')).getByText('Switch register')).not.toBeNull();
+  const band = screen.getByTestId('user-sheet-register-band');
+  expect(band.getAttribute('role')).toBe('radiogroup');
+  expect(Array.from(band.querySelectorAll('[role="radio"]')).map(row => [row.textContent, row.getAttribute('aria-checked')])).toEqual([
+    ['FrontLast closure #3', 'false'], ['BarLast closure #12', 'true'], ['LaneAnother store\'s currency', 'false'], ['Yard', 'false'], ['Kiosk', 'false']]);
+  expect(REGISTERS.filter(({ id }) => isOff(`user-sheet-register-${id}`)).map(({ id }) => id)).toEqual(['r2', 'r3']);
+  expect(REGISTERS.filter(({ id }) => classesOf(`user-sheet-register-${id}`).includes('opacity-45')).map(({ id }) => id)).toEqual(['r2', 'r3']);
+  for (const id of ['r2', 'r3']) {
+    press(`user-sheet-register-${id}`);
+    expect(screen.queryByTestId('switch-confirm')).toBeNull();
+  }
+  press('user-sheet-register-r5');
+  expect(screen.getByTestId('switch-confirm').textContent).toContain('Switch to Kiosk?');
+});
+
+test('134: Back, and closing in the pane, leave the sheet at its first page', () => {
+  const { open } = sheetAtBar();
+  expectFirstPage();
+  press('user-sheet-register-switch');
+  for (const testID of ['user-sheet-body', 'user-sheet-foot', 'user-sheet-sign-out']) expect(screen.queryByTestId(testID)).toBeNull();
+  press('user-sheet-pane-back');
+  expectFirstPage();
+  for (const close of [() => press('user-sheet-close'), () => press('user-sheet-close-x'), () => fireEvent.keyDown(screen.getByTestId('user-sheet'), { key: 'Escape' })]) {
+    press('user-sheet-register-switch');
+    close();
+    expect(screen.queryByTestId('user-sheet')).toBeNull();
+    open();
+    expectFirstPage();
+  }
+});
+
+test.each([
+  ['a reason not to move', { blocked: 'Not now.' }, {}],
+  ['a payment', {}, { paying: true }],
+])('134: %s that comes while the question is open takes it away and switches nothing', (_name, register, more) => {
+  const { set, onSwitch } = sheetAtBar();
+  press('user-sheet-register-switch');
+  press('user-sheet-register-r1');
+  expect(screen.getByTestId('switch-confirm')).not.toBeNull();
+  set(register, more);
+  expect(screen.queryByTestId('switch-confirm')).toBeNull();
+  expect(REGISTERS.every(({ id }) => isOff(`user-sheet-register-${id}`))).toBe(true);
+  // The question does not come back by itself.
+  set({});
+  expect(screen.queryByTestId('switch-confirm')).toBeNull();
+  expect(isOff('user-sheet-register-r1')).toBe(false);
+  expect(onSwitch).not.toHaveBeenCalled();
+});
+
+test('134: two confirms at once switch once; the rows wait for the answer, a no keeps the pane and a yes closes the sheet', async () => {
+  const { onSwitch, answer } = sheetAtBar();
+  press('user-sheet-register-switch');
+  press('user-sheet-register-r4');
+  act(() => { press('switch-confirm-confirm'); press('switch-confirm-confirm'); });
+  expect(onSwitch.mock.calls).toEqual([['r4']]);
+  expect(screen.queryByTestId('switch-confirm')).toBeNull();
+  expect(REGISTERS.every(({ id }) => isOff(`user-sheet-register-${id}`))).toBe(true);
+  await answer(false);
+  expect(isOff('user-sheet-register-r4')).toBe(false);
+  press('user-sheet-register-r4');
+  press('switch-confirm-confirm');
+  await answer(true);
+  expect(onSwitch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByTestId('user-sheet')).toBeNull();
+});
+
+test('134: a switch answered after the sheet was closed and opened again leaves it open', async () => {
+  const { open, answer } = sheetAtBar();
+  press('user-sheet-register-switch');
+  press('user-sheet-register-r1');
+  press('switch-confirm-confirm');
+  press('user-sheet-close');
+  open();
+  await answer(true);
+  expectFirstPage();
 });
