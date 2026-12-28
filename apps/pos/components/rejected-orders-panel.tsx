@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Button, Text } from '@tallyui/components';
 import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
+import { useFormatStoreMoney } from '../lib/money/store-money';
 import { refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { toast } from '../lib/toast/toast';
 import { queuedAgo } from './queued-emails-panel';
@@ -16,6 +17,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, now = () => new Date() 
   now?: () => Date;
 }): JSX.Element | null {
   const { rows, readError } = useRefusedOrdersRead(orders);
+  const fmt = useFormatStoreMoney();
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
 
@@ -47,7 +49,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, now = () => new Date() 
       </View>
       {rows.map(order => {
         const label = order.serverRefs?.orderId ? `Orders · #${order.serverRefs.orderId}` : `Orders · ${order.id.slice(0, 8)}`;
-        const reason = refusedReason(order);
+        const reason = refusedReason(order, fmt);
         return (
           <View key={order.id} testID={`db-rejected-row-${order.id}`} className="gap-1">
             <Text className="font-semibold">{label}</Text>

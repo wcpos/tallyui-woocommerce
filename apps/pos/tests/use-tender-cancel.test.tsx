@@ -222,6 +222,63 @@ const setupFinished = (payments: Payment[], heldElsewhere: string[], finishedEls
   setup(payments, {}, 'tender', [], { finishedElsewhere, heldElsewhere });
 const journalled = (bulkInsert: ReturnType<typeof setup>['bulkInsert']) => bulkInsert.mock.calls.map(([rows]) => rows.map(row => [row.paymentId, row.amountMinor]));
 
+test.each<{
+  row: number; payments: Payment[]; cancelFirst?: boolean; refused?: boolean;
+  voids: string[]; removes?: string[]; payouts?: string[];
+}>([
+  { row: 1, payments: [H], voids: ['h'] },
+  { row: 2, payments: [untimed(400)], voids: [], removes: ['u'] },
+  { row: 3, payments: [earlier], voids: [], payouts: ['a'] },
+  { row: 4, payments: [H], cancelFirst: true, voids: ['h'] },
+  { row: 5, payments: [H, R], voids: ['h', 'r'] },
+  { row: 6, payments: [H], refused: true, voids: ['h', 'h'] },
+])('831a row $row: Remove and Cancel payments overlap during the journal write', async ({
+  payments, cancelFirst, refused, voids, removes = [], payouts = [],
+}) => {
+  const { result, order, voidTender, removeTender, voidEarlierCash, cancelTender, bulkInsert } = setup(payments);
+  // The handlers keep their original order while the live sale rejects a second void.
+  const voided = new Set<string>();
+  const voidOnce = (id: string) => {
+    if (refused || voided.has(id)) return false;
+    voided.add(id);
+    return true;
+  };
+  voidTender.mockImplementation(voidOnce);
+  voidEarlierCash.mockImplementation(async id => voidOnce(id));
+
+  const writing = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const stored: TenderVoid[] = [];
+  bulkInsert.mockImplementation(async rows => {
+    writing.resolve();
+    await release.promise;
+    const success: TenderVoid[] = [], error: { status: number; documentId: string }[] = [];
+    for (const row of rows) {
+      if (stored.some(p => p.paymentId === row.paymentId)) error.push({ status: 409, documentId: row.paymentId });
+      else { stored.push(row); success.push(row); }
+    }
+    return { success, error };
+  });
+
+  act(() => result.current.requestCancel());
+  expect(result.current.cancelling).toBe(true);
+  await act(async () => {
+    const remove = () => result.current.removeLeg(payments[0].id);
+    const first = cancelFirst ? result.current.confirmCancel() : remove();
+    await writing.promise;
+    const second = cancelFirst ? remove() : result.current.confirmCancel();
+    release.resolve();
+    await Promise.all([first, second]);
+  });
+  expect(stored.map(p => [p.paymentId, p.amountMinor])).toEqual(payments.map(p => [p.id, p.amountMinor]));
+  expect(voidTender.mock.calls.flat()).toEqual(voids);
+  expect(removeTender.mock.calls.flat()).toEqual(removes);
+  expect(voidEarlierCash.mock.calls.flat()).toEqual(payouts);
+  expect(order.payments.filter(p => !voided.has(p.id))).toEqual(refused ? payments : []);
+  expect(result.current.voidError).toBe(refused ? VOID_RECORDED_KEPT : undefined);
+  expect(result.current.cancelling).toBe(false);
+  expect(cancelTender).toHaveBeenCalledTimes(refused ? 0 : 1);
+});
+
 const timed = takenCash('r', 400);
 const server: Payment = { ...untimed(400), method: 'external', captureMode: 'server' };
 test.each<{

@@ -32,9 +32,7 @@ export function OutboxProvider({ children, transportFor, storage }: {
   latestCatalogue.current = catalogue;
   const storeKey = session ? ordersDatabaseName(session) : null;
   const transport = useMemo(() => {
-    const createTransport = transportFor ?? (s => orderTransport(s, ownerToken(s, () => latest.current),
-      () => latestCatalogue.current?.capabilities?.multiplePayments === true,
-      () => latestCatalogue.current?.capabilities?.coupons === true));
+    const createTransport = transportFor ?? (s => orderTransport(s, ownerToken(s, () => latest.current)));
     return session ? createTransport(session) : null;
   }, [storeKey]);
   const [lastOpen, setLastOpen] = useState<{ key: string; failed: boolean } | null>(null);

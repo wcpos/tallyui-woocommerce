@@ -45,6 +45,25 @@ test('lists refused orders newest first with their reason', async () => {
     'Your server refused it without saying why.', 'refused 5 minutes ago']) expect(screen.getByText(text)).not.toBeNull();
 });
 
+const message = 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.';
+const totals = { orderId: '85', displayId: '85', storeCode: 'total_mismatch', tillMinor: 1200 };
+
+test('a refusal over the total explains how to correct the order before Send again', async () => {
+  await insertOrder('r1', { syncStatus: 'rejected', totalMinor: 1200,
+    error: { code: 'invalid_payload', message, data: { ...totals, serverMinor: 1320 } } });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
+  const row = await screen.findByTestId('db-rejected-row-r1');
+  expect(row.textContent).toContain('Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.');
+  expect(row.textContent).not.toContain('invalid_payload');
+  expect(screen.getByTestId('db-rejected-requeue-r1').textContent).toBe('Send again');
+});
+
+test.each([totals, { ...totals, storeCode: 'other', serverMinor: 1320 }])('keeps the original refusal for %o', async data => {
+  await insertOrder('r1', { syncStatus: 'rejected', totalMinor: 1200, error: { code: 'invalid_payload', message, data } });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
+  expect(await screen.findByText(`invalid_payload · ${message}`)).not.toBeNull();
+});
+
 test('names one refused change in the singular', async () => {
   await insertOrder('r1', { syncStatus: 'rejected' });
   render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />);
