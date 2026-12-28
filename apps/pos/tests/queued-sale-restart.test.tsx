@@ -349,6 +349,9 @@ async function sellAt({ order, site, status = () => new Response('{}', { status:
     if (outbox.enabled) box = outbox;
     return null;
   }
+  // The outbox keeps the `Date.now` it is made with, and it is made before the fake clock is on. This one reads the clock
+  // that is on at each call; `new Date()` never calls `Date.now`, so it cannot call itself.
+  vi.spyOn(Date, 'now').mockImplementation(() => new Date().getTime());
   render(
     <SessionProvider>
       <CatalogueContext.Provider value={NO_CATALOGUE}>
