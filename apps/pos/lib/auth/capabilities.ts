@@ -31,6 +31,7 @@ export interface SellingCapabilities {
 }
 
 export const DISCOUNTS_DENIED: string = "You don't have permission to apply discounts. An administrator can grant it in WP Admin > POS > Settings > Access.";
+export const EDIT_PRODUCTS_DENIED: string = "You don't have permission to edit products. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const CREATE_CUSTOMERS_DENIED: string = "You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
 // The public demo's store (ADR 0007): its cashier is locked down, so no one on the demo can grant this.
 export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
@@ -95,6 +96,11 @@ export function deriveSellingCapabilities(cashier: CashierCapabilities): Selling
     canAddCustomLines: has('add_woocommerce_pos_custom_lines'),
     canVoidSales: has('void_woocommerce_pos_sales'),
   };
+}
+
+/** v2's canEditStock (user-capabilities.ts:135): only a plugin with the registry has this permission; unread stays closed there (ADR 0006). */
+export function canEditStock(cashier: CashierCapabilities): boolean {
+  return cashier.registry !== true || (cashier.known && cashier.granted.includes('edit_woocommerce_pos_stock'));
 }
 
 /** Whether the cashier may see other cashiers' sales (v2 user-capabilities.ts:118); an unread list fails closed (ADR 0006). */
