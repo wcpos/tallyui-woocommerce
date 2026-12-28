@@ -985,7 +985,7 @@ async function freeSplitBeforeAnswer() {
 /** Adds a Cold Brew of $12.00 to the open sale. */
 function addTwelve(sale: ReturnType<typeof useSale>) {
   const { product } = createWooCommerceConnector().traits;
-  sale.add(catalogueEntries([{ ...products[1], price: '12.00', regular_price: '12.00' }], product, { currency: 'USD' })[0], product);
+  sale.add(catalogueEntries([{ ...products[1], price: '12.00', regular_price: '12.00', sale_price: '', on_sale: false }], product, { currency: 'USD' })[0], product);
 }
 
 // Before #809 "Loading payment methods…" stood in place of the pane.
