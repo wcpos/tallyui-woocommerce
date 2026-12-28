@@ -10,7 +10,7 @@ import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { CashierName } from '../lib/auth/cashier-name';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
-import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { useSearchTerm } from '../lib/search-term';
@@ -93,6 +93,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(0); // A count: a save can outlive its closed sheet and overlap the next one's.
   const { term, query: search, type, set } = useSearchTerm();
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
   const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
@@ -134,7 +135,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       const result = await (fields.length > 0 ? history!.list(nextPage, query || undefined, orderFiltersQuery(value, timezone))
         : query ? history!.list(nextPage, query) : history!.list(nextPage));
       if (mine !== request.current) return;
-      setOrders(current => [...new Map([...current, ...result.orders].map(order => [order.id, order])).values()]);
+      setOrders(current => [...result.orders.reduce(
+        (merged, order) => merged.set(order.id, laterCopy(merged.get(order.id) ?? order, order)),
+        new Map(current.map(order => [order.id, order]))).values()]);
       setHasMore(result.hasMore);
       setTotal(result.total ?? null);
       setPage(nextPage);
@@ -156,14 +159,19 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   function clear() { set(''); setValue(initial); }
 
+  // An order as the store holds it now takes its older copy's place in the list and in the open sheet.
+  function show(fresh: StoreOrder) {
+    setOrders(current => current.map(order => order.id === fresh.id ? laterCopy(order, fresh) : order));
+    setViewing(current => current?.id === fresh.id ? laterCopy(current, fresh) : current);
+  }
+
   // v2's Sync (order-actions.tsx:57-79): re-read this one order and redraw the sheet and its row; a failure keeps both.
   async function sync(id: string) {
     setSyncing(true);
     try {
       const fresh = await history!.get!(id);
       if (!fresh) throw new Error('The store has no such order');
-      setOrders(current => current.map(order => order.id === id ? fresh : order));
-      setViewing(current => current?.id === id ? fresh : current);
+      show(fresh);
     } catch { toast({ type: 'warning', title: ORDER_REFRESH_FAILED }); }
     finally { setSyncing(false); }
   }
@@ -256,8 +264,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} /> : undefined}
-        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
+        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show} onSaving={on => setSaving(n => n + (on ? 1 : -1))} /> : undefined}
+        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} saving={saving > 0}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
     </View>
   );

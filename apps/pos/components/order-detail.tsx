@@ -100,17 +100,17 @@ function Chip({ text }: { text: string }) {
 }
 
 /** v2's order modal for a store order, with View, optional Edit and JSON tabs. */
-export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, known = {}, edit }: {
-  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
+export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, saving, known = {}, edit }: {
+  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; saving?: boolean; known?: KnownIdentity;
   edit?: ReactNode;
 }) {
   const formatMoney = useFormatStoreMoney();
   const zone = useStoreZone();
   const wide = useIsWide();
   const close = <SheetCloseButton testID="dialog-footer-close" className={wide ? undefined : 'w-full'} onPress={onClose} />;
-  const receipt = <Button testID="order-modal-receipt" variant="outline" className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onReceipt}><Text>Receipt</Text></Button>;
+  const receipt = <Button testID="order-modal-receipt" variant="outline" disabled={saving} className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onReceipt}><Text>Receipt</Text></Button>;
   // v2 view.tsx:156-162: Sync is the footer's `record` slot, outline (dialog/index.tsx:376); v2 draws no busy state, this disables it.
-  const sync = onSync && <Button testID="order-modal-sync" variant="outline" disabled={syncing} className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onSync}><Text>Sync</Text></Button>;
+  const sync = onSync && <Button testID="order-modal-sync" variant="outline" disabled={syncing || saving} className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onSync}><Text>Sync</Text></Button>;
   const gross = (net: number, tax: number) => order.pricesIncludeTax ? net + tax : net;
   const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? plainMoney({ amount, currency: order.currency });
   const refunded = order.refunds.reduce((sum, refund) => sum + refund.amountMinor, 0);
@@ -302,15 +302,12 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
 }
 
 /** v2's order record dialog (orders/edit/modal.tsx, record-dialog/index.tsx) in a right side sheet. */
-export function OrderDetailSheet({ order, onReceipt, onClose, onSync, syncing, known = {}, edit }: {
-  order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
-  edit?: ReactNode;
-}) {
+export function OrderDetailSheet({ order, onClose, ...view }: Parameters<typeof OrderDetailView>[0]) {
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent testID="order-modal" accessibilityLabel={`Order #${order.reference}`} className={ORDER_SHEET}>
         <ListErrorBoundary resetKey={order.id} onDismiss={onClose}>
-        <OrderDetailView order={order} edit={edit} onReceipt={onReceipt} onClose={onClose} onSync={onSync} syncing={syncing} known={known} />
+        <OrderDetailView order={order} onClose={onClose} {...view} />
         </ListErrorBoundary>
       </DialogContent>
     </Dialog>
