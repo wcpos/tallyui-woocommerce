@@ -72,6 +72,9 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   if (request?.status === 'sending') return <Text>Sending the receipt…</Text>;
   return (
     <View testID="receipt-email" className="gap-2 py-4">
+      {request?.status === 'failed' ? <Text testID="receipt-email-failed-address">
+        {`Not sent to ${request.email}.`}
+      </Text> : null}
       {request?.error ? <Text accessibilityRole="alert">{request.error}</Text> : null}
       <Button testID="receipt-email-button" variant="outline" onPress={show}><Text>Email Receipt</Text></Button>
       {open && <Dialog open onOpenChange={next => { if (!next) setOpen(false); }}>

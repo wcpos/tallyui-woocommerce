@@ -170,6 +170,7 @@ test.each([
   await insert(row);
   show();
   await vi.waitFor(() => screen.getByText(text));
+  expect(screen.queryByTestId('receipt-email-failed-address') !== null).toBe(row.status === 'failed');
   expect(screen.queryByRole('button', { name: 'Email Receipt' }) !== null).toBe(button);
 });
 
@@ -202,11 +203,12 @@ test('a queued row keeps Email Receipt; sending again queues the new address and
   screen.getByRole('button', { name: 'Email Receipt' });
 });
 
-test('a failed email reopens the dialog with the address it was queued with', async () => {
+test('a failed email shows the attempted address on the receipt and reopens the dialog with the order address', async () => {
   await insert(failedRow);
   show();
   await vi.waitFor(() => screen.getByText(failedRow.error));
-  expect((await openDialog()).value).toBe('old@example.invalid');
+  expect(screen.getByTestId('receipt-email-failed-address').textContent).toBe('Not sent to old@example.invalid.');
+  expect((await openDialog()).value).toBe(email);
 });
 
 test('the save switch reads v2\'s "Save email to the customer"', async () => {
