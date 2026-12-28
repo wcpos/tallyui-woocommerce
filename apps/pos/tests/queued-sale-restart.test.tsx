@@ -1,13 +1,14 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { woocommerceCoupons } from '@tallyui/core';
 import { createOrderBuilder, finalizeOrder, outboxLogger } from '@tallyui/pos';
-import type { ContextType } from 'react';
+import { StrictMode, type ContextType } from 'react';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, expect, test, vi } from 'vitest';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
+import { OnlineStatusProvider } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { openOrderStore } from '../lib/sale/order-store';
 import stores from './fixtures/stores.json';
@@ -158,6 +159,9 @@ test.each([
 test.each([
   { name: 'no catalogue' },
   { name: '/status 500 once', failure: 'status' },
+  { name: 'flush during the pause', failure: 'status', retry: 'flush' },
+  { name: 'offline then online during the pause', failure: 'status', retry: 'online' },
+  { name: '/status 500 once in StrictMode', failure: 'status', strict: true },
   { name: '/site 500 once', failure: 'site' },
   { name: '/stores offline once', failure: 'offline' },
   { name: '/status HTML once', failure: 'html' },
@@ -168,7 +172,7 @@ test.each([
   { name: 'trusted catalogue', catalogue: 'trusted' },
   { name: 'trusted catalogue arrives during the wait', failure: 'status', wake: true },
   { name: 'unmount during the wait and reopen the same storage', failure: 'status', restart: true },
-])('first send with $name', async ({ old, second, catalogue, failure, wake, restart }) => {
+])('first send with $name', async ({ old, second, catalogue, failure, wake, restart, retry, strict }) => {
   signIn();
   const capabilities = { orderCreate: 14 } as const;
   const billing = { country: 'DE', city: 'Berlin', postcode: '10115' };
@@ -206,12 +210,16 @@ test.each([
     if (url.endsWith('/push/orders')) return Response.json({
       document: { id: 115, status: old ? 'completed' : 'pending', total: (order.totalMinor / 100).toFixed(6) }, currentRevision: 'r1',
     }, { status: 201 });
+    if (failure && url.endsWith('/payments')) return Response.json({ revision: 'r2' });
     if (url.endsWith('/payments') || url.endsWith('/close')) return Response.json({}, { status: 500 });
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetchStub);
   const calls = (suffix: string) => fetchStub.mock.calls.filter(([url]) => String(url).endsWith(suffix));
-  const warn = vi.spyOn(outboxLogger, 'warn');
+  let failedAt = 0;
+  const warn = vi.spyOn(outboxLogger, 'warn').mockImplementation(message => {
+    if (message === 'The store could not be read, so new sales wait') failedAt = Date.now();
+  });
   const storage = getRxStorageMemory();
   let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
   function Probe() {
@@ -229,7 +237,9 @@ test.each([
       </CatalogueContext.Provider>
     </SessionProvider>
   );
-  const first = render(view(catalogue));
+  const tree = view(catalogue);
+  const first = render(strict ? <StrictMode>{tree}</StrictMode> : retry === 'online'
+    ? <OnlineStatusProvider wpApiUrl={null}>{tree}</OnlineStatusProvider> : tree);
   await waitFor(() => expect(box.orders).not.toBeNull());
   const name = box.orders!.database.name;
   if (failure) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -240,6 +250,10 @@ test.each([
   });
   if (failure) {
     expect(box.state.pending).toBe(1);
+    expect(box.state.sending).toBe(false);
+    expect(box.state.nextAttemptAt).toBe(failedAt + 5_000);
+    expect(box.state.lastRetryReason).toBe('store_unread');
+    expect(box.storeUnread).toBe(true);
     expect(calls('/push/orders')).toHaveLength(0);
     const waiting = await box.orders!.findOne(order.id).exec();
     expect(waiting?.syncStatus).toBe('pending');
@@ -264,6 +278,11 @@ test.each([
       render(view());
     } else if (wake) {
       first.rerender(view('trusted'));
+    } else if (retry === 'flush') {
+      await act(async () => { void box.flush(); });
+    } else if (retry === 'online') {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      act(() => { window.dispatchEvent(new Event('online')); });
     } else {
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     }
@@ -286,6 +305,15 @@ test.each([
   await act(async () => {
     await vi.waitFor(() => expect(calls('/payments')).toHaveLength(1));
   });
+  if (failure) {
+    await act(async () => {
+      await vi.waitFor(async () => expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('applied'));
+    });
+    if (retry) expect(Date.now()).toBeLessThan(failedAt + 5_000);
+    expect(box.storeUnread).not.toBe(true);
+    expect(box.state.lastRetryReason).toBeUndefined();
+    expect(box.state.nextAttemptAt).toBeUndefined();
+  }
   expect(reads).toBe(catalogue === 'trusted' ? 0 : failure && !wake ? 2 : 1);
   expect(calls('/push/orders')).toHaveLength(1);
   const { payload } = JSON.parse(calls('/push/orders')[0][1]!.body as string);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -10,6 +10,7 @@ import { saveSession } from '../lib/auth/session';
 import * as CatalogueContext from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { OnlineStatusProvider } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
@@ -97,4 +98,51 @@ test.each([
     else expect(screen.queryByText("The customer note couldn't be sent to the store.")).toBeNull();
     expect(payload).not.toHaveProperty('customer_note');
   }
+}, 20_000);
+
+test('a cash sale shows why it waits and retries when the till comes online', async () => {
+  vi.spyOn(CatalogueContext, 'useCatalogue').mockReturnValue({ catalogue: null, products, status: 'ready' });
+  let available = false;
+  const fetchStub = vi.fn<typeof fetch>(async input => {
+    const url = String(input);
+    if (url.endsWith('/stores')) return Response.json(stores);
+    if (url.endsWith('/status')) return available ? Response.json({ capabilities: [] }) : Response.json({}, { status: 500 });
+    if (url.endsWith('/site')) return Response.json({ wcpos_version: '2.0.11' });
+    if (url.endsWith('/push/orders')) return Response.json({
+      document: { id: 115, status: 'pending', total: '3.000000' }, currentRevision: 'r1',
+    }, { status: 201 });
+    if (url.endsWith('/payments')) return Response.json({ revision: 'r2' });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  const posts = () => fetchStub.mock.calls.filter(([, init]) => init?.method === 'POST');
+  render(
+    <SessionProvider>
+      <OnlineStatusProvider wpApiUrl={null}>
+        <OutboxProvider storage={getRxStorageMemory()}>
+          <OrderStoreReady />
+          <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+            storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
+          <PortalHost />
+        </OutboxProvider>
+      </OnlineStatusProvider>
+    </SessionProvider>,
+  );
+  await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await screen.findByTestId('receipt-order');
+  const line = within(await screen.findByTestId('sync-status'));
+  expect((await line.findByTestId('sync-status-store-unread')).textContent).toBe(
+    "This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers.");
+  expect(line.getByText('1 sale waiting to sync')).not.toBeNull();
+  expect(line.getByText(/^Retrying in/)).not.toBeNull();
+  expect(posts()).toHaveLength(0);
+  available = true;
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  act(() => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(screen.queryByTestId('sync-status-store-unread')).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
+  expect(posts().filter(([url]) => String(url).endsWith('/push/orders'))).toHaveLength(1);
 }, 20_000);

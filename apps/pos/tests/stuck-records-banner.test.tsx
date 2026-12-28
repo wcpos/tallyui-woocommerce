@@ -47,6 +47,33 @@ test('hidden without an open outbox', () => {
   expect(screen.queryByTestId('db-attention-panel')).toBeNull();
 });
 
+test('one sale waiting for store settings has a reason, Retry and View log', () => {
+  openOutbox([], { pending: 1 });
+  mocks.outbox.storeUnread = true;
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('1 record needs attention');
+  expect(screen.getByTestId('db-attention-reason').textContent).toBe("This till could not read the store's settings, so its sales wait here.");
+  fireEvent.click(screen.getByTestId('db-attention-retry'));
+  expect(mocks.outbox.flush).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('db-attention-view-log')).not.toBeNull();
+});
+
+test('waiting for store settings counts a stuck sale once and includes refused sales', () => {
+  openOutbox([{ commandId: 'cmd-1', since: 1000, reason: 'Timed out' }], { pending: 2, rejected: 1 });
+  mocks.outbox.storeUnread = true;
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('3 records need attention');
+  expect(screen.getByTestId('db-attention-reason').textContent).toBe("This till could not read the store's settings, so its sales wait here.");
+  expect(screen.getByTestId('db-attention-panel').textContent).not.toContain('Timed out');
+});
+
+test('unread settings alone show nothing when no sale waits', () => {
+  openOutbox([]);
+  mocks.outbox.storeUnread = true;
+  render(<StuckRecordsBanner />);
+  expect(screen.queryByTestId('db-attention-panel')).toBeNull();
+});
+
 test('one stuck record reads singular, with its reason and "A sale" when the outbox has no such order', () => {
   openOutbox([{ commandId: 'cmd-missing', since: 1000, reason: 'Server error 500' }]);
   render(<StuckRecordsBanner />);

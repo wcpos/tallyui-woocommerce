@@ -29,6 +29,38 @@ test('pauses double from five seconds and stay at sixty', async () => {
   version.stop();
 });
 
+test('waiting reports each pause and read after the first failure until the store answers', async () => {
+  const read = vi.fn(async (): Promise<ServerCapabilities | undefined> => store)
+    .mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+  const version = storeVersion(read, unknown);
+  const listener = vi.fn(version.waiting);
+  const removed = vi.fn();
+  version.subscribe(listener);
+  const unsubscribe = version.subscribe(removed);
+  const answer = version.getMaxOrderCreateVersion();
+  expect(version.waiting()).toBeUndefined();
+  expect(listener).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(0);
+  const pause = version.waiting();
+  expect(pause).toEqual({ nextAt: Date.now() + 5_000 });
+  expect(version.waiting()).toBe(pause);
+  expect(listener).toHaveBeenCalledTimes(1);
+  unsubscribe();
+  vi.advanceTimersByTime(5_000);
+  expect(version.waiting()).toStrictEqual({ nextAt: undefined });
+  expect(listener).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 10_000 });
+  expect(listener).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(10_000);
+  expect(version.waiting()).toStrictEqual({ nextAt: undefined });
+  expect(listener).toHaveBeenCalledTimes(4);
+  expect(await answer).toBe(14);
+  expect(version.waiting()).toBeUndefined();
+  expect(listener).toHaveBeenCalledTimes(5);
+  expect(removed).toHaveBeenCalledOnce();
+});
+
 test('two callers share the read and get the same answer', async () => {
   const read = vi.fn(async () => store);
   const version = storeVersion(read, unknown);
@@ -71,16 +103,33 @@ test('a wake during a read retries immediately after it fails, never in parallel
 test('stop clears a pause without resolving or rejecting the wait', async () => {
   const read = vi.fn(async () => undefined);
   const version = storeVersion(read, unknown);
+  const listener = vi.fn();
+  version.subscribe(listener);
   const settled = vi.fn();
   void version.getMaxOrderCreateVersion().then(settled, settled);
   await vi.advanceTimersByTimeAsync(0);
   expect(vi.getTimerCount()).toBe(1);
+  expect(version.waiting()).toBeDefined();
+  expect(listener).toHaveBeenCalledOnce();
   version.stop();
+  expect(version.waiting()).toBeUndefined();
+  expect(listener).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
   version.wake();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(read).toHaveBeenCalledTimes(1);
   expect(settled).not.toHaveBeenCalled();
+});
+
+test('a failed read after stop does not publish a wait', async () => {
+  const version = storeVersion(async () => undefined, unknown);
+  const listener = vi.fn();
+  version.subscribe(listener);
+  void version.getMaxOrderCreateVersion();
+  version.stop();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(version.waiting()).toBeUndefined();
+  expect(listener).not.toHaveBeenCalled();
 });
 
 test('a late answer after stop settles nothing, even after start answers a new caller', async () => {

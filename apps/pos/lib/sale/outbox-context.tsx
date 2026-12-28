@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { JSX, ReactNode } from 'react';
 import type { RxStorage } from 'rxdb';
 import type { OrderCreateEnvelope } from '@tallyui/core';
@@ -18,7 +18,7 @@ const DEVICE_ID_KEY = 'tallywoo.device_id';
 // Kept apart from the register list's 15 s wait: tests tell the two timers apart by their delay.
 const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
 
-type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean }) | { enabled: false };
+type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean; storeUnread?: boolean }) | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
 
 export function OutboxProvider({ children, transportFor, storage }: {
@@ -44,6 +44,7 @@ export function OutboxProvider({ children, transportFor, storage }: {
   const version = useMemo(() => transport?.readCapabilities
     ? storeVersion(transport.readCapabilities, () => latestCatalogue.current?.capabilities)
     : undefined, [transport, storeKey]);
+  const waiting = useSyncExternalStore(version?.subscribe ?? (() => () => {}), version?.waiting ?? (() => undefined), () => undefined);
   useEffect(() => {
     version?.start();
     return () => version?.stop();
@@ -74,7 +75,14 @@ export function OutboxProvider({ children, transportFor, storage }: {
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
-  return <OutboxContext.Provider value={transport ? { ...outbox, enabled: true, openFailed } : { enabled: false }}>{children}</OutboxContext.Provider>;
+  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed } : { enabled: false };
+  if (value.enabled && version && waiting) {
+    const { nextAt } = waiting;
+    value.storeUnread = true;
+    value.state = { ...outbox.state, sending: nextAt === undefined, nextAttemptAt: nextAt, lastRetryReason: 'store_unread' };
+    value.flush = () => { version.wake(); return outbox.flush(); };
+  }
+  return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>;
 }
 
 export function useOutbox(): Outbox {
