@@ -77,7 +77,7 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
       try {
         const answer = await row.onSave!(change);
         saved = answer.kind === 'saved' || answer.kind === 'already';
-        if (saved) setSaves(count => count + 1);
+        if (saved && name !== 'note') setSaves(count => count + 1);
         return answer;
       } finally {
         onSaving(false);
