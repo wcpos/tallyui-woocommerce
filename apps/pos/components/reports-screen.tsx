@@ -27,6 +27,7 @@ import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { ordersDatabaseName } from '../lib/sale/order-store';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { toast } from '../lib/toast/toast';
 import { ClosureList, ClosuresExportButton, type ClosureFilter } from './closure-list';
 import { ClosurePanel } from './closure-panel';
@@ -63,6 +64,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
 }) {
   const formatMoney = useFormatStoreMoney();
   const storeMoney = useStoreMoney();
+  let zone = useStoreZone();
+  try { if (zone !== undefined) new Intl.DateTimeFormat('en-US', { timeZone: zone }); } catch (error) { if (!(error instanceof RangeError)) throw error; zone = undefined; }
   const outbox = useOutbox();
   const orders = outbox.enabled ? outbox.orders : null;
   const { session, cashiers } = useSession();
@@ -103,7 +106,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const gutter = useAreaGutter();
   locale = locale.replaceAll('_', '-');
   const { range, multiDay, comparison, bounds, since, weekday, comparisonName, chartName } = useMemo(
-    () => salesPeriod(period, compare, opened, locale), [period, compare, opened, locale]);
+    () => salesPeriod(period, compare, opened, locale, zone), [period, compare, opened, locale, zone]);
   const connector = catalogue?.connector;
   const readContext = useReportContext(connector, session);
   // v2 reads every status and filters on the device (context.tsx:174-177); the POS's own orders, created in the range.
@@ -113,7 +116,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const shown = cashierId === null ? sales : sales.filter(order => order.cashierRef === cashierId);
   const { label, dates } = periodLabel(range, preset ?? 'custom', locale);
   const periodName = label ?? dates;
-  const { live, nowKey } = periodNow(range, multiDay, now);
+  const { live, nowKey } = periodNow(range, multiDay, now, zone);
   const today = formatClosureDate(new Date().toISOString(), { timezone: 'device', locale }).date_ymd;
   const storeKey = session ? ordersDatabaseName(session) : '';
   const active = register.enabled && (register.session?.status === 'open' || register.session?.status === 'counting') ? register.session : null;
@@ -134,7 +137,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const printDate = (day: string) => formatClosureDate(rangeBounds({ from: day, to: day }).startIso, { timezone: 'device', locale }).date;
   const money = (amount: number) => formatMoney({ amount, currency }, locale);
   // v2 reports/context.tsx:264-288: unticked orders in the period drop out of every figure; the comparison is untouched.
-  const ordersView = ordersTable(shown, { range, currency, money, leftOut, cashiers: reportCashierRows });
+  const ordersView = ordersTable(shown, { range, zone, currency, money, leftOut, cashiers: reportCashierRows });
   const leftOutNow = new Set(ordersView.rows.filter(row => leftOut.has(row.key)).map(row => row.key));
   const counted = leftOutNow.size === 0 ? shown : shown.filter(order => !leftOutNow.has(order.id));
   // #628: the replaced set comes from every loaded order and their successors, not the cashier-, untick- or period-filtered list.
@@ -143,7 +146,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced) : { orders: null, line: null }, [scope, storeRead, sales, replaced]);
   const storeOrders = store.orders?.filter(order =>
     (cashierId === null || order.cashierRef === cashierId) && !leftOutNow.has(order.key));
-  const roomOptions = { now, currency, range, preset, comparison, replaced };
+  const roomOptions = { now, currency, range, preset, comparison, replaced, zone };
   const room = storeOrders ? salesRoomOf(storeOrders, roomOptions) : salesRoom(counted, roomOptions);
   // Products and categories are this till's lines until the store read carries lines (plan PR 4), so their totals,
   // shares and names are this till's too.
@@ -152,7 +155,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const figuresName = storeOrders ? storeName : registerName;
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
   const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? registerName : figuresName}`;
-  const periodButton = <ReportsPeriod preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
+  const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
     <MenuChip name="scope" value={scope} defaultValue="store"
       choices={[{ value: 'store', label: 'Store' }, { value: 'till', label: 'This till' }]}
@@ -165,8 +168,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // One set of figures feeds each card and its table, so the two never disagree. A refused order is no sale
   // (sales-room.ts); salesRoom keeps `counted` whole, since it counts the refusals for "Not accepted".
   const sold = counted.filter(order => order.syncStatus !== 'rejected');
-  const products = productFigures(sold, { currency, range });
-  const categories = categoryFigures(sold, catalogueProducts, { currency, range });
+  const products = productFigures(sold, { currency, range, zone });
+  const categories = categoryFigures(sold, catalogueProducts, { currency, range, zone });
   // v2 panel.tsx:78-98: the Products panel's category filter, 'all' until a category is chosen; closing resets it.
   const categoryChoices = productCategoryChoices(products, catalogueProducts);
   const categoryLabel = openTable === 'products' && productCategory !== 'all'
@@ -187,6 +190,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // The sheet and the print both take their document from here, so they cannot differ.
   const documentOf = (shown: Closure | 'x' | 'summary', preview = false) => {
     if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
+      zone={zone}
       date={range.from === range.to ? printDate(range.from) : `${printDate(range.from)} – ${printDate(range.to)}`} money={minor => money(minor) ?? ''} locale={locale} cashierName={resolveCashierName} />;
     const common = { storeName, currency, locale, registerName, resolveCashierName, preview };
     if (shown !== 'x') return <ClosurePrint {...common} closure={shown} copy />;
@@ -337,7 +341,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         onPrint={print} onClose={closeSheet}>{documentOf(sheet, true)}</PrintSheet>}
       {reprint && <Portal name="closure-reprint">
         {reprint === 'table'
-          ? table && <SalesTablePrint table={table} storeName={storeName} scope={panelScope} locale={locale} />
+          ? table && <SalesTablePrint zone={zone} table={table} storeName={storeName} scope={panelScope} locale={locale} />
           : documentOf(reprint)}
       </Portal>}
     </View>

@@ -1,7 +1,7 @@
 import type { DayRange, PosOrder } from '@tallyui/pos';
 import { categoriesOf } from '../catalogue/browse-terms';
 import { lineGrossMinor, type ProductFigure } from './product-figures';
-import { rangeBounds } from './sales-room';
+import { inStoreRange } from './sales-room';
 
 export type CategoryFigure = { key: string; label: string; amountMinor: number; quantity: number };
 export type CategoryFigures = { parts: CategoryFigure[]; unknownLines: number; totalLines: number };
@@ -9,13 +9,12 @@ export type CategoryFigures = { parts: CategoryFigure[]; unknownLines: number; t
 /** v2 rolls a category up to its top-level parent; the connector has no product-categories collection (no parent),
  * so Tally keys a line by its product's first category as it stands. A connector gap. */
 export function categoryFigures(orders: readonly PosOrder[], products: readonly any[],
-  options: { currency: string; range: DayRange }): CategoryFigures {
-  const { startIso, endIso } = rangeBounds(options.range);
+  options: { currency: string; range: DayRange; zone?: string }): CategoryFigures {
   const rows = new Map<string, CategoryFigure>();
   let unknownLines = 0, totalLines = 0;
   const directory = new Map(products.map(product => [String(product.id), product]));
   for (const order of orders) {
-    if (order.currency !== options.currency || order.createdAt < startIso || order.createdAt >= endIso) continue;
+    if (order.currency !== options.currency || !inStoreRange(new Date(order.createdAt), options.range, options.zone)) continue;
     for (const line of order.lines) {
       const product = directory.get(line.productId);
       const category = categoriesOf(product)[0];
