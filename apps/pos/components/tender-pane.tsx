@@ -8,6 +8,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { Order, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
+import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
 
@@ -123,7 +124,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   /** Then there is no money entry: only the button and Close. */
   const nothingDue = balance <= 0;
   const from = tiles.some(m => m.id === kept?.state.methodId) ? kept : undefined;
-  const [state, dispatch] = useReducer(tenderReducer,
+  const [state, send] = useReducer(tenderReducer,
     { methodId: opening.id, balanceMinor: balance },
     start => from?.state ?? initTenderState(start));
   const [reference, setReference] = useState(from?.reference ?? '');
@@ -153,6 +154,10 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
   }, [tender]);
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
+  const { scanned, typed, dispatch } = useScanClearsAmount({ active: tender, busy: sale.saving || asking !== false,
+    payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
+  // This pane does not follow the balance, so an amount nobody typed stands too.
+  useDueAgainClearsAmount(balance, state.entryMinor !== 0, dispatch);
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
@@ -201,10 +206,12 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     tabIndex: -1, onKeyDownCapture, onKeyDown: event => {
       const { key, metaKey, ctrlKey, altKey, target } = event;
       const name = physicalKey(key);
-      if (sale.saving || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
+      if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
       // Digits typed now would stand in the entry once a held payment is removed.
-      if (!nothingDue) dispatch({ type: 'key', key: name });
+      if (nothingDue) return;
+      if (name.length === 1 && !state.entryRefused) typed();
+      dispatch({ type: 'key', key: name });
     },
   };
   return <View ref={pane} dataSet={{ print: 'hide' }} testID="checkout-tender" className="gap-4 p-4 web:outline-none"
@@ -227,6 +234,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       <Text testID="checkout-entry" className={`text-center text-4xl font-semibold tabular-nums text-foreground ${state.entryDirty ? '' : 'opacity-70'}`}>{fmt(entry)}</Text>
       {!nothingDue && <Text testID="checkout-entry-hint" className={`min-h-6 text-center ${noChange ? 'text-warning-text' : 'text-muted-foreground'}`}>{hint}</Text>}
     </>}
+    {scanned && !nothingDue && <Text testID="checkout-scan-cleared" accessibilityRole="alert" className="text-center text-warning-text">{SCAN_CLEARED}</Text>}
     {!nothingDue && <>
     {/* WCPOS v2: tender-pane.tsx:475-483 draws the method tiles under the figure and its hint, before the quick amounts. */}
     <View className="flex-row gap-2">
