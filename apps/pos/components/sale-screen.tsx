@@ -52,7 +52,7 @@ import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, li
 import { unmetStock } from '../lib/stock/conditions';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
-import { sayAboutCashier, sayAtTill } from '../lib/toast/till-message';
+import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
 import { withRemovedToasts } from '../lib/toast/removed-from-cart-toast';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import type { ParkedCartCollection } from '../lib/sale/parked-carts';
@@ -240,7 +240,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: sayAtTill,
   });
-  const startTender = useTenderStart(sale, { register, say: sayAtTill,
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill,
     orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.

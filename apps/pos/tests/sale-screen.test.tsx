@@ -818,14 +818,13 @@ test('Checkout says to reload when the order store has been opening for 20 secon
     expect(screen.queryByTestId('checkout-tender')).toBeNull();
     act(() => { vi.advanceTimersByTime(1); });
     fireEvent.click(screen.getByTestId('cart-checkout'));
-    expect(warning()?.title).toBe("This till can't save sales right now. Reload the page before you take payment.");
+    expect(warning()?.title).toBe("This till can't save sales right now. Reload the page before you take payment. The items in this cart will have to be added again.");
     expect(screen.queryByTestId('checkout-tender')).toBeNull();
-    // The toast's own timer is a fake one, so it would never close by itself.
-    act(() => dismissToast());
   } finally {
     vi.useRealTimers();
   }
   release();
+  await waitFor(() => expect(warning()).toBeUndefined());
   await waitFor(() => expect(register.enabled).toBe(true));
   await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
   await waitFor(() => expect(register.session?.status).toBe('open'));
@@ -853,7 +852,7 @@ test('Checkout says the till cannot save sales when the order store failed to op
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(getToasts().find(item => item.id === TILL_MESSAGE_TOAST_ID)?.title)
-    .toBe("This till can't save sales right now. Reload the page before you take payment.");
+    .toBe("This till can't save sales right now. Reload the page before you take payment. The items in this cart will have to be added again.");
   expect(screen.queryByTestId('checkout-tender')).toBeNull();
   expect(screen.getByTestId('cart-checkout')).not.toBeNull();
 }, 20_000);
