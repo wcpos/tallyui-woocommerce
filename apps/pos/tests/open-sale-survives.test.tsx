@@ -833,9 +833,29 @@ test.each([[35, 'out of stock'], [36, 'not loaded']] as const)('row %i: held sal
   });
   await screen.findByTestId('cart-restored');
   if (row === 35) expect(screen.getByTestId('cart-conditions-notice').textContent).toContain('Espresso out of stock');
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $6.00 in Cash');
   fireEvent.click(commit());
   await receipt();
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
+});
+
+test('row 37: a restored unpaid sale waits at the cart, and says why, until the products are loaded', async () => {
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  await page.close();
+  const storeSettings = { ...noTaxSettings, preventOverselling: true };
+  const reloaded = await openPage({ storeSettings, products: [], productsLoaded: false, status: 'syncing' });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(screen.getByTestId('cart-stock-waiting').textContent).toContain('Products are still loading');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-commit')).toBeNull();
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+  reloaded.show({ storeSettings, productsLoaded: true });
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $10.00 in Cash');
 });

@@ -85,7 +85,7 @@ import { OpenOrderTabs, stripCartIds } from './open-order-tabs';
 import { OpenOrdersList } from './open-orders-list';
 import { PanelResizeHandle } from './panel-resize-handle';
 import { CartWithSettings } from './cart-settings';
-import { CartConditionsNotice } from './cart-conditions-notice';
+import { CartConditionsNotice, StockWaitingNotice } from './cart-conditions-notice';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { OpenSaleReceipt } from './open-sale-receipt';
 import { KeyboardShortcutsSheet } from './keyboard-shortcuts-sheet';
@@ -241,11 +241,13 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const startTender = useTenderStart(sale, { register, say: sayAtTill,
     orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
+  const paymentCounts = sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided');
+  // The products are not read yet, or none is stored and their download has not ended: stock cannot be checked.
+  const stockWaiting = props.storeSettings.preventOverselling === true && props.productsLoaded === false && !paymentCounts;
   function startTenderChecked(method: 'cash' | 'external') {
     // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
-    if (sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided')) return startTender(method);
-    // The catalogue has not emitted yet, so stock cannot be checked.
-    if (props.storeSettings.preventOverselling === true && props.productsLoaded === false) {
+    if (paymentCounts) return startTender(method);
+    if (stockWaiting) {
       cartLogger.info('Checkout blocked, stock not loaded');
       return;
     }
@@ -463,7 +465,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
           {/* B7: quantity and price open keypad popovers, as v2's cart/cells/quantity-keypad.tsx and cart/cells/price.tsx do. */}
           <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
-            notice={<CartConditionsNotice unmet={unmet}
+            notice={stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} /> : <CartConditionsNotice unmet={unmet}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} />}
             taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}

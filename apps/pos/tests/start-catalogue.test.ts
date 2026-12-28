@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
-import { resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
+import { createTallyDatabase, resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
@@ -17,6 +17,7 @@ vi.mock('@tallyui/database', async importOriginal => {
     ...actual, startCatalogueReconcile: vi.fn(options => actual.startCatalogueReconcile(options)),
     startReplication: vi.fn(options => actual.startReplication(options)),
     resetCollection: vi.fn(options => actual.resetCollection(options)),
+    createTallyDatabase: vi.fn(options => actual.createTallyDatabase(options)),
   };
 });
 
@@ -893,6 +894,29 @@ test('a store without products is ready once its first download ends', async () 
   try {
     await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
     expect(await heldIds(catalogue)).toEqual([]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a start whose look for a stored product fails closes the database, and the next start succeeds', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const broken = new Error('the products could not be read');
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  let opened: Awaited<ReturnType<typeof createTallyDatabase>> | undefined;
+  vi.mocked(createTallyDatabase).mockImplementationOnce(async options => {
+    opened = await original(options);
+    vi.spyOn(opened.products, 'findOne').mockReturnValueOnce({ exec: () => Promise.reject(broken) } as never);
+    return opened;
+  });
+  await expect(startCatalogue(session, { storage })).rejects.toBe(broken);
+  // Outside production RxDB lets a second start open the same name again, so the open database is asked for itself.
+  expect(opened?.closed).toBe(true);
+  const catalogue = await startCatalogue(session, { storage });
+  try {
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual(allIds);
   } finally {
     await catalogue.stop();
   }

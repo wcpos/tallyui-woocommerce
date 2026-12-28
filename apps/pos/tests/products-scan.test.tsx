@@ -162,12 +162,13 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
     {column.render(catalogue[0])}<PortalHost /></>);
   const trigger = screen.getByTestId('product-edit-basePrice');
   const before = trigger.textContent;
-  fireEvent.click(trigger);
-  expect(screen.getByTestId('product-edit-basePrice-dialog').contains(document.activeElement)).toBe(true);
   // The keypad has to go before the screen acts on the code: at the last digit, not by an Escape that could close what the scan opened.
   const toastsAtEscape: number[] = [];
   const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') toastsAtEscape.push(getToasts().length); };
-  document.addEventListener('keydown', listen, true);
+  // On window and before the keypad opens: once closed, the keypad stops keys there for 150 ms, and none would reach document.
+  window.addEventListener('keydown', listen, true);
+  fireEvent.click(trigger);
+  expect(screen.getByTestId('product-edit-basePrice-dialog').contains(document.activeElement)).toBe(true);
   let beforeEnter: unknown;
   vi.useFakeTimers();
   try {
@@ -180,7 +181,7 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
     }
   } finally {
     vi.useRealTimers();
-    document.removeEventListener('keydown', listen, true);
+    window.removeEventListener('keydown', listen, true);
   }
   expect(beforeEnter).toEqual({ keypad: null, toasts: 0 });
   expect(toastsAtEscape.filter(count => count > 0)).toEqual([]);
@@ -188,4 +189,5 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
   expect(edit.commit).not.toHaveBeenCalled();
   expect(trigger.textContent).toBe(before);
   expect(search()).toBe('4711');
+  expect(toasts()).toEqual([{ title: 'Barcode scanned: 4711', description: '0 products found locally', type: 'info' }]);
 });

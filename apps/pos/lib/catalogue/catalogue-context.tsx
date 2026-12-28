@@ -10,6 +10,7 @@ import type { Catalogue } from './start-catalogue';
 interface CatalogueContextValue {
   catalogue: Catalogue | null;
   products: any[];
+  // The products were read, and some are stored or their download has ended (a store may have none).
   productsLoaded?: boolean;
   status: 'idle' | 'starting' | 'syncing' | 'ready' | 'error';
   // Percent of the start done, only while status is 'starting'.
@@ -66,16 +67,21 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         active.current = { catalogue: started, token: initialSession.tokens.accessToken };
         setValue({ catalogue: started, products: [], productsLoaded: false, status: 'syncing' });
         // The WooCommerce schema does not index name, so sort the plain documents here.
+        let read = false;
         subscriptions.push(started.db.products.find({ selector: {} }).$.subscribe(docs => {
+          read = true;
           const products = docs.map(doc => doc.toJSON()).sort((a, b) => a.name.localeCompare(b.name));
-          setValue(previous => ({ ...previous, products, productsLoaded: true }));
+          setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || previous.status === 'ready' }));
         }));
         subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
+          // As for the start's own 401 below: without a hold, one on the products alone shows no way to sign in.
+          if (notice?.code === 'unauthorized' && active.current) latestHold.current(active.current.token);
         }));
         // Readiness follows the current products replication, so a Clear and Refresh holds the till at syncing.
         subscriptions.push(started.productsReady$.subscribe(ready => {
-          if (!disposed) setValue(previous => ({ ...previous, status: ready ? 'ready' : 'syncing' }));
+          if (disposed) return;
+          setValue(previous => ({ ...previous, status: ready ? 'ready' : 'syncing', productsLoaded: read && (ready || previous.products.length > 0) }));
         }));
       } catch (error) {
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.

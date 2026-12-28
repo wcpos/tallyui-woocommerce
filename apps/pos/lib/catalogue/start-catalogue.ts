@@ -130,6 +130,12 @@ export async function startCatalogue(
     [SYNC_CADENCE_COLLECTION]: syncCadenceCollection(),
     [REQUEST_METRICS_COLLECTION]: requestMetricsCollection(),
   });
+  // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
+  // Looked up before anything else holds the database, so a failed look leaves nothing open.
+  const noProducts = await db.products.findOne().exec().then(product => !product, async (error: unknown) => {
+    await db.close().catch(() => {});
+    throw error;
+  });
   const metricsStore = persistRequestMetrics(requestMetrics, request_metrics);
   const cadenceProfile = await readSyncCadence(syncCadence);
   // Also local only (v2 device-local schema); the Print Dialog stays in memory, never stored.
@@ -141,8 +147,6 @@ export async function startCatalogue(
   const { pullBatchSize } = cadenceProfile;
   const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };
   const couponOptions = { collection: db.coupons, adapter: connector.replication!.coupons!, context, pullBatchSize };
-  // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
-  const noProducts = !await db.products.findOne().exec();
   // A collection that was ever reset resumes under its generation's checkpoint.
   let replication = startReplication({ ...productOptions, generation: await replicationGeneration(db.products) });
   let couponReplication = startReplication({ ...couponOptions, generation: await replicationGeneration(db.coupons) });

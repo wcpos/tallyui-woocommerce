@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { BehaviorSubject, of } from 'rxjs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { SessionHoldBanner } from '../components/session-hold-banner';
 import { loadCashiers, saveCashiers, saveSession, SessionExpiredError } from '../lib/auth/session';
@@ -227,4 +228,40 @@ test('a new token that is refused too holds the session until there is another o
   await nextRenewal();
   await waitFor(() => expect(startedWith()).toEqual(['access', 'fresh', 'fresher']));
   expect(screen.getByTestId('held').textContent).toBe('false');
+});
+
+/** A catalogue that started; the returned function sends a notice of its products download. */
+async function startedTill() {
+  const notice$ = new BehaviorSubject<{ code: string; fixedBy: 'till' | 'store' } | undefined>(undefined);
+  mocks.startCatalogue.mockResolvedValue({
+    db: { products: { find: () => ({ $: of([]) }) } }, notice$, productsReady$: of(false),
+    stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+  });
+  renderTill();
+  await waitFor(() => expect(notice$.observed).toBe(true));
+  return (code: string, fixedBy: 'till' | 'store') => act(() => notice$.next({ code, fixedBy }));
+}
+
+test('a 401 on the products download holds the session and offers Log in', async () => {
+  const notify = await startedTill();
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  notify('unauthorized', 'till');
+  expect(screen.getByTestId('held').textContent).toBe('true');
+  expect(screen.getByTestId('session-hold-login')).not.toBeNull();
+});
+
+test('a 401 on the products download holds a session whose token was renewed after the start', async () => {
+  seedRenewals(null, 'fresh');
+  const notify = await startedTill();
+  await nextRenewal();
+  expect([sessionApi.session?.tokens.accessToken, screen.getByTestId('held').textContent]).toEqual(['fresh', 'false']);
+  notify('unauthorized', 'till');
+  expect(screen.getByTestId('held').textContent).toBe('true');
+});
+
+test.each([['forbidden', 'store'], ['till_update_required', 'till']] as const)('the notice %s of the products download holds nothing', async (code, fixedBy) => {
+  const notify = await startedTill();
+  notify(code, fixedBy);
+  expect(screen.getByTestId('held').textContent).toBe('false');
+  expect(screen.queryByTestId('session-hold-banner')).toBeNull();
 });
