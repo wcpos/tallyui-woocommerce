@@ -54,6 +54,9 @@ const shippingChanges = [
 const walkIn: PosOrder = { ...sale, customer: null, sentVersion: 4 };
 const veraAnswer = { customer: guest, billingAddress: { ...veraBilling, email: vera.email } };
 const veraBuyer = { billing: veraBilling, email: vera.email };
+const leftOut: PosOrder = { ...sale, sentVersion: 12, localWarnings: omitted.localWarnings, customer: null };
+const allEmpty = { ...empty, shippingAddress: {} };
+const veraTown = { name: vera.name, billing: town };
 const earlier: PosOrder = { ...walkIn, customer: { ...veraBuyer, name: vera.name } };
 
 const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
@@ -149,6 +152,10 @@ const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
     { ...sent, localWarnings: omitted.localWarnings, customer: { billing: veraBilling } }, empty, null],
   ["no shipping address in the answer keeps a guest's shipping name", { ...sent, customer: sam }, emailOnly,
     { name: 'Sam Ship', email: vera.email, taxIds: ids }],
+  ["a left-out customer's own name stays when a sent company is cleared", { ...leftOut, customer: veraTown }, allEmpty,
+    { name: vera.name }],
+  ['a left-out customer sent without the address stays whole', { ...leftOut, sentVersion: 3, customer: veraTown }, allEmpty,
+    veraTown],
 ];
 
 test.each(cases)('storeBuyer: %s', (_, held, snapshot, expected) => {
@@ -177,6 +184,12 @@ const reads: [string, PosOrder, [OrderEditSnapshot, PosOrder['customer']][]][] =
     { ...sent, customer: { shipping, email: vera.email, taxIds: ids } },
     [[{ customer: guest, billingAddress: { firstName: 'Sam', lastName: 'Ship', email: vera.email } },
       { billing: { firstName: 'Sam', lastName: 'Ship' }, email: vera.email, taxIds: ids }]]],
+  ['a left-out customer gets a shipping name and a tax id, then both are cleared', leftOut, [
+    [{ customer: guest, billingAddress: {}, shippingAddress: shipping, taxIds: replacement }, { shipping, taxIds: replacement }],
+    [allEmpty, null]]],
+  ['a left-out customer gets a company, then it is cleared', leftOut, [
+    [{ customer: guest, billingAddress: town, shippingAddress: {}, taxIds: [] }, { billing: town }],
+    [allEmpty, null]]],
 ];
 
 test.each(reads)('storeBuyer reads: %s', (_, held, steps) => {

@@ -39,7 +39,8 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
       (!company || company === old?.billing?.company?.trim());
   const same = id === (old?.id ?? null) && (id !== null || sameGuest);
   const billing = address(bill), shipping = address(ship);
-  if (!cleared && !storeHadName && !id && !billing && !shipping && !bill?.email &&
+  // The till keeps a buyer it had to leave out, unless the store had an address of theirs: that is the store's to clear.
+  if (!(sentAddresses && (old?.billing || old?.shipping)) && !storeHadName && !id && !billing && !shipping && !bill?.email &&
     held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
 
   const email = bill ? bill.email : same && old?.email;
