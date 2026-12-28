@@ -156,14 +156,19 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   function clear() { set(''); setValue(initial); }
 
+  // An order as the store holds it now takes its older copy's place in the list and in the open sheet.
+  function show(fresh: StoreOrder) {
+    setOrders(current => current.map(order => order.id === fresh.id ? fresh : order));
+    setViewing(current => current?.id === fresh.id ? fresh : current);
+  }
+
   // v2's Sync (order-actions.tsx:57-79): re-read this one order and redraw the sheet and its row; a failure keeps both.
   async function sync(id: string) {
     setSyncing(true);
     try {
       const fresh = await history!.get!(id);
       if (!fresh) throw new Error('The store has no such order');
-      setOrders(current => current.map(order => order.id === id ? fresh : order));
-      setViewing(current => current?.id === id ? fresh : current);
+      show(fresh);
     } catch { toast({ type: 'warning', title: ORDER_REFRESH_FAILED }); }
     finally { setSyncing(false); }
   }
@@ -256,7 +261,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} /> : undefined}
+        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show} /> : undefined}
         onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
     </View>
