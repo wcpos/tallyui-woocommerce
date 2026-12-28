@@ -1,5 +1,5 @@
 import { roundMicrosToMinor, type DayRange, type PosOrder } from '@tallyui/pos';
-import { rangeBounds } from './sales-room';
+import { inStoreRange } from './sales-room';
 
 export type ProductFigure = { key: string; productId: string; name: string; quantity: number; amountMinor: number };
 
@@ -12,11 +12,10 @@ export function lineGrossMinor(order: PosOrder, line: PosOrder['lines'][number])
 }
 
 /** v2 reports/cards/aggregate.ts topProducts: tax-inclusive amounts and units; productId is kept for the Categories card. */
-export function productFigures(orders: readonly PosOrder[], options: { currency: string; range: DayRange }): ProductFigure[] {
-  const { startIso, endIso } = rangeBounds(options.range);
+export function productFigures(orders: readonly PosOrder[], options: { currency: string; range: DayRange; zone?: string }): ProductFigure[] {
   const rows = new Map<string, ProductFigure>();
   for (const order of orders) {
-    if (order.currency !== options.currency || order.createdAt < startIso || order.createdAt >= endIso) continue;
+    if (order.currency !== options.currency || !inStoreRange(new Date(order.createdAt), options.range, options.zone)) continue;
     for (const line of order.lines) {
       const key = line.variantId || line.productId || line.name || '';
       let row = rows.get(key);

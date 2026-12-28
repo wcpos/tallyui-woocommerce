@@ -21,6 +21,8 @@ import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { buildReceiptIdentity } from '../lib/receipts/receipt-identity';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
+import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { pickReceiptTemplate, receiptPaperWidth, receiptStoreTax, receiptTemplateIdFor, renderedStoreReceipt, type StoreReceiptTax } from '../lib/receipts/store-receipt';
 import { useStoreTemplates } from '../lib/receipts/use-store-templates';
 import { useOutbox } from '../lib/sale/outbox-context';
@@ -138,6 +140,7 @@ export function SaleScreen(props: SaleScreenProps): JSX.Element {
 
 function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
   const storeMoney = useStoreMoney();
   const { connector, currency, parkedCarts, mailer, receiptEmails } = props;
   const [viewState, setViewState] = useCatalogueView();
@@ -521,6 +524,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             onLoad={() => setFrameLoaded(orderId)} /> : <>
           {/* The sale's own currency (the till's, so a no-op today), by the same rule as the Orders screen's receipt. */}
           <StoreMoneyFor currency={receiptCurrency}><Receipt order={sale.stage.order} posOrder={receiptOrder} store={{ name: props.storeName }}
+            formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
             cashier={props.cashierName} registerId={REGISTER_ID} newSale={sale.newSale}
             doneLabel={doneLabel} /></StoreMoneyFor>
           {receiptCoupons.length ? (

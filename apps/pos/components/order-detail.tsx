@@ -7,6 +7,7 @@ import { customerInitials } from '../lib/customers/customer-table';
 import { orderCustomerName } from '../lib/orders/customer-name';
 import { wooStatusLabel } from '../lib/orders/order-history';
 import { orderIdentity, type KnownIdentity } from '../lib/orders/order-identity';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { useIsWide } from '../lib/layout/wide';
 import { ListErrorBoundary } from './inline-error-boundary';
 import { SheetCloseButton } from './sheet';
@@ -103,6 +104,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
   order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; known?: KnownIdentity;
 }) {
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
   const wide = useIsWide();
   const close = <SheetCloseButton testID="dialog-footer-close" className={wide ? undefined : 'w-full'} onPress={onClose} />;
   const receipt = <Button testID="order-modal-receipt" variant="outline" className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={onReceipt}><Text>Receipt</Text></Button>;
@@ -138,7 +140,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, kn
             <Text className="shrink text-sm text-foreground">{statusLabel}</Text>
           </View>
           {/* v2's OrderIdentity (orders/edit/view.tsx:33-70) at the key rank (text/ladder.ts:14). */}
-          <Text testID="order-modal-identity" className="text-sm text-muted-foreground">{orderIdentity(order, known, new Date())}</Text>
+          <Text testID="order-modal-identity" className="text-sm text-muted-foreground">{orderIdentity(order, known, new Date(), zone)}</Text>
         </View>
 
         <Section title="Items" testID="order-modal-items">

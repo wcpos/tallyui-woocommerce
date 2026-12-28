@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -68,6 +68,18 @@ test('product editing requires all plural grants and variation editing also need
   expect(deriveUserCapabilities({ known: true, granted })).toMatchObject({ canEditProducts: true, canEditVariations: false });
   expect(deriveUserCapabilities({ known: true, granted: [...granted, 'edit_product'] }).canEditVariations).toBe(true);
   expect(deriveUserCapabilities({ known: true, granted: granted.filter(c => c !== 'edit_others_products') }).canEditProducts).toBe(false);
+});
+
+test.each<{ name: string; cashier: CashierCapabilities; may: boolean }>([
+  { name: 'no registry, not listed', cashier: { known: true, granted: [] }, may: true },
+  { name: 'registry false, not listed', cashier: { known: true, granted: [], registry: false }, may: true },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable' }, may: true },
+  { name: 'registry false, unread list', cashier: { known: false, reason: 'Unavailable', registry: false }, may: true },
+  { name: 'registry, listed', cashier: { known: true, granted: ['edit_woocommerce_pos_stock'], registry: true }, may: true },
+  { name: 'registry, not listed', cashier: { known: true, granted: ['edit_products'], registry: true }, may: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, may: false },
+])('C1: editing stock with $name is $may', ({ cashier, may }) => {
+  expect(canEditStock(cashier)).toBe(may);
 });
 
 test('explains unknown and denied creation, and leaves permitted creation unblocked', () => {

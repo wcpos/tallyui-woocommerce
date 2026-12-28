@@ -17,10 +17,10 @@ export const createdViaLabel = (createdVia?: string): string =>
  * v2's OrderIdentity (orders/edit/view.tsx): when · store · cashier · created via. An id this till has no name for is
  * shown as the id, never as the name it knows. v2 draws created via as an icon with the word in a tooltip; this writes the word.
  */
-export function orderIdentity(order: Pick<StoreOrder, 'placedAt' | 'storeId' | 'cashierId' | 'createdVia'>, known: KnownIdentity, now: Date): string {
+export function orderIdentity(order: Pick<StoreOrder, 'placedAt' | 'storeId' | 'cashierId' | 'createdVia'>, known: KnownIdentity, now: Date, zone?: string): string {
   const { storeId, cashierId, createdVia } = order;
   return [
-    dateTimeLabel(order.placedAt, now),
+    dateTimeLabel(order.placedAt, now, zone),
     storeId && Number(storeId) > 0 ? (String(known.store?.id) === String(storeId) && known.store?.name) || String(storeId) : '',
     cashierId && String(cashierId) !== '0' ? cashierNameFor(known.cashiers ?? [], String(cashierId)) : '',
     createdViaLabel(createdVia),

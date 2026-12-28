@@ -2,11 +2,13 @@ import { View } from 'react-native';
 import { Text } from '@tallyui/components';
 import type { ReceiptIdentity as Identity } from '../lib/receipts/receipt-identity';
 import { formatPrintedAt, useReceiptPrintedAt } from '../lib/receipts/use-receipt-printed-at';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 
 export function ReceiptCopyLine({ count }: { count: number }) {
   const at = useReceiptPrintedAt();
+  const zone = useStoreZone();
   // v2's copy line (default-thermal-template.ts:132-134): {{i18n.copy}} {{fiscal.reprint_count}} · {{order.printed.datetime}}.
-  return <Text testID="receipt-copy" className="text-center font-bold">{`COPY ${count} · ${formatPrintedAt(at)}`}</Text>;
+  return <Text testID="receipt-copy" className="text-center font-bold">{`COPY ${count} · ${formatPrintedAt(at, zone)}`}</Text>;
 }
 
 export function ReceiptIdentity({ identity }: { identity: Identity }) {
