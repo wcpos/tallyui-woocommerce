@@ -28,7 +28,7 @@ const FINISHED = 'Order 115 finished this sale.';
 /** `over` lies on the real sale, for the app and the library pane alike; `real` is the sale under it, with spies on its money calls. */
 const till = vi.hoisted(() => ({
   over: {} as Partial<Sale>, listeners: new Set<() => void>(), real: undefined as Sale | undefined, skipComplete: false,
-  setTender: vi.fn(), addTender: vi.fn(), cancelTender: vi.fn(),
+  setTender: vi.fn(), addTender: vi.fn(), cancelTender: vi.fn(), complete: vi.fn(),
 }));
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
@@ -42,13 +42,13 @@ vi.mock('@tallyui/pos', async importOriginal => {
       setTender: tender => { till.setTender(tender); return sale.setTender(tender); },
       addTender: tender => { till.addTender(tender); return sale.addTender(tender); },
       cancelTender: () => { till.cancelTender(); return sale.cancelTender(); },
-      complete: () => till.skipComplete ? Promise.resolve() : sale.complete(),
+      complete: () => { till.complete(); return till.skipComplete ? Promise.resolve() : sale.complete(); },
     };
   };
   return { ...pos, useSale };
 });
 const lay = (over: Partial<Sale>) => act(() => { till.over = over; till.listeners.forEach(listener => listener()); });
-const forget = () => [till.setTender, till.addTender, till.cancelTender].forEach(spy => spy.mockClear());
+const forget = () => [till.setTender, till.addTender, till.cancelTender, till.complete].forEach(spy => spy.mockClear());
 
 beforeEach(() => {
   till.over = {}; till.skipComplete = false; forget();
@@ -73,8 +73,9 @@ const panes = ['single', 'split'] as const;
 type Pane = (typeof panes)[number];
 const ids = { single: { pane: 'checkout-tender', keys: 'checkout', take: 'checkout-commit' }, split: { pane: 'split-tender', keys: 'tender', take: 'tender-take' } };
 
-/** Four Espresso ($12.00) at checkout, or still in the cart, with the toasts drawn, when `checkout` is false. `held` is taken in cash in the split pane first, since the single pane takes no part payment. */
-async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available', checkout = true, sold = 1200 }: { held?: number; before?: Partial<Sale>; status?: OnlineStatus; checkout?: boolean; sold?: number } = {}) {
+/** Four Espresso ($12.00) at checkout, or still in the cart, with the toasts drawn, when `checkout` is false. `held`, one payment or a list, is taken in cash in the split pane first, since the single pane takes no part payment. */
+async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available', checkout = true, sold = 1200 }: { held?: number | number[]; before?: Partial<Sale>; status?: OnlineStatus; checkout?: boolean; sold?: number } = {}) {
+  const legs = [held].flat().filter(minor => minor > 0);
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: sold } })),
   }));
@@ -90,17 +91,19 @@ async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-we
       </OutboxProvider>
     </SessionProvider>
   </OnlineStatusContext.Provider>;
-  const { rerender } = render(ui(pane === 'split' || held > 0));
+  const { rerender } = render(ui(pane === 'split' || legs.length > 0));
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 4);
   lay(before);
   if (!checkout) return send;
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  if (held) {
+  if (legs.length) {
     till.skipComplete = held === 1200; // Paid in full, the split pane would complete the sale by itself.
-    await takeLeg(held);
-    await waitFor(() => expect(taken()).toEqual([held]));
+    for (const [i, minor] of legs.entries()) {
+      await takeLeg(minor);
+      await waitFor(() => expect(taken()).toEqual(legs.slice(0, i + 1)));
+    }
     till.skipComplete = false;
     rerender(ui(pane === 'split'));
   }
@@ -296,3 +299,43 @@ test.each([
   await tryTake('single', 300);
   await expectSold(send, 300);
 }, 20_000);
+
+/** The open question: its title, whether it says that money has to go back, its lines, and the confirm and the other button. */
+function question() {
+  const text = (id: string) => screen.getByTestId(id).textContent;
+  return {
+    title: screen.getByTestId('cancel-payment').firstElementChild!.textContent,
+    goesBack: screen.queryByText('Money already taken has to go back to the customer:') !== null,
+    lines: screen.getAllByTestId(/^checkout-cancel-leg-/).map(line => line.textContent),
+    confirm: text('checkout-cancel-confirm'), keep: text('checkout-cancel-keep-going'),
+  };
+}
+const HELD_LINE = '$4.00 is in the finished order. Do not give it back.';
+const CANCEL_TEXTS = { title: 'Cancel this payment?', confirm: 'Cancel payments', keep: 'Keep taking payment' };
+
+test.each(panes.flatMap(pane => [
+  { row: 1, pane, held: [400], asked: { title: 'Clear this sale?', goesBack: false, lines: [HELD_LINE], confirm: 'Clear this sale', keep: 'Go back' } },
+  { row: 2, pane, held: [400, 300], asked: { ...CANCEL_TEXTS, goesBack: true, lines: [HELD_LINE, 'Return $3.00 cash to the customer'] } },
+]))('817c row $row, $pane: the $4.00 the finished order holds is not given back', async ({ pane, held, asked }) => {
+  const send = await openTill(pane, { held });
+  lay({ finishedElsewhere: FINISHED, heldElsewhere: [till.real!.order.payments[0].id] });
+  fireEvent.click(screen.getByTestId(pane === 'single' ? 'checkout-close' : 'checkout-cancel-payment'));
+  expect(question()).toEqual(asked);
+  till.skipComplete = true;
+  fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
+  await waitFor(() => expect(till.complete).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('cancel-payment')).toBeNull();
+  await expectNothingTaken(send, [400]);
+  expect(till.real!.order.payments.map(p => [p.amountMinor, legStatus(p)])).toEqual([[400, 'captured'], [300, 'voided']].slice(0, held.length));
+  expect(till.complete).toHaveBeenCalledTimes(1);
+  expect(till.cancelTender).not.toHaveBeenCalled();
+}, 20_000);
+
+test.each(panes.flatMap(pane => [{ row: 4, pane, heldElsewhere: [] }, { row: 5, pane, heldElsewhere: ['u'] }]))(
+  '817c row $row, $pane: Remove on a payment without a time asks to check the finished order', async ({ pane, heldElsewhere }) => {
+    await openTill(pane);
+    // The single pane's Close asks only about payments with a time, so Remove is the way to the question in both.
+    lay({ finishedElsewhere: FINISHED, heldElsewhere, order: { ...till.real!.order, payments: [{ id: 'u', method: 'cash', amountMinor: 400, status: 'captured' }] } });
+    fireEvent.click(screen.getByTestId('checkout-remove-leg-u'));
+    expect(question()).toEqual({ ...CANCEL_TEXTS, goesBack: false, lines: ['$4.00 Cash. Check the finished order before giving this back.'] });
+  }, 20_000);
