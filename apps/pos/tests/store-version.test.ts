@@ -150,6 +150,22 @@ test('a late answer after stop settles nothing, even after start answers a new c
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test('a call after stop settles nothing, even after start answers a new caller', async () => {
+  const read = vi.fn(async () => store);
+  const version = storeVersion(read, unknown);
+  const settled = vi.fn();
+  version.stop();
+  void version.getMaxOrderCreateVersion().then(settled, settled);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(settled).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  version.start();
+  expect(await version.getMaxOrderCreateVersion()).toBe(14);
+  expect(read).toHaveBeenCalledOnce();
+  expect(settled).not.toHaveBeenCalled();
+});
+
 test('three failed reads including a throw log the beginning and end of one wait', async () => {
   const warn = vi.spyOn(outboxLogger, 'warn');
   const info = vi.spyOn(outboxLogger, 'info');

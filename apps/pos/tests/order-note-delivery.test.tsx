@@ -103,14 +103,19 @@ test.each([
 test('a cash sale shows why it waits and retries when the till comes online', async () => {
   vi.spyOn(CatalogueContext, 'useCatalogue').mockReturnValue({ catalogue: null, products, status: 'ready' });
   let available = false;
+  let releasePush!: () => void;
+  const pushResponse = new Promise<void>(resolve => { releasePush = resolve; });
   const fetchStub = vi.fn<typeof fetch>(async input => {
     const url = String(input);
     if (url.endsWith('/stores')) return Response.json(stores);
     if (url.endsWith('/status')) return available ? Response.json({ capabilities: [] }) : Response.json({}, { status: 500 });
     if (url.endsWith('/site')) return Response.json({ wcpos_version: '2.0.11' });
-    if (url.endsWith('/push/orders')) return Response.json({
-      document: { id: 115, status: 'pending', total: '3.000000' }, currentRevision: 'r1',
-    }, { status: 201 });
+    if (url.endsWith('/push/orders')) {
+      await pushResponse;
+      return Response.json({
+        document: { id: 115, status: 'pending', total: '3.000000' }, currentRevision: 'r1',
+      }, { status: 201 });
+    }
     if (url.endsWith('/payments')) return Response.json({ revision: 'r2' });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -142,7 +147,10 @@ test('a cash sale shows why it waits and retries when the till comes online', as
   available = true;
   act(() => { window.dispatchEvent(new Event('offline')); });
   act(() => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(posts().filter(([url]) => String(url).endsWith('/push/orders'))).toHaveLength(1));
   await waitFor(() => expect(screen.queryByTestId('sync-status-store-unread')).toBeNull());
+  expect(within(screen.getByTestId('sync-status')).getByText('1 sale waiting to sync')).not.toBeNull();
+  releasePush();
   await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
   expect(posts().filter(([url]) => String(url).endsWith('/push/orders'))).toHaveLength(1);
 }, 20_000);

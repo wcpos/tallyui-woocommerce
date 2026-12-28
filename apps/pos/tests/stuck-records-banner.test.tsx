@@ -74,6 +74,15 @@ test('unread settings alone show nothing when no sale waits', () => {
   expect(screen.queryByTestId('db-attention-panel')).toBeNull();
 });
 
+test('unread settings show no reason or Retry when the only sale was refused', () => {
+  openOutbox([], { pending: 0, rejected: 1 });
+  mocks.outbox.storeUnread = true;
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('1 record needs attention');
+  expect(screen.queryByTestId('db-attention-reason')).toBeNull();
+  expect(screen.queryByTestId('db-attention-retry')).toBeNull();
+});
+
 test('one stuck record reads singular, with its reason and "A sale" when the outbox has no such order', () => {
   openOutbox([{ commandId: 'cmd-missing', since: 1000, reason: 'Server error 500' }]);
   render(<StuckRecordsBanner />);
