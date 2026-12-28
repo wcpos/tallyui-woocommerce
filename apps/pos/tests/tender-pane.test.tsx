@@ -1004,7 +1004,8 @@ test("#809 the split pane opened before the store has answered takes the store's
   expect((await screen.findByTestId('tender-method-pos_cash')).getAttribute('aria-selected')).toBe('true');
   expect(text('tender-take')).toBe('Take $12.00 in Cash');
   await pressTake(true);
-  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 })]);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 1200, tenderedMinor: 1200, changeMinor: 0 })]);
+  expect((await stored()).map(({ payments }) => payments)).toEqual([[expect.objectContaining({ method: 'cash', methodId: 'pos_cash' })]]);
 }, 20_000);
 
 // Single: before #809 the free frame's button was off, so nothing reached the library and it refused nothing. Split: guard.
