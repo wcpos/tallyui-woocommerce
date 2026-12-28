@@ -16,3 +16,12 @@ export function zoneParts(date: Date, zone?: string): { key: string; hour: numbe
   const parts = Object.fromEntries(format.formatToParts(date).map(({ type, value }) => [type, value]));
   return { key: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), minute: Number(parts.minute) };
 }
+
+/** The store's zone for the library, which throws on one the browser does not know: then, as with none, the device's. */
+export function libraryZone(zone?: string): string {
+  if (zone) zoneParts(new Date(0), zone);
+  return zone && formats.has(zone) ? zone : 'device';
+}
+
+/** The calendar day before a `yyyy-MM-dd` day. */
+export const dayBefore = (day: string) => new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);

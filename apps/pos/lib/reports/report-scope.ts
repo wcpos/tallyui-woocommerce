@@ -1,6 +1,6 @@
 // The reports screen's two scopes (reports-screen.tsx): the sales period and the closures list.
 import { clampClosureScope, comparisonRange, daysOf, presetRange, selectClosureRows, type Closure, type DatePreset, type DayRange, type RegisterSession } from '@tallyui/pos';
-import { zoneParts } from '../time/store-zone';
+import { libraryZone, zoneParts } from '../time/store-zone';
 import { isMultiDay, rangeBounds, type Compare } from './sales-room';
 
 /** The Sales room's period: the preset's range from the day the screen opened, the comparison range (yesterday or the
@@ -38,14 +38,14 @@ export function periodNow(range: DayRange, multiDay: boolean, now: Date, zone?: 
 
 /** The Closures room's rows (every register this till was at: the closures were all made on this device), and the open register session that counts beside them. */
 export function closuresScope(rows: Closure[], scope: {
-  range: DayRange; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null;
+  range: DayRange; storeKey: string; cashier: string | null; today: string; active: RegisterSession | null; zone?: string;
 }): { closures: Closure[]; openSession: RegisterSession | null } {
-  const { range: closuresRange, storeKey, cashier: closuresCashier, today, active } = scope;
+  const { range: closuresRange, storeKey, cashier: closuresCashier, today, active, zone } = scope;
   // `selectClosureRows` matches `cashier` against a closure's `closed_by`, the user id as a string; All passes none.
   const closures = selectClosureRows(rows, clampClosureScope({
     from: closuresRange.from, to: closuresRange.to, registerId: '', storeKey,
     cashier: closuresCashier ?? undefined,
-  }, today), 'device');
+  }, today), libraryZone(zone));
   // v2 closures/index.tsx: an open session has no closer yet, so its opener stands in for the cashier;
   // v2 closure-list.tsx `inPeriod`: it counts only when the period spans today.
   const openSession = active && (closuresCashier === null || active.opened_by === closuresCashier)

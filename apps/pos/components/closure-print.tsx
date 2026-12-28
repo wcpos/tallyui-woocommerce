@@ -3,6 +3,8 @@ import { Platform, View } from 'react-native';
 import { Text } from '@tallyui/components';
 import { minorUnitDigits, moneyFromMajor } from '@tallyui/core';
 import { useFormatStoreMoney, type FormatStoreMoney } from '../lib/money/store-money';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { libraryZone } from '../lib/time/store-zone';
 import { buildClosureDocument, buildXReportDocument, type Closure, type ClosureContext, type RegisterSession, type labelKeys } from '@tallyui/pos';
 
 const labels: Record<keyof typeof labelKeys, string> = {
@@ -40,10 +42,10 @@ const labels: Record<keyof typeof labelKeys, string> = {
 type FormatMoney = FormatStoreMoney;
 
 /**
- * The local closure/X-report document context: device timezone, the store's currency, the English labels, and the
+ * The local closure/X-report document context: the store's zone (the device's without one), the store's currency, the English labels, and the
  * report's major-unit amounts in the store's money format through the component's bound formatter.
  */
-export function closureContext(storeName: string, currency: string, locale: string, formatMoney: FormatMoney, expected?: Record<string, number>): ClosureContext {
+export function closureContext(storeName: string, currency: string, locale: string, formatMoney: FormatMoney, expected?: Record<string, number>, zone?: string): ClosureContext {
   const exponent = minorUnitDigits(currency);
   const tag = locale.replaceAll('_', '-');
   const money = (value: string): string => {
@@ -51,7 +53,7 @@ export function closureContext(storeName: string, currency: string, locale: stri
     return (amount && formatMoney(amount, tag)) ?? value;
   };
   const ctx: ClosureContext = {
-    store: { name: storeName }, currency, exponent, locale: tag, timezone: 'device', expected,
+    store: { name: storeName }, currency, exponent, locale: tag, timezone: libraryZone(zone), expected,
     printedAt: new Date().toISOString(), formatMoney: value => value === '' ? '' : money(value), i18n: labels,
   };
   return ctx;
@@ -70,7 +72,7 @@ export function ClosurePrint({ kind, closure, expected, storeName, currency, loc
     document.head.appendChild(style);
     return () => style.remove();
   }, [preview]);
-  const ctx = closureContext(storeName, currency, locale, formatMoney, expected);
+  const ctx = closureContext(storeName, currency, locale, formatMoney, expected, useStoreZone());
   const { closure: report, store, register, order, i18n } = kind === 'x' ? buildXReportDocument(closure, ctx) : buildClosureDocument(closure, ctx);
   const { breakdowns } = report;
   const openedBy = kind === 'x' ? closure.opened_by : report.opened_by;
