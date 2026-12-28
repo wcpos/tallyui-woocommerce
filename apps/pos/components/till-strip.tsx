@@ -6,6 +6,8 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { formatClosureDate, replacedOrderIds, type Closure, type PosOrder } from '@tallyui/pos';
 import { useIsWide } from '../lib/layout/wide';
 import { useRegister } from '../lib/register/register-context';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { dayBefore, libraryZone } from '../lib/time/store-zone';
 import { PrintIcon } from './report-chips';
 import { openedAtLabel } from './session-card';
 import { ChevronRightIcon } from './icons';
@@ -31,6 +33,8 @@ export function TillStrip({ orders, currency, locale, resolveCashierName, onPrin
   onOpenClosures?(): void;
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
+  const timezone = libraryZone(zone);
   const register = useRegister();
   const phone = !useIsWide();
   const roomy = useWindowDimensions().width >= ROOMY_MIN_WIDTH;
@@ -90,16 +94,14 @@ export function TillStrip({ orders, currency, locale, resolveCashierName, onPrin
     );
   }
 
-  const f = closure ? formatClosureDate(closure.closed_at, { timezone: 'device', locale }) : null;
+  const f = closure ? formatClosureDate(closure.closed_at, { timezone, locale }) : null;
   let heading = '';
   if (f) {
-    const now = new Date();
-    const today = formatClosureDate(now.toISOString(), { timezone: 'device', locale }).date_ymd;
-    const yesterday = formatClosureDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toISOString(), { timezone: 'device', locale }).date_ymd;
-    heading = f.date_ymd === today ? 'Today' : f.date_ymd === yesterday ? 'Yesterday' : `${f.weekday_short} ${Number(f.day)} ${f.month_short}`;
+    const today = formatClosureDate(new Date().toISOString(), { timezone, locale }).date_ymd;
+    heading = f.date_ymd === today ? 'Today' : f.date_ymd === dayBefore(today) ? 'Yesterday' : `${f.weekday_short} ${Number(f.day)} ${f.month_short}`;
   }
   const since = active
-    ? `since ${openedAtLabel(session.opened_at_gmt, locale)} · ${session.opened_by ? resolveCashierName(session.opened_by) : 'Cashier'}`
+    ? `since ${openedAtLabel(session.opened_at_gmt, locale, zone)} · ${session.opened_by ? resolveCashierName(session.opened_by) : 'Cashier'}`
     : closure && f ? `Closed ${f.time} · ${closure.closed_by ? resolveCashierName(closure.closed_by) : 'Cashier'}` : '';
   const printable = bound && (active ? !register.blind : !!closure);
   const lastLine = closure && f && <Text testID={onOpenClosure ? undefined : 'till-last-closure'} className="text-muted-foreground">

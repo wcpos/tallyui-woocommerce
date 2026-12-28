@@ -203,7 +203,7 @@ export async function startCatalogue(
     // The till can sell without its coupons, so records the store refuses end each wait, the initial replication
     // included: the pull keeps retrying them. Products have nothing to sell, so they wait. After stop() nothing ends.
     const refused$ = name === 'products' ? NEVER : state.notice$.pipe(
-      filter(notice => notice?.fixedBy === 'store' && !stopped),
+      filter(notice => notice?.fixedBy === 'store'),
       map((notice): never => { throw Object.assign(new Error('The store refused the coupons'), { code: notice!.code }); }),
     );
     const until = <T>(wait: ObservableInput<T>) => firstValueFrom(merge(wait, refused$));
@@ -225,7 +225,9 @@ export async function startCatalogue(
     if (name === 'products') products$.next(replication = state);
     else couponReplication = state;
     restart(name);
-    const synced = downloaded(name, state);
+    // The one place that keeps it pending after stop(), whichever wait it stood at: RxDB's cancel empties the pull on
+    // its way, so awaitInSync() resolves with nothing stored.
+    const synced = downloaded(name, state).finally(() => stopped ? new Promise<never>(() => {}) : undefined);
     watchReady(name, state, synced);
     return { synced };
   }

@@ -3,6 +3,8 @@ import { ScrollView, View } from 'react-native';
 import { Path } from 'react-native-svg';
 import { Button, createSvgIcon, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, IconButton, Text, XIcon } from '@tallyui/components';
 import { useFormatStoreMoney } from '../lib/money/store-money';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { libraryZone } from '../lib/time/store-zone';
 import { buildClosureDocument, deriveSettled, formatClosureDate, type Closure, type Correction } from '@tallyui/pos';
 import { useIsWide } from '../lib/layout/wide';
 import { resultText, resultWord, signedMoney } from './closure-list';
@@ -36,11 +38,12 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
   onClose(): void;
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
   const wide = useIsWide();
   const money = (amount: number) => formatMoney({ amount, currency }, locale) ?? '';
   const minus = (minor: number) => minor ? `−${money(Math.abs(minor))}` : money(0);
   const { settled, touched } = deriveSettled(closure, corrections);
-  const { closure: report, register } = buildClosureDocument({ ...closure, expected: settled.expected }, closureContext(storeName, currency, locale, formatMoney));
+  const { closure: report, register } = buildClosureDocument({ ...closure, expected: settled.expected }, closureContext(storeName, currency, locale, formatMoney, undefined, zone));
   const b = closure.breakdowns;
   const payment_methods = b.payment_methods as Record<string, { sales_minor?: number; refunds_minor?: number }> | undefined;
   const opening_float = b.opening_float as { expected_minor?: number | null; counted_minor?: number | null } | undefined;
@@ -145,7 +148,7 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
               <Text className="font-semibold">{c.type === 'recount' ? 'Recount' : c.type === 'late_sale' ? 'Late sale' : 'Late movement'}</Text>
               <Text>{`${c.actor.name}${c.approver ? ` · Approved by ${c.approver.name}` : ''}`}</Text>
               <Text>{c.reason}</Text>
-              <Text className="text-muted-foreground">{formatClosureDate(c.created_at, { timezone: 'device', locale }).datetime}</Text>
+              <Text className="text-muted-foreground">{formatClosureDate(c.created_at, { timezone: libraryZone(zone), locale }).datetime}</Text>
             </View>)}
           </>}
         </ScrollView>

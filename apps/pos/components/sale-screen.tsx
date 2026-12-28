@@ -427,7 +427,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
-        ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined) } : undefined}
+        ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined, zone) } : undefined}
       // On a narrow screen the register panel lives in the cart pane, so the door selects the Cart tab first
       // (setCartOpen(true)); on a wide screen both panes are up and setCartOpen changes nothing.
       onOpenDrawer={register?.enabled ? () => { setCartOpen(true); setRegisterPanelOpen(true); } : undefined}

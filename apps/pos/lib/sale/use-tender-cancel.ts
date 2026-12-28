@@ -79,7 +79,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   }
 
   async function removeLeg(id: string) {
-    if (sale.saving) { sale.removeTender(id); return; }
+    if (sale.saving) return;
     const payment = sale.order.payments.find(payment => payment.id === id);
     if (!payment || legStatus(payment) === 'voided' || removing.current.has(id)) return;
     if (payment.takenAt !== undefined && cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
@@ -92,14 +92,15 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   }
 
   function requestCancel() {
-    if (sale.order.payments.some(p => legStatus(p) !== 'voided') && !sale.saving) setCancelling(true);
+    if (sale.saving) return;
+    if (sale.order.payments.some(p => legStatus(p) !== 'voided')) setCancelling(true);
     else sale.cancelTender();
   }
 
   return { cancelling, voidError, requestCancel, removeLeg,
     keepPayments: () => setCancelling(false),
     confirmCancel: async () => {
-      if (sale.saving) { setCancelling(false); sale.cancelTender(); return; }
+      if (sale.saving) { setCancelling(false); return; }
       if (cancelRunning.current) return;
       cancelRunning.current = true;
       try {

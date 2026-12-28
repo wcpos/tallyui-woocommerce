@@ -1015,3 +1015,42 @@ test('E5: a products sync that rejects leaves productsDownloaded$ false; a later
     await catalogue.stop();
   }
 });
+
+// The order that ends awaitInSync() without a download, held by hand: 1. the initial replication ends on an empty page
+// (sign-in refused); 2. the new token's pull is on its way and the call stands at awaitInSync(); 3. stop() cancels the
+// replication; 4. the pull is answered, RxDB takes it as an empty page and awaitInSync() resolves.
+test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) waits at awaitInSync() for a pull on its way leaves the call pending', async name => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  const current = () => name === 'products' ? catalogue.replication : catalogue.couponReplication;
+  const before = current();
+  const asked = vi.fn();
+  const answer = Promise.withResolvers<Response>();
+  till.answer = (url, token) => {
+    if (!url.pathname.endsWith(`/${name}`)) return undefined;
+    if (token === 'Bearer t1') return refused(401);
+    // The coupons' list is answered: it leads to the records.
+    return name === 'products' || url.searchParams.has('include') ? (asked(), answer.promise) : undefined;
+  };
+  const ended = vi.fn();
+  void catalogue.clearAndSync(name).then(ended, ended);
+  await vi.waitFor(() => expect(current()).not.toBe(before));
+  await current().awaitInitialReplication();
+  const inSync = vi.spyOn(current(), 'awaitInSync');
+  catalogue.setAccessToken('t2');
+  await vi.waitFor(() => {
+    expect(asked).toHaveBeenCalled();
+    // The products' second wait is the one that turns productsDownloaded$ true.
+    expect(inSync).toHaveBeenCalledTimes(name === 'products' ? 2 : 1);
+  });
+  expect(ended).not.toHaveBeenCalled();
+  const stopped = catalogue.stop();
+  answer.resolve(refused(403));
+  await stopped;
+  // RxDB does say it is in sync, to every wait; the call must not pass that on.
+  for (const { value } of inSync.mock.results) await expect(value).resolves.toBe(true);
+  await settle();
+  expect(ended).not.toHaveBeenCalled();
+  // A stopped download never counts as finished.
+  if (name === 'products') expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
+  expect(seen).toEqual([true, false]);
+});

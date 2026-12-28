@@ -22,8 +22,8 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
-  const { result } = renderHook(() => useTenderCancel(sale, context));
-  return { result, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert };
+  const { result, rerender } = renderHook(() => useTenderCancel(sale, context));
+  return { result, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -186,4 +186,26 @@ test('a refused return clears the old error and stops before the next payment', 
   expect(result.current.cancelling).toBe(true);
   expect(voidTender).not.toHaveBeenCalled();
   expect(bulkInsert).toHaveBeenCalledTimes(1);
+});
+
+test('#817 row 9: while the sale saves, removeLeg, requestCancel and confirmCancel touch neither the sale nor the voids', async () => {
+  const { result, startSaving, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert } = setup([takenCash('a', 400)]);
+  act(() => result.current.requestCancel());
+  expect(result.current.cancelling).toBe(true);
+  startSaving();
+  await act(async () => { await result.current.removeLeg('a'); });
+  await act(async () => { await result.current.confirmCancel(); });
+  expect(result.current.cancelling).toBe(false);
+  act(() => result.current.requestCancel());
+  for (const call of [voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert]) expect(call).not.toHaveBeenCalled();
+  expect(result.current.cancelling).toBe(false);
+});
+
+test('#817 row 9: a sale already saving at the first press opens no question and gives no payment back', async () => {
+  const { result, startSaving, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert } = setup([takenCash('a', 400)]);
+  startSaving();
+  act(() => result.current.requestCancel());
+  expect(result.current.cancelling).toBe(false);
+  await act(async () => { await result.current.removeLeg('a'); });
+  for (const call of [voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert]) expect(call).not.toHaveBeenCalled();
 });
