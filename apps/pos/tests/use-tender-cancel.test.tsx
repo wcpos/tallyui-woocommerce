@@ -35,7 +35,8 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
     rerender();
     return order;
   };
-  return { result, order, changeSale, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
+  const showReceipt = () => { sale.stage = { kind: 'receipt' }; rerender(); };
+  return { result, order, changeSale, showReceipt, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -379,6 +380,43 @@ test('831c row 10', async () => {
   expect(voidEarlierCash).toHaveBeenCalledTimes(1);
   for (const call of [bulkInsert, voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
   expect(result.current.voidError).toBeUndefined();
+});
+
+test('831c row 11', async () => {
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender, removeTender, cancelTender, complete } = setup([earlier]);
+  const payout = Promise.withResolvers<boolean>();
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  const pending = result.current.removeLeg(earlier.id);
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    payout.resolve(true);
+    await pending;
+  });
+  expect(bulkInsert).toHaveBeenCalledTimes(1);
+  expect(bulkInsert.mock.calls[0][0]).toMatchObject([{ saleId: 'sale-1', paymentId: earlier.id }]);
+  expect(open.payments).toEqual([earlier]);
+  expect(voidEarlierCash).toHaveBeenCalledTimes(1);
+  for (const call of [voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(result.current.voidError).toBeUndefined();
+
+  await act(async () => { await result.current.removeLeg(earlier.id); });
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id], [earlier.id]]);
+});
+
+test('831c row 12', async () => {
+  const { result, showReceipt, bulkInsert, voidTender } = setup([timed]);
+  const write = Promise.withResolvers<Awaited<ReturnType<typeof bulkInsert>>>();
+  bulkInsert.mockReturnValueOnce(write.promise);
+  const pending = result.current.removeLeg(timed.id);
+  const [rows] = bulkInsert.mock.calls[0];
+  showReceipt();
+  expect(voidTender).not.toHaveBeenCalled();
+  await act(async () => {
+    write.resolve({ success: rows, error: [] });
+    await pending;
+  });
+  expect(voidTender.mock.calls).toEqual([[timed.id]]);
 });
 
 const server: Payment = { ...untimed(400), method: 'external', captureMode: 'server' };
