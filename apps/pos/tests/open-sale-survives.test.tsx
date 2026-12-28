@@ -7,10 +7,11 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { EARLIER_CASH_UNKNOWN_SESSION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { createOrderBuilder, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
+import { heldMinor } from '../components/tender-pane';
 import { Toaster } from '../components/toaster';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { PENDING_KEY, saveSession } from '../lib/auth/session';
@@ -621,6 +622,120 @@ test('row 22: a sale paid in full completes with every method of the store switc
 });
 
 const type = (keys: string) => { for (const key of keys) fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key }); };
+
+test.each([
+  [1, 'cash', 'captured', 'pos_cash', 'Take $6.00 in Cash',
+    [{ method: 'cash', amountMinor: 400 }, { method: 'cash', amountMinor: 600, changeMinor: 0 }]],
+  [2, 'cash', 'captured', 'pos_card', 'Take $6.00 in Card',
+    [{ method: 'cash', amountMinor: 400 }, { method: 'external', amountMinor: 600 }]],
+  [4, 'external', 'captured', 'pos_cash', 'Take $6.00 in Cash',
+    [{ method: 'external', amountMinor: 400 }, { method: 'cash', amountMinor: 600 }]],
+  [7, 'cash', 'failed', 'pos_cash', 'Take $10.00 in Cash',
+    [{ method: 'cash', amountMinor: 1000 }]],
+] as const)('#814 row %i: untimed %s (%s) followed by %s', async (_row, method, status, tile, label, payments) => {
+  await reloadWithFourHeld({}, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].method = method;
+    draft.payments[0].status = status;
+  });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await checkout(tile);
+  expect(commit().textContent).toBe(label);
+  fireEvent.click(commit());
+  await receipt();
+  expect(await orders().find().exec()).toMatchObject([{ totalMinor: 1000, payments }]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toMatchObject([payments]);
+});
+
+test('#814 row 3: with untimed $4 held, $20 cash gives $14 change before and after Take', async () => {
+  await reloadWithFourHeld({}, draft => { delete draft.payments[0].takenAt; });
+  await screen.findByTestId('cart-restored');
+  await checkout('pos_cash');
+  for (const key of '2000') fireEvent.click(screen.getByTestId(`checkout-keypad-key-${key}`));
+  expect(screen.getByTestId('checkout-entry-hint').textContent).toBe('Change $14.00');
+  expect(commit().textContent).toBe('Take $6.00 in Cash');
+  fireEvent.click(commit());
+  await receipt();
+  expect(screen.getByTestId('receipt-change-due').textContent).toBe('Change $14.00');
+  const payments = [
+    { method: 'cash', amountMinor: 400, changeMinor: 0 },
+    { method: 'cash', amountMinor: 600, tenderedMinor: 2000, changeMinor: 1400 },
+  ];
+  expect(await orders().find().exec()).toMatchObject([{ totalMinor: 1000, payments }]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toMatchObject([payments]);
+});
+
+test('#814 row 5: untimed $10 completes the sale alone', async () => {
+  await reloadWithFourHeld({}, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].amountMinor = 1000;
+  });
+  await openCheckout();
+  expect(commit().textContent).toBe('Complete sale');
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toMatchObject([[{ method: 'cash', amountMinor: 1000 }]]);
+});
+
+test('#814 row 8: untimed pending $4 leaves $6 due but prevents completion', async () => {
+  await reloadWithFourHeld({}, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].status = 'pending';
+  });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await checkout('pos_cash');
+  expect(commit().textContent).toBe('Take $6.00 in Cash');
+  fireEvent.click(commit());
+  expect(await within(screen.getByTestId('checkout-tender')).findByText(PAYMENT_IN_MOTION)).not.toBeNull();
+  expect(await storedOrders()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test.each(['Close', 'Escape'] as const)('#814 row 10: %s after Card lists and voids only the untimed $4', async key => {
+  await reloadWithFourHeld({}, draft => { delete draft.payments[0].takenAt; });
+  await screen.findByTestId('cart-restored');
+  const { id } = (await drafts())[0].payments[0];
+  await checkout('pos_card');
+  leave[key]();
+  const listed = within(await screen.findByTestId('cancel-payment')).getAllByTestId(/^checkout-cancel-leg-/);
+  expect(listed.map(leg => leg.textContent)).toEqual([expect.stringContaining('$4.00')]);
+  fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
+  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $6.00 in Card');
+  expect(await voids()).toBe(0);
+  leave[key]();
+  fireEvent.click(await screen.findByTestId('checkout-cancel-confirm'));
+  await screen.findByTestId('cart-checkout');
+  await waitFor(async () => expect((await drafts())[0].payments).toMatchObject([{ id, status: 'voided', amountMinor: 400 }]));
+  expect(await voids()).toBe(1);
+  expect(await orders().database.collections.tender_voids.find().exec()).toMatchObject([{ paymentId: id, amountMinor: 400 }]);
+});
+
+test('#814 row 11: untimed $4 held lets the tiles follow the store’s next answer', async () => {
+  const page = await reloadWithFourHeld({}, draft => {
+    delete draft.payments[0].takenAt;
+    storeSends([cashRow, cardRow]);
+  });
+  await openCheckout();
+  await screen.findByTestId(CARD);
+  expect(tiles()).toEqual([CASH, CARD]);
+  storeSends([off(cashRow), cardRow]);
+  page.show({ connector: createWooCommerceConnector() });
+  await waitFor(() => expect(keptMethods()).toEqual(['pos_card']));
+  expect(tiles()).toEqual([CARD]);
+  expect(commit().textContent).toBe('Take $6.00 in Card');
+});
+
+test.each([['failed', 'refunded', 0], ['pending', undefined, 400]] as const)(
+  '#814 row 12: a held %s partial counts for %s resolution as %i', (status, resolution, expected) => {
+    const order = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } }).getSnapshot();
+    const partial = { chargedMinor: 200, status: 'captured' as const, providerRefs: {}, resolution };
+    const payments = [{ id: 'card', method: 'external', amountMinor: 400, status, partial }];
+    expect(heldMinor({ order: { ...order, payments }, tenderHeld: () => true })).toBe(expected);
+  });
 
 test('#793 row 1: a sale paid in full takes no typed amount and shows no change', async () => {
   await reloadWithFourHeld({}, draft => { draft.payments[0].amountMinor = 1000; });

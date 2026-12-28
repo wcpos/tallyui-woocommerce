@@ -6,7 +6,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
-import type { Order, TenderKey, TenderState, useSale } from '@tallyui/pos';
+import type { TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
@@ -64,9 +64,9 @@ export function useElapsed(active: boolean, ms: number): boolean {
   return active && elapsed;
 }
 
-/** What the taken, unvoided payments hold; a preset is not taken yet. */
-export function heldMinor(payments: Order['payments']): number {
-  return payments.reduce((sum, p) => sum + (p.takenAt !== undefined && legStatus(p) !== 'voided' ? p.amountMinor : 0), 0);
+/** Match the library's card preset calculation. A refunded partial stays held with status failed and holds no money. */
+export function heldMinor(sale: Pick<ReturnType<typeof useSale>, 'order' | 'tenderHeld'>): number {
+  return sale.order.payments.reduce((sum, p) => sum + (sale.tenderHeld(p.id) && legStatus(p) !== 'voided' && !p.partial?.resolution ? p.amountMinor : 0), 0);
 }
 
 /** The single pane's save. Called above the wide and the phone layout, so a layout change loses neither what was tendered nor a running save. */
@@ -118,7 +118,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
   // once card presets its payment).
-  const paid = heldMinor(sale.order.payments);
+  const paid = heldMinor(sale);
   const balance = sale.order.totalMinor - paid;
   const settled = balance <= 0 && (paid > 0 || sale.order.totalMinor === 0);
   /** Then there is no money entry: only the button and Close. */
