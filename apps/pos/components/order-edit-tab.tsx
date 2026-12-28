@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Button, Loader, OrderEditForm, Text, type OrderEditCustomer } from '@tallyui/components';
+import { Button, Loader, OrderEditForm, Text, type OrderEditCustomer, type OrderEditRowName } from '@tallyui/components';
 import type { Customer, StoreOrder, SyncContext } from '@tallyui/core';
 import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
 import type { CustomerSource } from '../lib/customers/customer-source';
@@ -13,6 +13,9 @@ import { CustomerPicker } from './customer-picker';
 // The store recalculates these on address changes (WooCommerce is_editable plus the plugin's pos-partial).
 // This till never makes a pos-open order.
 const UNPAID_STATUSES = ['pending', 'on-hold', 'pos-partial'];
+const rowNames = {
+  customer: 'customer', status: 'status', note: 'note', billingAddress: 'billing address', shippingAddress: 'shipping address',
+};
 
 function orderCustomer(customer: Customer | null): OrderEditCustomer {
   const billingAddress = { ...customer?.billing };
@@ -25,7 +28,8 @@ function orderCustomer(customer: Customer | null): OrderEditCustomer {
     shippingAddress: customer?.shipping ?? {}, taxIds: customer?.taxIds ?? [] };
 }
 
-export function OrderEditTab({ connector, context, customers, order, storageDegraded, canEditOrderStatus, onOrder, onSaving }: {
+export function OrderEditTab({ connector, context, customers, order, storageDegraded, canEditOrderStatus, onOrder, onSaving, onUnsaved }: {
+  onUnsaved(rows: readonly string[]): void;
   customers: CustomerSource | null;
   connector: UseOrderEditOptions['connector']; context: SyncContext; order: StoreOrder; storageDegraded: boolean; canEditOrderStatus: boolean; onOrder(order: StoreOrder): void; onSaving(saving: boolean): void;
 }) {
@@ -55,12 +59,32 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
   const [saves, setSaves] = useState(0);
   useEffect(() => { if (saves && orderRead === 'failed') toast({ type: 'warning',
     title: 'Saved, but this order could not be read again. What you see may be out of date. Press Sync.' }); }, [saves]);
-  const counted = <T, R>(row?: OrderEditRowProps<T> & R) => row?.onSave ? { ...row,
+  const [unsaved, setUnsaved] = useState<readonly OrderEditRowName[]>([]);
+  const [saving, setSaving] = useState<OrderEditRowName | null>(null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; onUnsaved([]); };
+  }, [onUnsaved]);
+  useEffect(() => {
+    onUnsaved(unsaved.filter(name => name !== saving).map(name => rowNames[name]));
+  }, [unsaved, saving, onUnsaved]);
+  const counted = <T, R>(name: OrderEditRowName, row?: OrderEditRowProps<T> & R) => row?.onSave ? { ...row,
     onSave: async (change: { from: T; to: T }) => {
       onSaving(true);
-      const answer = await row.onSave!(change).finally(() => onSaving(false));
-      if (answer.kind === 'saved' || answer.kind === 'already') setSaves(count => count + 1);
-      return answer;
+      setSaving(name);
+      let saved = false;
+      try {
+        const answer = await row.onSave!(change);
+        saved = answer.kind === 'saved' || answer.kind === 'already';
+        if (saved) setSaves(count => count + 1);
+        return answer;
+      } finally {
+        onSaving(false);
+        setSaving(null);
+        if (!mounted.current && !saved) toast({ type: 'error', title: `Order #${order.reference}: the ${rowNames[name]} was not saved.`,
+          description: 'Open the order again to check it.' });
+      }
     } } : row;
 
   if (edit.kind === 'open') {
@@ -68,24 +92,24 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
     const addressReason = status && !UNPAID_STATUSES.includes(status.value) ? null
       : sale === 'unsent' ? 'This till has not finished sending this sale. Its addresses can be changed after that.'
       : saleReason;
-    const customer = addressReason === null ? counted(row) : row && {
+    const customer = addressReason === null ? counted('customer', row) : row && {
       ...row, onSave: undefined, reason: row.reason ?? (sale === 'unsent'
         ? 'This till has not finished sending this sale. Its customer can be changed after that.'
         : addressReason) };
     return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-      <OrderEditForm note={edit.form.note}
+      <OrderEditForm note={counted('note', edit.form.note)} onUnsavedChange={setUnsaved}
         billingAddress={addressReason === null
-          ? counted(billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
+          ? counted('billingAddress', billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
           : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}
         customer={customer ? { ...customer, renderPicker: customers ? ({ selected, onSelect, disabled }) => (
           <CustomerPicker source={customers} face="select" label="Customer" testID="order-edit-customer-select" disabled={disabled}
             customer={selected.id === null ? null : { id: selected.id, name: selected.label }}
             onPick={picked => onSelect(orderCustomer(picked))} onChange={() => onSelect(orderCustomer(null))} />
         ) : undefined } : undefined}
-        status={statusReason === null ? counted(edit.form.status) : edit.form.status && {
+        status={statusReason === null ? counted('status', edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
           reason: edit.form.status.reason ?? statusReason }}
-        shippingAddress={addressReason === null ? counted(shippingAddress) : shippingAddress && {
+        shippingAddress={addressReason === null ? counted('shippingAddress', shippingAddress) : shippingAddress && {
           ...shippingAddress, onSave: undefined, reason: shippingAddress.reason ?? addressReason }}
         locked={edit.form.locked} />
     </ScrollView>;
