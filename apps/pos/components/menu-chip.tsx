@@ -1,7 +1,7 @@
 // v2's Reports menu chip (WCPOS monorepo `packages/core/src/screens/main/reports/menu-chip.tsx`): the chip shows the
 // current choice, pressing it opens a menu of choices, and a chip off its default carries a clear that puts it back.
-import { useEffect, useState, type ComponentType } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useState, type ComponentType } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Text, type SvgIconProps } from '@tallyui/components';
 import { Popover } from '@tallyui/primitives';
 import { chipInkClassName, chipToneClassName } from './catalogue-filter-chips';
@@ -29,13 +29,6 @@ export function MenuChip({ name, icon: Icon, value, defaultValue, choices, onCha
     if (next !== value) onChange(next);
     setOpen(false);
   };
-  // Escape closes the open menu on web, as TallyUI's LinePopover does.
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open]);
   // The primitives' Popover, wired as LinePopover is, so a press on the overlay outside the menu closes it.
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>

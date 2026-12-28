@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { ConnectorUnauthorizedError, CustomerServiceError, customerTraits } from '@tallyui/core';
 import type { Customer } from '@tallyui/core';
 import type { CustomerSummary } from '@tallyui/pos';
@@ -56,8 +56,6 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
   const request = useRef(0);
   // The default list (search '') for this open, shared by the open and every short query until close.
   const defaults = useRef<Promise<Customer[]> | null>(null);
-  const row = useRef<View>(null);
-  const panel = useRef<View>(null);
 
   function openPanel() {
     setOpen(true);
@@ -123,25 +121,10 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
     void load(trimmed.length < 2 ? '' : trimmed);
   }
 
-  // Web: a press outside the chip and the panel, or Escape, dismisses it (TallyUI 3.18's PopoverContent has neither).
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const inside = (target: EventTarget | null) => [row.current, panel.current]
-      .some(node => (node as unknown as Element | null)?.contains(target as Node));
-    const onPointerDown = (event: Event) => { if (!inside(event.target)) close(); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown, true); // capture: 4.0.0's open CustomerSelect list stops Escape
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [open]);
-
   // v2 cart/customer.tsx: a muted label, then the same chip as the products column's filter pills. v2 cart-header.tsx:
   // the chip opens a dropdown over the cart (a Combobox of CustomerSearch withGuest), with no create in it.
   return (
-    <View ref={row} className={face === 'select' ? 'w-full' : 'flex-row items-center gap-2'}>
+    <View className={face === 'select' ? 'w-full' : 'flex-row items-center gap-2'}>
       {face === 'chip' && <Text className="text-muted-foreground">Customer</Text>}
       <Popover open={open} onOpenChange={next => { if (next) openPanel(); else close(); }}>
         <PopoverTrigger asChild disabled={disabled}>
@@ -164,7 +147,7 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
           )}
         </PopoverTrigger>
         {/* Keep the search field anchored because the phone keyboard would cover a bottom sheet. */}
-        <PopoverContent ref={panel} testID="customer-select-panel" sheet={false} align="start" className="w-80 gap-2">
+        <PopoverContent testID="customer-select-panel" sheet={false} align="start" className="w-80 gap-2">
           {/* v2 lists Guest first in the customer search, even when the order already is a guest. */}
           <Pressable accessibilityRole="button" testID="customer-option-guest" className="flex-row items-center gap-2"
             onPress={() => { if (disabled) return; onChange(null); close(); }}>

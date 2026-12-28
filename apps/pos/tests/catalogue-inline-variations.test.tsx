@@ -131,6 +131,18 @@ test('Escape closes an open popover without adding', () => {
   expect(onAddEntry).not.toHaveBeenCalled();
 });
 
+test('a touch that scrolls outside keeps the popover open, and a tap outside closes it without adding', () => {
+  const { onAddEntry } = renderView();
+  openPopover();
+  fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+  fireEvent.pointerCancel(document.body, { pointerType: 'touch' });
+  expect(popover()).not.toBeNull();
+  fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+  fireEvent.click(document.body, { detail: 1 });
+  expect(popover()).toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
 test('in a category level Escape closes only the popover; the level stays', () => {
   view({ browseBy: 'categories', variationsStyle: 'inline' });
   const { onAddEntry } = renderView();

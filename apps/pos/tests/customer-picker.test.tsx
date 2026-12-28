@@ -123,6 +123,18 @@ test('a press inside the panel keeps it open', async () => {
   expect(screen.getByTestId('customer-select-panel')).not.toBeNull();
 });
 
+test('a touch that scrolls outside the panel keeps it open, and a tap outside closes it', async () => {
+  const panel = openPicker();
+  await panel.findByLabelText(annaLabel);
+  fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+  fireEvent.pointerCancel(document.body, { pointerType: 'touch' });
+  expect(screen.queryByTestId('customer-select-panel')).not.toBeNull();
+  fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+  fireEvent.click(document.body, { detail: 1 });
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test('the customer chip is in the cart head row, before the + menu', () => {
   render(<SaleScreen storeSettings={noTaxSettings} {...saleProps} customers={source} />);
   const head = screen.getByTestId('cart-head');

@@ -9,7 +9,7 @@
 // API. The collection is replicated from the server. The expiry date and Expires calendar use store days when the zone is known.
 import { useEffect, useState } from 'react';
 import type { ComponentType, JSX, ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
 import { moneyFromDecimalString } from '@tallyui/core';
@@ -279,12 +279,6 @@ function ExpiresPill({ range, now, locale, zone, onChange }: { range?: DayRange;
   const [draft, setDraft] = useState<DayRange>(() => presetRange('today', now, zone ?? 'device'));
   const { width } = useWindowDimensions();
   const wide = width >= NARROW_WIDTH, active = range !== undefined, today = presetRange('today', now, zone ?? 'device').from;
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open]);
   return <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(presetRange('today', now, zone ?? 'device')); setOpen(next); }}>
     <View className={filterChipClassName(active)}>
       <Popover.Trigger asChild><Pressable testID="filter-pill-date_expires_gmt" role="button" className="flex-row items-center gap-1.5">

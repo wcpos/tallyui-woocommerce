@@ -1,7 +1,7 @@
 // v2's Reports date button (WCPOS monorepo `packages/core/src/screens/main/reports/date-button.tsx`): the strip's
 // title, the period bold and its dates muted; pressing it opens the presets.
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Button, Calendar, Text } from '@tallyui/components';
 import { DATE_PRESETS, presetRange, type DatePreset, type DayRange } from '@tallyui/pos';
 import { Popover } from '@tallyui/primitives';
@@ -53,13 +53,6 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone,
     else onCustom?.(draft);
     setOpen(false);
   };
-  // Escape closes the open menu on web, as the menu chips do.
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open]);
   return (
     <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(null); setOpen(next); }}>
       <Popover.Trigger asChild>

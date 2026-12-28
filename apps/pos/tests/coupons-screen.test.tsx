@@ -363,6 +363,15 @@ test('Expires calendar pick applies only the selected days after Done', async ()
   }
 });
 
+test('Escape closes the Expires menu and sets no filter', async () => {
+  await withCoupons();
+  fireEvent.click(screen.getByTestId('filter-pill-date_expires_gmt'));
+  expect(screen.getByTestId('coupons-expires-menu')).not.toBeNull();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByTestId('coupons-expires-menu')).toBeNull();
+  expect(pill('date_expires_gmt')).toBe('Expires');
+});
+
 test('Expires presets move the draft only, and reopening resets it to Today', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 9, 20, 12));
