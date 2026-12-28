@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { TallyConnector } from '@tallyui/core';
-import type { PosOrder, StoreSettingsState } from '@tallyui/pos';
+import { presetRange, type PosOrder, type StoreSettingsState } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { ReportsPeriod } from '../components/reports-period';
 import { ReportsScreen } from '../components/reports-screen';
@@ -177,6 +177,40 @@ test('Today and Done both recognise the Tokyo day', () => {
   fireEvent.click(screen.getByTestId('reports-period-apply'));
   expect(onPreset).toHaveBeenCalledTimes(1);
   expect(onCustom).not.toHaveBeenCalled();
+});
+
+// 23:30 on the device, when the arriving zone is already on the next day. Tokyo is, except on a device within half an hour
+// of it or east of it, where Kiritimati stands in. No zone is a day ahead of a device on Kiritimati's (or Chatham's) own time.
+function openAsZoneArrives() {
+  const at = new Date(2026, 10, 11, 23, 30);
+  const zone = -at.getTimezoneOffset() / 60 < 8.5 ? tokyo : 'Pacific/Kiritimati';
+  const onPreset = vi.fn(), onCustom = vi.fn();
+  const picker = (storeZone?: string) => <><ReportsPeriod preset="today" zone={storeZone} now={at}
+    range={presetRange('today', at, storeZone ?? 'device')} onPreset={onPreset} onCustom={onCustom} /><PortalHost /></>;
+  const view = render(picker());
+  fireEvent.click(screen.getByTestId('reports-period'));
+  const chosen = (date: string) => screen.getByTestId(`reports-period-calendar-day-${date}`).getAttribute('aria-selected');
+  expect(chosen('2026-11-11')).toBe('true');
+  view.rerender(picker(zone));
+  return { onPreset, onCustom, chosen };
+}
+
+test('Done on a calendar nobody touched changes nothing when the zone arrived while it was open', () => {
+  const { onPreset, onCustom, chosen } = openAsZoneArrives();
+  expect.soft([chosen('2026-11-11'), chosen('2026-11-12')]).toEqual(['false', 'true']);
+  fireEvent.click(screen.getByTestId('reports-period-apply'));
+  expect(onPreset).not.toHaveBeenCalled();
+  expect(onCustom).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('reports-period-menu')).toBeNull();
+});
+
+test("a day pressed after the zone arrived is read against the store's presets", () => {
+  const { onPreset, onCustom } = openAsZoneArrives();
+  fireEvent.click(screen.getByTestId('reports-period-calendar-day-2026-11-11'));
+  fireEvent.click(screen.getByTestId('reports-period-apply'));
+  expect(onPreset).toHaveBeenCalledExactlyOnceWith('yesterday');
+  expect(onCustom).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('reports-period-menu')).toBeNull();
 });
 
 async function openReports() {

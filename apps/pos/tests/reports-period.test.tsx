@@ -104,3 +104,13 @@ test.each([['09', 'thisWeek'], ['11', 'today']] as const)('Done recognises %s–
   expect(onCustom).not.toHaveBeenCalled();
   expect(screen.queryByTestId('reports-period-menu')).toBeNull();
 });
+
+test('Done on an untouched custom range closes the menu and changes nothing', () => {
+  const onPreset = vi.fn(), onCustom = vi.fn();
+  render(<><ReportsPeriod preset="custom" range={{ from: '2026-11-02', to: '2026-11-09' }} locale="en-US" now={now} onPreset={onPreset} onCustom={onCustom} /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('reports-period'));
+  fireEvent.click(screen.getByTestId('reports-period-apply'));
+  expect(onPreset).not.toHaveBeenCalled();
+  expect(onCustom).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('reports-period-menu')).toBeNull();
+});

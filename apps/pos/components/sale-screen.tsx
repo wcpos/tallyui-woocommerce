@@ -507,7 +507,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         const storeHtml = Platform.OS === 'web' ? renderedStoreReceipt(storeTemplates, { kind: 'pos', order: receiptOrder }, {
           config: { storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined },
           pricesIncludeTax: saleSettings.pricesIncludeTax,
-          store: receiptStoreTax(props.storeTax && { ...props.storeTax, calcTaxes: saleSettings.taxBasedOn !== undefined }),
+          store: { ...receiptStoreTax(props.storeTax && { ...props.storeTax, calcTaxes: saleSettings.taxBasedOn !== undefined }),
+            ...(zone ? { timezone: zone } : {}) },
         }, templateId) : null;
         const shownTemplate = storeTemplates.status === 'ready' ? pickReceiptTemplate(storeTemplates.templates, templateId) : null;
         // v2 previews and prints at the shown template's paper (use-receipt-document.ts:214-220); the built-in receipt at 80 mm.
