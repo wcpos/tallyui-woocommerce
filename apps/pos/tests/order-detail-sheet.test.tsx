@@ -108,7 +108,16 @@ test('the footer is v2\'s read-only footer: Close then Receipt', () => {
   }
   const text = screen.getByTestId('order-modal').textContent ?? '';
   expect(text).not.toContain('Edit');
-  expect(text).not.toContain('JSON');
+  expect(screen.getByTestId('order-modal-tabs-tab-json').textContent).toBe('JSON');
+});
+
+test('the JSON tab shows the order', () => {
+  sheet(make({ reference: 'WEB-493' }));
+  expect(screen.getByTestId('order-modal-tabs-tab-view').getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByTestId('order-modal-tabs-tab-edit')).toBeNull();
+  fireEvent.click(screen.getByTestId('order-modal-tabs-tab-json'));
+  expect(screen.getByTestId('order-modal-tabs-tab-json').getAttribute('aria-selected')).toBe('true');
+  expect(part('order-modal-tabs-panel-json').getByText('"WEB-493"')).not.toBeNull();
 });
 
 const footerIds = () => Array.from(screen.getByTestId('order-modal-footer').querySelectorAll('[data-testid]'))
