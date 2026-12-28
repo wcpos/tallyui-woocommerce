@@ -92,6 +92,12 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [failed, setFailed] = useState(false);
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
+  const listed = viewing && orders.find(order => order.id === viewing.id);
+  if (viewing && listed && viewing !== listed) {
+    const latest = laterCopy(viewing, listed);
+    if (latest === listed) setViewing(listed);
+    else setOrders(orders.map(order => order === listed ? latest : order));
+  }
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(0); // A count: a save can outlive its closed sheet and overlap the next one's.
   const { term, query: search, type, set } = useSearchTerm();

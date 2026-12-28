@@ -75,12 +75,12 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed))
     orderEdit: { fields: ['customerNote', 'status', 'customer', 'billingAddress', 'shippingAddress'] as const, read, update },
   };
   const orderEdit = { connector, context, storageDegraded: false };
-  const tree = (lock?: 'offline' | 'storage') => (
+  const tree = (lock?: 'offline' | 'storage', source = history) => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={storage}>
         <OrderStoreReady />
         <OnlineStatusContext.Provider value={{ status: lock === 'offline' ? 'offline' : 'online-website-available' }}>
-          <OrdersScreen onBack={() => {}} history={history} storeName={stores[0].name} cashierName="Paul"
+          <OrdersScreen onBack={() => {}} history={source} storeName={stores[0].name} cashierName="Paul"
             orderEdit={!allowed ? undefined : lock === 'storage' ? { ...orderEdit, storageDegraded: true } : orderEdit} />
           <PortalHost />
         </OnlineStatusContext.Provider>
@@ -91,7 +91,7 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed))
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
   fireEvent.click(await screen.findByTestId('history-open-901'));
   if (allowed) fireEvent.click(screen.getByTestId('order-modal-tabs-tab-edit'));
-  return (lock?: 'offline' | 'storage') => rerender(tree(lock));
+  return (lock?: 'offline' | 'storage', source?: typeof history) => rerender(tree(lock, source));
 }
 
 const note = () => screen.getByTestId('order-edit-form-note-input') as HTMLTextAreaElement;
@@ -535,6 +535,21 @@ test('an address the store already had also says once that the order could not b
   expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
 });
 
+test('each save followed by a failed order read warns the cashier', async () => {
+  willSave({ billingAddress: paris });
+  willSave({ billingAddress: { ...billing, city: 'Rome' } });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  await openAddresses();
+  await saveCity('Paris');
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+  dismissToast();
+  expect(toasts()).toEqual([]);
+  await saveCity('Rome');
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(getOrders).toHaveBeenCalledTimes(2);
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
 test('a second save whose order cannot be read keeps the total of the first', async () => {
   willSave({ billingAddress: paris });
   willSave({ billingAddress: { ...billing, city: 'Rome' } });
@@ -609,6 +624,54 @@ test('a page asked for before a save never brings the older order back to the li
   expect(totals()).toEqual(both('$9.00'));
   await press('order-modal-receipt');
   expect(text('receipt-print-area')).toContain('$9.00');
+});
+
+for (const withSync of [true, false]) {
+  test(`a newer page updates the sheet, row and receipt ${withSync ? 'even when an older Sync answers last' : 'without Sync'}`, async () => {
+    const list = vi.fn<(page: number) => Promise<StoreOrderPage>>().mockResolvedValueOnce({ orders: [dated('10:00', 600)], hasMore: true });
+    const answerPage = hold(list);
+    await openAddresses(undefined, list);
+    expect(totals()).toEqual(both('$6.00'));
+    const scroll = screen.getByTestId('orders-scroll');
+    await act(async () => { report(scroll.firstElementChild, 300); report(scroll, 600); });
+    expect(list.mock.calls.map(([page]) => page)).toEqual([1, 2]);
+    const answerSync = withSync ? hold(sync) : undefined;
+    if (answerSync) await press('order-modal-sync');
+    expect(sync).toHaveBeenCalledTimes(withSync ? 1 : 0);
+    await answerPage({ orders: [dated('10:05', 900)], hasMore: false });
+    if (answerSync) await answerSync(dated('10:03', 700));
+    expect(totals()).toEqual(both('$9.00'));
+    await press('order-modal-receipt');
+    expect(text('receipt-print-area')).toContain('$9.00');
+  });
+}
+
+test('a reload keeps the open sheet and puts its newer order back in the list', async () => {
+  const redraw = await openAddresses(dated('10:05', 900));
+  const list = vi.fn<(page: number) => Promise<StoreOrderPage>>();
+  const answerPage = hold(list);
+  redraw(undefined, { list, get: sync });
+  expect(list.mock.calls.map(([page]) => page)).toEqual([1]);
+  expect(screen.queryByTestId('history-901-total')).toBeNull();
+  expect(text('order-modal-total-total')).toBe('Total$9.00');
+  await answerPage({ orders: [dated('10:00', 600)], hasMore: false });
+  expect(totals()).toEqual(both('$9.00'));
+});
+
+test('a page updates another order without changing the open sheet', async () => {
+  const second = { id: '902', reference: '902' };
+  const list = vi.fn<(page: number) => Promise<StoreOrderPage>>().mockResolvedValueOnce({
+    orders: [dated('10:00', 600), dated('10:00', 500, second)], hasMore: true,
+  });
+  const answerPage = hold(list);
+  await openAddresses(undefined, list);
+  expect(text('history-902-total')).toContain('$5.00');
+  const scroll = screen.getByTestId('orders-scroll');
+  await act(async () => { report(scroll.firstElementChild, 300); report(scroll, 600); });
+  expect(list.mock.calls.map(([page]) => page)).toEqual([1, 2]);
+  await answerPage({ orders: [dated('10:05', 900, second)], hasMore: false });
+  expect(text('history-902-total')).toContain('$9.00');
+  expect(totals()).toEqual(both('$6.00'));
 });
 
 test('a Sync answer that is not known to be older is shown', async () => {
