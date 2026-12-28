@@ -7,7 +7,7 @@ import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
-import { CartConditionsNotice } from '../components/cart-conditions-notice';
+import { CartConditionsNotice, StockWaitingNotice } from '../components/cart-conditions-notice';
 import type { UnmetStock } from '../lib/stock/conditions';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -282,3 +282,18 @@ test('E6: with prevent overselling off, neither a missing product nor an unfinis
   fireEvent.click(checkoutButton());
   expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
 }, 20_000);
+
+const unmetLine = (name: string, fix: UnmetStock['fix'] = 'wait'): UnmetStock => ({ lineId: name, name, available: 0, fit: 0, fix });
+
+test('F1: when more than one line waits, the notice names the first and counts the others', () => {
+  const lines = ['Espresso', 'Cold Brew', 'Flat White'].map(name => unmetLine(name));
+  const view = render(<StockWaitingNotice unmet={lines.slice(0, 2)} />);
+  expect(waitingLine()).toBe(espressoWait.replace('Espresso.', 'Espresso and 1 more.'));
+  view.rerender(<StockWaitingNotice unmet={lines} />);
+  expect(waitingLine()).toBe(espressoWait.replace('Espresso.', 'Espresso and 2 more.'));
+});
+
+test('F2: a stored line that is out of stock is neither named nor counted by the notice', () => {
+  render(<StockWaitingNotice unmet={[unmetLine('Flat White', 'remove'), unmetLine('Espresso'), unmetLine('Cold Brew')]} />);
+  expect(waitingLine()).toBe(espressoWait.replace('Espresso.', 'Espresso and 1 more.'));
+});
