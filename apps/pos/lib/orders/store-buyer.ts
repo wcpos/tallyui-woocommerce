@@ -3,6 +3,7 @@ import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { deepEqual } from 'rxdb/plugins/utils';
 import { person } from './customer-name';
+import { addressesSent } from './sent-addresses';
 
 const parts = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
 
@@ -25,9 +26,7 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
   // A name the store had is the store's to clear. On a sale sent without its addresses,
   // a name the till had, typed again in the Edit tab and then cleared, is kept: it still prints for a guest,
   // and for a registered customer whose account could not be read (refreshBuyer reads it).
-  const version = held.sentVersion ?? 0;
-  const codeOnly = held.coupons?.some(coupon => !coupon.carried && !coupon.lines);
-  const sentAddresses = (version >= 11 && !codeOnly) || (version >= 8 && !!held.taxAddress);
+  const sentAddresses = addressesSent(held);
   const oldName = old?.name?.trim();
   const storeHadName = sentAddresses && ((!!bill && oldName === person(old?.billing)) ||
     (!!ship && oldName === person(old?.shipping)));

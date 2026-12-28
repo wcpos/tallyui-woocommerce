@@ -173,8 +173,8 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 78 | Per-line coupon discount display | cells/subtotal | – | UNVISITED | – | – | |
 | 79 | Customer search and pick, guest | cart/cart-header.tsx | W/components/customer-picker.tsx | PARTIAL | behaviour | M | Online search only, no local customers: cannot pick offline |
 | 80 | Add customer from the cart | cart/add-customer.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | S | Name, email, phone; no addresses |
-| 81 | Edit the cart customer's billing and shipping | cart/edit-cart-customer.tsx | L `setAddresses` unwired | MISSING | money | M | |
-| 82 | Tax recalculated by customer address | totals hooks | W sale-screen.tsx:150-152 | PARTIAL | money | S | Only at orderCreate 8 (fork plugin); otherwise shop base |
+| 81 | Edit the cart customer's billing and shipping | cart/edit-cart-customer.tsx | W/components/cart-address-dialog.tsx | PARTIAL | money | M | Address of the sale: done, saved as typed. Missing: "Also save to customer", tax IDs by hand, the billing email. |
+| 82 | Tax recalculated by customer address | totals hooks | W sale-screen.tsx:150-152 | PARTIAL | money | S | Only at orderCreate 8 (fork plugin); otherwise shop base. From order.create 8 a typed address taxes the sale again too |
 | 83 | Tax totals: itemised or single, rate names | cart/totals/taxes.tsx:24-52 | L CartTotal, W/lib/sale/tax-labels.ts | PARTIAL | money | S | Rate names ("CA Tax") are shown since wiring pass 4, for the sale's tax address; a percentage shared by two names (a blank name counts), or unnamed, reads "Tax n%"; v2 names each rate by its id, so two rates at one percentage keep their own names there. The store receipt follows `tax_total_display` (single, itemised) and `calc_taxes` (no breakdown) since #646 (W lib/receipts/store-receipt.ts `receiptStoreTax`). The cart and the built-in receipt are always itemised: v2's single "Total Tax" row is not in 4.2.0 (`@tallyui/components` Cart/Receipt need a `taxTotalDisplay` option). The cart shows "Including tax" or "Excluding tax" beside the tax total |
 | 84 | Cart prices incl or excl tax per `tax_display_cart` | product-total.tsx:25, subtotal.tsx:27 | L order-builder.ts:71,233 | PARTIAL | money | M | The store receipt takes `tax_display_cart` since #646. The cart and the built-in receipt show prices in the mode they are entered in, so a store entering excl and displaying incl shows different figures there (`@tallyui/pos` has no display mode apart from the entry mode) |
 | 85 | Tax exempt | edit-order-meta/tax-exempt-row | none | MISSING | money | M | |
@@ -350,7 +350,7 @@ it until the ruling changes.
 
 ## Counts
 
-- 181 rows: 51 MATCH, 78 PARTIAL, 47 MISSING, 5 UNVISITED. MATCH is 51 of 176 judged, 29%.
+- 181 rows: 51 MATCH, 79 PARTIAL, 46 MISSING, 5 UNVISITED. MATCH is 51 of 176 judged, 29%.
 - The 125 open rows by kind: 74 behaviour, 28 money, 23 look (look is under-counted: code shows structure, not pixels).
 - By size: 58 S, 49 M, 18 L.
 - The 18 L rows: bell feed (13), translations (21), health database (32), mini-apps (36), customer display (43), store gateway tiles (95), order-pay webview (96), smart readers (103), on-device readers (104), real printer output (126), refunds (131), orders on the device (142), order edit (157), product price edit (160), product edit dialog (162), customer open and edit (170), coupon add and edit (175), report scope (176).

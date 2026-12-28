@@ -61,7 +61,7 @@ import { VariantChooser } from './variant-chooser';
 import { CatalogueView, PosBar } from './catalogue-view';
 import type { CatalogueViewProps } from './catalogue-view';
 import type { CustomerSource } from '../lib/customers/customer-source';
-import { CustomerPicker } from './customer-picker';
+import { CartCustomer } from './cart-customer';
 import { TaxBasedOnCaption } from './tax-based-on-caption';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
@@ -479,7 +479,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
-            customer={props.customers ? <CustomerPicker source={props.customers} customer={sale.order.customer ?? null} onChange={assignCustomer} /> : null}
+            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={assignCustomer} orderCreate={orderCreate} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
             checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}
