@@ -146,8 +146,8 @@ test('a category and a brand of one id each read their own name', () => {
   fireEvent.click(screen.getByTestId('filter-pill-brands'));
   fireEvent.click(screen.getByTestId('brand-option-51'));
   fireEvent.click(trigger()!);
-  expect(screen.getByTestId('quick-filter-capture-categories').textContent).toBe('In category: Coffee');
-  expect(screen.getByTestId('quick-filter-capture-brands').textContent).toBe('From brand: Zenith');
+  expect(screen.getByTestId('quick-filter-capture-categories').textContent).toBe('✓In category: Coffee');
+  expect(screen.getByTestId('quick-filter-capture-brands').textContent).toBe('✓From brand: Zenith');
 });
 
 test('a captured name reads as typed, not as HTML', () => {
@@ -155,7 +155,7 @@ test('a captured name reads as typed, not as HTML', () => {
   fireEvent.click(screen.getByTestId('filter-pill-tags'));
   fireEvent.click(screen.getByTestId('tag-option-7'));
   fireEvent.click(trigger()!);
-  expect(screen.getByTestId('quick-filter-capture-tags').textContent).toBe('Tagged: Smith & Sons');
+  expect(screen.getByTestId('quick-filter-capture-tags').textContent).toBe('✓Tagged: Smith & Sons');
 });
 
 test('Close leaves the bar as it was', () => {
