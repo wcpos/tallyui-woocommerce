@@ -16,6 +16,7 @@ import { SessionCard } from '../components/session-card';
 import { TillStrip } from '../components/till-strip';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
+import { drawerVerbs } from '../lib/cashier/sheet-figures';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -168,6 +169,7 @@ test.each<[Zone, string[], typeof early]>([
     <ClosurePanel {...common} storeName="Store" closure={closed} blind={false} onReprint={vi.fn()} onClose={vi.fn()}
       corrections={[{ id: 7, type: 'recount', created_at: at[2]!, actor: { id: 'u2', name: 'Sam' }, approver: null,
         reason: 'Found a note', figures: { counted: { cash: 10000 } } }]} />
+    <PortalHost />
   </>, storeZone);
   for (const line of [`Opened: ${date}, ${times[0]} Paul`, `• ${date}, ${times[1]} — Paid in`, `Closed: ${date}, ${times[3]} Paul`, `Printed: ${date}, ${times[4]}`]) {
     expect(text('closure-print-document')).toContain(line);
@@ -207,18 +209,33 @@ test.each<[Zone, [string, string, string, string], string, string]>([
   expect(text('user-sheet-description')).toBe(`Shop · since ${since} · 1 h 30 m`);
 });
 
-// Row 8.
+// Row 8. The two sales are on either side of the device's midnight. The zone that arrives is more than two hours from the
+// device's, so its midnight is not between them: both sales are then on the store's today, wherever the tests run.
 test("the open cashier's sheet follows the store's zone when it arrives", async () => {
-  setNow('2026-11-10T16:00Z');
+  const signedIn = local(10, 23, 30);
+  const deviceHours = -new Date(signedIn).getTimezoneOffset() / 60;
+  const [arriving, hours] = Math.abs(deviceHours - 9) <= 2 ? [losAngeles, -8] as const : [tokyo, 9] as const;
+  setNow(local(11, 1));
   loading = true;
-  await show(sheet('2026-11-10T14:30Z', '2026-11-10T14:59Z', '2026-11-10T15:01Z'), tokyo);
+  await show(sheet(signedIn, local(10, 23, 59), local(11, 0, 1)), arriving);
   fireEvent.click(screen.getByTestId('register-bar-avatar'));
-  expect(text('user-sheet-sales-today')).not.toBe('Your sales today$0.00');
+  expect(text('user-sheet-sales-today')).toBe('Your sales today$7.00');
+  expect(text('user-sheet-description')).toBe('Shop · since 23:30 · 1 h 30 m');
   loading = false;
   act(() => finishLoading());
   await zoneRead();
-  expect(text('user-sheet-sales-today')).toBe('Your sales today$7.00');
-  expect(text('user-sheet-description')).toBe('Shop · since 23:30 · 1 h 30 m');
+  const since = new Date(Date.parse(signedIn) + hours * 3_600_000).toISOString().slice(11, 16);
+  expect(since).not.toBe('23:30');
+  expect(text('user-sheet-sales-today')).toBe('Your sales today$12.00');
+  expect(text('user-sheet-description')).toBe(`Shop · since ${since} · 1 h 30 m`);
+});
+
+// The sale screen reads these verbs while it draws, so one bad stamp must not stop the till.
+test.each([
+  ['open', { opened_at_gmt: 'not a time' }, /^Pay in · Pay out · Close register$/],
+  ['counting', { opened_at_gmt: '2026-11-10T14:30Z', counting_started_at_gmt: 'not a time' }, /^Counting since .+ · back to the count$/],
+])('the drawer of an %s session keeps its verbs when its stamp is no time', (status, stamps, verbs) => {
+  expect(drawerVerbs({ session: { status, ...stamps } }, undefined, tokyo).verbs).toMatch(verbs);
 });
 
 /** The real register and order store around a screen, with the store's zone read. */
@@ -235,12 +252,12 @@ async function start(node: ReactNode, storeZone: Zone) {
 }
 
 // Rows 9, 10 and 11.
-test.each<[Zone, string, string, string]>([
-  [tokyo, '2026-11-10T15:30Z', '2026-11-11', '00:30'],
-  [losAngeles, '2026-11-10T15:30Z', '2026-11-10', '07:30'],
-  [unknown, local(11, 0, 30), '2026-11-11', '00:30'],
-  [undefined, local(11, 0, 30), '2026-11-11', '00:30'],
-])('a register opened in zone %s stores the business day, and the drawer line its times', async (storeZone, now, businessDay, time) => {
+test.each<[Zone, string, string, string, string, string]>([
+  [tokyo, '2026-11-10T15:30Z', '2026-11-11', '00:30', '2026-11-10T15:50Z', '00:50'],
+  [losAngeles, '2026-11-10T15:30Z', '2026-11-10', '07:30', '2026-11-10T15:50Z', '07:50'],
+  [unknown, local(11, 0, 30), '2026-11-11', '00:30', local(11, 0, 50), '00:50'],
+  [undefined, local(11, 0, 30), '2026-11-11', '00:30', local(11, 0, 50), '00:50'],
+])('a register opened in zone %s stores the business day, and the drawer line its times', async (storeZone, now, businessDay, time, later, countingTime) => {
   setNow(now);
   const till = await start(<SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency="USD" products={products}
     storeName="Shop" cashierName="Paul" cashierRef="2" status="ready" onSignOut={vi.fn()} onSwitchCashier={async () => null} cashiers={[]} />, storeZone);
@@ -250,8 +267,9 @@ test.each<[Zone, string, string, string]>([
   expect(till.register.session!.business_day).toBe(businessDay);
   fireEvent.click(screen.getByTestId('register-bar-avatar'));
   expect((await screen.findByTestId('user-sheet-drawer-opener')).textContent).toBe(`opened ${time} by`);
+  setNow(later);
   await act(async () => { await till.register.actions.startCounting(); });
-  await waitFor(() => expect(text('user-sheet-drawer-verbs-text')).toBe(`Counting since ${time} · back to the count`));
+  await waitFor(() => expect(text('user-sheet-drawer-verbs-text')).toBe(`Counting since ${countingTime} · back to the count`));
 }, 20_000);
 
 const reports = () => {

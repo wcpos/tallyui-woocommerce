@@ -8,7 +8,8 @@ export function zoneParts(date: Date, zone?: string): { key: string; hour: numbe
       }));
     } catch (error) { if (!(error instanceof RangeError)) throw error; }
   }
-  const format = zone && formats.get(zone);
+  // The format throws on a date that is no date; the device's getters answer NaN, so a bad stamp cannot stop a screen.
+  const format = zone && !Number.isNaN(date.getTime()) && formats.get(zone);
   if (!format) return {
     key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
     hour: date.getHours(), minute: date.getMinutes(),
