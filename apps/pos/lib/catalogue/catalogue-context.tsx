@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
+import { combineLatest } from 'rxjs';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { SessionExpiredError } from '../auth/session';
 import { useSession } from '../auth/session-context';
@@ -67,11 +68,9 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         active.current = { catalogue: started, token: initialSession.tokens.accessToken };
         setValue({ catalogue: started, products: [], productsLoaded: false, status: 'syncing' });
         // The WooCommerce schema does not index name, so sort the plain documents here.
-        let read = false;
-        subscriptions.push(started.db.products.find({ selector: {} }).$.subscribe(docs => {
-          read = true;
+        subscriptions.push(combineLatest([started.db.products.find({ selector: {} }).$, started.productsDownloaded$]).subscribe(([docs, downloaded]) => {
           const products = docs.map(doc => doc.toJSON()).sort((a, b) => a.name.localeCompare(b.name));
-          setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || previous.status === 'ready' }));
+          setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || downloaded }));
         }));
         subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
@@ -81,7 +80,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         // Readiness follows the current products replication, so a Clear and Refresh holds the till at syncing.
         subscriptions.push(started.productsReady$.subscribe(ready => {
           if (disposed) return;
-          setValue(previous => ({ ...previous, status: ready ? 'ready' : 'syncing', productsLoaded: read && (ready || previous.products.length > 0) }));
+          setValue(previous => ({ ...previous, status: ready ? 'ready' : 'syncing' }));
         }));
       } catch (error) {
         // The store refused this sign-in at start (v2 holds the session on any 401): hold it so the banner offers Log in.

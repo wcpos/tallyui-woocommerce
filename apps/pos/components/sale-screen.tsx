@@ -33,7 +33,7 @@ import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
-import { useParkAndResume } from '../lib/sale/use-park-and-resume';
+import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
@@ -241,7 +241,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const startTender = useTenderStart(sale, { register, say: sayAtTill,
     orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
-  const paymentCounts = sale.order.payments.some(p => p.takenAt !== undefined && legStatus(p) !== 'voided');
+  const paymentCounts = hasPayment(sale.order);
   // The products are not read yet, or none is stored and their download has not ended: stock cannot be checked.
   const stockWaiting = props.storeSettings.preventOverselling === true && props.productsLoaded === false && !paymentCounts;
   function startTenderChecked(method: 'cash' | 'external') {

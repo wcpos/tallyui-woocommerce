@@ -12,9 +12,12 @@ const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed mea
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 
+/** The sale holds a payment that is not voided, with or without `takenAt`. */
+export const hasPayment = (order: ReturnType<typeof useSale>['order']) => order.payments.some(payment => legStatus(payment) !== 'voided');
+
 export function hasPaymentInProgress(sale: ReturnType<typeof useSale>) {
   return (sale.stage.kind !== 'receipt' && !!sale.enteredPayment)
-    || (sale.stage.kind === 'cart' && sale.order.payments.some(payment => legStatus(payment) !== 'voided'));
+    || (sale.stage.kind === 'cart' && hasPayment(sale.order));
 }
 
 // A removal that hangs must not keep the cashier on the till.

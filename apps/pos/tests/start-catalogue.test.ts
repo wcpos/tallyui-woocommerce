@@ -921,3 +921,69 @@ test('a start whose look for a stored product fails closes the database, and the
     await catalogue.stop();
   }
 });
+
+/** Waits until the products' first download has ended and records what productsDownloaded$ says from there. */
+async function downloadsOf(catalogue: Catalogue) {
+  await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
+  const downloads: boolean[] = [];
+  catalogue.productsDownloaded$.subscribe(downloaded => downloads.push(downloaded));
+  return downloads;
+}
+
+test('R18 (T4): with no product in the store, a coupons reset leaves productsDownloaded$ true throughout', async () => {
+  const { catalogue, seen } = await readyCatalogue(fakeStore({ productList: () => [], coupons: [coupon] }));
+  try {
+    const downloads = await downloadsOf(catalogue);
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('coupons');
+    await settle();
+    expect(seen).toEqual([true, false]);
+    expect(downloads).toEqual([true]);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true]));
+    expect(downloads).toEqual([true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R19 (T5): a products reset turns productsDownloaded$ false until the new download ends, also when it brings none', async () => {
+  let listed = products;
+  const { catalogue } = await readyCatalogue(fakeStore({ productList: () => listed }));
+  try {
+    const downloads = await downloadsOf(catalogue);
+    listed = [];
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('products');
+    await vi.waitFor(async () => expect(await heldIds(catalogue)).toEqual([]));
+    await settle();
+    expect(downloads).toEqual([true, false]);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(downloads).toEqual([true, false, true]));
+    expect(await heldIds(catalogue)).toEqual([]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test.each([
+  { when: 'before', cancels: false, said: [true] },
+  { when: 'after', cancels: true, said: [true, false, true] },
+])('R20: a products reset that fails $when its cancel leaves productsDownloaded$ at $said', async ({ cancels, said }) => {
+  const { catalogue } = await readyCatalogue();
+  try {
+    const downloads = await downloadsOf(catalogue);
+    vi.mocked(resetCollection).mockImplementationOnce(async options => {
+      if (cancels) await options.state.cancel();
+      throw new Error('reset failed');
+    });
+    await expect(catalogue.clearAndSync('products')).rejects.toThrow('reset failed');
+    await vi.waitFor(() => expect(downloads).toEqual(said));
+    await settle();
+    expect(downloads).toEqual(said);
+  } finally {
+    await catalogue.stop();
+  }
+});

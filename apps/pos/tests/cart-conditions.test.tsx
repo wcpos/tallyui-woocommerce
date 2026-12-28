@@ -195,6 +195,8 @@ test('until the first products are stored a line says why Checkout waits; both e
 
 test('with prevent overselling off, Checkout does not wait for the products and no line shows', async () => {
   const app = await renderTill(false);
+  app.rerender([], true, 'ready');
+  expect(waitingLine()).toBeUndefined();
   app.rerender([], false, 'syncing');
   expect(waitingLine()).toBeUndefined();
   fireEvent.click(checkoutButton());

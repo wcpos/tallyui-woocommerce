@@ -10,9 +10,10 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import { EARLIER_CASH_UNKNOWN_SESSION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
+import { SessionHoldBanner } from '../components/session-hold-banner';
 import { Toaster } from '../components/toaster';
-import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { PENDING_KEY, saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
@@ -40,6 +41,7 @@ let storage: RxStorage<any, any>;
 let parkedCarts: ParkedCartCollection;
 let register: ReturnType<typeof useRegister>;
 let outbox: ReturnType<typeof useOutbox>;
+let signIn: ReturnType<typeof useSession>;
 let send: ReturnType<typeof vi.fn<CommandTransport<OrderCreateEnvelope>['send']>>;
 let status: OnlineStatus;
 
@@ -68,13 +70,14 @@ afterEach(async () => {
   await parkedCarts.database.close();
 });
 
-function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
+function Probe() { register = useRegister(); outbox = useOutbox(); signIn = useSession(); return null; }
 const cashierRef = '2';
 function till(props: Partial<SaleScreenProps> | null) {
   return <OnlineStatusContext.Provider value={{ status }}><SessionProvider>
     <OutboxProvider transportFor={() => ({ send })} storage={storage}>
       <RegisterProvider>
         <Probe />
+        <SessionHoldBanner />
         {props ? <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
           storeName={stores[0].name} cashierName="Paul" cashierRef={cashierRef} status="ready" onSignOut={() => {}}
           parkedCarts={parkedCarts} heldCartKey="held-test" {...props} /> : null}
@@ -858,4 +861,59 @@ test('row 37: a restored unpaid sale waits at the cart, and says why, until the 
   expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $10.00 in Cash');
+});
+
+const stockUnknown: Partial<SaleScreenProps> = {
+  storeSettings: { ...noTaxSettings, preventOverselling: true }, products: [], productsLoaded: false, status: 'syncing',
+};
+
+test('row 38: a restored sale holding a payment without takenAt is not held while the products are not loaded', async () => {
+  await reloadWithFourHeld(stockUnknown, draft => { delete draft.payments[0].takenAt; });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(await screen.findByTestId('checkout-commit')).not.toBeNull();
+});
+
+test('row 39: a restored sale whose only payment is voided is held, and says why, while the products are not loaded', async () => {
+  await reloadWithFourHeld(stockUnknown, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].status = 'voided';
+  });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(screen.getByTestId('cart-stock-waiting').textContent).toContain('Products are still loading');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-commit')).toBeNull();
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+});
+
+test.each(['cancel', 'park', 'Log in'])('row 40: %s works on an unpaid sale that waits for the products', async action => {
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  await page.close();
+  await openPage(stockUnknown);
+  await screen.findByLabelText('Edit quantity of Espresso');
+  expect(screen.getByTestId('cart-stock-waiting')).not.toBeNull();
+  if (action === 'cancel') {
+    fireEvent.click(screen.getByTestId('cart-foot-more'));
+    fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+    fireEvent.click(screen.getByTestId('order-details-void'));
+    expect(await screen.findByText('Order removed')).not.toBeNull();
+  } else if (action === 'park') {
+    fireEvent.click(screen.getByTestId('new-order-tab'));
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  } else {
+    act(() => signIn.hold('test'));
+    fireEvent.click(await screen.findByTestId('session-hold-login'));
+    // The till let go of the sale, and the sign-in started.
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null')).toMatchObject({ mode: 'reauth' }));
+    expect(screen.queryByTestId('session-hold-refusal')).toBeNull();
+  }
+  expect(await screen.findByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
+  expect(await copies()).toBe(action === 'cancel' ? 0 : 1);
+  await waitFor(async () => expect(await drafts()).toEqual([]));
 });

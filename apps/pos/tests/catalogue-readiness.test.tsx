@@ -20,7 +20,7 @@ test('R6: status goes ready, syncing, ready around a products Clear and Refresh'
   const productsReady$ = new BehaviorSubject(false);
   mocks.startCatalogue.mockResolvedValue({
     db: { products: { find: () => ({ $: of([]) }) } },
-    notice$: of(undefined), productsReady$, stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+    notice$: of(undefined), productsReady$, productsDownloaded$: of(false), stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
   });
   render(<CatalogueProvider><Status /></CatalogueProvider>);
   const status = () => screen.getByTestId('status').textContent;
@@ -33,28 +33,62 @@ test('R6: status goes ready, syncing, ready around a products Clear and Refresh'
   expect(status()).toBe('ready');
 });
 
-test('the products count as loaded once read, and some are stored or their download has ended', async () => {
+/** A started catalogue at ready, its products not read yet; the test drives what it stores and says. */
+async function startedCatalogue(downloaded: boolean) {
   const productsReady$ = new BehaviorSubject(true);
+  const productsDownloaded$ = new BehaviorSubject(downloaded);
   const stored$ = new Subject<{ toJSON(): object }[]>();
   mocks.startCatalogue.mockResolvedValue({
     db: { products: { find: () => ({ $: stored$ }) } },
-    notice$: of(undefined), productsReady$, stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+    notice$: of(undefined), productsReady$, productsDownloaded$, stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
   });
   render(<CatalogueProvider><Status /></CatalogueProvider>);
-  const loaded = () => screen.getByTestId('loaded').textContent;
-  // Ready before the stored products were read.
   await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('ready'));
+  return { productsReady$, productsDownloaded$, stored$, loaded: () => screen.getByTestId('loaded').textContent };
+}
+const tea = { toJSON: () => ({ id: 1, name: 'Tea' }) };
+
+test('the products count as loaded once read, and some are stored or their download has ended', async () => {
+  const { productsDownloaded$, stored$, loaded } = await startedCatalogue(true);
+  // The download ended before the stored products were read.
   expect(loaded()).toBe('false');
-  act(() => { productsReady$.next(false); stored$.next([]); });
+  act(() => { productsDownloaded$.next(false); stored$.next([]); });
   expect(loaded()).toBe('false');
-  act(() => stored$.next([{ toJSON: () => ({ id: 1, name: 'Tea' }) }]));
+  act(() => stored$.next([tea]));
   expect(loaded()).toBe('true');
   // A Clear and Refresh empties them.
   act(() => stored$.next([]));
   expect(loaded()).toBe('false');
   // A store without products: the end of the download speaks last, then the query.
-  act(() => productsReady$.next(true));
+  act(() => productsDownloaded$.next(true));
   expect(loaded()).toBe('true');
   act(() => stored$.next([]));
+  expect(loaded()).toBe('true');
+});
+
+test('T4: with no product in the store, a Clear and Refresh of the coupons alone leaves the products loaded throughout', async () => {
+  const { productsReady$, stored$, loaded } = await startedCatalogue(true);
+  act(() => stored$.next([]));
+  expect(loaded()).toBe('true');
+  act(() => productsReady$.next(false));
+  expect(screen.getByTestId('status').textContent).toBe('syncing');
+  expect(loaded()).toBe('true');
+  act(() => productsReady$.next(true));
+  expect(loaded()).toBe('true');
+});
+
+test('T5: a Clear and Refresh of the products leaves them not loaded until their new download ends', async () => {
+  const { productsReady$, productsDownloaded$, stored$, loaded } = await startedCatalogue(true);
+  act(() => stored$.next([tea]));
+  expect(loaded()).toBe('true');
+  act(() => { productsReady$.next(false); productsDownloaded$.next(false); });
+  // The till still holds the old products.
+  expect(loaded()).toBe('true');
+  act(() => stored$.next([]));
+  expect(loaded()).toBe('false');
+  // Ready alone does not load them.
+  act(() => productsReady$.next(true));
+  expect(loaded()).toBe('false');
+  act(() => productsDownloaded$.next(true));
   expect(loaded()).toBe('true');
 });

@@ -58,6 +58,8 @@ export interface Catalogue {
   // False until the first products sync resolves, or with no product held until they are stored. A products or coupons
   // reset sets it false again until that collection's records are stored again; with both reset, until the later one is back.
   productsReady$: Observable<boolean>;
+  // True once the products' first sync has ended; false again only when the products are cleared for a new download.
+  productsDownloaded$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
   // Resolves once the records are stored again, rejects when the store refuses them, and stays pending when stop()
   // comes during the swap; does nothing after stop().
@@ -171,6 +173,7 @@ export async function startCatalogue(
   });
   const products$ = new BehaviorSubject(replication);
   const productsReady$ = new BehaviorSubject(false);
+  const productsDownloaded$ = new BehaviorSubject(false);
   // The collections readiness waits for, each with the replication that ends the wait (undefined while it is swapped).
   const waiting = new Map<'products' | 'coupons', TallyReplicationState<any> | undefined>();
   const back = (name: 'products' | 'coupons') => { if (waiting.delete(name) && !waiting.size) productsReady$.next(true); };
@@ -179,6 +182,7 @@ export async function startCatalogue(
   function watchReady(name: 'products' | 'coupons', state: TallyReplicationState<any>, synced: Promise<unknown>) {
     waiting.set(name, state);
     const end = () => { if (waiting.get(name) === state) back(name); };
+    if (name === 'products') void synced.catch(() => {}).then(() => { if (!state.isStopped()) productsDownloaded$.next(true); });
     void synced.then(end, end);
   }
   watchReady('products', replication, noProducts ? downloaded('products', replication) : replication.awaitInitialReplication());
@@ -233,6 +237,8 @@ export async function startCatalogue(
     pullLogs[products ? 0 : 1].unsubscribe();
     const options = products ? productOptions : couponOptions;
     const old = products ? replication : couponReplication;
+    // The reset cancels before it clears, so one that fails earlier leaves the signal alone.
+    if (products) old.canceled$.subscribe(canceled => { if (canceled) productsDownloaded$.next(false); });
     let state: TallyReplicationState<any>;
     try {
       state = await resetCollection({
@@ -259,6 +265,7 @@ export async function startCatalogue(
     get couponReplication() { return couponReplication; },
     notice$: products$.pipe(switchMap(state => state.notice$)),
     productsReady$,
+    productsDownloaded$,
     clearAndSync(name) {
       if (stopped) return Promise.resolve();
       // A second call while one runs gets the same promise, not a second reset.
