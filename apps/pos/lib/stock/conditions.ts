@@ -1,17 +1,17 @@
 import type { LineItem } from '@tallyui/pos';
 import { evaluateStock, existingCartQuantity, lineStockDocs } from './stock-guard';
 
-export type UnmetStock = { lineId: string; name: string; available: number | null; fit: number; fix: 'reduce' | 'remove' };
+export type UnmetStock = { lineId: string; name: string; available: number | null; fit: number; fix: 'reduce' | 'remove' | 'wait' };
 
-// v2 conditions/evaluate.ts:29-68: every eligible line is judged, including unknown records. While the catalogue is
-// not ready an unknown record may only be waiting for its download, so its line is skipped.
-export function unmetStock(lines: readonly LineItem[], products: readonly any[], getId: (doc: any) => string, catalogueReady = true): UnmetStock[] {
+// v2 conditions/evaluate.ts:29-68: every eligible line is judged, including unknown records. Until the products'
+// download has ended an unknown record may still come, so its line waits.
+export function unmetStock(lines: readonly LineItem[], products: readonly any[], getId: (doc: any) => string, productsDownloaded = true): UnmetStock[] {
   const unmet: UnmetStock[] = [];
   for (const line of lines) {
     if (line.custom || line.storeLineId !== undefined || !(line.quantity > 0)) continue;
     const docs = lineStockDocs(products, getId, line);
     if (!docs) {
-      if (catalogueReady) unmet.push({ lineId: line.id, name: line.name, available: null, fit: 0, fix: 'remove' });
+      unmet.push({ lineId: line.id, name: line.name, available: null, fit: 0, fix: productsDownloaded ? 'remove' : 'wait' });
       continue;
     }
     const existing = existingCartQuantity(lines.filter(other => other.id !== line.id), line.productId, line.variantId, docs);

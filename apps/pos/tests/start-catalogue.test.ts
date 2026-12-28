@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
-import { resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
+import { createTallyDatabase, resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
@@ -17,6 +17,7 @@ vi.mock('@tallyui/database', async importOriginal => {
     ...actual, startCatalogueReconcile: vi.fn(options => actual.startCatalogueReconcile(options)),
     startReplication: vi.fn(options => actual.startReplication(options)),
     resetCollection: vi.fn(options => actual.resetCollection(options)),
+    createTallyDatabase: vi.fn(options => actual.createTallyDatabase(options)),
   };
 });
 
@@ -845,6 +846,176 @@ test('R15 (refused records): a 403 that comes after stop() leaves the call pendi
   expect(ended).not.toHaveBeenCalled();
 });
 
+/** Starts a till whose start checks pass while the store refuses (401) every product request with the first token. */
+async function startRefused(storage = getRxStorageMemory()) {
+  const store = fakeStore({});
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => new URL(String(input)).pathname.endsWith('/products')
+    && new Headers(init?.headers).get('Authorization') === 'Bearer t1' ? refused(401) : store(String(input), init)));
+  const catalogue = await startCatalogue(session, { storage });
+  // The sign-in hold stands, and the first sync has ended on its empty page.
+  await vi.waitFor(async () => expect(await firstValueFrom(catalogue.notice$)).toMatchObject({ fixedBy: 'till' }));
+  await catalogue.replication.awaitInitialReplication();
+  await settle();
+  return catalogue;
+}
+const allIds = products.map(product => product.id).sort((a, b) => a - b);
+const heldIds = async (catalogue: Catalogue) => (await productIds(catalogue)).sort((a, b) => a - b);
+
+test('a first download the store refuses (401) is not ready until the products are stored', async () => {
+  const catalogue = await startRefused();
+  try {
+    expect(await heldIds(catalogue)).toEqual([]);
+    expect(await firstValueFrom(catalogue.productsReady$)).toBe(false);
+    catalogue.setAccessToken('t2');
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual(allIds);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a till that holds products is ready although the store refuses (401) their next download', async () => {
+  const storage = getRxStorageMemory();
+  vi.stubGlobal('fetch', fakeStore({}));
+  const first = await startCatalogue(session, { storage });
+  await first.replication.awaitInitialReplication().finally(() => first.stop());
+  const catalogue = await startRefused(storage);
+  try {
+    expect(await firstValueFrom(catalogue.productsReady$)).toBe(true);
+    expect(await heldIds(catalogue)).toEqual(allIds);
+    // A refused download has not ended, so a product the till does not hold may still come.
+    expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
+    catalogue.setAccessToken('t2');
+    await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a store without products is ready once its first download ends', async () => {
+  vi.stubGlobal('fetch', fakeStore({ productList: () => [] }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual([]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a start whose look for a stored product fails closes the database, and the next start succeeds', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const broken = new Error('the products could not be read');
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  let opened: Awaited<ReturnType<typeof createTallyDatabase>> | undefined;
+  vi.mocked(createTallyDatabase).mockImplementationOnce(async options => {
+    opened = await original(options);
+    vi.spyOn(opened.products, 'findOne').mockReturnValueOnce({ exec: () => Promise.reject(broken) } as never);
+    return opened;
+  });
+  await expect(startCatalogue(session, { storage })).rejects.toBe(broken);
+  // Outside production RxDB lets a second start open the same name again, so the open database is asked for itself.
+  expect(opened?.closed).toBe(true);
+  const catalogue = await startCatalogue(session, { storage });
+  try {
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual(allIds);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+/** Waits until the products' first download has ended and records what productsDownloaded$ says from there. */
+async function downloadsOf(catalogue: Catalogue) {
+  await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
+  const downloads: boolean[] = [];
+  catalogue.productsDownloaded$.subscribe(downloaded => downloads.push(downloaded));
+  return downloads;
+}
+
+test('R18 (T4): with no product in the store, a coupons reset leaves productsDownloaded$ true throughout', async () => {
+  const { catalogue, seen } = await readyCatalogue(fakeStore({ productList: () => [], coupons: [coupon] }));
+  try {
+    const downloads = await downloadsOf(catalogue);
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('coupons');
+    await settle();
+    expect(seen).toEqual([true, false]);
+    expect(downloads).toEqual([true]);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(seen).toEqual([true, false, true]));
+    expect(downloads).toEqual([true]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R19 (T5): a products reset turns productsDownloaded$ false until the new download ends, also when it brings none', async () => {
+  let listed = products;
+  const { catalogue } = await readyCatalogue(fakeStore({ productList: () => listed }));
+  try {
+    const downloads = await downloadsOf(catalogue);
+    listed = [];
+    const release = holdNextReset();
+    const reset = catalogue.clearAndSync('products');
+    await vi.waitFor(async () => expect(await heldIds(catalogue)).toEqual([]));
+    await settle();
+    expect(downloads).toEqual([true, false]);
+    release();
+    await reset;
+    await vi.waitFor(() => expect(downloads).toEqual([true, false, true]));
+    expect(await heldIds(catalogue)).toEqual([]);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test.each([
+  { when: 'before', cancels: false, said: [true] },
+  { when: 'after', cancels: true, said: [true, false, true] },
+])('R20: a products reset that fails $when its cancel leaves productsDownloaded$ at $said', async ({ cancels, said }) => {
+  const { catalogue } = await readyCatalogue();
+  try {
+    const downloads = await downloadsOf(catalogue);
+    vi.mocked(resetCollection).mockImplementationOnce(async options => {
+      if (cancels) await options.state.cancel();
+      throw new Error('reset failed');
+    });
+    await expect(catalogue.clearAndSync('products')).rejects.toThrow('reset failed');
+    await vi.waitFor(() => expect(downloads).toEqual(said));
+    await settle();
+    expect(downloads).toEqual(said);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('E5: a products sync that rejects leaves productsDownloaded$ false; a later one that ends cleanly turns it true', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const original = vi.mocked(startReplication).getMockImplementation()!;
+  // The first replication started is the products'.
+  vi.mocked(startReplication).mockImplementationOnce(options => {
+    const state = original(options);
+    state.awaitInSync = () => Promise.reject(new Error('sync failed'));
+    return state;
+  });
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const downloads: boolean[] = [];
+  catalogue.productsDownloaded$.subscribe(downloaded => downloads.push(downloaded));
+  try {
+    // The failed sync has ended the wait for readiness.
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    await settle();
+    expect(downloads).not.toContain(true);
+    await catalogue.clearAndSync('products');
+    await vi.waitFor(() => expect(downloads.at(-1)).toBe(true));
+  } finally {
+    await catalogue.stop();
+  }
+});
+
 // The order that ends awaitInSync() without a download, held by hand: 1. the initial replication ends on an empty page
 // (sign-in refused); 2. the new token's pull is on its way and the call stands at awaitInSync(); 3. stop() cancels the
 // replication; 4. the pull is answered, RxDB takes it as an empty page and awaitInSync() resolves.
@@ -868,15 +1039,18 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   catalogue.setAccessToken('t2');
   await vi.waitFor(() => {
     expect(asked).toHaveBeenCalled();
-    expect(inSync).toHaveBeenCalledTimes(1);
+    // The products' second wait is the one that turns productsDownloaded$ true.
+    expect(inSync).toHaveBeenCalledTimes(name === 'products' ? 2 : 1);
   });
   expect(ended).not.toHaveBeenCalled();
   const stopped = catalogue.stop();
   answer.resolve(refused(403));
   await stopped;
-  // RxDB does say it is in sync; the call must not pass that on.
-  await expect(inSync.mock.results[0].value).resolves.toBe(true);
+  // RxDB does say it is in sync, to every wait; the call must not pass that on.
+  for (const { value } of inSync.mock.results) await expect(value).resolves.toBe(true);
   await settle();
   expect(ended).not.toHaveBeenCalled();
+  // A stopped download never counts as finished.
+  if (name === 'products') expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
   expect(seen).toEqual([true, false]);
 });
