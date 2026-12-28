@@ -24,7 +24,7 @@ const HELD_CART_PREFIX = 'tallywoo.held-cart.';
 export default function Catalogue() {
   const { session, ready, signOut, leaveAndSignOut, cashiers, switchCashier, removeCashier, startAddCashier } = useSession();
   const store = useTillStoreSettingsState();
-  const { catalogue, products, productsLoaded, status, notice, error } = useCatalogue();
+  const { catalogue, products, productsLoaded, productsDownloaded, status, notice, error } = useCatalogue();
   const router = useRouter();
   // The web stack keeps the till mounted under a pushed screen (display none): its Alt+F and its wedge claim are live
   // only while it shows.
@@ -66,6 +66,7 @@ export default function Catalogue() {
       cashier={catalogue.cashier}
       products={products}
       productsLoaded={productsLoaded}
+      productsDownloaded={productsDownloaded}
       storeName={catalogue.store.name}
       adminUrl={`${session.site.home}/wp-admin`}
       siteHome={session.site.home}

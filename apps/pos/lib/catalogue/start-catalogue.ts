@@ -58,7 +58,7 @@ export interface Catalogue {
   // False until the first products sync resolves, or with no product held until they are stored. A products or coupons
   // reset sets it false again until that collection's records are stored again; with both reset, until the later one is back.
   productsReady$: Observable<boolean>;
-  // True once the products' first sync has ended; false again only when the products are cleared for a new download.
+  // True once a products sync has ended without an error or a refused sign-in; false again only when they are cleared for a new download.
   productsDownloaded$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
   // Resolves once the records are stored again, rejects when the store refuses them, and stays pending when stop()
@@ -182,7 +182,7 @@ export async function startCatalogue(
   function watchReady(name: 'products' | 'coupons', state: TallyReplicationState<any>, synced: Promise<unknown>) {
     waiting.set(name, state);
     const end = () => { if (waiting.get(name) === state) back(name); };
-    if (name === 'products') void synced.catch(() => {}).then(() => { if (!state.isStopped()) productsDownloaded$.next(true); });
+    if (name === 'products') void downloaded(name, state).then(() => { if (!state.isStopped()) productsDownloaded$.next(true); }, () => {});
     void synced.then(end, end);
   }
   watchReady('products', replication, noProducts ? downloaded('products', replication) : replication.awaitInitialReplication());

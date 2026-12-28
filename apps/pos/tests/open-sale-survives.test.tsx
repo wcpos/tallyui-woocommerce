@@ -917,3 +917,35 @@ test.each(['cancel', 'park', 'Log in'])('row 40: %s works on an unpaid sale that
   expect(await copies()).toBe(action === 'cancel' ? 0 : 1);
   await waitFor(async () => expect(await drafts()).toEqual([]));
 });
+
+/** Overselling prevented, other products stored, the Espresso missing and the download not ended. */
+const espressoMissing: Partial<SaleScreenProps> = {
+  storeSettings: { ...noTaxSettings, preventOverselling: true }, products: products.slice(1),
+  productsLoaded: true, productsDownloaded: false, status: 'syncing',
+};
+
+test('row 41 (E3): a sale holding a captured payment opens at once while a product of its lines is missing', async () => {
+  await reloadWithFourHeld(espressoMissing);
+  await screen.findByTestId('cart-restored');
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Take $6.00 in Cash');
+});
+
+test.each([['failed', espressoMissing, 'remove: Espresso.'], ['failed', stockUnknown, 'Products are still loading'],
+  ['pending', espressoMissing, null], ['authorized', espressoMissing, null]] as const)(
+  'row 42 (E4): a sale whose only payment is %s waits for a missing product only when that payment holds no money (%#)', async (legState, props, wait) => {
+    await reloadWithFourHeld(props, draft => {
+      delete draft.payments[0].takenAt;
+      draft.payments[0].status = legState;
+    });
+    await screen.findByLabelText('Edit quantity of Espresso');
+    if (wait) expect(screen.getByTestId('cart-stock-waiting').textContent).toContain(wait);
+    else expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    if (wait) {
+      await act(async () => {});
+      expect(screen.queryByTestId('checkout-commit')).toBeNull();
+      expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+    } else await waitFor(() => expect(screen.queryByTestId('cart-checkout')).toBeNull());
+  });

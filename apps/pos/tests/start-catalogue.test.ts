@@ -883,6 +883,10 @@ test('a till that holds products is ready although the store refuses (401) their
   try {
     expect(await firstValueFrom(catalogue.productsReady$)).toBe(true);
     expect(await heldIds(catalogue)).toEqual(allIds);
+    // A refused download has not ended, so a product the till does not hold may still come.
+    expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
+    catalogue.setAccessToken('t2');
+    await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
   } finally {
     await catalogue.stop();
   }
@@ -983,6 +987,30 @@ test.each([
     await vi.waitFor(() => expect(downloads).toEqual(said));
     await settle();
     expect(downloads).toEqual(said);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('E5: a products sync that rejects leaves productsDownloaded$ false; a later one that ends cleanly turns it true', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const original = vi.mocked(startReplication).getMockImplementation()!;
+  // The first replication started is the products'.
+  vi.mocked(startReplication).mockImplementationOnce(options => {
+    const state = original(options);
+    state.awaitInSync = () => Promise.reject(new Error('sync failed'));
+    return state;
+  });
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const downloads: boolean[] = [];
+  catalogue.productsDownloaded$.subscribe(downloaded => downloads.push(downloaded));
+  try {
+    // The failed sync has ended the wait for readiness.
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    await settle();
+    expect(downloads).not.toContain(true);
+    await catalogue.clearAndSync('products');
+    await vi.waitFor(() => expect(downloads.at(-1)).toBe(true));
   } finally {
     await catalogue.stop();
   }

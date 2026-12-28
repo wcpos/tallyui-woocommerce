@@ -99,6 +99,7 @@ const DEFAULT_CAPABILITIES = { orderCreate: 3 } as const;
 export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
   storeTax?: StoreReceiptTax;
   productsLoaded?: boolean;
+  productsDownloaded?: boolean;
   cashierRef: string; parkedCarts?: ParkedCartCollection; customers?: CustomerSource | null;
   mailer?: ReceiptMailer | null; receiptEmails?: ReceiptEmailCollection;
   storeSettings: StoreSettings; locale?: string;
@@ -205,8 +206,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const inCart = useMemo(() => inCartCounts(sale.order.lineItems), [sale.order.lineItems]);
   const unmet = useMemo(() => props.storeSettings.preventOverselling === true && props.productsLoaded !== false
-    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId, props.status === 'ready') : [],
-    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId, props.status]);
+    ? unmetStock(sale.order.lineItems, props.products, connector.traits.product.getId, props.productsDownloaded) : [],
+    [props.storeSettings.preventOverselling, props.productsLoaded, sale.order.lineItems, props.products, connector.traits.product.getId, props.productsDownloaded]);
   const receiptOrderId = sale.stage.kind === 'receipt' ? sale.stage.posOrder.id : null;
   const printCount = useReceiptPrintCount(receiptOrderId);
   const [receiptSettings] = useReceiptSettings();
@@ -242,8 +243,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const startTender = useTenderStart(sale, { register, say: sayAtTill,
     orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
   const paymentCounts = hasPayment(sale.order);
-  // The products are not read yet, or none is stored and their download has not ended: stock cannot be checked.
-  const stockWaiting = props.storeSettings.preventOverselling === true && props.productsLoaded === false && !paymentCounts;
+  // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
+  const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;
   function startTenderChecked(method: 'cash' | 'external') {
     // Stock was checked when the first payment was taken. Checkout is the only way to finish or cancel it.
     if (paymentCounts) return startTender(method);
@@ -465,8 +466,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
           {/* B7: quantity and price open keypad popovers, as v2's cart/cells/quantity-keypad.tsx and cart/cells/price.tsx do. */}
           <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
-            notice={stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} /> : <CartConditionsNotice unmet={unmet}
-              onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} />}
+            notice={<>{stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} unmet={unmet} /> : null}<CartConditionsNotice unmet={unmet.filter(u => u.fix !== 'wait')}
+              onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} /></>}
             taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
             // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.

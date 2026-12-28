@@ -12,8 +12,8 @@ vi.mock('../lib/auth/session-context', () => ({
 afterEach(() => { cleanup(); mocks.startCatalogue.mockReset(); });
 
 function Status() {
-  const { status, productsLoaded } = useCatalogue();
-  return <><span data-testid="status">{status}</span><span data-testid="loaded">{String(productsLoaded)}</span></>;
+  const { status, productsLoaded, productsDownloaded } = useCatalogue();
+  return <><span data-testid="status">{status}</span><span data-testid="loaded">{String(productsLoaded)}</span><span data-testid="downloaded">{String(productsDownloaded)}</span></>;
 }
 
 test('R6: status goes ready, syncing, ready around a products Clear and Refresh', async () => {
@@ -56,12 +56,15 @@ test('the products count as loaded once read, and some are stored or their downl
   expect(loaded()).toBe('false');
   act(() => stored$.next([tea]));
   expect(loaded()).toBe('true');
+  // Some are stored, but the download has not ended.
+  expect(screen.getByTestId('downloaded').textContent).toBe('false');
   // A Clear and Refresh empties them.
   act(() => stored$.next([]));
   expect(loaded()).toBe('false');
   // A store without products: the end of the download speaks last, then the query.
   act(() => productsDownloaded$.next(true));
   expect(loaded()).toBe('true');
+  expect(screen.getByTestId('downloaded').textContent).toBe('true');
   act(() => stored$.next([]));
   expect(loaded()).toBe('true');
 });

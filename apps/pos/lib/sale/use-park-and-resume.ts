@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import { filter, firstValueFrom, merge, timer } from 'rxjs';
-import { legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
+import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
 import type { CartRestore } from './use-cart-restore';
@@ -12,12 +12,12 @@ const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed mea
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 
-/** The sale holds a payment that is not voided, with or without `takenAt`. */
-export const hasPayment = (order: ReturnType<typeof useSale>['order']) => order.payments.some(payment => legStatus(payment) !== 'voided');
+/** The sale holds money: a captured, pending or authorized payment, with or without `takenAt`. */
+export const hasPayment = (order: ReturnType<typeof useSale>['order']) => order.payments.some(payment => countsTowardPaid(payment) || isInMotion(payment));
 
 export function hasPaymentInProgress(sale: ReturnType<typeof useSale>) {
   return (sale.stage.kind !== 'receipt' && !!sale.enteredPayment)
-    || (sale.stage.kind === 'cart' && hasPayment(sale.order));
+    || (sale.stage.kind === 'cart' && sale.order.payments.some(payment => legStatus(payment) !== 'voided'));
 }
 
 // A removal that hangs must not keep the cashier on the till.

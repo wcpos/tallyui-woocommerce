@@ -58,10 +58,10 @@ function OrderStoreReady() {
 async function renderTill(preventOverselling = true) {
   const send = vi.fn(async () => ({ kind: 'results' as const, results: [] }));
   const storage = getRxStorageMemory();
-  const till = (docs: SaleScreenProps['products'], productsLoaded?: boolean, status: SaleScreenProps['status'] = 'ready', notice?: SaleScreenProps['notice']) => <SessionProvider>
+  const till = (docs: SaleScreenProps['products'], productsLoaded?: boolean, status: SaleScreenProps['status'] = 'ready', notice?: SaleScreenProps['notice'], productsDownloaded?: boolean) => <SessionProvider>
     <OutboxProvider transportFor={() => ({ send })} storage={storage}>
       <OrderStoreReady />
-      <SaleScreen {...props} products={docs} productsLoaded={productsLoaded} status={status} notice={notice} storeSettings={{ ...noTaxSettings, preventOverselling }} />
+      <SaleScreen {...props} products={docs} productsLoaded={productsLoaded} productsDownloaded={productsDownloaded} status={status} notice={notice} storeSettings={{ ...noTaxSettings, preventOverselling }} />
       <PortalHost />
     </OutboxProvider>
   </SessionProvider>;
@@ -152,7 +152,7 @@ test('with prevent overselling off, no notice and Checkout opens the tender', as
   expect(screen.queryByTestId('cart-checkout')).toBeNull();
 }, 20_000);
 
-test('while the products re-download, a missing product does not block Checkout; one short of stock does', async () => {
+test('E1: once the products download has ended, a missing product blocks Checkout, also while the coupons are held by a 401', async () => {
   const app = await renderTill();
   const notice = () => within(screen.getByTestId('cart-conditions-notice'));
   // Ready: a missing product is out of stock.
@@ -160,16 +160,20 @@ test('while the products re-download, a missing product does not block Checkout;
   expect(notice().getByText('Espresso out of stock')).not.toBeNull();
   fireEvent.click(checkoutButton());
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
-  // Clearing, the product back and short of stock.
-  app.rerender([{ ...products[0], stock_quantity: 1 }], true, 'syncing');
+  // Clearing the products, this one back and short of stock.
+  app.rerender([{ ...products[0], stock_quantity: 1 }], true, 'syncing', undefined, false);
   expect(notice().getByText('Only 1 available for Espresso')).not.toBeNull();
   fireEvent.click(checkoutButton());
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
-  // Clearing, the product not back yet.
-  app.rerender([], true, 'syncing');
-  expect(screen.queryByTestId('cart-conditions-notice')).toBeNull();
+  // The products have ended with none; the coupons were cleared and the store refuses their download.
+  app.rerender([], true, 'syncing', { code: 'unauthorized' }, true);
+  expect(notice().getByText('Espresso out of stock')).not.toBeNull();
+  expect(notice().getByText('Remove')).not.toBeNull();
+  expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
   fireEvent.click(checkoutButton());
-  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
+  await act(async () => {});
+  expect(checkoutButton()).not.toBeNull();
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
 }, 20_000);
 
 const waitingLine = () => screen.queryByTestId('cart-stock-waiting')?.textContent;
@@ -210,4 +214,71 @@ test('an empty cart shows no line while the products load', async () => {
   expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
   app.rerender([], false, 'syncing');
   expect(waitingLine()).toBeUndefined();
+}, 20_000);
+
+const coldBrew = products[1];
+const espressoWait = 'Not every product is here yet, so stock cannot be checked. Wait for the download to end, or remove: Espresso.';
+/** Three Espresso and one Cold Brew in the cart; then the till holds the Cold Brew alone and its download has not ended. */
+async function espressoMissing(preventOverselling = true) {
+  const app = await renderTill(preventOverselling);
+  app.rerender([...props.products, coldBrew], true);
+  fireEvent.click(screen.getByTestId(`product-tile-${coldBrew.id}`));
+  expect(screen.getByLabelText('Edit quantity of Cold Brew').textContent).toBe('1');
+  act(() => dismissToast());
+  app.rerender([coldBrew], true, 'syncing', undefined, false);
+  return app;
+}
+
+test('E2: with other products stored, a line whose product is missing waits for the download; then it is out of stock, and Remove opens Checkout', async () => {
+  const app = await espressoMissing();
+  expect(waitingLine()).toBe(espressoWait);
+  expect(screen.queryByTestId('cart-conditions-notice')).toBeNull();
+  fireEvent.click(checkoutButton());
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  // The store refuses the sign-in: the line still names both ways forward.
+  app.rerender([coldBrew], true, 'ready', { code: 'unauthorized' }, false);
+  expect(waitingLine()).toBe(espressoWait);
+  // The download ends without it.
+  app.rerender([coldBrew], true, 'ready', undefined, true);
+  expect(waitingLine()).toBeUndefined();
+  const row = within(screen.getByTestId('cart-conditions-notice')).getByRole('button');
+  expect(within(row).getByText('Espresso out of stock')).not.toBeNull();
+  fireEvent.click(checkoutButton());
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-keypad')).toBeNull();
+  fireEvent.click(row);
+  expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
+  expect(screen.queryByTestId('cart-conditions-notice')).toBeNull();
+  fireEvent.click(checkoutButton());
+  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
+}, 20_000);
+
+test('E2: removing the line that waits opens Checkout before the download ends', async () => {
+  await espressoMissing();
+  expect(waitingLine()).toBe(espressoWait);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+  expect(waitingLine()).toBeUndefined();
+  fireEvent.click(checkoutButton());
+  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
+}, 20_000);
+
+test('E2: beside a line that waits, a stored one out of stock keeps its own row', async () => {
+  const app = await espressoMissing();
+  app.rerender([{ ...coldBrew, stock_quantity: 0 }], true, 'syncing', undefined, false);
+  expect(waitingLine()).toBe(espressoWait);
+  const rows = within(screen.getByTestId('cart-conditions-notice')).getAllByRole('button');
+  expect(rows).toHaveLength(1);
+  expect(within(rows[0]).getByText('Cold Brew out of stock')).not.toBeNull();
+}, 20_000);
+
+test('E6: with prevent overselling off, neither a missing product nor an unfinished download holds a sale', async () => {
+  const app = await espressoMissing(false);
+  const shown = () => [waitingLine(), screen.queryByTestId('cart-conditions-notice')];
+  expect(shown()).toEqual([undefined, null]);
+  app.rerender([], true, 'syncing', { code: 'unauthorized' }, true);
+  expect(shown()).toEqual([undefined, null]);
+  app.rerender([coldBrew], true, 'syncing', undefined, false);
+  fireEvent.click(checkoutButton());
+  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
 }, 20_000);

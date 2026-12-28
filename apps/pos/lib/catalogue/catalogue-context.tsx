@@ -13,6 +13,8 @@ interface CatalogueContextValue {
   products: any[];
   // The products were read, and some are stored or their download has ended (a store may have none).
   productsLoaded?: boolean;
+  // Their download has ended: a product that is not stored is not in the store.
+  productsDownloaded?: boolean;
   status: 'idle' | 'starting' | 'syncing' | 'ready' | 'error';
   // Percent of the start done, only while status is 'starting'.
   progress?: number;
@@ -70,7 +72,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
         // The WooCommerce schema does not index name, so sort the plain documents here.
         subscriptions.push(combineLatest([started.db.products.find({ selector: {} }).$, started.productsDownloaded$]).subscribe(([docs, downloaded]) => {
           const products = docs.map(doc => doc.toJSON()).sort((a, b) => a.name.localeCompare(b.name));
-          setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || downloaded }));
+          setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || downloaded, productsDownloaded: downloaded }));
         }));
         subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
