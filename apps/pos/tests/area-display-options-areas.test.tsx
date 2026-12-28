@@ -280,6 +280,18 @@ test('Products: Brands switched on sits where v2 has it, before Price, reads the
   expect(screen.queryByTestId('product-table-sort-brands')).toBeNull();
 });
 
+test('Products: the Categories, Tags and Brands cells read the names as typed, not as HTML', () => {
+  render(<ProductsScreen products={[product(1, 'Tea', { categories: [{ id: 3, name: 'Coffee &amp; Tea' }], tags: [{ id: 4, name: 'Tea &#8211; loose' }],
+    brands: [{ id: 51, name: 'Smith &amp; Sons' }, { id: 52, name: 'Acme' }] })]}
+    connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} />, { wrapper: ({ children }) => <>{children}<PortalHost /></> });
+  openPanel('products');
+  toggle('products', 'tags');
+  toggle('products', 'brands');
+  expect(within(screen.getByTestId('product-row-1')).queryByText('Coffee & Tea')).not.toBeNull();
+  expect(screen.getByTestId('product-tags-1').textContent).toBe('Tea – loose');
+  expect(screen.getByTestId('product-brands-1').textContent).toBe('Smith & Sons, Acme');
+});
+
 test("Products: Date Modified reads v2's relative words under a day, else the long-month date", () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-13T18:00:00Z'));

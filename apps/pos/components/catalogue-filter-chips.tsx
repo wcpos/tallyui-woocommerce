@@ -11,7 +11,7 @@ import {
 } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
 import { Combobox as ComboboxPrimitive, Popover } from '@tallyui/primitives';
-import type { BrowseField } from '../lib/catalogue/browse-terms';
+import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
 import type { CatalogueFilters, QuickFilter, QuickFilterStockStatus } from '../lib/catalogue/quick-filters';
 import { FiltersIcon, FolderIcon } from './icons';
@@ -108,8 +108,7 @@ interface ChipOption { value: string; label: string; testID: string }
 export function termOptions(products: any[], field: BrowseField, prefix: string): ChipOption[] {
   const names = new Map<number, string>();
   for (const doc of products) {
-    if (!Array.isArray(doc[field])) continue;
-    for (const term of doc[field] as { id: number; name: string }[]) if (!names.has(term.id)) names.set(term.id, term.name);
+    for (const term of termsOf(doc, field)) if (!names.has(term.id)) names.set(term.id, term.name);
   }
   return [...names].sort(([, a], [, b]) => a.localeCompare(b))
     .map(([id, name]) => ({ value: String(id), label: name, testID: `${prefix}-option-${id}` }));

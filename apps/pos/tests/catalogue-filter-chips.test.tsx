@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
-import { activeConditionLabels, CatalogueFilterChips } from '../components/catalogue-filter-chips';
+import { activeConditionLabels, CatalogueFilterChips, termOptions } from '../components/catalogue-filter-chips';
 import type { CatalogueViewProps } from '../components/catalogue-view';
 import { BUILT_IN_PILL_IDS } from '../lib/catalogue/filter-bar-pills';
 import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
@@ -271,6 +271,22 @@ test('the Brand chip searches with Search Brands, narrows the grid, takes the br
   fireEvent.click(screen.getByTestId('filter-pill-remove-brands'));
   expect(chip().textContent).toBe('Brand');
   for (const name of ['Espresso', 'Cold Brew', 'T-Shirt']) expect(visible(name)).toBe(true);
+});
+
+test('a brand is found and shown as typed, not as HTML', () => {
+  renderView({ products: catalogue.map(doc => doc.id === 102 ? { ...doc, brands: [{ id: 51, name: 'Smith &amp; Sons' }] } : doc) });
+  fireEvent.click(screen.getByTestId('filter-pill-brands'));
+  type('brands', 'h & s');
+  expect(options('brand')).toEqual(['brand-option-51']);
+  fireEvent.click(screen.getByTestId('brand-option-51'));
+  expect(screen.getByTestId('filter-pill-brands').textContent).toBe('Smith & Sons');
+  expect(visible('T-Shirt')).toBe(true);
+  expect(visible('Espresso')).toBe(false);
+});
+
+test.each([['categories', 'category'], ['tags', 'tag']] as const)('the options of %s read as typed, not as HTML', (field, prefix) => {
+  expect(termOptions([{ id: 1, [field]: [{ id: 32, name: 'Smith &amp; Sons' }] }], field, prefix))
+    .toEqual([{ value: '32', label: 'Smith & Sons', testID: `${prefix}-option-32` }]);
 });
 
 test('Stock status keeps its plain select with no search box, and On Sale stays a toggle', () => {

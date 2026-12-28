@@ -2,6 +2,7 @@
 // (WCPOS monorepo `packages/core/src/screens/main/pos/products/browse/`). The connector has no
 // product-categories collection, so there is no parent, image, menu_order or display type here.
 // A term's tint is tile-words' tintOf of its id.
+import { wooProductTraits } from '@tallyui/connector-woocommerce';
 import type { CatalogueFilters } from './quick-filters';
 
 export type BrowseField = 'categories' | 'tags' | 'brands';
@@ -9,8 +10,13 @@ export interface BrowseTerm { id: number; name: string; count: number }
 
 interface CategoryRef { id: number; name: string }
 
+const READ_TERMS = { categories: wooProductTraits.getCategories, tags: wooProductTraits.getTerms, brands: wooProductTraits.getBrands };
+
+/** A product's terms, named as the shop owner typed them: WooCommerce sends a name with HTML entities, and the
+ *  connector's traits decode it. They give the id as a string; the filters hold numbers. */
 export function termsOf(doc: any, field: BrowseField): CategoryRef[] {
-  return Array.isArray(doc?.[field]) ? doc[field] : [];
+  if (!Array.isArray(doc?.[field])) return [];
+  return (READ_TERMS[field]?.(doc) ?? []).map(term => ({ id: Number(term.id), name: term.name }));
 }
 export function categoriesOf(doc: any): CategoryRef[] { return termsOf(doc, 'categories'); }
 

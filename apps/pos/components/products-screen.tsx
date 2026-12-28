@@ -24,6 +24,7 @@ import type { ProductSort } from '@tallyui/pos';
 import { resolveStock, STOCK_LABEL } from '../lib/products/resolve-stock';
 import type { StockState } from '../lib/products/resolve-stock';
 import type { StockEdit } from '../lib/products/use-stock-edit';
+import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
 import { matchesCatalogueFilters } from '../lib/catalogue/quick-filters';
 import type { CatalogueFilters } from '../lib/catalogue/quick-filters';
 import { useCatalogueView, type VariationsStyle } from '../lib/catalogue/catalogue-view-state';
@@ -268,8 +269,8 @@ function drilledVariations(parent: ProductDoc, filters: CatalogueFilters, matche
     && variationMatches(variation, matches));
 }
 
-function termNames(terms: { name?: string }[] | undefined): string {
-  return (terms ?? []).map(term => term.name).filter(Boolean).join(', ') || '—';
+function termNames(doc: ProductDoc, field: BrowseField): string {
+  return termsOf(doc, field).map(term => term.name).join(', ') || '—';
 }
 
 /** v2's PriceWithTax (components/product/price-with-tax.tsx:54-95, cells/price.tsx:24): a taxable price's "excl. / incl.
@@ -362,9 +363,9 @@ function productColumns(currency: string, locale: string | undefined, onDrill: O
     // Sortable in v2; the raw values order instock < onbackorder < outofstock.
     { id: 'stock_status', header: LABEL.stock_status, flex: 1.4, align: 'center', render: doc => <StockBadge doc={doc} />,
       sortValue: doc => resolveStock(doc) },
-    { id: 'categories', header: LABEL.categories, flex: 2, render: doc => <Text>{termNames(doc.categories)}</Text> },
-    { id: 'tags', header: LABEL.tags, flex: 2, render: doc => <Text testID={`product-tags-${doc.id}`}>{termNames(doc.tags)}</Text> },
-    { id: 'brands', header: LABEL.brands, flex: 2, render: doc => <Text testID={`product-brands-${doc.id}`}>{termNames(doc.brands)}</Text> },
+    { id: 'categories', header: LABEL.categories, flex: 2, render: doc => <Text>{termNames(doc, 'categories')}</Text> },
+    { id: 'tags', header: LABEL.tags, flex: 2, render: doc => <Text testID={`product-tags-${doc.id}`}>{termNames(doc, 'tags')}</Text> },
+    { id: 'brands', header: LABEL.brands, flex: 2, render: doc => <Text testID={`product-brands-${doc.id}`}>{termNames(doc, 'brands')}</Text> },
     priceColumn('price'),
     priceColumn('regular_price'),
     priceColumn('sale_price'),

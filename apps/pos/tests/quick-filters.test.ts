@@ -178,6 +178,7 @@ test('a brands condition needs ids, keeps each once, and matches a product by it
   expect(normalizeQuickFilters([qf({ conditions: [{ field: 'brands', value: [51, 51, 52] }] })])[0].conditions)
     .toEqual([{ field: 'brands', value: [51, 52] }]);
   expect(matchesCatalogueFilters({ brands: [{ id: 51 }], tags: [{ id: 8 }] }, { brands: [51, 52] })).toBe(true);
+  expect(matchesCatalogueFilters({ brands: [{ id: 52 }] }, { brands: [51, 52] })).toBe(true);
   expect(matchesCatalogueFilters({ brands: [{ id: 52 }], tags: [{ id: 51 }] }, { brands: [51] })).toBe(false);
   expect(matchesCatalogueFilters({}, { brands: [51] })).toBe(false);
 });

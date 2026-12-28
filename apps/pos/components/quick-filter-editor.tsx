@@ -5,6 +5,7 @@ import type { TallyConnector } from '@tallyui/core';
 import { Button, Input, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Text } from '@tallyui/components';
 import { searchProducts, sortProducts } from '@tallyui/pos';
 import type { ProductSort } from '@tallyui/pos';
+import { termsOf } from '../lib/catalogue/browse-terms';
 import { catalogueSortValue, createQuickFilterId, isQuickFilterValid, matchesCatalogueFilters, QUICK_FILTER_CONDITION_FIELDS, QUICK_FILTER_SORT_FIELDS, quickFilterToQueryPatch, SORT_LABELS } from '../lib/catalogue/quick-filters';
 import type { QuickFilter, QuickFilterCondition, QuickFilterConditionField, QuickFilterSort } from '../lib/catalogue/quick-filters';
 import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
@@ -106,7 +107,7 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
         case 'categories': case 'tags': case 'brands': {
           const terms = new Map<number, string>();
           for (const doc of products) {
-            for (const term of doc[condition.field] ?? []) terms.set(term.id, term.name);
+            for (const term of termsOf(doc, condition.field)) terms.set(term.id, term.name);
           }
           for (const id of condition.value) if (!terms.has(id)) terms.set(id, `#${id}`);
           editor = <View className="flex-row flex-wrap items-center gap-2">

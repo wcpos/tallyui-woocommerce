@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 import { moneyFromMajor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { Checkbox, FeaturedIcon, Input, SearchIcon, Text } from '@tallyui/components';
+import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
 import { createQuickFilterId, describeQuickFilter, QUICK_FILTER_CONDITION_FIELDS } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter, QuickFilterConditionField } from '../lib/catalogue/quick-filters';
 import { ArrowDownIcon, CategoryIcon, CurrencyIcon, GridIcon, TagIcon, WarehouseIcon } from './icons';
@@ -25,8 +26,11 @@ export function CaptureQuickFilter({ captured, products, currency, onDraftChange
     conditions: captured.conditions.filter(condition => condition.field !== 'search') }));
   const change = (next: QuickFilter) => { setDraft(next); onDraftChange(next); };
   const formatPrice = (value: number) => { const money = moneyFromMajor(value, currency); return (money && formatMoney(money)) ?? String(value); };
-  // Term names from the synced products, as the editor reads them (WooCommerce term ids are unique across taxonomies).
-  const termNames = new Map<number, string>(products.flatMap(doc => [...(doc.categories ?? []), ...(doc.tags ?? []), ...(doc.brands ?? [])]).map(term => [term.id, term.name]));
+  // Term names from the synced products, as the editor reads them, each id within its own field.
+  const termNames = (field: BrowseField, ids: number[]) => {
+    const names = new Map<number, string>(products.flatMap(doc => termsOf(doc, field)).map(term => [term.id, term.name]));
+    return ids.map(id => names.get(id) ?? `#${id}`).join(', ');
+  };
   const line = (field: QuickFilterConditionField | 'sort', checked: boolean, body: string, toggle: () => void) => {
     const Glyph = KIND_ICONS[field];
     return <Pressable key={field} testID={`quick-filter-capture-${field}`} role="checkbox" aria-checked={checked} onPress={toggle}
@@ -43,7 +47,7 @@ export function CaptureQuickFilter({ captured, products, currency, onDraftChange
     if (!condition) return [];
     const checked = draft.conditions.some(entry => entry.field === field);
     const body = condition.field === 'categories' || condition.field === 'tags' || condition.field === 'brands'
-      ? `${{ categories: 'In category', tags: 'Tagged', brands: 'From brand' }[condition.field]}: ${condition.value.map(id => termNames.get(id) ?? `#${id}`).join(', ')}`
+      ? `${{ categories: 'In category', tags: 'Tagged', brands: 'From brand' }[condition.field]}: ${termNames(condition.field, condition.value)}`
       : describeQuickFilter({ ...draft, conditions: [condition], sort: undefined }, formatPrice);
     return [line(field, checked, body, () => change({ ...draft,
       conditions: checked ? draft.conditions.filter(entry => entry.field !== field) : [...draft.conditions, condition] }))];

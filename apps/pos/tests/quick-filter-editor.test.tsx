@@ -288,6 +288,12 @@ test('a Brand condition lists the synced brands and saves the picked id', () => 
   });
 });
 
+test('a brand button reads as typed, not as HTML', () => {
+  renderEditor({ id: 'smith', type: 'quick', label: 'Smith', conditions: [{ field: 'brands', value: [51] }] },
+    { docs: [{ ...products[0], brands: [{ id: 51, name: 'Smith &amp; Sons' }] }] });
+  expect(screen.getByTestId('quick-filter-term-brands-51').textContent).toBe('Smith & Sons');
+});
+
 test('a Brand condition with no brands synced says so', () => {
   renderEditor();
   fireEvent.click(screen.getByTestId('quick-filter-add-condition'));

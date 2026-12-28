@@ -139,6 +139,25 @@ test('a brand filter is captured by name', () => {
   expect(stored()[0].conditions).toEqual([{ field: 'brands', value: [51] }]);
 });
 
+test('a category and a brand of one id each read their own name', () => {
+  renderView([{ ...products[0], categories: [{ id: 51, name: 'Coffee' }], brands: [{ id: 51, name: 'Zenith' }] }]);
+  fireEvent.click(screen.getByTestId('filter-pill-categories'));
+  fireEvent.click(screen.getByTestId('category-option-51'));
+  fireEvent.click(screen.getByTestId('filter-pill-brands'));
+  fireEvent.click(screen.getByTestId('brand-option-51'));
+  fireEvent.click(trigger()!);
+  expect(screen.getByTestId('quick-filter-capture-categories').textContent).toBe('In category: Coffee');
+  expect(screen.getByTestId('quick-filter-capture-brands').textContent).toBe('From brand: Zenith');
+});
+
+test('a captured name reads as typed, not as HTML', () => {
+  renderView([{ ...products[0], tags: [{ id: 7, name: 'Smith &amp; Sons' }] }]);
+  fireEvent.click(screen.getByTestId('filter-pill-tags'));
+  fireEvent.click(screen.getByTestId('tag-option-7'));
+  fireEvent.click(trigger()!);
+  expect(screen.getByTestId('quick-filter-capture-tags').textContent).toBe('Tagged: Smith & Sons');
+});
+
 test('Close leaves the bar as it was', () => {
   renderView();
   fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
