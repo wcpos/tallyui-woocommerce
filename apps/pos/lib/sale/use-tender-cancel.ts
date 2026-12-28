@@ -55,7 +55,11 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   const [cancelling, setCancelling] = useState(false);
   const [voidError, setVoidError] = useState<string>();
   const removing = useRef(new Set<string>());
-  const takenOff = useRef(new Set<string>());
+  const stayRef = useRef({ saleId: sale.order.id, ids: new Set<string>() });
+  if (stayRef.current.saleId !== sale.order.id) {
+    stayRef.current = { saleId: sale.order.id, ids: new Set<string>() };
+  }
+  const stay = stayRef.current;
   const cancelRunning = useRef(false);
   useEffect(() => {
     if (sale.stage.kind !== 'tender') { setCancelling(false); setVoidError(undefined); }
@@ -70,9 +74,11 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
         cashierRef: context.cashierRef, deviceTime: new Date().toISOString(),
         deviceTz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
+      if (stayRef.current !== stay) return false;
       setVoidError(undefined);
       return true;
     } catch (error) {
+      if (stayRef.current !== stay) return false;
       const message = error instanceof Error ? error.message : String(error);
       setVoidError(paidOut
         ? `The cash was recorded as paid out and the payment cancelled, but the void was not noted: ${message}`
@@ -82,26 +88,29 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
   }
 
   function takeOff(leg: Payment): boolean {
-    if (takenOff.current.has(leg.id)) return true;
+    if (stay.ids.has(leg.id)) return true;
     let off: boolean;
     if (leg.takenAt !== undefined) off = sale.voidTender(leg.id);
     else {
       sale.removeTender(leg.id);
       off = sale.tenderAmount(leg.id) === null || ((leg.captureMode ?? 'manual') === 'manual' && sale.voidTender(leg.id));
     }
-    if (off) takenOff.current.add(leg.id);
+    if (off) stay.ids.add(leg.id);
     return off;
   }
   async function removePayment(payment: Payment, reason: TenderVoid['reason']): Promise<boolean> {
     const { id } = payment;
     if (sale.isEarlierCash(id)) {
-      if (takenOff.current.has(id)) return true;
-      if (!(await sale.voidEarlierCash(id))) { setVoidError(undefined); return false; }
-      takenOff.current.add(id);
+      if (stay.ids.has(id)) return true;
+      if (!(await sale.voidEarlierCash(id))) {
+        if (stayRef.current === stay) setVoidError(undefined);
+        return false;
+      }
+      if (stayRef.current === stay) stay.ids.add(id);
       await voidTenders([payment], reason, true);
-      return true;
+      return stayRef.current === stay;
     }
-    if (!(await voidTenders([payment], reason))) return false;
+    if (!(await voidTenders([payment], reason)) || stayRef.current !== stay) return false;
     if (!takeOff(payment)) { setVoidError(VOID_RECORDED_KEPT); return false; }
     return true;
   }
@@ -147,12 +156,13 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       }
       if (live.some(leg => sale.isEarlierCash(leg.id))) {
         for (const leg of [...live].reverse()) {
-          if (!(await removePayment(leg, 'cancelled'))) return;
+          if (!(await removePayment(leg, 'cancelled')) || stayRef.current !== stay) return;
         }
         await close();
         return;
       }
       if (live.length > 0 && !(await voidTenders(live, 'cancelled'))) return;
+      if (stayRef.current !== stay) return;
       for (const leg of [...live].reverse()) {
         if (!takeOff(leg)) { setVoidError(VOID_RECORDED_KEPT); setCancelling(false); return; }
       }
