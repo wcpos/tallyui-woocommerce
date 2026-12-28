@@ -67,6 +67,24 @@ test('the calendar applies a custom range with Done', () => {
   expect(screen.queryByTestId('reports-period-menu')).toBeNull();
 });
 
+test('the calendar highlights the draft range before Done', () => {
+  const onPreset = vi.fn(), onCustom = vi.fn();
+  render(<><ReportsPeriod preset="today" range={presetRange('today', now, 'device')} locale="en-US" now={now} onPreset={onPreset} onCustom={onCustom} /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('reports-period'));
+  for (const day of ['03', '04', '05']) {
+    expect(screen.getByTestId(`reports-period-calendar-day-2026-11-${day}`).getAttribute('aria-selected')).not.toBe('true');
+  }
+  expect(screen.getByTestId('reports-period-calendar-day-2026-11-11').getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByTestId('reports-period-calendar-day-2026-11-03'));
+  fireEvent.click(screen.getByTestId('reports-period-calendar-day-2026-11-05'));
+  for (const day of ['03', '04', '05']) {
+    expect(screen.getByTestId(`reports-period-calendar-day-2026-11-${day}`).getAttribute('aria-selected')).toBe('true');
+  }
+  expect(screen.getByTestId('reports-period-calendar-day-2026-11-11').getAttribute('aria-selected')).not.toBe('true');
+  expect(onPreset).not.toHaveBeenCalled();
+  expect(onCustom).not.toHaveBeenCalled();
+});
+
 test('the calendar disables future days and pressing one leaves today unchanged', () => {
   const onPreset = vi.fn(), onCustom = vi.fn();
   render(<><ReportsPeriod preset="today" range={presetRange('today', now, 'device')} locale="en-US" now={now} onPreset={onPreset} onCustom={onCustom} /><PortalHost /></>);
