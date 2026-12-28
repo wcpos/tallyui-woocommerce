@@ -1111,6 +1111,22 @@ test('134: Back, and closing in the pane, leave the sheet at its first page', ()
   }
 });
 
+test('134: the focus goes to Back with the pane and to Switch with the way back, and stays put as the sheet opens', () => {
+  const { open } = sheetAtBar();
+  const focused = () => document.activeElement?.getAttribute('data-testid');
+  expect(focused()).not.toBe('user-sheet-register-switch');
+  press('user-sheet-register-switch');
+  expect(focused()).toBe('user-sheet-pane-back');
+  press('user-sheet-pane-back');
+  expect(focused()).toBe('user-sheet-register-switch');
+  // Closed in the pane, the sheet opens at its first page without taking the focus there.
+  press('user-sheet-register-switch');
+  press('user-sheet-close');
+  open();
+  expectFirstPage();
+  expect(focused()).not.toBe('user-sheet-register-switch');
+});
+
 test.each([
   ['a reason not to move', { blocked: 'Not now.' }, {}],
   ['a payment', {}, { paying: true }],

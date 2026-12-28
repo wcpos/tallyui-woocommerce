@@ -37,7 +37,7 @@ type Register = ReturnType<typeof useRegisterSession> & {
   /** Moves a bound till with no unfinished session to another register; true only when it moved. Never rejects. */
   switchRegister: (id: string) => Promise<boolean>;
   retryRegisters: () => void;
-  /** Asks for a list that is `ready` once more; the one on screen stays until a new one is read. */
+  /** Reads a list that is `ready` once more and shows the answer; the till's own register never changes by it. */
   refreshRegisters: () => void;
   /** The register this device made for itself, used at a store without registers. */
   deviceRegisterId: string | null;
@@ -111,10 +111,15 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const registers = list?.registers ?? NO_REGISTERS;
   const registerList = list?.state ?? (host && !own && failedHost === host ? 'unreachable' : 'loading');
   const requesting = useRef(false);
+  // The refresh that runs; the list effect clears it, so an answer asked for before it is dropped.
+  const refreshing = useRef<object | null>(null);
+  // The registers read last from the store, per database: a switch goes by these, not by the render it was pressed in.
+  const newest = useRef(new WeakMap<Host, RegisterInfo[]>());
   // The databases a session was seen in since the start: there the till keeps its register until the next start, as the
   // cashier may still be looking at the closure of the one they just closed.
   const sessionSeen = useRef(new WeakSet<Host>());
   useEffect(() => {
+    refreshing.current = null;
     if (!host || !storeKey || !own || !collections || (!deviceOnly && !(catalogue && listContext))) return;
     let live = true;
     let wait: ReturnType<typeof setTimeout> | undefined;
@@ -146,6 +151,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
         if (!live) return;
+        newest.current.set(host, registers);
         setListed({ host, catalogue, registers, state: 'ready' });
       } catch {
         if (live) unreachable();
@@ -153,11 +159,27 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
         if (live) requesting.current = false;
       }
     })();
-    return () => { live = false; requesting.current = false; clearTimeout(wait); };
+    return () => { live = false; requesting.current = false; refreshing.current = null; clearTimeout(wait); };
   }, [host, storeKey, own, collections, deviceOnly, catalogue, listContext, attempt]);
 
   const retryRegisters = () => { if (registerList === 'unreachable' && !requesting.current) setAttempt(n => n + 1); };
-  const refreshRegisters = () => { if (registerList === 'ready' && !requesting.current) setAttempt(n => n + 1); };
+  const refreshRegisters = () => {
+    if (registerList !== 'ready' || deviceOnly || !host || !catalogue || !listContext || requesting.current || refreshing.current) return;
+    const asked = {};
+    refreshing.current = asked;
+    void (async () => {
+      try {
+        const registers = await catalogue.connector.listRegisters!(listContext);
+        if (refreshing.current !== asked) return;
+        newest.current.set(host, registers);
+        setListed({ host, catalogue, registers, state: 'ready' });
+      } catch {
+        // The list on screen stays; the next opening of the pane asks again.
+      } finally {
+        if (refreshing.current === asked) refreshing.current = null;
+      }
+    })();
+  };
   const online = useIsOnline();
   const wasOnline = useRef(online);
   useEffect(() => {
@@ -193,8 +215,14 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           toast({ type: 'error', title: closeBeforeSwitching(registerName) });
           return false;
         }
-        await bindRegister(host, storeKey, { id: target.id, name: target.name });
-        if (latestHost.current === host) setBinding({ host, id: target.id, name: target.name });
+        // A refresh may have answered since the press.
+        const found = newest.current.get(host)?.find(register => register.id === id);
+        if (!found || found.currencyMismatch === 'other') {
+          toast({ type: 'error', title: `${target.name} is no longer available. Choose another register.` });
+          return false;
+        }
+        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: found.counters, currencyMismatch: found.currencyMismatch });
+        if (latestHost.current === host) setBinding({ host, id: found.id, name: found.name });
         return true;
       });
     } catch {

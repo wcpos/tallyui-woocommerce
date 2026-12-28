@@ -422,8 +422,16 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const signOutTitle = signOutQuestion(register, drawerFigure);
   const cartEmpty = !sale.order.lineItems.length;
   // The next register starts at its own opening card, so nothing of this one is left behind: its drawer first, then the cart.
+  // A product, a fee or a shipping line holds the till, as v2's isCartEmpty (cart-restart.ts); a finished sale does not.
+  const cartHolds = sale.stage.kind !== 'receipt' && [sale.order.lineItems, sale.order.fees, sale.order.shipping].some(lines => lines?.length);
   const switchBlocked = register?.session ? closeBeforeSwitching(register.registerName)
-    : cartEmpty ? undefined : 'Finish or park the current sale before switching registers.';
+    : !cartHolds ? undefined : 'Finish or park the current sale before switching registers.';
+  const switchRegister = async (id: string) => {
+    const moved = await register.switchRegister(id);
+    // The finished sale is the old register's: the new one starts at the next.
+    if (moved && saleRef.current.stage.kind === 'receipt') saleRef.current.newSale();
+    return moved;
+  };
   const cashierControl = props.onSwitchCashier ? <CashierSheet name={props.cashierName} cashiers={props.cashiers ?? []}
       onSwitch={changeCashier} onAddAnother={() => changeCashier()} onSignOut={signOut}
       openRegister={register && signOutTitle ? { title: signOutTitle, onClose: () => startCountThen(register, () => setCartOpen(true)) } : undefined}
@@ -431,7 +439,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       drawerRegister={signOutTitle ? register?.registerName ?? 'This till' : undefined}
       paying={sale.stage.kind === 'tender' || sale.saving}
       storeName={props.storeName}
-      register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: id => register.switchRegister(id) })}
+      register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,

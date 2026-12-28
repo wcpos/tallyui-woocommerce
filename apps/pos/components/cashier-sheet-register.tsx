@@ -20,9 +20,9 @@ export interface SheetRegister {
   onSwitch(id: string): Promise<boolean>;
 }
 
-/** The sheet's register, or none: with sessions off, before a register is bound, or at a store with no other to go to. */
+/** The sheet's register, or none: with sessions off, before a register is bound, or with no other in the list to go to. */
 export function sheetRegister(register: ReturnType<typeof useRegister> | null, rest: Pick<SheetRegister, 'blocked' | 'onOpen' | 'onSwitch'>): SheetRegister | undefined {
-  if (!register?.enabled || !register.boundRegisterId || !(register.registers?.length > 1)) return undefined;
+  if (!register?.enabled || !register.boundRegisterId || !register.registers?.some(({ id }) => id !== register.boundRegisterId)) return undefined;
   return { name: register.registerName ?? 'This till', registers: register.registers, boundId: register.boundRegisterId, ...rest };
 }
 
@@ -37,13 +37,21 @@ export function useRegisterPane(register: SheetRegister | undefined, paying: boo
   const running = useRef(false);
   // The opening of the sheet a switch was confirmed in: a late answer must not close a sheet opened again since.
   const visit = useRef(0);
+  // The page's own button takes the focus when Switch or Back was pressed, never when the sheet opens.
+  const backRef = useRef<View>(null);
+  const switchRef = useRef<View>(null);
+  const moveFocus = useRef(false);
+  useEffect(() => {
+    if (moveFocus.current) (shown ? backRef : switchRef).current?.focus?.();
+    moveFocus.current = false;
+  }, [shown]);
   const held = paying || !register || !!register.blocked;
   useEffect(() => { if (held) setAsking(null); }, [held]);
   const target = held ? undefined : register.registers.find(info => info.id === asking && canPick(register, info));
   return {
-    shown: shown && !!register, held, busy, target, ask: setAsking,
-    show: () => { setShown(true); register?.onOpen?.(); },
-    back: () => setShown(false),
+    shown: shown && !!register, held, busy, target, ask: setAsking, backRef, switchRef,
+    show: () => { moveFocus.current = true; setShown(true); register?.onOpen?.(); },
+    back: () => { moveFocus.current = true; setShown(false); },
     /** Each opening of the sheet starts at its first page. */
     reset: () => { visit.current += 1; setShown(false); setAsking(null); },
     confirm: async (id: string) => {
@@ -70,7 +78,7 @@ export function RegisterRow({ register, paying, pane }: { register: SheetRegiste
       {/* While a payment runs the sheet's own "Finish the payment first" says why. */}
       {register.blocked && !paying && <Text testID="user-sheet-register-blocked" className="text-sm text-muted-foreground">{register.blocked}</Text>}
     </View>
-    <Button variant="link" size="sm" testID="user-sheet-register-switch" disabled={pane.held} onPress={pane.show}><Text>Switch</Text></Button>
+    <Button ref={pane.switchRef} variant="link" size="sm" testID="user-sheet-register-switch" disabled={pane.held} onPress={pane.show}><Text>Switch</Text></Button>
   </View>;
 }
 
@@ -83,7 +91,7 @@ function registerLine(info: RegisterInfo): string | null {
 export function RegisterPane({ register, pane }: { register: SheetRegister; pane: Pane }): JSX.Element {
   return <>
     <DialogHeader className="flex-row items-center gap-3 pr-6">
-      <IconButton testID="user-sheet-pane-back" accessibilityLabel="Back" onPress={pane.back}><ChevronLeftIcon size={18} /></IconButton>
+      <IconButton ref={pane.backRef} testID="user-sheet-pane-back" accessibilityLabel="Back" onPress={pane.back}><ChevronLeftIcon size={18} /></IconButton>
       <DialogTitle numberOfLines={1} className="min-w-0 flex-1">Switch register</DialogTitle>
     </DialogHeader>
     <ScrollView className="min-h-0 flex-1">
@@ -107,7 +115,7 @@ export function RegisterPane({ register, pane }: { register: SheetRegister; pane
   </>;
 }
 
-/** v2's switch-confirm, as the hand-over's: a dismiss only closes the question. */
+/** v2's switch-confirm, as the hand-over's: Cancel and Escape only close the question, an outside press does nothing. */
 export function SwitchRegisterQuestion({ pane }: { pane: Pane }): JSX.Element | null {
   const { target } = pane;
   if (!target) return null;

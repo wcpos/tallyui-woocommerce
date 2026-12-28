@@ -1,10 +1,11 @@
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { OrderCreateEnvelope, RegisterInfo } from '@tallyui/core';
+import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities } from '@tallyui/core';
 import { advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
@@ -19,7 +20,7 @@ import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import { REGISTER_LIST_WAIT_MS, RegisterProvider, useRegister } from '../lib/register/register-context';
 import { pressChord } from '../lib/sale/till-chords';
 import { dismissToast, getToasts } from '../lib/toast/toast';
-import { openRegisterPanel, sessionsOff } from './cart-head-helpers';
+import { openAddMenuItem, openRegisterPanel, sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
@@ -64,9 +65,9 @@ const pending = () => {
 
 /**
  * The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. Without
- * one the connector cannot list. `unread`: the store's capabilities could not be read.
+ * one the connector cannot list. `unread`: the store's capabilities could not be read. `props`: more for the sale screen.
  */
-function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false } = {}) {
+function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>> } = {}) {
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   let outbox!: ReturnType<typeof useOutbox>;
@@ -91,7 +92,7 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
               <Probe />
               <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
                 storeName={storeName} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-                onSwitchCashier={async () => null} cashiers={[]} />
+                onSwitchCashier={async () => null} cashiers={[]} {...props} />
               <PortalHost />
             </RegisterProvider>
           </OutboxProvider>
@@ -1206,6 +1207,27 @@ async function ringEspresso() {
   fireEvent.click(screen.getByText('Espresso'));
   await waitFor(() => expect(espressoInCart()).toBe('1'));
 }
+/** Sells one Espresso for cash, up to its receipt. */
+async function sellEspresso() {
+  await ringEspresso();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(1000);
+  await screen.findByTestId('receipt-order');
+}
+/** Counts and closes the drawer that took that sale, up to the opening card. */
+async function closeAfterSale(app: ReturnType<typeof start>) {
+  await openRegisterPanel();
+  await waitFor(() => expect(screen.getByTestId('register-panel-session-sales').textContent).toContain('1 sale'));
+  fireEvent.click(screen.getByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '103.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  await screen.findByTestId('closure-number');
+  fireEvent.click(screen.getByTestId('closure-done'));
+  await screen.findByTestId('open-register-card');
+  await waitFor(() => expect(app.register.session).toBeNull());
+  await settle();
+}
+const writes = () => vi.mocked(bindRegister).mock.calls.length + vi.mocked(unbindRegister).mock.calls.length;
 
 test('134 table 1: with no session and an empty cart the sheet moves the till, and the next session is the new register\'s', async () => {
   const app = await atFront();
@@ -1265,27 +1287,89 @@ test('134 table 5 and 6: with a session open its register comes before the sale;
 test('134 table 7: once the register is closed after a sale the till moves', async () => {
   const app = await atFront();
   await openWithFloat(app);
-  await ringEspresso();
-  fireEvent.click(screen.getByTestId('cart-checkout'));
-  await takeCash(1000);
-  await screen.findByTestId('receipt-order');
+  await sellEspresso();
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
   await screen.findByTestId('cart-empty');
-  await openRegisterPanel();
-  await waitFor(() => expect(screen.getByTestId('register-panel-session-sales').textContent).toContain('1 sale'));
-  fireEvent.click(screen.getByTestId('register-panel-close'));
-  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '103.00' } });
-  fireEvent.click(screen.getByTestId('count-close'));
-  await screen.findByTestId('closure-number');
-  fireEvent.click(screen.getByTestId('closure-done'));
-  await screen.findByTestId('open-register-card');
-  await waitFor(() => expect(app.register.session).toBeNull());
-  await settle();
+  await closeAfterSale(app);
   await askFor(GONE);
   await confirmSwitch();
   await boundTo(app, GONE.id);
   app.stop();
   expect(await storedBinding()).toEqual(GONE);
+}, 30_000);
+
+const CHARGES: ServerCapabilities = { orderCreate: 5, lineTax: { none: true, classes: true }, taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
+const GEE = { id: '7', name: 'Gee Four', email: 'gee@example.invalid' };
+function addCharge(item: 'fee' | 'shipping', label: string) {
+  openAddMenuItem(item);
+  const form = within(screen.getByTestId('charge-form'));
+  fireEvent.change(form.getByLabelText(label), { target: { value: 'Extra' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+}
+async function addCustomer() {
+  fireEvent.click(screen.getByTestId('cart-customer-name'));
+  fireEvent.click(await screen.findByLabelText('Gee Four, gee@example.invalid'));
+}
+/** An empty cart has no order details, so the note goes on beside a product that is then removed. */
+async function addNote() {
+  await ringEspresso();
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'Leave at the door' } });
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+  await waitFor(() => expect(espressoInCart()).toBeNull());
+}
+test.each([
+  ['a fee holds', () => addCharge('fee', 'Fee Name'), 'cart-fee-0', 'Extra', true],
+  ['a shipping line holds', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'Extra', true],
+  ['a customer does not hold', addCustomer, 'cart-customer-name', GEE.name, false],
+  ['a note does not hold', addNote, 'cart-note-row', 'Leave at the door', false],
+] as const)('134: a sale with only %s the till', async (_name, add, part, text, holds) => {
+  await bindTo(FRONT);
+  sessionsOff();
+  const app = start(lists(...THREE), { props: { capabilities: CHARGES, customers: { search: async () => [GEE], create: async () => GEE } } });
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  await act(async () => {});
+  await add();
+  const inCart = () => waitFor(() => expect(screen.getByTestId(part).textContent).toContain(text));
+  await inCart();
+  act(() => app.register.setSetting(true));
+  await screen.findByTestId('open-register-card');
+  if (holds) await expectHeld('Finish or park the current sale before switching registers.');
+  else {
+    await openSheet();
+    expect(switchState()).toEqual({ off: false, text: undefined });
+  }
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  act(() => app.register.setSetting(false));
+  await inCart();
+}, 20_000);
+
+test('134: a finished sale does not hold the till: a refused switch leaves its receipt, a switch starts the next sale', async () => {
+  const app = await atFront();
+  await openWithFloat(app);
+  await sellEspresso();
+  await closeAfterSale(app);
+  await askFor(BACK);
+  vi.mocked(bindRegister).mockRejectedValueOnce(new Error('disk full'));
+  await confirmSwitch();
+  await waitFor(() => expect(getToasts()).toContainEqual(saveFailedToast));
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  // The opening card stands over the receipt: with sessions off it is seen again.
+  act(() => app.register.setSetting(false));
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  act(() => app.register.setSetting(true));
+  await screen.findByTestId('open-register-card');
+  await askFor(BACK);
+  await confirmSwitch();
+  await boundTo(app, BACK.id);
+  await waitFor(() => expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('222.00'));
+  await openWithFloat(app);
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
+  expect(app.register.session?.register_id).toBe(BACK.id);
 }, 30_000);
 
 test.each([
@@ -1318,12 +1402,18 @@ test('134: a switch asked for while an opening is being written waits for it, an
 test('134: an opening handed out before a switch waits for it, and is refused at the register the till left', async () => {
   const app = await atFront();
   const { openSession } = app.register.actions;
-  const write = holdAnswer(bindRegister);
+  // Held before it is stored: an opening that did not wait would still find FRONT, and open there.
+  const write = vi.mocked(bindRegister).getMockImplementation()!;
+  const writing = vi.fn();
+  let store!: () => void;
+  const stored = new Promise<void>(resolve => { store = resolve; });
+  vi.mocked(bindRegister).mockImplementationOnce(async (...binding) => { writing(); await stored; return write(...binding); });
   const moved = app.register.switchRegister(BACK.id);
-  await waitFor(() => expect(write.stored).toHaveBeenCalled());
+  await waitFor(() => expect(writing).toHaveBeenCalled());
   const opened = openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }).then(() => 'opened', (error: Error) => error.message);
+  await settle();
   await act(async () => {
-    write.release();
+    store();
     expect(await moved).toBe(true);
     expect(await opened).toBe('The register has changed. Open it again.');
   });
@@ -1367,7 +1457,6 @@ test('134: a switch that cannot be saved says so and leaves the registers open; 
 
 test('134: two switches at once write once, and a register the till cannot go to writes nothing', async () => {
   const app = await atFront(lists(FRONT, BACK_OTHER, GONE));
-  const writes = () => vi.mocked(bindRegister).mock.calls.length;
   const before = writes();
   for (const id of [FRONT.id, BACK.id, 'not-a-register']) {
     await act(async () => { expect(await app.register.switchRegister(id)).toBe(false); });
@@ -1377,6 +1466,24 @@ test('134: two switches at once write once, and a register the till cannot go to
   await act(async () => { expect(await Promise.all([switchRegister(GONE.id), switchRegister(GONE.id)])).toEqual([true, false]); });
   expect(writes()).toBe(before + 1);
   expect(app.register.boundRegisterId).toBe(GONE.id);
+});
+
+test('134: of two switches at once to different registers the second does not go when the first cannot be saved', async () => {
+  const app = await atFront();
+  const before = writes();
+  vi.mocked(bindRegister).mockRejectedValueOnce(new Error('disk full'));
+  const { switchRegister } = app.register;
+  await act(async () => { expect(await Promise.all([switchRegister(BACK.id), switchRegister(GONE.id)])).toEqual([false, false]); });
+  expect(writes()).toBe(before + 1);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(await runningBinding(app)).toEqual(FRONT);
+});
+
+test('134: a switch takes the register\'s last closure number over from the store', async () => {
+  const app = await atFront(lists(FRONT, { ...BACK, counters: { lastClosureNumber: 12 } }));
+  await act(async () => { expect(await app.register.switchRegister(BACK.id)).toBe(true); });
+  const till = await readRegister(app.collections.register_sessions);
+  expect(till!.stores[ordersDatabaseName(loadSession()!)].registers?.[BACK.id]?.last_closure_number).toBe(12);
 });
 
 test('134: a till whose stored register is no longer the one drawn does not move', async () => {
@@ -1397,11 +1504,70 @@ test('134: opening the registers asks the store again, and a new one is offered'
   expect(list).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  ['and one other is left', [BACK]],
+  ['and two others are left', [BACK, GONE]],
+])('134: opening the registers when the till\'s own is gone at the store %s does not move the till', async (_name, left) => {
+  const app = await atFront(lists(...left).mockResolvedValueOnce(THREE));
+  const before = writes();
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(shownRegisters()).toEqual(rowsOf(...left)));
+  await settle();
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(await runningBinding(app)).toEqual(FRONT);
+  expect(writes()).toBe(before);
+  fireEvent.click(screen.getByTestId('user-sheet-pane-back'));
+  expect(screen.getByTestId('user-sheet-row-register').textContent).toBe(`Register${FRONT.name}Switch`);
+});
+
+test.each([
+  ['is gone from', [FRONT, GONE]],
+  ['has another currency in', [FRONT, BACK_OTHER, GONE]],
+])('134: a register that %s the list read while its switch waits is not switched to', async (_name, newest) => {
+  const slow = pending();
+  const app = await atFront(lists().mockResolvedValueOnce(THREE).mockImplementationOnce(slow.list));
+  await askFor(BACK);
+  await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
+  const before = writes();
+  // The switch reads the sessions of every register before it writes.
+  const turn = holdReads(app.collections.register_sessions, selector => !selector.includes('register_id'));
+  await confirmSwitch();
+  await waitFor(() => expect(turn.held).toHaveBeenCalled());
+  await act(async () => slow.answer(...newest));
+  await settle();
+  await act(async () => turn.release());
+  await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ type: 'error', title: `${BACK.name} is no longer available. Choose another register.` })]));
+  expect(writes()).toBe(before);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(await runningBinding(app)).toEqual(FRONT);
+});
+
+test('134: a request answered after the next cashier signed in changes nothing at their till, and holds none of theirs back', async () => {
+  const { site } = loadSession()!;
+  const slow = pending();
+  const list = lists(FRONT, BACK).mockResolvedValueOnce(THREE).mockImplementationOnce(slow.list);
+  const app = await atFront(list);
+  act(() => app.register.refreshRegisters());
+  await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
+  signInAs(app, 3, site);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  expect(app.register.registers).toEqual([FRONT, BACK]);
+  await act(async () => slow.answer(GONE));
+  await settle();
+  expect(app.register.registerList).toBe('ready');
+  expect(app.register.registers).toEqual([FRONT, BACK]);
+  await act(async () => app.register.refreshRegisters());
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+});
+
 test.each(['fails', 'never answers'] as const)('134: a second request that %s leaves the registers as they were, and the till sells', async end => {
   const { pass } = holdWaits();
   let fail!: (error: Error) => void;
+  let answer!: (registers: RegisterInfo[]) => void;
   const list = lists(FRONT, BACK).mockResolvedValueOnce([FRONT, BACK])
-    .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    .mockImplementationOnce(() => new Promise((resolve, reject) => { answer = resolve; fail = reject; }));
   const app = await atFront(list);
   await openSheet();
   fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
@@ -1420,6 +1586,12 @@ test.each(['fails', 'never answers'] as const)('134: a second request that %s le
   expect(list).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByTestId('user-sheet-close'));
   await openWithFloat(app);
+  await sellEspresso();
+  if (end === 'never answers') {
+    await act(async () => answer([BACK, GONE]));
+    await settle();
+    expect(app.register.registers).toEqual([BACK, GONE]);
+  }
   await expectOpenAt(FRONT, app);
 }, 20_000);
 
