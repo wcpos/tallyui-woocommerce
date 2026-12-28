@@ -135,6 +135,14 @@ test('matchesOrderSearch matches the id, store number, customer, line name and S
   expect(matchesOrderSearch({ ...local, customer: null, serverRefs: undefined }, '305')).toBe(false);
 });
 
+test('matchesOrderSearch finds a guest by the billing name, else by the shipping name', () => {
+  const billing = { firstName: 'Vera', lastName: 'Vat' }, shipping = { firstName: 'Sam', lastName: 'Ship' };
+  const local = (customer: SearchableOrder['customer']): SearchableOrder => ({ id: 'till-1', lines: [], customer });
+  expect(matchesOrderSearch(local({ billing }), 'vera vat')).toBe(true);
+  expect(matchesOrderSearch(local({ shipping }), 'sam ship')).toBe(true);
+  expect(matchesOrderSearch(local({ billing, shipping }), 'olga')).toBe(false);
+});
+
 test('laterCopy drops the incoming copy only when both are dated and it is strictly older', () => {
   const [early, late] = ['2026-10-15T10:00:00.000Z', '2026-10-15T10:05:00.000Z'];
   for (const [held, incoming, kept] of [

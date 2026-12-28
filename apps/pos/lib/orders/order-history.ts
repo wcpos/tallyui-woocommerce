@@ -1,6 +1,7 @@
 import type { ListOrdersQuery, OrderEditSnapshot, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
 import type { OrderHistoryRow } from '@tallyui/components';
 import { orderFiltersQuery, type OrderFilterValue, type PosOrder } from '@tallyui/pos';
+import { storedBuyerName } from './customer-name';
 
 export interface OrderHistorySource {
   /** The connector's orderFilters; absent or [] when it has none. */
@@ -49,7 +50,8 @@ export function matchesOrderFilters(order: Pick<PosOrder, 'createdAt' | 'custome
 export interface SearchableOrder {
   id: string;
   lines: ReadonlyArray<{ name: string; sku?: string }>;
-  customer: { name?: string; email?: string } | null;
+  customer: { name?: string; email?: string; billing?: { firstName?: string; lastName?: string };
+    shipping?: { firstName?: string; lastName?: string } } | null;
   serverRefs?: { orderId: string; displayId?: string };
 }
 /** This till's own sales, matched by the same text as the store search: order id, store number, customer, line name or SKU. */
@@ -57,7 +59,7 @@ export function matchesOrderSearch(order: SearchableOrder, search: string): bool
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
   return [order.id, order.serverRefs?.orderId, order.serverRefs?.displayId,
-    order.customer?.name, order.customer?.email, ...order.lines.flatMap(line => [line.name, line.sku])]
+    storedBuyerName(order.customer), order.customer?.name, order.customer?.email, ...order.lines.flatMap(line => [line.name, line.sku])]
     .some(value => value?.toLowerCase().includes(needle));
 }
 
