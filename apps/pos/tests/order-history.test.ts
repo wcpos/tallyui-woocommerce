@@ -39,6 +39,16 @@ test('orderHistorySource get reads one order through getOrders and is absent wit
   expect(orderHistorySource({ ...createWooCommerceConnector(), getOrders: undefined }, () => context)!.get).toBeUndefined();
 });
 
+test('buyer reads the edit snapshot with the current context and is absent without orderEdit', async () => {
+  const connector = createWooCommerceConnector();
+  const snapshot = { billingAddress: { firstName: 'Tess' } };
+  const read = vi.fn(async () => snapshot);
+  const source = orderHistorySource({ ...connector, orderEdit: { ...connector.orderEdit!, read } }, () => context)!;
+  expect(await source.buyer!('901')).toBe(snapshot);
+  expect(read).toHaveBeenCalledExactlyOnceWith(context, '901');
+  expect(orderHistorySource({ ...connector, orderEdit: undefined }, () => context)!.buyer).toBeUndefined();
+});
+
 test('initialOrderFilters scopes only supported fields and a given cashier', () => {
   expect(initialOrderFilters(['status', 'cashierId', 'createdVia'], '2')).toEqual({ cashierId: '2', createdVia: 'woocommerce-pos' });
   expect(initialOrderFilters(['status'], '2')).toEqual({});
@@ -123,6 +133,14 @@ test('matchesOrderSearch matches the id, store number, customer, line name and S
   }
   expect(matchesOrderSearch(local, 'latte')).toBe(false);
   expect(matchesOrderSearch({ ...local, customer: null, serverRefs: undefined }, '305')).toBe(false);
+});
+
+test('matchesOrderSearch finds a guest by the billing name, else by the shipping name', () => {
+  const billing = { firstName: 'Vera', lastName: 'Vat' }, shipping = { firstName: 'Sam', lastName: 'Ship' };
+  const local = (customer: SearchableOrder['customer']): SearchableOrder => ({ id: 'till-1', lines: [], customer });
+  expect(matchesOrderSearch(local({ billing }), 'vera vat')).toBe(true);
+  expect(matchesOrderSearch(local({ shipping }), 'sam ship')).toBe(true);
+  expect(matchesOrderSearch(local({ billing, shipping }), 'olga')).toBe(false);
 });
 
 test('laterCopy drops the incoming copy only when both are dated and it is strictly older', () => {

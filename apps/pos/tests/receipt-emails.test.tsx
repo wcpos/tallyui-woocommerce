@@ -745,6 +745,51 @@ test.each([true, false])('completed sale receipt UI, mailer available: %s', asyn
   await vi.waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
 }, 20_000);
 
+test('the last receipt and email offer follow a change to the stored buyer while open', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  let sales: RxCollection<PosOrder> | null = null;
+  function Sales() {
+    const outbox = useOutbox();
+    sales = outbox.enabled ? outbox.orders : null;
+    return null;
+  }
+  const transport: CommandTransport<OrderCreateEnvelope> = { send: async batch => ({ kind: 'results',
+    results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })) }) };
+  const buyer = { id: '7', name: 'Gee Four', email, billing: { firstName: 'Gee', lastName: 'Billing' },
+    taxIds: [{ type: 'eu_vat', value: 'DE123', label: 'VAT' }] };
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => transport} storage={getRxStorageMemory()}>
+        <Sales />
+        <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
+          defaultCustomer={buyer} capabilities={{ orderCreate: 12 }} mailer={mailer} receiptEmails={collection} />
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await vi.waitFor(() => expect(sales).not.toBeNull());
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  expect(await screen.findByText('Customer: Gee Billing')).not.toBeNull();
+  expect(screen.getByTestId('receipt-customer-tax-id').textContent).toBe('VAT: DE123');
+  fireEvent.click(screen.getByTestId('receipt-email-button'));
+  expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(email);
+  fireEvent.click(screen.getByTestId('dialog-footer-close'));
+  const row = await vi.waitFor(async () => sales!.findOne({ selector: { syncStatus: 'applied' } }).exec(true));
+  const customer = { id: '12', name: 'Tess Town', email: 'tess@example.invalid' };
+  await act(async () => { await row.incrementalPatch({ customer }); });
+  expect(await screen.findByText('Customer: Tess Town')).not.toBeNull();
+  expect(screen.queryByTestId('receipt-customer-tax-id')).toBeNull();
+  fireEvent.click(screen.getByTestId('receipt-email-button'));
+  expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(customer.email);
+}, 20_000);
+
 // total_mismatch is refused for good; store_configuration can be sent again with Save to store.
 test.each([['total_mismatch', false], ['store_configuration', true]] as const)('the till receipt of a sale refused with %s, email offered: %s', async (code, offered) => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });

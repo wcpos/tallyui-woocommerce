@@ -1,6 +1,7 @@
-import type { ListOrdersQuery, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
+import type { ListOrdersQuery, OrderEditSnapshot, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
 import type { OrderHistoryRow } from '@tallyui/components';
 import { orderFiltersQuery, type OrderFilterValue, type PosOrder } from '@tallyui/pos';
+import { storedBuyerName } from './customer-name';
 
 export interface OrderHistorySource {
   /** The connector's orderFilters; absent or [] when it has none. */
@@ -9,12 +10,14 @@ export interface OrderHistorySource {
   list(page: number, search?: string, filters?: Pick<ListOrdersQuery, OrderFilterField>): Promise<StoreOrderPage>;
   /** One order by store id, through the connector's getOrders; undefined when the store has no such order. */
   get?(id: string): Promise<StoreOrder | undefined>;
+  buyer?(id: string): Promise<OrderEditSnapshot | null>;
 }
 
 export function orderHistorySource(connector: TallyConnector, context: () => SyncContext): OrderHistorySource | null {
   if (!connector.listOrders) return null;
   return { fields: connector.orderFilters ?? [],
     list: (page, search, filters) => connector.listOrders!(context(), { page, perPage: 25, ...(search ? { search } : {}), ...filters }),
+    ...(connector.orderEdit ? { buyer: (id: string) => connector.orderEdit!.read(context(), id) } : {}),
     ...(connector.getOrders ? { get: async (id: string) => (await connector.getOrders!(context(), [id])).find(order => order.id === id) } : {}) };
 }
 
@@ -47,7 +50,8 @@ export function matchesOrderFilters(order: Pick<PosOrder, 'createdAt' | 'custome
 export interface SearchableOrder {
   id: string;
   lines: ReadonlyArray<{ name: string; sku?: string }>;
-  customer: { name?: string; email?: string } | null;
+  customer: { name?: string; email?: string; billing?: { firstName?: string; lastName?: string };
+    shipping?: { firstName?: string; lastName?: string } } | null;
   serverRefs?: { orderId: string; displayId?: string };
 }
 /** This till's own sales, matched by the same text as the store search: order id, store number, customer, line name or SKU. */
@@ -55,7 +59,7 @@ export function matchesOrderSearch(order: SearchableOrder, search: string): bool
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
   return [order.id, order.serverRefs?.orderId, order.serverRefs?.displayId,
-    order.customer?.name, order.customer?.email, ...order.lines.flatMap(line => [line.name, line.sku])]
+    storedBuyerName(order.customer), order.customer?.name, order.customer?.email, ...order.lines.flatMap(line => [line.name, line.sku])]
     .some(value => value?.toLowerCase().includes(needle));
 }
 

@@ -13,6 +13,8 @@ import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
+import { refreshBuyer } from '../lib/orders/store-buyer';
+import { useStoreBuyer } from '../lib/orders/use-store-buyer';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { useSearchTerm } from '../lib/search-term';
 import { ORDERS_COLUMNS, OrdersTable, useOrdersResize } from './orders-table';
@@ -91,7 +93,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(history !== null);
   const [failed, setFailed] = useState(false);
-  const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
+  const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; config: ReceiptConfig; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
   const listed = viewing && orders.find(order => order.id === viewing.id);
   if (viewing && listed && viewing !== listed) {
@@ -110,11 +112,15 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   // v2 counts prints, not opens (use-receipt-data.ts:108-109): the receipt is a copy only once printed, as the sale's COPY n.
   const receiptId = opened ? opened.posOrder?.id ?? opened.data.header.orderNumber : null;
   const copies = useReceiptPrintCount(receiptId);
+  const localOrders = outbox.enabled ? outbox.orders : null;
+  const buyer = useStoreBuyer(opened, localOrders, history?.buyer);
+  const data = useMemo(() => opened?.posOrder && buyer.customer !== undefined
+    ? buildReceiptDataFromPosOrder({ ...opened.posOrder, customer: buyer.customer }, opened.config)
+    : opened?.data, [opened, buyer.customer]);
   // TallyUI's top Reprint line stays off: the app's copy line, in the footer, carries it after the totals as v2's does.
-  const receipt = opened && { ...opened.data, fiscal: { ...opened.data.fiscal, is_reprint: false, reprint_count: 0 } };
+  const receipt = data && { ...data, fiscal: { ...data.fiscal, is_reprint: false, reprint_count: 0 } };
   const liveOpened = opened?.posOrder && ((outbox.enabled && outbox.recent.find(o => o.id === opened.posOrder!.id)) || opened.posOrder);
   // The queue row's id for an opened store order: the local sale's when this till rang it, so the sale has one row.
-  const localOrders = outbox.enabled ? outbox.orders : null;
   const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string; sale?: PosOrder } | null>(null);
   useEffect(() => {
     if (!opened?.storeOrder || !localOrders) return;
@@ -170,6 +176,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   function show(fresh: StoreOrder) {
     setOrders(current => current.map(order => order.id === fresh.id ? laterCopy(order, fresh) : order));
     setViewing(current => current?.id === fresh.id ? laterCopy(current, fresh) : current);
+    const read = history?.buyer;
+    if (read && localOrders && fresh.clientOrderId) {
+      void localOrders.findOne(fresh.clientOrderId).exec().then(async row => {
+        if (row?.syncStatus === 'applied' && row.serverRefs?.orderId && row.serverRefs.orderId === fresh.id) {
+          await refreshBuyer(localOrders, row.toMutableJSON(), read);
+        }
+      }).catch(() => { /* Opening the receipt checks again. */ });
+    }
   }
 
   // v2's Sync (order-actions.tsx:57-79): re-read this one order and redraw the sheet and its row; a failure keeps both.
@@ -188,8 +202,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       registerName: register?.registerName ?? undefined };
     if ('placedAt' in row) {
       const storeOrder = orders.find(order => order.id === row.id)!;
-      setOpened({ data: buildReceiptDataFromStoreOrder(storeOrder, config), storeOrder });
-    } else setOpened({ data: buildReceiptDataFromPosOrder(row, config), posOrder: row });
+      setOpened({ data: buildReceiptDataFromStoreOrder(storeOrder, config), config, storeOrder });
+    } else setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
   }
 
   const local = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, timezone)) : [];
@@ -228,8 +242,12 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
         </ScrollView></ListErrorBoundary>
       </View>}
       {outbox.enabled
-        ? opened
+        ? buyer.checking ? <View className="gap-2 px-4">
+            <Text testID="receipt-checking">Checking this order in WooCommerce…</Text>
+            <Button testID="receipt-checking-back" onPress={() => setOpened(null)}><Text>Back</Text></Button>
+          </View> : opened
           ? <View className="min-h-0 flex-1 px-4 pb-4">{opened.storeOrder && <NotPaidLine order={opened.storeOrder} />}
+            {buyer.note && <Text testID="receipt-buyer-note" className="pb-2 text-sm text-warning-text">{buyer.note}</Text>}
             {/* The order's own currency: the store's format only when it is the store's (a USD order on a EUR store reads $12.50). */}
             <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
@@ -241,7 +259,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             </ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
             <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
-              defaultEmail={(liveOpened ?? opened.storeOrder)?.customer?.email ?? ''}
+              defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
               localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
           : local.length === 0 && orders.length === 0 && !failed && !loading
             ? search !== '' || filtered

@@ -268,6 +268,21 @@ test('#626: without the capability useSale refuses a customer with eleven tax id
   expect(result.current.error).toBeNull();
 });
 
+// storeBuyer (lib/orders/store-buyer.ts) has a limit for a sale marked `customer_omitted`.
+// This till cannot make such a sale as long as this holds.
+test.each<[string, NonNullable<Customer>, string | null]>([
+  ['an id of 65 characters', { ...gee, id: '7'.repeat(65) }, "This customer's id can't be sent to the store, so they weren't added to the sale."],
+  ['an email of 255 characters', { ...gee, email: gee.email.padStart(255, 'g') }, "This customer's email can't be sent to the store, so they weren't added to the sale."],
+  ['but one at both limits does', { ...gee, id: '7'.repeat(64), email: gee.email.padStart(254, 'g') }, null],
+])('#841: a customer the store cannot take never gets on a sale, %s', (_, picked, error) => {
+  for (const before of [undefined, gee]) {
+    const { result } = restore(undefined, products, 2, before);
+    act(() => result.current.setCustomer(picked));
+    expect(result.current.order.customer).toStrictEqual(error ? before ?? null : picked);
+    expect(result.current.error).toBe(error);
+  }
+});
+
 test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v7 schema (#626) stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
