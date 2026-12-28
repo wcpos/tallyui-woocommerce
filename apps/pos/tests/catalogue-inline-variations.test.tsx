@@ -132,6 +132,7 @@ test('Escape closes an open popover without adding', () => {
 });
 
 test('a touch that scrolls outside keeps the popover open, and a tap outside closes it without adding', () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
   const { onAddEntry } = renderView();
   openPopover();
   fireEvent.pointerDown(document.body, { pointerType: 'touch' });
@@ -140,6 +141,20 @@ test('a touch that scrolls outside keeps the popover open, and a tap outside clo
   fireEvent.pointerDown(document.body, { pointerType: 'touch' });
   fireEvent.click(document.body, { detail: 1 });
   expect(popover()).toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
+test('on a phone a tap on the scrim closes the variations sheet without adding', async () => {
+  // No mock: jsdom's window has no width, so the library takes it for a phone.
+  const { onAddEntry } = renderView();
+  openPopover();
+  expect(popover()!.getAttribute('aria-modal')).toBe('true');
+  // The anchored panel is aria-modal too; only the sheet sits on the window's bottom edge.
+  expect(classesOf('variations-popover-102')).toContain('bottom-0');
+  // The scrim has no testID: it is the element before the panel, and its child is the overlay that takes the press.
+  fireEvent.click(popover()!.previousElementSibling!.firstElementChild!);
+  // The sheet leaves the page once its exit has played.
+  await waitFor(() => expect(popover()).toBeNull());
   expect(onAddEntry).not.toHaveBeenCalled();
 });
 
