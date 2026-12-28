@@ -121,12 +121,10 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const { term, query, type, set } = useSearchTerm();
   const [results, setResults] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
-  const [last, setLast] = useState<{ page: number; count: number; total?: number; sort?: ReturnType<typeof storeSort>; load: number }>();
-  const allLoaded = last !== undefined && (!last.count || (last.total === undefined ? last.count !== CUSTOMERS_PAGE_SIZE : last.page * CUSTOMERS_PAGE_SIZE >= last.total));
+  const [list, setList] = useState<number>(); // The generation that read the first page on the screen.
   const [more, setMore] = useState<'loading' | 'failed'>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
   // Restore the last sort even when its column is hidden.
   const [sort, setSort] = useState<CustomerSort>(() =>
     loadAreaSort('customers', CUSTOMERS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_CUSTOMER_SORT));
@@ -135,14 +133,16 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     setSort(next);
     saveAreaSort('customers', next);
     // The store has no ID order, but a first page on its way would still answer the press before this one.
-    if (!allLoaded && (searching || storeSort(next, source?.sorts))) reload();
+    if (!request.current.all && (!request.current.held || storeSort(next, source?.sorts))) load({ order: storeSort(next, source?.sorts) });
   };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
-  const request = useRef(0);
-  const keepRows = useRef(false); // The next load is the same search again: the old rows stay until its answer.
+  // The list's one generation (`n`): an answer to an older one changes nothing. It is to hold `pages` pages; `read` of them
+  // were read, `all` once the last one was. `held` is how many the screen shows: 0 until the first page of a new search or
+  // order, and a save keeps it.
+  const request = useRef({ n: 0, source, asked: '', order: undefined as ReturnType<typeof storeSort>, held: 0, pages: 1, rows: [] as Customer[], read: 0, total: undefined as number | undefined, all: false });
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158); the search placeholders follow the row they stand in for.
   const pointer = usePointer();
@@ -153,54 +153,44 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   // '' is the default list; one typed character keeps it rather than loading it again.
   const asked = query.length < MIN_QUERY_CHARS ? '' : query;
 
-  useLayoutEffect(() => { // Before a scroll can reach loadMore with the new search and the old page.
-    const mine = ++request.current;
-    if (keepRows.current) keepRows.current = false; else { setResults([]); setTotal(null); setLast(undefined); }
+  useLayoutEffect(retry, [source, asked]); // Before a scroll can reach loadMore with the new search and the old page.
+
+  // The next generation. With `first` it starts a list at page 1; without, it reads the same pages of the same list again.
+  function load(first?: Partial<typeof request.current>) {
+    request.current = { ...request.current, n: request.current.n + 1, rows: [], read: 0, total: undefined, all: false, ...(first && { ...first, held: 0, pages: 1 }) };
     setMore(undefined);
     setError(undefined);
-    if (!source) {
-      setSearching(false);
-      return;
-    }
     setSearching(true);
-    const order = storeSort(sort, source.sorts);
-    (source.searchPage ? (order ? source.searchPage(asked, undefined, order) : source.searchPage(asked)) : (order ? source.search(asked, order) : source.search(asked)).then((customers): CustomerPage => ({ customers }))).then(page => {
+    readPages();
+  }
+  function retry() { setResults([]); setTotal(null); load({ source, asked, order: storeSort(sort, source?.sorts) }); }
+  // Reads the generation's next page once the one before it was read, up to `pages`; the screen takes them in one step.
+  function readPages(mine = request.current, rows = mine.rows, page = mine.read + 1) {
+    const { source, asked, order } = mine;
+    if (!source) return setSearching(false);
+    (source.searchPage ? order ? source.searchPage(asked, page > 1 ? page : undefined, order) : page > 1 ? source.searchPage(asked, page) : source.searchPage(asked)
+      : (order ? source.search(asked, order) : source.search(asked)).then((customers): CustomerPage => ({ customers }))).then(({ customers, total = mine.total }) => {
       if (mine !== request.current) return;
-      setResults(page.customers); setTotal(page.total ?? null);
-      setLast({ page: 1, count: page.customers.length, total: page.total, sort: order, load: mine });
-      setSearching(false); // With `last`: the list asks for page 2 as soon as it has the new first page.
+      const got = [...new Map([...rows, ...customers].map(c => [c.id, c])).values()];
+      Object.assign(mine, { total, all: !customers.length || (total === undefined ? customers.length !== CUSTOMERS_PAGE_SIZE : page * CUSTOMERS_PAGE_SIZE >= total) });
+      if (!mine.all && page < mine.pages) return readPages(mine, got, page + 1);
+      setResults(got); setTotal(total ?? null); if (!mine.held) setList(mine.n);
+      Object.assign(mine, { rows: got, read: page, held: page });
+      setMore(undefined); setSearching(false);
     }, cause => {
-      if (mine === request.current) { setError(searchErrorMessage(cause)); setSearching(false); }
+      if (mine === request.current) { setSearching(false); if (mine.held) setMore('failed'); else setError(searchErrorMessage(cause)); }
     });
-  }, [source, asked, attempt]);
-
+  }
   function loadMore(retrying = false) {
-    if (!source?.searchPage || !last || searching || more === 'loading' || (more === 'failed' && !retrying)) return;
-    if (allLoaded) return;
     const mine = request.current;
+    if (!mine.source?.searchPage || !mine.held || mine.source !== source || mine.asked !== asked || (more === 'failed' && !retrying)) return;
+    const reading = mine.read < mine.pages && !retrying;
+    mine.pages = mine.held + 1; // Pages on their way are followed by this one; a complete list asks for it if a save finds more.
+    if (reading || mine.all) return;
     setMore('loading');
-    (last.sort ? source.searchPage(asked, last.page + 1, last.sort) : source.searchPage(asked, last.page + 1)).then(result => {
-      if (mine !== request.current) return;
-      setResults(rows => [...new Map([...rows, ...result.customers].map(c => [c.id, c])).values()]);
-      setTotal(previous => result.total ?? previous);
-      setLast({ ...last, page: last.page + 1, count: result.customers.length, total: result.total ?? last.total });
-      setMore(undefined);
-    }, () => { if (mine === request.current) setMore('failed'); });
+    readPages();
   }
   function clear() { set(''); }
-  function retry() { setAttempt(n => n + 1); }
-  function reload() { keepRows.current = true; retry(); }
-  // The editor calls the onSaved it had when Save was pressed; the ref reads what is on its way when the store answers.
-  const onSaved = useRef<(saved: Customer) => void>(undefined);
-  useLayoutEffect(() => {
-    onSaved.current = saved => {
-      const row = results.find(({ id }) => id === saved.id);
-      setResults(rows => rows.map(old => old.id === saved.id ? saved : old));
-      // An answer asked before the save holds the old values; a new name or email can move the customer to another page.
-      const moved = (['name', 'firstName', 'lastName', 'email'] as const).some(key => (saved[key] ?? '') !== (row?.[key] ?? ''));
-      if (searching || more === 'loading' || (!allLoaded && moved)) reload();
-    };
-  });
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
   async function openCustomer(row: Customer) {
     if (!source?.get) { setEditing(row); return; }
@@ -257,7 +247,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     <EmptyState kind={asked ? 'no-results' : 'empty'} title={asked ? 'No customers match your search' : 'No customers yet'} description={asked ? undefined : 'Customers you add, and anyone who buys from you, will appear here.'} action={asked ? { label: 'Clear search', onPress: clear } : undefined} />
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
-      <CustomersList list={last?.load} onEndReached={loadMore}>
+      <CustomersList list={list} onEndReached={loadMore}>
         {touchRows ? shown.map(c => (
           <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
@@ -283,7 +273,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         {more === 'loading' && <View testID="customers-page-spinner" className="items-center justify-center bg-card p-2"><Loader /></View>}
         {more === 'failed' && <>
           <Text>More customers couldn't be loaded.</Text>
-          <Button testID="customers-more-retry" disabled={searching} onPress={() => loadMore(true)}><Text>Try again</Text></Button>
+          <Button testID="customers-more-retry" disabled={searching} onPress={() => request.current.read ? loadMore(true) : load()}><Text>Try again</Text></Button>
         </>}
       </CustomersList>
   );
@@ -314,8 +304,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         {/* The store's count of every match, when it gives one (v2 data-table/footer.tsx:58-63). */}
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching || more === 'loading'} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}
+        {/* Every save starts a new generation: the store may have moved the customer, and an answer on its way may hold the old values. */}
         {editing && source?.update ? <EditCustomerDialog customer={editing} update={source.update} defaultCountry={defaultCountry}
-          onClose={() => setEditing(null)} onSaved={saved => onSaved.current?.(saved)} /> : null}
+          onClose={() => setEditing(null)} onSaved={saved => { setResults(rows => rows.map(old => old.id === saved.id ? saved : old)); load(); }} /> : null}
       </> : <Text testID="customers-unavailable" className={`py-4 text-muted-foreground ${gutter}`}>Customers show once the store is connected.</Text>}
     </View>
   );
