@@ -24,13 +24,23 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
 
   const id = customer?.id ?? null;
   const billingName = person(bill);
-  const same = id === (old?.id ?? null) &&
-    (id !== null || !billingName || billingName === (old?.name?.trim() || person(old?.billing)));
+  // A name added then cleared in Edit still prints if the original version omitted addresses.
+  const version = held.sentVersion ?? 0;
+  const sentAddresses = version >= 11 || (version >= 8 && !!held.taxAddress);
+  const cleared = !!bill && !billingName && !!person(old?.billing) && sentAddresses;
+  const billingEmail = bill?.email?.trim().toLowerCase();
+  const company = bill?.company?.trim();
+  const sameGuest = billingName
+    ? billingName === (old?.name?.trim() || person(old?.billing))
+    : !cleared && (!billingEmail || billingEmail === old?.email?.trim().toLowerCase()) &&
+      (!company || company === old?.billing?.company?.trim());
+  const same = id === (old?.id ?? null) && (id !== null || sameGuest);
   const billing = address(bill), shipping = address(ship);
-  if (!id && !billing && !shipping && !bill?.email && held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
+  if (!cleared && !id && !billing && !shipping && !bill?.email &&
+    held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
 
   const email = bill ? bill.email : same && old?.email;
-  const name = billingName || (same && old?.name) || person(ship);
+  const name = billingName || (same && !cleared && old?.name) || person(ship);
   const taxIds = snapshot.taxIds === undefined ? (same ? old?.taxIds : undefined)
     : sameOrderEditTaxIds(snapshot.taxIds, old?.taxIds ?? []) ? old?.taxIds
     : snapshot.taxIds.map(({ type, value, country, label }) => ({ type, value,
