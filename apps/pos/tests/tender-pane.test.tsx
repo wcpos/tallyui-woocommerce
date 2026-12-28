@@ -6,10 +6,11 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { initTenderState, TAX_IDS_INVALID, type CommandTransport, type PosOrder } from '@tallyui/pos';
+import { initTenderState, TAX_IDS_INVALID, TaxProvider, useSale, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
-import { useElapsed, useSingleSave } from '../components/tender-pane';
+import { SplitTenderPane } from '../components/split-tender-pane';
+import { TenderPane, useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -171,15 +172,17 @@ test.each([
   { multi: false, digits: '1000000000', gap: 5, after: 'Tab', blocked: false, amount: '$0.00' },
   { multi: false, digits: '1000000000', gap: 5, after: '', blocked: true, amount: '$0.00' },
   { multi: false, digits: '1000000000', gap: 5, after: 'A', blocked: true, amount: '$0.00' },
+  // The scan's end would clear this amount without the C button too; the rows typed by hand prove the button.
   { multi: false, digits: '1000000000', gap: 5, after: 'C button', blocked: false, amount: '$0.00' },
   { multi: false, digits: '25', gap: 5, after: '', blocked: false, amount: '$0.25' },
   { multi: true, digits: '1000000000', gap: 5, after: '', blocked: true, amount: '$0.00' },
-  { multi: true, digits: '1000000000', gap: 5, after: 'C button', blocked: false, amount: '$0.00' },
   // Typed by hand they are a refused amount, which stays refused.
   { multi: false, digits: '1000000000', gap: 100, after: 'Tab', blocked: false, amount: '$3.00' },
   { multi: false, digits: '1000000000', gap: 100, after: '', blocked: true, amount: '$0.00' },
   { multi: false, digits: '1000000000', gap: 100, after: 'A', blocked: true, amount: '$0.00' },
+  { multi: false, digits: '1000000000', gap: 100, after: 'C button', blocked: false, amount: '$0.00' },
   { multi: true, digits: '1000000000', gap: 100, after: '', blocked: true, amount: '$0.00' },
+  { multi: true, digits: '1000000000', gap: 100, after: 'C button', blocked: false, amount: '$0.00' },
 ])('web: multi $multi, Cash tile after $digits $after $gap ms apart, Enter blocked: $blocked', async ({ multi, digits, gap, after, blocked, amount }) => {
   await startTender('Cash', 'online-website-available', multi);
   const prefix = multi ? 'tender' : 'checkout';
@@ -1323,7 +1326,8 @@ const SCAN = [...'47114711', 'Enter'];
 const shown = (multi = false) => ({
   amount: text(multi ? 'tender-entry-amount' : 'checkout-entry'), line: scanLine(),
   off: screen.getByTestId(multi ? 'tender-take' : 'checkout-commit').getAttribute('aria-disabled') === 'true',
-  change: screen.queryByText(/^Change/)?.textContent,
+  // The ledger beside the pane draws the change of a payment that is being saved too.
+  change: within(screen.getByTestId(multi ? 'split-tender' : 'checkout-tender')).queryByText(/^Change/)?.textContent,
   tendered: screen.queryByTestId(multi ? 'tender-tendered-line' : 'checkout-tendered-line') !== null,
   refused: screen.queryByText(/too large/) !== null,
 });
@@ -1460,16 +1464,68 @@ test('#802 row 9 C after a scan takes the line away', async () => {
   expect(shown()).toEqual({ ...cleared, line: undefined });
 }, 20_000);
 
-test('#802 row 10 a scan with nothing due shows no line', async () => {
+/** Checkout of a cart with one free Espresso, on a clock the test moves; the pane has the focus. */
+async function dueNothing(multi: boolean) {
   storeSends([cashRow]);
-  await openCart(undefined, false, '0.00');
+  await openCart(undefined, multi, '0.00');
   await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-title-bar');
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(multi ? 'split-tender' : 'checkout-tender')));
   fakeClock();
+}
+/** The barcode of the Cold Brew ($4.00). */
+const COLD_BREW = [...'2000000000039', 'Enter'];
+
+test('#802 row 10 a scan with nothing due shows no line', async () => {
+  await dueNothing(false);
   typeKeys(SCAN, 5);
   expect(shown()).toEqual({ ...cleared, line: undefined });
 }, 20_000);
+
+test('#802 row 10 split: a scan while nothing is due leaves no amount behind', async () => {
+  await dueNothing(true);
+  typeKeys(COLD_BREW, 5);
+  expect(text('checkout-ledger-remaining')).toBe('$4.00');
+  expect(shown(true)).toEqual({ ...plain, amount: '$4.00' });
+}, 20_000);
+
+test('#802 split: a digit typed while nothing is due leaves no amount behind', async () => {
+  await dueNothing(true);
+  typeKeys('5', 100);
+  advance(WEDGE_END_OF_SCAN_MS);
+  // The scan's own keys miss the pane, so that only the typed digit could reach the amount.
+  (document.activeElement as HTMLElement).blur();
+  typeKeys(COLD_BREW, 5);
+  expect(text('checkout-ledger-remaining')).toBe('$4.00');
+  expect(shown(true)).toEqual({ ...plain, amount: '$4.00' });
+}, 20_000);
+
+const IN_CASH = { kind: 'tender', method: 'cash' } as const;
+/** A pane alone, with a hand-made sale: nothing the till does at checkout takes a sale from due to nothing due and back. */
+function PaneDue({ multi, due }: { multi: boolean; due: number }) {
+  const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 5 } });
+  const sale = { ...real, stage: IN_CASH, order: { ...real.order, totalMinor: due, balanceDueMinor: due } };
+  const props = { sale, methods: APP_PAYMENT_METHODS, voiding: () => false };
+  return multi ? <SplitTenderPane {...props} cashRounding={false} onRecordedOffline={() => {}} /> : <TenderPane {...props} />;
+}
+
+test.each([
+  { multi: false, typed: '1500', dues: [0, 500], after: { ...cleared, line: undefined } },
+  { multi: true, typed: '1500', dues: [0, 500], after: { ...cleared, line: undefined } },
+  // The single pane does not follow the balance, so its untouched $12.00 goes too.
+  { multi: false, typed: '', dues: [0, 500], after: { ...cleared, line: undefined } },
+  { multi: true, typed: '', dues: [0, 500], after: { ...plain, amount: '$5.00' } },
+  { multi: false, typed: '1500', dues: [500], after: { ...fifteen, change: 'Change $10.00' } },
+  { multi: true, typed: '1500', dues: [500], after: { ...fifteen, change: 'Change $10.00' } },
+])('#802 split $multi: 1200 due, "$typed" typed, then $dues due shows $after.amount', ({ multi, typed, dues, after }) => {
+  fakeClock();
+  const tree = (due: number) => <TaxProvider ratesPpm={{}} pricesIncludeTax={false}><PaneDue multi={multi} due={due} /></TaxProvider>;
+  const { rerender } = render(tree(1200));
+  typeKeys(typed, 300);
+  expect(shown(multi)).toEqual(typed ? fifteen : untouched);
+  for (const due of dues) rerender(tree(due));
+  expect(shown(multi)).toEqual(after);
+});
 
 test.each([CARD_TILE, 'checkout-commit'])("#802 row 15 the scan's Enter does not press the focused %s", async focused => {
   const send = await dueTwelve(false);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import type { TenderAction } from '@tallyui/pos';
 import { readScanSettings } from './scan-settings';
@@ -54,4 +54,14 @@ export function useScanClearsAmount({ active, busy, payment, dispatch }: {
     typed: useCallback(() => { reached.current = latest.current.payment; }, []),
     dispatch: useCallback((action: TenderAction) => { setScanned(false); latest.current.dispatch(action); }, []),
   };
+}
+
+/** An amount from before nothing was due is not for what is due now: once money is due again it is cleared, as the C key does, before it is drawn. */
+export function useDueAgainClearsAmount(balance: number, stands: boolean, dispatch: (action: TenderAction) => void) {
+  const before = useRef(balance);
+  useLayoutEffect(() => {
+    const dueAgain = before.current <= 0 && balance > 0;
+    before.current = balance;
+    if (dueAgain && stands) dispatch({ type: 'key', key: 'clear' });
+  }, [balance]);
 }

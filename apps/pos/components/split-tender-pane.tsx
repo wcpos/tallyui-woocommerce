@@ -9,7 +9,7 @@ import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
@@ -103,6 +103,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const [asking, setAsking] = useState<Asking | null>(null);
   const { scanned, typed, dispatch } = useScanClearsAmount({ active: sale.stage.kind === 'tender', busy: sale.saving || asking !== null,
     payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
+  useDueAgainClearsAmount(balance, state.entryDirty && state.entryMinor !== 0, dispatch);
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
   const autoComplete = useAutoComplete(sale, voiding);
   const onTaken = useCallback((paymentId: string) => {
@@ -156,7 +157,9 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
       const name = physicalKey(key);
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
-      if (name.length === 1 && balance > 0 && state.view === 'amount' && !state.entryRefused) typed();
+      // Digits typed now would stand in the entry once the sale is due again.
+      if (balance <= 0) return;
+      if (name.length === 1 && state.view === 'amount' && !state.entryRefused) typed();
       dispatch({ type: 'key', key: name });
     },
   };

@@ -8,7 +8,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { Order, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
-import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
 
@@ -153,6 +153,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
   const { scanned, typed, dispatch } = useScanClearsAmount({ active: tender, busy: sale.saving || asking !== false,
     payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
+  // This pane does not follow the balance, so an amount nobody typed stands too.
+  useDueAgainClearsAmount(balance, state.entryMinor !== 0, dispatch);
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
