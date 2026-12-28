@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { JSX, ReactNode } from 'react';
 import type { RxStorage } from 'rxdb';
 import type { OrderCreateEnvelope } from '@tallyui/core';
@@ -7,8 +7,10 @@ import type { CommandTransport } from '@tallyui/pos';
 import type { Session } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { useCatalogue } from '../catalogue/catalogue-context';
+import { useIsOnline } from '../online/online-status';
 import { openOrderStore, ordersDatabaseName } from './order-store';
 import { orderTransport, ownerToken } from './order-transport';
+import { storeVersion } from './store-version';
 
 // The key this device's id is kept under in web storage, sent on every order command (getDeviceId)
 const DEVICE_ID_KEY = 'tallywoo.device_id';
@@ -16,16 +18,19 @@ const DEVICE_ID_KEY = 'tallywoo.device_id';
 // Kept apart from the register list's 15 s wait: tests tell the two timers apart by their delay.
 const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
 
-type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean }) | { enabled: false };
+type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean; storeUnread?: boolean }) | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
 
 export function OutboxProvider({ children, transportFor, storage }: {
   children: ReactNode;
-  transportFor?: (session: Session) => CommandTransport<OrderCreateEnvelope> | null;
+  transportFor?: (session: Session) => (CommandTransport<OrderCreateEnvelope> & {
+    readCapabilities?: ReturnType<typeof orderTransport>['readCapabilities'];
+  }) | null;
   storage?: RxStorage<any, any>;
 }): JSX.Element {
   const { session } = useSession();
   const { catalogue } = useCatalogue();
+  const online = useIsOnline();
   const latest = useRef(session);
   const latestCatalogue = useRef(catalogue);
   latest.current = session;
@@ -35,6 +40,17 @@ export function OutboxProvider({ children, transportFor, storage }: {
     const createTransport = transportFor ?? (s => orderTransport(s, ownerToken(s, () => latest.current)));
     return session ? createTransport(session) : null;
   }, [storeKey]);
+  // Test transports without a store reader keep using the catalogue alone.
+  const version = useMemo(() => transport?.readCapabilities
+    ? storeVersion(transport.readCapabilities, () => latestCatalogue.current?.capabilities)
+    : undefined, [transport, storeKey]);
+  const waiting = useSyncExternalStore(version?.subscribe ?? (() => () => {}), version?.waiting ?? (() => undefined), () => undefined);
+  useEffect(() => {
+    version?.start();
+    return () => version?.stop();
+  }, [version]);
+  useEffect(() => { if (online) version?.wake(); }, [version, online]);
+  useEffect(() => { version?.wake(); }, [version, catalogue?.capabilities]);
   const [lastOpen, setLastOpen] = useState<{ key: string; failed: boolean } | null>(null);
   const outbox = useOrderOutbox({
     storeKey: transport ? storeKey : null,
@@ -54,14 +70,19 @@ export function OutboxProvider({ children, transportFor, storage }: {
       }
     },
     transport: () => transport!,
-    // Without the store maximum, every first send is capped at v3; v7 carries the note (TallyUI ADR-083).
-    getMaxOrderCreateVersion: () => latestCatalogue.current?.capabilities?.orderCreate,
-    // ADR-099: the store's custom-line facts, read on a first send; absent means none (order.create 14 only for listed facts).
-    getCustomLineFacts: () => latestCatalogue.current?.capabilities?.customLineFacts,
+    getMaxOrderCreateVersion: version?.getMaxOrderCreateVersion ?? (() => latestCatalogue.current?.capabilities?.orderCreate),
+    getCustomLineFacts: version?.getCustomLineFacts ?? (() => latestCatalogue.current?.capabilities?.customLineFacts),
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
-  return <OutboxContext.Provider value={transport ? { ...outbox, enabled: true, openFailed } : { enabled: false }}>{children}</OutboxContext.Provider>;
+  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed } : { enabled: false };
+  if (value.enabled && version && waiting) {
+    const { nextAt } = waiting;
+    value.storeUnread = true;
+    value.state = { ...outbox.state, sending: nextAt === undefined, nextAttemptAt: nextAt, lastRetryReason: 'store_unread' };
+    value.flush = () => { version.wake(); return outbox.flush(); };
+  }
+  return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>;
 }
 
 export function useOutbox(): Outbox {

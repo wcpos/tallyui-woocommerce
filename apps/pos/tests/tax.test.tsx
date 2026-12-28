@@ -83,6 +83,7 @@ beforeEach(() => {
       { ...stores[0], prices_include_tax: inclusive ? 'yes' : 'no' },
     ]);
     if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
+    if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
     if (url.pathname.endsWith('/taxes/classes')) return Response.json(classes);
     if (url.pathname.endsWith('/taxes')) return readTaxes();
     throw new Error(`Unexpected request: ${url}`);

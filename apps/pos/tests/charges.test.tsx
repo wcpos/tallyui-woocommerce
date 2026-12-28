@@ -46,6 +46,8 @@ beforeEach(() => {
     if (init?.method === 'POST' && url.pathname.endsWith('/push/orders')) {
       return Response.json({ document: { id: 301, number: '301', status: 'completed', total: '11.200000' } }, { status: 201 });
     }
+    if (url.pathname.endsWith('/stores')) return Response.json(stores);
+    if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
     if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' }); // connector 4.0.0 reads /site once
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -127,6 +129,8 @@ test('pushes a percent fee and a custom item SKU to WooCommerce', async () => {
     if (init?.method === 'POST' && url.pathname.endsWith('/push/orders')) {
       return Response.json({ document: { id: 301, number: '301', status: 'completed', total: '6.600000' } }, { status: 201 });
     }
+    if (url.pathname.endsWith('/stores')) return Response.json(stores);
+    if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
     if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -178,6 +182,8 @@ test('pushes an inclusive fee as net and includes its tax in the receipt total',
     if (init?.method === 'POST' && url.pathname.endsWith('/push/orders')) {
       return Response.json({ document: { id: 301, number: '301', status: 'completed', total: '4.400000' } }, { status: 201 });
     }
+    if (url.pathname.endsWith('/stores')) return Response.json(stores);
+    if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
     if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -215,6 +221,8 @@ test('pushes inclusive shipping as net and includes its tax in the receipt total
     if (init?.method === 'POST' && url.pathname.endsWith('/push/orders')) {
       return Response.json({ document: { id: 301, number: '301', status: 'completed', total: '8.800000' } }, { status: 201 });
     }
+    if (url.pathname.endsWith('/stores')) return Response.json(stores);
+    if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
     if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -252,6 +260,8 @@ test('a store without order_create_v5 sells on the v3 fallback: no charges, one 
     if (init?.method === 'POST' && url.pathname.endsWith('/push/orders')) {
       return Response.json({ document: { id: 301, number: '301', status: 'completed', total: '3.000000' } }, { status: 201 });
     }
+    if (url.pathname.endsWith('/stores')) return Response.json(stores);
+    if (url.pathname.endsWith('/status')) return Response.json({ capabilities: [] });
     if (url.pathname.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' }); // connector 4.0.0 reads /site once
     throw new Error(`Unexpected request: ${url}`);
   });
