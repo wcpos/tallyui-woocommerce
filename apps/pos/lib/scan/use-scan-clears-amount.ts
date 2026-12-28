@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import type { TenderAction } from '@tallyui/pos';
+import { readScanSettings } from './scan-settings';
+import { createWedgeDetector } from './wedge';
+
+export const SCAN_CLEARED = 'A barcode was scanned. Enter the amount again.';
+
+/**
+ * A tender pane takes a scanner's digits as typed ones: nothing tells them apart until the scan has ended. A scan
+ * whose digits reached the amount then clears it, as the C key does, and `scanned` holds until the next action.
+ */
+export function useScanClearsAmount({ active, busy, payment, dispatch }: {
+  active: boolean;
+  /** A save runs or a question is open: the amount is already on its way. */
+  busy: boolean;
+  /** Changes with the order and with the number of its payments: digits clear only the payment they were typed for. */
+  payment: string;
+  dispatch: (action: TenderAction) => void;
+}) {
+  const [scanned, setScanned] = useState(false);
+  const latest = useRef({ busy, payment, dispatch });
+  latest.current = { busy, payment, dispatch };
+  /** The payment whose amount a digit of the running burst reached. */
+  const reached = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const detector = createWedgeDetector(() => {}, { getSettings: readScanSettings, onAttempt: ({ result }) => {
+      const now = latest.current;
+      const clears = result === 'scan' && reached.current === now.payment && !now.busy;
+      reached.current = null;
+      if (!clears) return;
+      now.dispatch({ type: 'key', key: 'clear' });
+      setScanned(true);
+    } });
+    function onKeyDown(event: KeyboardEvent) {
+      const { target } = event;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (!detector.key(event.key)) return;
+      // The scan's Enter presses no tile, no button and no answer. The scanner's own listener on the window still gets it.
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      detector.reset();
+      reached.current = null;
+    };
+  }, [active]);
+  return {
+    scanned,
+    typed: useCallback(() => { reached.current = latest.current.payment; }, []),
+    dispatch: useCallback((action: TenderAction) => { setScanned(false); latest.current.dispatch(action); }, []),
+  };
+}
+
+/** An amount from before nothing was due is not for what is due now: once money is due again it is cleared, as the C key does, before it is drawn. */
+export function useDueAgainClearsAmount(balance: number, stands: boolean, dispatch: (action: TenderAction) => void) {
+  const before = useRef(balance);
+  useLayoutEffect(() => {
+    const dueAgain = before.current <= 0 && balance > 0;
+    before.current = balance;
+    if (dueAgain && stands) dispatch({ type: 'key', key: 'clear' });
+  }, [balance]);
+}
