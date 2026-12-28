@@ -47,7 +47,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   const replacesBilling = saveToBilling && billingEmail !== '' && billingEmail !== email.trim();
 
   function show() {
-    setEmail(request?.email ?? defaultEmail);
+    setEmail(defaultEmail);
     setSaveToBilling(false);
     setError(undefined);
     setOpen(true);
