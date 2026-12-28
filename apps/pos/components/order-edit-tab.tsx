@@ -1,8 +1,7 @@
-import { useRef } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderEditForm, Text } from '@tallyui/components';
 import type { StoreOrder, SyncContext } from '@tallyui/core';
-import { orderEditLock, useOrderEdit, type OrderEditFormRows, type UseOrderEditOptions } from '@tallyui/pos';
+import { useOrderEdit, type UseOrderEditOptions } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { useOutbox } from '../lib/sale/outbox-context';
 
@@ -19,15 +18,11 @@ export function OrderEditTab({ connector, context, order, storageDegraded }: {
     },
   };
   const { edit, refresh } = useOrderEdit(options);
-  // A failed save reads the order again. When that read fails too, the last form stays: it holds the typed note.
-  const lastForm = useRef<OrderEditFormRows | undefined>(undefined);
-  const form = edit.kind === 'open' ? edit.form : edit.kind === 'read_failed' ? lastForm.current : undefined;
-  lastForm.current = form;
 
-  if (form) return (
+  if (edit.kind === 'open') return (
     <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-      {/* The other edit rows are not built yet. A kept form's own lock is old, so the lock is worked out here. */}
-      <OrderEditForm note={form.note} locked={orderEditLock({ ...options.lock, storeOrderId: order.id }) ?? undefined} />
+      {/* The other edit rows are not built yet. */}
+      <OrderEditForm note={edit.form.note} locked={edit.form.locked} />
     </ScrollView>
   );
   switch (edit.kind) {
