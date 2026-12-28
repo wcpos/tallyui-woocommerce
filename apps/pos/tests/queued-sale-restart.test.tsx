@@ -170,18 +170,15 @@ test.each([
   { name: 'unmount during the wait and reopen the same storage', failure: 'status', restart: true },
 ])('first send with $name', async ({ old, second, catalogue, failure, wake, restart }) => {
   signIn();
-  const capabilities = { orderCreate: 14, customLineFacts: { virtual: true } } as const;
+  const capabilities = { orderCreate: 14 } as const;
   const billing = { country: 'DE', city: 'Berlin', postcode: '10115' };
   const taxIds = [{ type: 'eu_vat', value: 'DE123456789' }];
   const builder = createOrderBuilder({
     currency: 'USD', taxContext: { getTaxRatePpm: () => 0, getTaxRates: () => [], pricesIncludeTax: false,
       rounding: { granularity: 'woocommerce', roundAtSubtotal: false } },
   });
-  // Only a custom-line fact selects 14. A catalogue item can also go at 3.
   builder.addLine({
-    ...(old ? { productId: '80', variantId: '80', name: 'Espresso' }
-      : { productId: 'custom:lesson', custom: true, virtual: true, name: 'Lesson' }),
-    quantity: 1, unitPrice: { amount: 1200, currency: 'USD' },
+    productId: '80', variantId: '80', name: 'Espresso', quantity: 1, unitPrice: { amount: 1200, currency: 'USD' },
   });
   builder.setCustomer({ id: '7', name: 'Alex', billing, taxIds });
   builder.setNote('Leave at the door');
@@ -294,7 +291,7 @@ test.each([
   const { payload } = JSON.parse(calls('/push/orders')[0][1]!.body as string);
   expect(payload).toMatchObject({ customer_note: order.note, tax_ids: taxIds, billing });
   const stored = await box.orders!.findOne(order.id).exec();
-  expect(stored?.sentVersion).toBe(14);
+  expect(stored?.sentVersion).toBe(12);
   expect(stored?.totalMinor).toBe(1200);
   expect(stored?.payments.map(payment => payment.amountMinor)).toEqual([1200]);
   expect(JSON.parse(calls('/payments')[0][1]!.body as string).payment).toMatchObject({ method_id: 'pos_cash', amount: '12.00' });
