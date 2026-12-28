@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
+import type { OrderEditSnapshot } from '@tallyui/core';
+import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
+import { refreshBuyer, storeBuyer } from '../lib/orders/store-buyer';
+
+addRxPlugin(RxDBMigrationSchemaPlugin);
+
+const now = '2026-12-28T10:00:00.000Z';
+const vera = { id: '7', name: 'Vera Vat', email: 'vera@example.invalid' };
+const ids = [{ type: 'eu_vat', value: 'GB123', label: 'VAT' }, { type: 'other', value: '456', label: 'Member' }];
+const sale: PosOrder = {
+  id: 'sale', createdAt: now, updatedAt: now, currency: 'USD', pricesIncludeTax: false,
+  lines: [], payments: [], subtotalMinor: 300, discountMinor: 0, taxMinor: 0, totalMinor: 300,
+  taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: 'command',
+  syncStatus: 'applied', serverRefs: { orderId: '901', totalMinor: 300 },
+  customer: { ...vera, billing: { firstName: 'Vera' }, shipping: { city: 'York' }, taxIds: ids, taxIdSource: 'customer' },
+};
+const same = { id: '7', label: 'Vera' }, other = { id: '12', label: '#12' }, guest = { id: null, label: 'Guest' };
+const billing = { firstName: 'Tess', lastName: 'Town', company: 'Town Ltd', address1: '12 Road', address2: 'Floor 1',
+  city: 'Bath', state: 'Somerset', postcode: 'BA1', country: 'GB', phone: '123' };
+const shipping = { firstName: 'Sam', lastName: 'Ship', city: 'London' };
+const email = 'tess@example.invalid';
+const full = { customer: other, billingAddress: { ...billing, email }, shippingAddress: { ...shipping, email: 'other', address2: '' } };
+const tess = { id: '12', name: 'Tess Town', email, billing, shipping };
+const omitted: PosOrder = { ...sale, localWarnings: [{ code: 'customer_omitted', field: 'id' }] };
+const replacement = [{ type: 'eu_vat', value: '789', country: 'GB', label: 'Tax number' }];
+
+const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
+  ['another buyer, only allowed non-empty address parts', sale, full, tess],
+  ['same id, changed billing name', sale, { customer: same, billingAddress: billing },
+    { ...vera, name: 'Tess Town', billing, taxIds: ids }],
+  ['same id, no billing or shipping', sale, { customer: same, billingAddress: { email: '', city: '' } }, { ...vera, taxIds: ids }],
+  ['same id keeps the name ahead of shipping', sale, { customer: same, shippingAddress: shipping }, { ...vera, shipping, taxIds: ids }],
+  ['guest with nothing left', sale, { customer: guest, billingAddress: {}, taxIds: [] }, null],
+  ['guest with a billing name', sale, { customer: guest, billingAddress: { lastName: 'Town' } },
+    { name: 'Town', billing: { lastName: 'Town' } }],
+  ['another buyer with only a shipping name', sale, { customer: other, shippingAddress: shipping }, { id: '12', name: 'Sam Ship', shipping }],
+  ['never the label or the old email', sale, { customer: other }, { id: '12' }],
+  ['new numbers', sale, { customer: same, taxIds: replacement }, { ...vera, taxIds: replacement }],
+  ['numbers removed', sale, { customer: same, taxIds: [] }, vera],
+  ['same numbers retain labels', sale, { customer: same, taxIds: [{ type: 'other', value: '456' }, { type: 'vat', value: '123' }] },
+    { ...vera, taxIds: ids }],
+  ['older plugin, same buyer', sale, { customer: same }, { ...vera, taxIds: ids }],
+  ['older plugin, different buyer', sale, { readOnly: {
+    customer: { value: other, reason: 'Old' }, billingAddress: { value: full.billingAddress, reason: 'Old' },
+    shippingAddress: { value: shipping, reason: 'Old' },
+  } }, tess],
+  ['omitted and still empty', omitted, { customer: guest, billingAddress: { email: '' }, taxIds: [] }, omitted.customer],
+  ['omitted but now named', omitted, full, tess],
+  ['no buyer fields at all', sale, { taxIds: [] }, sale.customer],
+];
+
+test.each(cases)('storeBuyer: %s', (_, held, snapshot, expected) => {
+  expect(storeBuyer(held, snapshot)).toStrictEqual(expected);
+});
+
+describe('refreshBuyer', () => {
+  let db: RxDatabase, orders: RxCollection<PosOrder>;
+  const stored = async () => (await orders.findOne(sale.id).exec(true)).toJSON(true);
+
+  beforeEach(async () => {
+    db = await createRxDatabase({ name: `buyer_${crypto.randomUUID()}`, multiInstance: false,
+      storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+    orders = await addPosOrderCollection(db);
+    await orders.insert(sale);
+  });
+  afterEach(async () => { vi.restoreAllMocks(); await db.close(); });
+
+  test('reads by store id and changes only customer on the till row', async () => {
+    const read = vi.fn(async () => ({ ...full, taxIds: replacement }));
+    const customer = { ...tess, taxIds: replacement };
+    expect(await refreshBuyer(orders, sale, read)).toEqual({ customer });
+    expect(read).toHaveBeenCalledExactlyOnceWith('901');
+    expect((await orders.findOne(sale.id).exec(true)).toJSON()).toStrictEqual({ ...sale, customer });
+  });
+
+  test('equal content in another key order leaves the revision alone', async () => {
+    const row = await orders.findOne(sale.id).exec(true);
+    await row.incrementalPatch({ customer: { shipping, billing, email, name: tess.name, id: tess.id } });
+    const before = await stored();
+    await refreshBuyer(orders, sale, async () => full);
+    expect(await stored()).toEqual(before);
+  });
+
+  test.each(['pending', 'rejected'] as const)('leaves a row now %s unchanged', async syncStatus => {
+    let answer!: (snapshot: OrderEditSnapshot) => void;
+    const pending = refreshBuyer(orders, sale, () => new Promise(resolve => { answer = resolve; }));
+    await (await orders.findOne(sale.id).exec(true)).incrementalPatch({ syncStatus });
+    const before = await stored();
+    answer(full);
+    await pending;
+    expect(await stored()).toEqual(before);
+  });
+
+  test('a missing order and a failed read both leave the row unchanged', async () => {
+    const before = await stored();
+    expect(await refreshBuyer(orders, sale, async () => null)).toBe('gone');
+    expect(await stored()).toEqual(before);
+    await expect(refreshBuyer(orders, sale, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    expect(await stored()).toEqual(before);
+  });
+
+  test('a late answer cannot overwrite a later read', async () => {
+    let first!: (snapshot: OrderEditSnapshot) => void;
+    const pending = refreshBuyer(orders, sale, () => new Promise(resolve => { first = resolve; }));
+    await refreshBuyer(orders, sale, async () => full);
+    first({ customer: guest });
+    await pending;
+    expect((await stored()).customer).toEqual(tess);
+  });
+
+  test('a failed write still gives the receipt the buyer', async () => {
+    const row = await orders.findOne(sale.id).exec(true);
+    const write = vi.spyOn(row, 'incrementalModify').mockRejectedValueOnce(new Error('full'));
+    expect(await refreshBuyer(orders, sale, async () => full)).toEqual({ customer: tess });
+    expect(write).toHaveBeenCalledOnce();
+    expect((await stored()).customer).toEqual(sale.customer);
+  });
+});

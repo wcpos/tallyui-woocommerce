@@ -503,6 +503,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       </> : checkoutColumn(false) : sale.stage.kind === 'receipt' ? (() => {
         const orderId = sale.stage.posOrder.id;
         const receiptOrder = (outbox.enabled && outbox.recent.find(o => o.id === orderId)) || sale.stage.posOrder;
+        const { addresses, ...finished } = sale.stage.order;
+        const customer = receiptOrder.customer && { ...receiptOrder.customer, name: receiptOrder.customer.name ?? '' };
         const receiptCoupons = sale.stage.order.display.coupons ?? [], receiptCurrency = sale.stage.order.currency;
         const doneLabel = receiptSettings.autoPrint ? 'Print receipt · New sale' : 'New sale';
         // The store's own template (v2's receipt screen) when one renders on the web; the built-in receipt otherwise.
@@ -530,7 +532,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {storeHtml !== null ? <StoreReceipt html={storeHtml} paper={paperWidth} doneLabel={doneLabel} onDone={sale.newSale} printed={printCount > 0}
             onLoad={() => setFrameLoaded(orderId)} /> : <>
           {/* The sale's own currency (the till's, so a no-op today), by the same rule as the Orders screen's receipt. */}
-          <StoreMoneyFor currency={receiptCurrency}><Receipt order={sale.stage.order} posOrder={receiptOrder} store={{ name: props.storeName }}
+          <StoreMoneyFor currency={receiptCurrency}><Receipt order={{ ...finished, customer }} posOrder={receiptOrder} store={{ name: props.storeName }}
             formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
             cashier={props.cashierName} registerId={REGISTER_ID} newSale={sale.newSale}
             doneLabel={doneLabel} /></StoreMoneyFor>
@@ -556,7 +558,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           </ReceiptZoom>
           {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
           {mailer && receiptEmails && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmail collection={receiptEmails}
-            orderId={sale.stage.posOrder.id} defaultEmail={sale.stage.order.customer?.email ?? ''}
+            orderId={sale.stage.posOrder.id} defaultEmail={receiptOrder.customer?.email ?? ''}
             localOnly={!receiptOrder.serverRefs?.orderId} /> : null}
         </>
         );

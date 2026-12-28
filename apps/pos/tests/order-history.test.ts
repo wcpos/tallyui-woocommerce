@@ -39,6 +39,16 @@ test('orderHistorySource get reads one order through getOrders and is absent wit
   expect(orderHistorySource({ ...createWooCommerceConnector(), getOrders: undefined }, () => context)!.get).toBeUndefined();
 });
 
+test('buyer reads the edit snapshot with the current context and is absent without orderEdit', async () => {
+  const connector = createWooCommerceConnector();
+  const snapshot = { billingAddress: { firstName: 'Tess' } };
+  const read = vi.fn(async () => snapshot);
+  const source = orderHistorySource({ ...connector, orderEdit: { ...connector.orderEdit!, read } }, () => context)!;
+  expect(await source.buyer!('901')).toBe(snapshot);
+  expect(read).toHaveBeenCalledExactlyOnceWith(context, '901');
+  expect(orderHistorySource({ ...connector, orderEdit: undefined }, () => context)!.buyer).toBeUndefined();
+});
+
 test('initialOrderFilters scopes only supported fields and a given cashier', () => {
   expect(initialOrderFilters(['status', 'cashierId', 'createdVia'], '2')).toEqual({ cashierId: '2', createdVia: 'woocommerce-pos' });
   expect(initialOrderFilters(['status'], '2')).toEqual({});
