@@ -8,6 +8,7 @@ import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFilt
 import { useOutbox } from '../lib/sale/outbox-context';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { CashierName } from '../lib/auth/cashier-name';
+import type { CustomerSource } from '../lib/customers/customer-source';
 import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
@@ -41,7 +42,7 @@ export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on th
 
 export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
-  orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; storageDegraded: boolean; canEditOrderStatus: boolean };
+  orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
   cashierId?: string;
   /** The cashiers signed in on this device, for the table's Cashier cells and the order sheet's identity line. */

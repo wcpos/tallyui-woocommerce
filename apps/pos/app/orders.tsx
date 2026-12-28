@@ -50,7 +50,7 @@ export default function Orders() {
   return <><SessionHoldBanner /><OrdersScreen onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
     orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(catalogue.cashier).canReopenSales
-      ? { connector, context: editContext, storageDegraded, canEditOrderStatus: deriveUserCapabilities(catalogue.cashier).canEditOrderStatus } : undefined}
+      ? { connector, context: editContext, customers, storageDegraded, canEditOrderStatus: deriveUserCapabilities(catalogue.cashier).canEditOrderStatus } : undefined}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
