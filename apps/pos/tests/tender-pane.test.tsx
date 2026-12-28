@@ -21,7 +21,8 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
-import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
+import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
+import { DEFAULT_SCAN_SETTINGS, WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
 let home: string;
@@ -1428,6 +1429,36 @@ describe.each([{ multi: false }, { multi: true }])('#802 split: $multi', ({ mult
     release();
     expect(await sentPayments(send)).toEqual(paidFifteen);
   }, 20_000);
+
+  test.each([
+    { last: 'a digit', keys: [...'1500'] },
+    // Backspace is no part of a burst, so no end of a burst follows it.
+    { last: 'Backspace', keys: [...'15000', 'Backspace'] },
+  ])('an amount typed by hand, $last last, stays after a scan outside the pane', async ({ keys }) => {
+    await dueTwelve(multi);
+    typeKeys(keys, 300);
+    expect(shown(multi)).toEqual(fifteen);
+    (document.activeElement as HTMLElement).blur();
+    typeKeys(SCAN, 5);
+    expect(shown(multi)).toEqual(fifteen);
+  }, 20_000);
+
+  test('an amount refused as too large stays refused after a scan, until C', async () => {
+    const refused = { ...plain, amount: '$0.00', off: true, refused: true };
+    await dueTwelve(multi);
+    typeKeys('1000000000', 300);
+    expect(shown(multi)).toEqual(refused);
+    typeKeys(SCAN, 5);
+    expect(shown(multi)).toEqual(refused);
+    fireEvent.click(screen.getByTestId(`${multi ? 'tender' : 'checkout'}-keypad-key-clear`));
+    expect(shown(multi)).toEqual({ ...cleared, line: undefined });
+  }, 20_000);
+
+  test("a four-digit scan clears the amount when the till's scan settings take four", async () => {
+    localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify({ ...DEFAULT_SCAN_SETTINGS, minChars: 4 }));
+    await dueTwelve(multi, [...'4711', 'Enter']);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
 });
 
 test('#802 row 14 a scan that reached payment 1 leaves the amount of payment 2', async () => {
@@ -1455,6 +1486,20 @@ test.each(['outside the pane', 'in Terminal reference'])('#802 row 6 a scan with
   }
   typeKeys(SCAN, 5);
   expect(shown()).toEqual(untouched);
+}, 20_000);
+
+test("#802 a scan's Enter in Terminal reference is left to the field", async () => {
+  await dueTwelve(false);
+  fireEvent.click(screen.getByTestId(CARD_TILE));
+  screen.getByLabelText('Terminal reference').focus();
+  const heard: string[] = [];
+  const listen = (event: KeyboardEvent) => { heard.push(event.key); };
+  // In capture: the field itself lets no key bubble as far as the document.
+  document.addEventListener('keydown', listen, true);
+  const allowed = typeKeys(SCAN, 5);
+  document.removeEventListener('keydown', listen, true);
+  expect(allowed).toBe(true);
+  expect(heard).toEqual(SCAN);
 }, 20_000);
 
 test('#802 row 9 C after a scan takes the line away', async () => {
