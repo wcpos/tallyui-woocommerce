@@ -653,14 +653,16 @@ const onHold = { value: 'on-hold', label: 'On hold' };
 const cancelled = { value: 'cancelled', label: 'Cancelled' };
 const options = [pending, onHold, cancelled];
 const pendingOrder = { ...order, clientOrderId: 'sale-901', status: 'pending', payments: [] };
+const posPending = { ...pendingOrder, createdVia: 'woocommerce-pos' };
 const statusRow = 'order-edit-form-status';
 const statuses = () => [text('order-modal-status'), text('history-901-status')];
 
-async function openPending(canEditOrderStatus = true, sales: PosOrder[] = []) {
+async function openPending(canEditOrderStatus = true, sales: PosOrder[] = [], listed: StoreOrder = pendingOrder) {
   read.mockResolvedValue({ ...snapshot, status: { ...pending, options } });
-  getOrders.mockResolvedValue([{ ...pendingOrder, status: 'on-hold' }]);
-  const redraw = await openOrder(true, pendingOrder, undefined, canEditOrderStatus, sales);
-  await screen.findByTestId(canEditOrderStatus && !sales.length ? `${statusRow}-select` : statusRow);
+  getOrders.mockResolvedValue([{ ...listed, status: 'on-hold' }]);
+  const redraw = await openOrder(true, listed, undefined, canEditOrderStatus, sales);
+  const picker = canEditOrderStatus && !sales.length && listed.createdVia !== 'woocommerce-pos';
+  await screen.findByTestId(picker ? `${statusRow}-select` : statusRow);
   return redraw;
 }
 
@@ -679,6 +681,8 @@ function expectReadOnly(label: string, reason: string) {
 }
 
 const unsent = 'This till has not finished sending this sale. Its status can be changed after that.';
+const refused = 'The store refused this sale. Send it again from Health, Database first.';
+const absent = "This till has no record of taking this sale. Change its status in the store's admin.";
 const sale: PosOrder = {
   id: pendingOrder.clientOrderId, commandId: crypto.randomUUID(), syncStatus: 'pending',
   createdAt: '2026-10-15T10:00:00.000Z', updatedAt: '2026-10-15T10:00:00.000Z',
@@ -692,8 +696,9 @@ test.each([
   { ...sale, syncStatus: 'rejected' as const, error: { code: 'store_configuration', message: 'Not set up' } },
 ])('a $syncStatus sale this till can send blocks status but not the note', async row => {
   await openPending(true, [row]);
-  await screen.findByText(unsent);
-  expectReadOnly('Pending payment', unsent);
+  const reason = row.syncStatus === 'rejected' ? refused : unsent;
+  await screen.findByText(reason);
+  expectReadOnly('Pending payment', reason);
   await typeNote();
   await pressSave();
   expect(update.mock.calls).toEqual([[context, '901', change]]);
@@ -701,7 +706,7 @@ test.each([
 
 test('a sale this till cannot read blocks status but not the note', async () => {
   saleRead.fail = true;
-  await openPending(true, [{ ...sale, syncStatus: 'applied' }]);
+  await openPending(true, [{ ...sale, syncStatus: 'applied' }], posPending);
   expectReadOnly('Pending payment', "This till can't check its own sales right now. Try again in a moment.");
   await typeNote();
   await pressSave();
@@ -709,11 +714,51 @@ test('a sale this till cannot read blocks status but not the note', async () => 
 });
 
 test.each([
-  { name: 'rejected permanently', rows: [{ ...sale, syncStatus: 'rejected' as const, error: { code: 'underpaid', message: 'Underpaid' } }] },
-  { name: 'applied', rows: [{ ...sale, syncStatus: 'applied' as const }] },
-  { name: 'absent', rows: [] },
-])('status can be changed when the local sale is $name', async ({ rows }) => {
-  await openPending(true, rows);
+  { name: 'no payment', payments: [] },
+  { name: 'a $2 payment of $6', payments: [{ ...order.payments[0], amountMinor: 200 }] },
+])('a missing POS sale with $name blocks status but not the note', async ({ payments }) => {
+  await openPending(true, [], { ...posPending, payments });
+  await screen.findByText(absent);
+  expectReadOnly('Pending payment', absent);
+  await typeNote();
+  await pressSave();
+  expect(update.mock.calls).toEqual([[context, '901', change]]);
+});
+
+test("another cashier's POS sale is missing even when this queue has applied sales", async () => {
+  const others = ['sale-902', 'sale-903'].map((id): PosOrder => ({
+    ...sale, id, commandId: crypto.randomUUID(), syncStatus: 'applied',
+  }));
+  await openPending(true, others, { ...posPending, cashierId: '3' });
+  await screen.findByText(absent);
+  expectReadOnly('Pending payment', absent);
+});
+
+test('a missing Completed POS sale keeps the store reason', async () => {
+  const value = { value: 'completed', label: 'Completed', options: [] };
+  read.mockResolvedValueOnce({ readOnly: { status: { value, reason: 'Not editable from Completed' } } });
+  await openOrder(true, { ...order, createdVia: 'woocommerce-pos', clientOrderId: sale.id });
+  await screen.findByTestId(statusRow);
+  expectReadOnly('Completed', 'Not editable from Completed');
+});
+
+test('the permission reason comes first for a missing POS sale', async () => {
+  await openPending(false, [], posPending);
+  expectReadOnly('Pending payment', "Your account can't change the status of an order.");
+});
+
+const underpaid = { ...sale, syncStatus: 'rejected' as const, error: { code: 'underpaid', message: 'Underpaid' } };
+const applied = { ...sale, syncStatus: 'applied' as const };
+test.each([
+  { name: 'rejected permanently', rows: [underpaid], listed: pendingOrder },
+  { name: 'applied', rows: [applied], listed: pendingOrder },
+  { name: 'absent', rows: [], listed: pendingOrder },
+  { name: 'unreadable', rows: [], listed: pendingOrder, fail: true },
+  { name: 'rejected permanently for a POS order', rows: [underpaid], listed: posPending },
+  { name: 'applied for a POS order', rows: [applied], listed: posPending },
+])('status can be changed when the local sale is $name', async ({ rows, listed, fail }) => {
+  saleRead.fail = !!fail;
+  await openPending(true, rows, listed);
   await screen.findByTestId(`${statusRow}-select`);
   await updateStatus('on-hold');
   expect(updates()).toEqual([{ field: 'status', from: 'pending', to: 'on-hold' }]);

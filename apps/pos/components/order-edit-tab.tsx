@@ -13,6 +13,14 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
 }) {
   const outbox = useOutbox();
   const sale = useUnsentSale(order.clientOrderId);
+  const statusReason = !canEditOrderStatus ? "Your account can't change the status of an order."
+    : sale === null || (order.createdVia !== 'woocommerce-pos' && (sale === 'absent' || sale === 'unknown')) ? null
+    : {
+      unsent: 'This till has not finished sending this sale. Its status can be changed after that.',
+      refused: 'The store refused this sale. Send it again from Health, Database first.',
+      absent: "This till has no record of taking this sale. Change its status in the store's admin.",
+      unknown: "This till can't check its own sales right now. Try again in a moment.",
+    }[sale];
   const options = {
     connector, context, orderId: order.id, order,
     lock: {
@@ -41,11 +49,9 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
     <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       {/* The customer row is not built yet. */}
       <OrderEditForm note={edit.form.note} billingAddress={counted(edit.form.billingAddress && { ...edit.form.billingAddress, showEmail: true })} // Empty too: it can be added, and a kept one seen.
-        status={canEditOrderStatus && sale === null ? counted(edit.form.status) : edit.form.status && {
+        status={statusReason === null ? counted(edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
-          reason: edit.form.status.reason ?? (!canEditOrderStatus ? "Your account can't change the status of an order."
-            : sale === 'unsent' ? 'This till has not finished sending this sale. Its status can be changed after that.'
-            : "This till can't check its own sales right now. Try again in a moment.") }}
+          reason: edit.form.status.reason ?? statusReason }}
         shippingAddress={counted(edit.form.shippingAddress)} locked={edit.form.locked} />
     </ScrollView>
   );
