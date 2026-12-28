@@ -109,8 +109,12 @@ function searchErrorMessage(cause: unknown): string {
     : `Could not reach the store's customers: ${(cause as Error).message}`;
 }
 
-function CustomersList({ onEndReached, children }: { onEndReached(): void; children: ReactNode }) {
-  return <ScrollView testID="customers-body" {...useNearEnd(onEndReached)}>{children}</ScrollView>; // The near-end memory leaves with the list.
+// A new first page (`list`) starts at the top of the same mounted list, so the pressed head keeps the keyboard focus.
+function CustomersList({ list, onEndReached, children }: { list?: number; onEndReached(): void; children: ReactNode }) {
+  const scroll = useRef<ScrollView>(null);
+  const nearEnd = useNearEnd(onEndReached, list);
+  useLayoutEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [list]);
+  return <ScrollView ref={scroll} testID="customers-body" {...nearEnd}>{children}</ScrollView>;
 }
 
 export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, defaultCountry }: CustomersScreenProps): JSX.Element {
@@ -130,14 +134,15 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     const next = nextSort(sort, field);
     setSort(next);
     saveAreaSort('customers', next);
-    if (!allLoaded && storeSort(next, source?.sorts)) { keepRows.current = true; retry(); }
+    // The store has no ID order, but a first page on its way would still answer the press before this one.
+    if (!allLoaded && (searching || storeSort(next, source?.sorts))) reload();
   };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
   const request = useRef(0);
-  const keepRows = useRef(false); // The next load is the same search in a new order: the old rows stay until its answer.
+  const keepRows = useRef(false); // The next load is the same search again: the old rows stay until its answer.
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158); the search placeholders follow the row they stand in for.
   const pointer = usePointer();
@@ -163,10 +168,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       if (mine !== request.current) return;
       setResults(page.customers); setTotal(page.total ?? null);
       setLast({ page: 1, count: page.customers.length, total: page.total, sort: order, load: mine });
+      setSearching(false); // With `last`: the list asks for page 2 as soon as it has the new first page.
     }, cause => {
-      if (mine === request.current) setError(searchErrorMessage(cause));
-    }).finally(() => {
-      if (mine === request.current) setSearching(false);
+      if (mine === request.current) { setError(searchErrorMessage(cause)); setSearching(false); }
     });
   }, [source, asked, attempt]);
 
@@ -185,6 +189,18 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   }
   function clear() { set(''); }
   function retry() { setAttempt(n => n + 1); }
+  function reload() { keepRows.current = true; retry(); }
+  // The editor calls the onSaved it had when Save was pressed; the ref reads what is on its way when the store answers.
+  const onSaved = useRef<(saved: Customer) => void>(undefined);
+  useLayoutEffect(() => {
+    onSaved.current = saved => {
+      const row = results.find(({ id }) => id === saved.id);
+      setResults(rows => rows.map(old => old.id === saved.id ? saved : old));
+      // An answer asked before the save holds the old values; a new name or email can move the customer to another page.
+      const moved = (['name', 'firstName', 'lastName', 'email'] as const).some(key => (saved[key] ?? '') !== (row?.[key] ?? ''));
+      if (searching || more === 'loading' || (!allLoaded && moved)) reload();
+    };
+  });
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
   async function openCustomer(row: Customer) {
     if (!source?.get) { setEditing(row); return; }
@@ -241,7 +257,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     <EmptyState kind={asked ? 'no-results' : 'empty'} title={asked ? 'No customers match your search' : 'No customers yet'} description={asked ? undefined : 'Customers you add, and anyone who buys from you, will appear here.'} action={asked ? { label: 'Clear search', onPress: clear } : undefined} />
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
-      <CustomersList key={last?.load /* a new first page is a new list, or near-end keeps the old one's memory */} onEndReached={loadMore}>
+      <CustomersList list={last?.load} onEndReached={loadMore}>
         {touchRows ? shown.map(c => (
           <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
@@ -299,7 +315,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching || more === 'loading'} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}
         {editing && source?.update ? <EditCustomerDialog customer={editing} update={source.update} defaultCountry={defaultCountry}
-          onClose={() => setEditing(null)} onSaved={saved => setResults(rows => rows.map(row => row.id === saved.id ? saved : row))} /> : null}
+          onClose={() => setEditing(null)} onSaved={saved => onSaved.current?.(saved)} /> : null}
       </> : <Text testID="customers-unavailable" className={`py-4 text-muted-foreground ${gutter}`}>Customers show once the store is connected.</Text>}
     </View>
   );
