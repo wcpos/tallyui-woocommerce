@@ -817,12 +817,17 @@ const applied = { ...sale, syncStatus: 'applied' as const };
 const unsentAddress = 'This till has not finished sending this sale. Its addresses can be changed after that.';
 const unsentCustomer = 'This till has not finished sending this sale. Its customer can be changed after that.';
 const rejected = { ...sale, syncStatus: 'rejected' as const, error: { code: 'store_configuration', message: 'Not set up' } };
+const apart: PosOrder = { ...rejected, subtotalMinor: 1200, totalMinor: 1200, payments: [{ id: 'cash', method: 'cash', amountMinor: 1200 }],
+  error: { code: 'invalid_payload', message: 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.',
+    data: { orderId: '85', displayId: '85', storeCode: 'total_mismatch', tillMinor: 1200, serverMinor: 1320 } } };
+const apartReason = 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again. Send again is in Health, under Database.';
 const completed = { value: 'completed', label: 'Completed' };
 const posOpen = { value: 'pos-open', label: 'Open' };
 
 test.each([
   { name: 'unsent', listed: pendingOrder, status: pending, rows: [sale], reason: unsentAddress, saveNote: true },
   { name: 'refused', listed: pendingOrder, status: pending, rows: [rejected], reason: refused },
+  { name: 'POS sale refused over the total', listed: posPending, status: pending, rows: [apart], reason: apartReason, saveNote: true },
   { name: 'missing POS sale', listed: posPending, status: pending, rows: [], reason: absent },
   { name: 'unreadable POS sale', listed: posPending, status: pending, rows: [applied], fail: true,
     reason: "This till can't check its own sales right now. Try again in a moment." },
@@ -840,6 +845,7 @@ test.each([
   expect(text(`${customerRow}-reason`)).toBe(reason === unsentAddress ? unsentCustomer : reason);
   expect(screen.queryByTestId(customerSelect)).toBeNull();
   expect(screen.queryByTestId(customerSave)).toBeNull();
+  if (reason === apartReason) expectReadOnly('Pending payment', reason);
   for (const row of ['billing', 'shipping']) {
     const id = `order-edit-form-${row}`;
     expect(text(`${id}-value`)).toBe(row === 'billing' ? 'London, GB' : 'Leeds');

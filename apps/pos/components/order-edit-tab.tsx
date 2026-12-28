@@ -4,7 +4,9 @@ import { Button, Loader, OrderEditForm, Text, type OrderEditCustomer } from '@ta
 import type { Customer, StoreOrder, SyncContext } from '@tallyui/core';
 import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
+import { totalsApartReason } from '../lib/orders/use-refused-orders';
 import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
@@ -31,7 +33,9 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
 }) {
   const outbox = useOutbox();
   const sale = useUnsentSale(order.clientOrderId);
+  const fmt = useFormatStoreMoney();
   const saleReason = sale === null || (order.createdVia !== 'woocommerce-pos' && (sale === 'absent' || sale === 'unknown')) ? null
+    : typeof sale === 'object' ? `${totalsApartReason(sale, fmt)} Send again is in Health, under Database.`
     : {
       unsent: 'This till has not finished sending this sale. Its status can be changed after that.',
       refused: 'The store refused this sale. Send it again from Health, Database first.',

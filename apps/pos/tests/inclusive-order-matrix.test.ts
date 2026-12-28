@@ -149,10 +149,8 @@ test.each(['plain', 'till-discount', 'coupon', 'till-discount-coupon', 'mixed', 
     const order = finalizeOrder(builder.getSnapshot(), { registerId: 'web', cashierRef: '2', capabilities });
     // The outbox's first send at the store's order.create maximum (PR #275).
     const envelope = toOrderCreateEnvelope(order, 'test-device', 1, { maxVersion: capabilities.orderCreate });
-    // The same two getters lib/sale/outbox-context.tsx passes.
-    const result = await orderTransport(
-      session, () => 't1', () => capabilities.multiplePayments === true, () => capabilities.coupons === true,
-    ).send([envelope], { local: { orders: new Map([[envelope.id, order]]) } });
+    const result = await orderTransport(session, () => 't1')
+      .send([envelope], { local: { orders: new Map([[envelope.id, order]]) } });
 
     const pushCalls = fetchStub.mock.calls.filter(([input]) => new URL(String(input)).pathname.endsWith('/push/orders'));
     expect(pushCalls).toHaveLength(1);

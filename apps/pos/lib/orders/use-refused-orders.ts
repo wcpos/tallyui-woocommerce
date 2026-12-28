@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import { isReopened, watchFresh, type PosOrder } from '@tallyui/pos';
+import { plainMoney, type FormatStoreMoney } from '../money/store-money';
 
 export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean };
 
@@ -25,5 +26,27 @@ export function useRefusedOrdersRead(orders: RxCollection<PosOrder> | null): Ref
 /** The sales the store refused, newest first. */
 export function useRefusedOrders(orders: RxCollection<PosOrder> | null): PosOrder[] { return useRefusedOrdersRead(orders).rows; }
 
-/** The store's own reason for a refusal, or the fallback sentence. */
-export function refusedReason(order: PosOrder): string { return (order.error && [order.error.code, order.error.message].filter(Boolean).join(' · ')) || 'Your server refused it without saying why.'; }
+export interface TotalsApart { reference: string; tillMinor: number; serverMinor: number; currency: string }
+
+export function totalsApart(order: Pick<PosOrder, 'error' | 'currency'>): TotalsApart | undefined {
+  const data = order.error?.data;
+  if (data?.storeCode !== 'total_mismatch') return;
+  const { displayId, orderId, tillMinor, serverMinor } = data;
+  const reference = typeof displayId === 'string' && displayId ? displayId : orderId;
+  if (typeof reference !== 'string' || !reference || typeof tillMinor !== 'number' || !Number.isSafeInteger(tillMinor)
+    || typeof serverMinor !== 'number' || !Number.isSafeInteger(serverMinor)) return;
+  return { reference, tillMinor, serverMinor, currency: order.currency };
+}
+
+export function totalsApartReason(apart: TotalsApart, fmt: FormatStoreMoney): string {
+  const till = { amount: apart.tillMinor, currency: apart.currency };
+  const server = { amount: apart.serverMinor, currency: apart.currency };
+  const charged = fmt(till) ?? plainMoney(till);
+  return `Order #${apart.reference} comes to ${fmt(server) ?? plainMoney(server)} in WooCommerce, but this till charged ${charged}, so the store refused this sale. Correct the order in WooCommerce until it comes to ${charged}, but do not mark it paid or change its status, then send this sale again.`;
+}
+
+export function refusedReason(order: PosOrder, fmt: FormatStoreMoney): string {
+  const apart = totalsApart(order);
+  if (apart) return totalsApartReason(apart, fmt);
+  return (order.error && [order.error.code, order.error.message].filter(Boolean).join(' · ')) || 'Your server refused it without saying why.';
+}
