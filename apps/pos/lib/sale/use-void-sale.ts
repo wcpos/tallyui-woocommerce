@@ -19,6 +19,7 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
   finishedNow.current = sale.finishedElsewhere;
 
   function voidSale() {
+    if (sale.registerView().saleId !== sale.order.id) return; // An old handler: another sale is open now.
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
     if (sale.registerView().saleId === sale.order.id) return;

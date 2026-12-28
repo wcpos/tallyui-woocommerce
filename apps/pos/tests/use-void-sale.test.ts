@@ -8,12 +8,18 @@ import { createOrderBuilder } from '@tallyui/pos';
 afterEach(cleanup);
 afterEach(() => dismissToast());
 
+/** As the real sale: registerView() answers the open sale's id until newSale() opens the next one. */
+function openSale(id: string, finishedElsewhere: string | null = null) {
+  let saleId = id;
+  return {
+    stage: { kind: 'cart' }, newSale: vi.fn(() => { saleId = 'next'; }), registerView: () => ({ saleId }), finishedElsewhere,
+    order: { id, lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
+  };
+}
+
 test('Void closes the till message and offers Undo', () => {
   const say = vi.fn();
-  const sale = {
-    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }),
-    order: { lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
-  };
+  const sale = openSale('open');
   const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say }));
   act(() => result.current.voidSale());
   expect(say).toHaveBeenCalledExactlyOnceWith(undefined);
@@ -21,10 +27,7 @@ test('Void closes the till message and offers Undo', () => {
 });
 
 test('#817b row 7: Void of a sale finished as another order says it was cleared and offers no Undo', () => {
-  const sale = {
-    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }), finishedElsewhere: 'Order 115 finished this sale.',
-    order: { id: 'finished', lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
-  };
+  const sale = openSale('finished', 'Order 115 finished this sale.');
   const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say: sayAtTill }));
   act(() => result.current.voidSale());
   expect(sale.newSale).toHaveBeenCalledOnce();
@@ -32,16 +35,28 @@ test('#817b row 7: Void of a sale finished as another order says it was cleared 
 });
 
 test('#817d row 1: a Void handler kept from before the sale was finished as another order clears it and offers no Undo', () => {
-  const sale = {
-    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }), finishedElsewhere: null as string | null,
-    order: { id: 'finished', lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
-  };
+  const sale = openSale('finished');
   const { result, rerender } = renderHook(drawn => useVoidSale(drawn as never, { resumeCart: vi.fn(), say: sayAtTill }), { initialProps: sale });
   const { voidSale } = result.current;
   rerender({ ...sale, finishedElsewhere: 'Order 115 finished this sale.' });
   act(() => voidSale());
   expect(sale.newSale).toHaveBeenCalledOnce();
   expect(getToasts().map(({ title, action }) => [title, action])).toEqual([['This sale was already finished as another order, so it was cleared.', undefined]]);
+});
+
+test('#817e row 1: a Void handler kept from a sale finished as another order does nothing once another sale is open', () => {
+  const b = openSale('b');
+  // Every render's sale reads the one live register, so A's old handler sees B's id and would clear B.
+  const a = { ...b, finishedElsewhere: 'Order 115 finished this sale.', order: { ...b.order, id: 'a' } };
+  const say = vi.fn();
+  const { result, rerender } = renderHook(drawn => useVoidSale(drawn as never, { resumeCart: vi.fn(), say }), { initialProps: a as typeof b });
+  const { voidSale } = result.current;
+  rerender(b);
+  act(() => voidSale());
+  expect(b.newSale).not.toHaveBeenCalled();
+  expect(say).not.toHaveBeenCalled();
+  expect(getToasts()).toEqual([]);
+  expect(b.registerView().saleId).toBe('b');
 });
 
 test('row 30: refused Void offers no Undo', () => {
