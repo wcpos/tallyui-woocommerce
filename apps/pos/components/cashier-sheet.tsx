@@ -11,6 +11,7 @@ import { sheetMoney, tillAgeLabel, tillSinceTime, useCashierSalesToday } from '.
 import type { SalesTotal } from '../lib/cashier/sheet-figures';
 import { useIsOnline } from '../lib/online/online-status';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
+import { useStoreZone } from '../lib/sale/store-settings-context';
 import { SheetCloseButton } from './sheet';
 import { OpenExternalIcon } from './docs-link';
 import { PlusIcon } from './icons';
@@ -34,7 +35,8 @@ const TILE_FIGURE = 'text-xl font-bold tabular-nums';
 
 function SheetDescription({ storeName, signedInAt }: { storeName?: string; signedInAt?: number }) {
   const now = useMinuteClock();
-  const description = [storeName, signedInAt !== undefined && `since ${tillSinceTime(signedInAt)}`,
+  const zone = useStoreZone();
+  const description = [storeName, signedInAt !== undefined && `since ${tillSinceTime(signedInAt, zone)}`,
     signedInAt !== undefined && tillAgeLabel(signedInAt, now.getTime())].filter(Boolean).join(' · ');
   return description ? <DialogDescription testID="user-sheet-description">{description}</DialogDescription> : null;
 }
@@ -117,7 +119,7 @@ export function CashierSheet(props: {
   const [handingTo, setHandingTo] = useState<CashierOption | null>(null);
   const n = props.awaitingStore ?? 0;
   // v2 user-sheet.tsx:496: counted while closed, so opening never flashes $0.00.
-  const salesToday = useCashierSalesToday(props.sales?.orders, props.sales?.cashierRef ?? '', props.sales?.currency ?? '');
+  const salesToday = useCashierSalesToday(props.sales?.orders, props.sales?.cashierRef ?? '', props.sales?.currency ?? '', useStoreZone());
   return <>
     {/* v2's CashierEntry (packages/core/src/screens/main/components/cashier-entry/index.tsx:91-101): the initials avatar
         on the bar itself; v2's `wash="accent"` is a press and hover wash only (pressable-surface/index.tsx:28), not a fill.

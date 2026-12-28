@@ -34,7 +34,14 @@ const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
 const BUSY_PARKED = 'Another sale is being parked or resumed. The sale is in Parked sales: resume it in a moment.';
+const CLEARED = 'This sale was already finished as another order, so it was cleared.';
 const NOT_REMOVED = 'The parked copy of the resumed sale could not be removed: disk full. The till tries again by itself.';
+/** Lays the library's mark over the open sale; as there it belongs to that one sale id. */
+function useMark(real: ReturnType<typeof useSale>) {
+  const [marked, setMarked] = useState<string>();
+  return { sale: { ...real, finishedElsewhere: marked === real.order.id ? 'Order 115 finished this sale.' : null }, setMarked };
+}
+const said = () => getToasts().map(({ title }) => title);
 let db: RxDatabase;
 let collection: ParkedCartCollection;
 
@@ -65,14 +72,14 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   const parkedRenders: ParkedCart[][] = [];
   const say = vi.fn(sayAtTill);
   const { result, unmount } = renderHook(() => {
-    const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } });
+    const { sale: real, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } }));
     const sale = { ...real, ...(applyCoupon ? { applyCoupon } : {}), ...(newSale ? { newSale } : {}) };
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
     const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, catalogueReady: true, say });
     parkedRenders.push(till.parked);
-    return { sale, store, ...till };
+    return { sale, setMarked, store, ...till };
   }, {
     wrapper: ({ children }: { children: ReactNode }) => {
       const [gone, setGone] = useState(false);
@@ -91,7 +98,8 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     act(() => { result.current.sale.addTender({ method: 'cash', amountMinor }); });
   };
   const lines = () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]);
-  return { result, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount };
+  const finishElsewhere = () => act(() => result.current.setMarked(result.current.sale.order.id));
+  return { result, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount, finishElsewhere };
 }
 /** Takes the till off the screen, as a sign-out does. */
 let leaveTill: () => void;
@@ -606,14 +614,15 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const { result } = renderHook(() => {
-    const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts });
+    const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    return { sale, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
+    return { sale, setMarked, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } }) };
   }, { wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }) });
   await waitFor(() => expect(result.current.parked).toHaveLength(rows.length));
   return { result, drafts,
+    finishElsewhere: () => act(() => result.current.setMarked(result.current.sale.order.id)),
     draftIds: async () => (await drafts.find().exec()).map(doc => doc.id).sort(),
     addColdBrew: () => act(() => { result.current.sale.add(catalogueEntries([products.find(({ id }) => id === 84)!], traits, { currency: 'USD' })[0], traits); }),
     lines: () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]) };
@@ -700,3 +709,100 @@ test('D6: hold() waits two seconds at most for a draft that stays', async () => 
   expect(await new Promise(resolve => { act(() => { void result.current.hold().then(resolve); }); })).toMatchObject({ totalMinor: 400 });
   expect(performance.now() - started).toBeGreaterThan(1_900);
 }, 4_500);
+
+// #817b: a sale finished as another order is cleared, never stored. The row numbers are the money table of its spec.
+test.each([
+  ['row 1: no payment', false], ['row 2: only a voided payment', true],
+])('817b %s: New order clears the finished sale', async (_name, voided) => {
+  const { result, openLine, payCash, lines, finishElsewhere } = await setup([]);
+  openLine();
+  if (voided) {
+    payCash(100);
+    act(() => { result.current.sale.voidTender(result.current.sale.order.payments[0].id); });
+    act(() => result.current.sale.cancelTender());
+    expect(result.current.sale.order.payments).toMatchObject([{ status: 'voided' }]);
+  }
+  const { id } = result.current.sale.order;
+  finishElsewhere();
+  expect(await press(() => result.current.park())()).toBeNull();
+  expect([said(), await stored(), lines(), result.current.sale.order.payments]).toEqual([[CLEARED], [], [], []]);
+  expect(result.current.sale.order.id).not.toBe(id);
+});
+
+test.each(['park', 'hold', 'other', 'waiting'] as const)('817b row 3: with $4.00 held on the finished sale, %s is refused and changes nothing', async way => {
+  const { result, lines, draftIds, finishElsewhere } = await setupDrafts([draftOf('draft', HELD), draftOf('waiting')]);
+  await collection.insert(otherSale);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await waitFor(() => expect(result.current.parked).toHaveLength(2));
+  finishElsewhere();
+  expect(await press<unknown>(() => way === 'park' || way === 'hold' ? result.current[way]() : result.current.resume(way))()).toBe(PAYING);
+  expect([said(), await stored(), await draftIds(), lines()]).toEqual([[], [otherSale], ['waiting'], ESPRESSO_AND_COLD_BREW]);
+  expect(result.current.sale.order).toMatchObject({ id: 'draft', payments: [{ amountMinor: 400 }] });
+});
+
+test('817b row 4: a parked cart comes back over the finished sale, which is cleared', async () => {
+  const { result, openLine, lines, finishElsewhere } = await setup([parkedSale]);
+  openLine();
+  finishElsewhere();
+  expect(await press(() => result.current.resume('parked'))()).toBeNull();
+  expect([said(), await stored(), lines()]).toEqual([[CLEARED], [], ESPRESSO_AND_COLD_BREW]);
+});
+
+test('817b row 5: a parked draft comes back over the finished sale, which is cleared', async () => {
+  const { result, addColdBrew, lines, finishElsewhere } = await setupDrafts([draftOf('draft')]);
+  addColdBrew();
+  finishElsewhere();
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect([said(), await stored(), lines()]).toEqual([[CLEARED], [], ESPRESSO_AND_COLD_BREW]);
+  expect(result.current.sale.order.id).toBe('draft');
+});
+
+test('817b row 6: hold() clears the finished sale and leaves nothing to come back', async () => {
+  const { result, openLine, lines, finishElsewhere } = await setup([], { heldCartKey: 'held' });
+  openLine();
+  finishElsewhere();
+  expect(await press(() => result.current.hold())()).toBeUndefined();
+  expect([said(), await stored(), lines(), localStorage.getItem('held')]).toEqual([[CLEARED], [], [], null]);
+});
+
+test('817b row 6: hold() of a finished sale answers once its draft is gone', async () => {
+  const { result, drafts, addColdBrew, finishElsewhere } = await setupDrafts([]);
+  addColdBrew();
+  const { id } = result.current.sale.order;
+  await act(async () => { await drafts.insert(draftOf(id)); });
+  finishElsewhere();
+  const answered = vi.fn();
+  const answer = press(() => result.current.hold().then(answered));
+  await waitFor(() => expect(result.current.sale.order.lineItems).toEqual([]));
+  expect(await stored()).toEqual([]);
+  expect(answered).not.toHaveBeenCalled();
+  await act(async () => { await drafts.findOne(id).remove(); });
+  await answer();
+  expect(answered).toHaveBeenCalledExactlyOnceWith(undefined);
+  expect([said(), await stored()]).toEqual([[CLEARED], []]);
+});
+
+test('817b row 9: a sale finished while its copy is stored keeps no copy, and the next press clears it', async () => {
+  const { result, openLine, lines, finishElsewhere } = await setup([]);
+  openLine();
+  const { id } = result.current.sale.order;
+  const { asked, resolve } = holdInsert();
+  const answer = press(() => result.current.park());
+  expect(asked).toHaveBeenCalledTimes(1);
+  finishElsewhere();
+  resolve();
+  expect(await answer()).toBe(CHANGED);
+  expect([said(), await stored(), lines(), result.current.sale.order.id]).toEqual([[], [], [['80', 1]], id]);
+  expect(await press(() => result.current.park())()).toBeNull();
+  expect([said(), await stored(), lines()]).toEqual([[CLEARED], [], []]);
+  expect(asked).toHaveBeenCalledTimes(1);
+});
+
+test('817b row 10: a finished sale the till cannot leave stays open, and no copy is stored', async () => {
+  const { result, openLine, lines, finishElsewhere } = await setup([], { newSale: () => {} });
+  openLine();
+  const { id } = result.current.sale.order;
+  finishElsewhere();
+  expect(await press(() => result.current.park())()).toBe('The open sale could not be left. Try again in a moment.');
+  expect([said(), await stored(), lines(), result.current.sale.order.id]).toEqual([[], [], [['80', 1]], id]);
+});
