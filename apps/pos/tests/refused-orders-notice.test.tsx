@@ -39,8 +39,8 @@ test('names the refused sales with their reason and leaves out pending, applied 
 });
 
 test.each([
-  { displayId: '85', currency: 'USD', reason: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again.' },
-  { displayId: '1007', currency: 'EUR', reason: 'Order #1007 comes to €13.20 in WooCommerce, but this till charged €12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to €12.00, then send this sale again.' },
+  { displayId: '85', currency: 'USD', reason: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.' },
+  { displayId: '1007', currency: 'EUR', reason: 'Order #1007 comes to €13.20 in WooCommerce, but this till charged €12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to €12.00, but do not mark it paid or change its status, then send this sale again.' },
 ])('a refusal over the total names order #$displayId and both amounts in $currency', async ({ displayId, currency, reason }) => {
   await insertOrder('r1', { syncStatus: 'rejected', currency, totalMinor: 1200,
     error: { code: 'invalid_payload', message: `WooCommerce order #${displayId} totals 13.20 but the till charged 12.00; no payment was recorded on it.`,

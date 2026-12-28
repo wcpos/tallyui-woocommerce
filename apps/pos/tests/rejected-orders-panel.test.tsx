@@ -53,7 +53,7 @@ test('a refusal over the total explains how to correct the order before Send aga
     error: { code: 'invalid_payload', message, data: { ...totals, serverMinor: 1320 } } });
   render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
   const row = await screen.findByTestId('db-rejected-row-r1');
-  expect(row.textContent).toContain('Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again.');
+  expect(row.textContent).toContain('Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.');
   expect(row.textContent).not.toContain('invalid_payload');
   expect(screen.getByTestId('db-rejected-requeue-r1').textContent).toBe('Send again');
 });

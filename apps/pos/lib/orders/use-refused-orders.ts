@@ -42,7 +42,7 @@ export function totalsApartReason(apart: TotalsApart, fmt: FormatStoreMoney): st
   const till = { amount: apart.tillMinor, currency: apart.currency };
   const server = { amount: apart.serverMinor, currency: apart.currency };
   const charged = fmt(till) ?? plainMoney(till);
-  return `Order #${apart.reference} comes to ${fmt(server) ?? plainMoney(server)} in WooCommerce, but this till charged ${charged}, so the store did not record the payment. Correct the order in WooCommerce until it comes to ${charged}, then send this sale again.`;
+  return `Order #${apart.reference} comes to ${fmt(server) ?? plainMoney(server)} in WooCommerce, but this till charged ${charged}, so the store refused this sale. Correct the order in WooCommerce until it comes to ${charged}, but do not mark it paid or change its status, then send this sale again.`;
 }
 
 export function refusedReason(order: PosOrder, fmt: FormatStoreMoney): string {

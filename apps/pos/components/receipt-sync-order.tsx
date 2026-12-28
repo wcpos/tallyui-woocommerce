@@ -3,6 +3,7 @@ import { Button, Text } from '@tallyui/components';
 import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { totalsApart, totalsApartReason } from '../lib/orders/use-refused-orders';
+import { LONG_MESSAGE_DURATION } from '../lib/toast/till-message';
 import { toast } from '../lib/toast/toast';
 
 // v2 common.failed_to_save_order (core.json:657); v2 pos_cart.order_synced is core.json:34, :38.
@@ -39,7 +40,7 @@ export function ReceiptSyncOrder({ posOrder, onRequeue }: {
       toast({ id, type: 'success', title: `Order #${posOrder.serverRefs.displayId ?? posOrder.serverRefs.orderId} synced` });
     } else if (posOrder.syncStatus === 'rejected') {
       const apart = totalsApart(posOrder);
-      toast({ id, type: 'error', title: SYNC_FAILED_TITLE, ...(apart && { description: totalsApartReason(apart, fmt) }) });
+      toast({ id, type: 'error', title: SYNC_FAILED_TITLE, ...(apart && { description: totalsApartReason(apart, fmt), duration: LONG_MESSAGE_DURATION }) });
     } else return; // pending: the store line already says "Awaiting store".
     guard.current = false;
     setWatching(null);

@@ -165,6 +165,7 @@ test('a resend the store refuses again toasts Failed to save order and offers th
   fireEvent.click(screen.getByTestId(BUTTON));
   await vi.waitFor(() => expect(getToasts().some(t => t.type === 'error' && t.title === 'Failed to save order')).toBe(true));
   expect(toast.mock.calls.find(([item]) => item.title === 'Failed to save order')![0]).not.toHaveProperty('description');
+  expect(toast.mock.calls.find(([item]) => item.title === 'Failed to save order')![0]).not.toHaveProperty('duration');
   await vi.waitFor(() => expect(screen.getByTestId(BUTTON).getAttribute('aria-disabled')).not.toBe('true'));
   expect(screen.getByTestId('receipt-store-line').textContent).toBe(NOT_SAVED);
   expect(send).toHaveBeenCalledTimes(2);
@@ -178,7 +179,8 @@ test('a resend refused over the total explains how to correct the order in the f
   fireEvent.click(await screen.findByTestId(BUTTON));
   await vi.waitFor(() => expect(getToasts()).toContainEqual(expect.objectContaining({
     type: 'error', title: 'Failed to save order',
-    description: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again.',
+    description: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.',
+    duration: 10_000,
   })));
 }, 20_000);
 

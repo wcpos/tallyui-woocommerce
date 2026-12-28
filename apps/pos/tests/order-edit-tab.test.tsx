@@ -818,7 +818,7 @@ const rejected = { ...sale, syncStatus: 'rejected' as const, error: { code: 'sto
 const apart: PosOrder = { ...rejected, subtotalMinor: 1200, totalMinor: 1200, payments: [{ id: 'cash', method: 'cash', amountMinor: 1200 }],
   error: { code: 'invalid_payload', message: 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.',
     data: { orderId: '85', displayId: '85', storeCode: 'total_mismatch', tillMinor: 1200, serverMinor: 1320 } } };
-const apartReason = 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store did not record the payment. Correct the order in WooCommerce until it comes to $12.00, then send this sale again. Send again is in Health, under Database.';
+const apartReason = 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again. Send again is in Health, under Database.';
 const completed = { value: 'completed', label: 'Completed' };
 const posOpen = { value: 'pos-open', label: 'Open' };
 
