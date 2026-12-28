@@ -28,6 +28,7 @@ import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { ordersDatabaseName } from '../lib/sale/order-store';
 import { useStoreZone } from '../lib/sale/store-settings-context';
+import { libraryZone } from '../lib/time/store-zone';
 import { toast } from '../lib/toast/toast';
 import { ClosureList, ClosuresExportButton, type ClosureFilter } from './closure-list';
 import { ClosurePanel } from './closure-panel';
@@ -64,8 +65,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
 }) {
   const formatMoney = useFormatStoreMoney();
   const storeMoney = useStoreMoney();
-  let zone = useStoreZone();
-  try { if (zone !== undefined) new Intl.DateTimeFormat('en-US', { timeZone: zone }); } catch (error) { if (!(error instanceof RangeError)) throw error; zone = undefined; }
+  const timezone = libraryZone(useStoreZone());
+  const zone = timezone === 'device' ? undefined : timezone;
   const outbox = useOutbox();
   const orders = outbox.enabled ? outbox.orders : null;
   const { session, cashiers } = useSession();
@@ -99,7 +100,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // v2 reports/index.tsx `room`: Closures replaces Sales in the same screen; device state for the visit, not persisted.
   const [reportsRoom, setReportsRoom] = useState<'sales' | 'closures'>('sales');
   const [closuresPeriod, setClosuresPeriod] = useState<DatePreset | DayRange>('today');
-  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, opened, 'device') : closuresPeriod, [closuresPeriod, opened]);
+  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, opened, timezone) : closuresPeriod, [closuresPeriod, opened, timezone]);
   const [closuresCashier, setClosuresCashier] = useState<string | null>(null);
   const [closureFilter, setClosureFilter] = useState<ClosureFilter>('all');
   const wide = useWindowDimensions().width >= 600;
@@ -117,10 +118,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const { label, dates } = periodLabel(range, preset ?? 'custom', locale);
   const periodName = label ?? dates;
   const { live, nowKey } = periodNow(range, multiDay, now, zone);
-  const today = formatClosureDate(new Date().toISOString(), { timezone: 'device', locale }).date_ymd;
+  const today = formatClosureDate(new Date().toISOString(), { timezone, locale }).date_ymd;
   const storeKey = session ? ordersDatabaseName(session) : '';
   const active = register.enabled && (register.session?.status === 'open' || register.session?.status === 'counting') ? register.session : null;
-  const { closures, openSession } = closuresScope(rows, { range: closuresRange, storeKey, cashier: closuresCashier, today, active });
+  const { closures, openSession } = closuresScope(rows, { range: closuresRange, storeKey, cashier: closuresCashier, today, active, zone });
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = () => setPrintRequest(value => value + 1);
   const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };
@@ -260,7 +261,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
           {/* v2 reports/index.tsx `renderScopeRow`: the date and the cashier chip, then Export CSV at the right. */}
           <View testID="closures-scope-row" className="flex-row flex-wrap items-center gap-2">
-            <View className="shrink-0"><ReportsPeriod preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
+            <View className="shrink-0"><ReportsPeriod zone={zone} preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
             <View className="min-w-0 flex-1">
               <ReportChips testID="closures-cashier" allLabel="All cashiers" cashiers={reportCashierRows} cashierId={closuresCashier} onCashier={setClosuresCashier} />
             </View>

@@ -844,3 +844,39 @@ test('R15 (refused records): a 403 that comes after stop() leaves the call pendi
   await settle();
   expect(ended).not.toHaveBeenCalled();
 });
+
+// The order that ends awaitInSync() without a download, held by hand: 1. the initial replication ends on an empty page
+// (sign-in refused); 2. the new token's pull is on its way and the call stands at awaitInSync(); 3. stop() cancels the
+// replication; 4. the pull is answered, RxDB takes it as an empty page and awaitInSync() resolves.
+test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) waits at awaitInSync() for a pull on its way leaves the call pending', async name => {
+  const { catalogue, seen, till } = await answeredCatalogue();
+  const current = () => name === 'products' ? catalogue.replication : catalogue.couponReplication;
+  const before = current();
+  const asked = vi.fn();
+  const answer = Promise.withResolvers<Response>();
+  till.answer = (url, token) => {
+    if (!url.pathname.endsWith(`/${name}`)) return undefined;
+    if (token === 'Bearer t1') return refused(401);
+    // The coupons' list is answered: it leads to the records.
+    return name === 'products' || url.searchParams.has('include') ? (asked(), answer.promise) : undefined;
+  };
+  const ended = vi.fn();
+  void catalogue.clearAndSync(name).then(ended, ended);
+  await vi.waitFor(() => expect(current()).not.toBe(before));
+  await current().awaitInitialReplication();
+  const inSync = vi.spyOn(current(), 'awaitInSync');
+  catalogue.setAccessToken('t2');
+  await vi.waitFor(() => {
+    expect(asked).toHaveBeenCalled();
+    expect(inSync).toHaveBeenCalledTimes(1);
+  });
+  expect(ended).not.toHaveBeenCalled();
+  const stopped = catalogue.stop();
+  answer.resolve(refused(403));
+  await stopped;
+  // RxDB does say it is in sync; the call must not pass that on.
+  await expect(inSync.mock.results[0].value).resolves.toBe(true);
+  await settle();
+  expect(ended).not.toHaveBeenCalled();
+  expect(seen).toEqual([true, false]);
+});

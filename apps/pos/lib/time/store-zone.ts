@@ -8,7 +8,8 @@ export function zoneParts(date: Date, zone?: string): { key: string; hour: numbe
       }));
     } catch (error) { if (!(error instanceof RangeError)) throw error; }
   }
-  const format = zone && formats.get(zone);
+  // The format throws on a date that is no date; the device's getters answer NaN, so a bad stamp cannot stop a screen.
+  const format = zone && !Number.isNaN(date.getTime()) && formats.get(zone);
   if (!format) return {
     key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
     hour: date.getHours(), minute: date.getMinutes(),
@@ -16,3 +17,12 @@ export function zoneParts(date: Date, zone?: string): { key: string; hour: numbe
   const parts = Object.fromEntries(format.formatToParts(date).map(({ type, value }) => [type, value]));
   return { key: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), minute: Number(parts.minute) };
 }
+
+/** The store's zone for the library, which throws on one the browser does not know: then, as with none, the device's. */
+export function libraryZone(zone?: string): string {
+  if (zone) zoneParts(new Date(0), zone);
+  return zone && formats.has(zone) ? zone : 'device';
+}
+
+/** The calendar day before a `yyyy-MM-dd` day. */
+export const dayBefore = (day: string) => new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
