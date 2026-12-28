@@ -64,11 +64,14 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
     } } : row;
 
   if (edit.kind === 'open') {
-    const { status, billingAddress, shippingAddress } = edit.form;
-    const customer = counted(edit.form.customer);
+    const { status, billingAddress, shippingAddress, customer: row } = edit.form;
     const addressReason = status && !UNPAID_STATUSES.includes(status.value) ? null
       : sale === 'unsent' ? 'This till has not finished sending this sale. Its addresses can be changed after that.'
       : saleReason;
+    const customer = addressReason === null ? counted(row) : row && {
+      ...row, onSave: undefined, reason: row.reason ?? (sale === 'unsent'
+        ? 'This till has not finished sending this sale. Its customer can be changed after that.'
+        : addressReason) };
     return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       <OrderEditForm note={edit.form.note}
         billingAddress={addressReason === null
