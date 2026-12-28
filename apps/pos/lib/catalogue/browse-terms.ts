@@ -4,7 +4,7 @@
 // A term's tint is tile-words' tintOf of its id.
 import type { CatalogueFilters } from './quick-filters';
 
-export type BrowseField = 'categories' | 'tags';
+export type BrowseField = 'categories' | 'tags' | 'brands';
 export interface BrowseTerm { id: number; name: string; count: number }
 
 interface CategoryRef { id: number; name: string }
@@ -52,6 +52,7 @@ export function countLabel(n: number, one: string, other: string): string {
 
 export const categoriesLabel = (n: number) => countLabel(n, 'category', 'categories');
 export const tagsLabel = (n: number) => countLabel(n, 'tag', 'tags');
+export const brandsLabel = (n: number) => countLabel(n, 'brand', 'brands');
 export const productsLabel = (n: number) => countLabel(n, 'product', 'products');
 
 const isEmptyFilter = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);

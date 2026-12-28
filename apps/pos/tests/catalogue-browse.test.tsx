@@ -28,6 +28,8 @@ const oldMug = { ...products[0], id: 91, name: 'Old Mug', sku: 'MUG-OLD', stock_
 const catalogue = [...products, decaf, oldMug];
 const taggedCatalogue = catalogue.map(doc => ({ ...doc, tags: doc.id === 80 ? [{ id: 7, name: 'Hot', slug: 'hot' }]
   : doc.id === 84 ? [{ id: 8, name: 'Iced', slug: 'iced' }] : [] }));
+// Tags on 80 and 84, brands on 84 and 102; by name the brands run 52, 51.
+const brandedCatalogue = taggedCatalogue.map(doc => ({ ...doc, brands: doc.id === 84 ? [{ id: 52, name: 'Acme' }] : doc.id === 102 ? [{ id: 51, name: 'Zenith' }] : [] }));
 
 const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products: catalogue,
@@ -172,7 +174,7 @@ test('browseBy all shows the flat product grid as before', () => {
   expect(footer()).toBe('Showing 3 of 5');
 });
 
-test('Browse by in Product settings switches between All, Categories and Tags; Brands stays disabled', () => {
+test('Browse by in Product settings switches between All, Categories and Tags; Brands without products stays disabled', () => {
   render(<><CatalogueView {...props} products={taggedCatalogue} /><PortalHost /></>);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   fireEvent.click(screen.getByTestId('catalogue-settings-button'));
@@ -232,12 +234,44 @@ test('pressing a tag opens only its products under Tags, and Tags returns to the
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
 });
 
-test.each([['tags', 7, 'categories'], ['categories', 25, 'tags']] as const)('inside %s its chip is hidden and the other source stays visible', (browseBy, id, other) => {
+test.each([['tags', 7, 'categories'], ['categories', 25, 'tags'], ['brands', 52, 'tags']] as const)('inside %s its chip is hidden and the other source stays visible', (browseBy, id, other) => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy }));
-  render(<CatalogueView {...props} products={taggedCatalogue} />);
+  render(<CatalogueView {...props} products={brandedCatalogue} />);
   fireEvent.click(screen.getByTestId(`browse-term-${id}`));
   expect(screen.queryByTestId(`filter-pill-${browseBy}`)).toBeNull();
   expect(screen.getByTestId(`filter-pill-${other}`)).toBeTruthy();
+});
+
+test('stored Brands opens on All products then brand tiles by name, with the brand and product tally', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'brands' }));
+  render(<CatalogueView {...props} products={brandedCatalogue} />);
+  expect(termIds()).toEqual(['browse-all-products', 'browse-term-52', 'browse-term-51']);
+  expect(screen.getByTestId('browse-term-52').textContent).toBe('Acme1 product');
+  expect(productTiles()).toEqual([]);
+  expect(footer()).toBe('2 brands · 3 products');
+});
+
+test('pressing a brand opens only its products under Brands, and Brands returns to the tiles', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'brands' }));
+  render(<CatalogueView {...props} products={brandedCatalogue} />);
+  fireEvent.click(screen.getByTestId('browse-term-52'));
+  expect(productTiles()).toEqual(['product-tile-84']);
+  const crumb = screen.getByTestId('products-breadcrumb');
+  expect(crumb.textContent).toBe('BrandsAcme');
+  fireEvent.click(within(crumb).getByRole('button', { name: 'Brands' }));
+  expect(termIds()).toEqual(['browse-all-products', 'browse-term-52', 'browse-term-51']);
+  expect(productTiles()).toEqual([]);
+});
+
+test('Browse by enables Brands with their count when products carry one', () => {
+  render(<><CatalogueView {...props} products={brandedCatalogue} /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('catalogue-settings-button'));
+  const brands = screen.getByTestId('ui-settings-browse-by-brands');
+  expect(brands.getAttribute('aria-disabled')).not.toBe('true');
+  expect(brands.textContent).toContain('2 brands');
+  fireEvent.click(brands);
+  expect(brands.getAttribute('aria-checked')).toBe('true');
+  expect(termIds()).toEqual(['browse-all-products', 'browse-term-52', 'browse-term-51']);
 });
 
 test('switching from Categories to Tags in Product settings drops the category level and shows tag tiles', () => {

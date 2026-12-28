@@ -213,7 +213,7 @@ test('continues updating after another hook unmounts', () => {
   expect(a.result.current[0].variationsStyle).toBe('inline');
 });
 
-test('readBrowseBy knows shortcuts, and brands still reads as the default', () => {
+test('readBrowseBy knows shortcuts and brands', () => {
   expect(readBrowseBy('shortcuts')).toBe('shortcuts');
-  expect(readBrowseBy('brands')).toBe('categories');
+  expect(readBrowseBy('brands')).toBe('brands');
 });

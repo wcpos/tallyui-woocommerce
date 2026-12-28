@@ -10,8 +10,7 @@
 // The inline style expands rows in place (v2 `getRowCanExpand`); an attribute option chip opens the row unfiltered.
 // Stock is edited in its cell through the store's API (lib/products/use-stock-edit.ts) and comes back with the next
 // pull: the products collection is replicated from the server, so this screen takes plain docs and never touches it.
-// Deviations: prices are not edited here, and there is no Actions column. The Brands chip is still missing: it needs
-// connector data the app does not sync. The drill's search and attribute filters sit above the table's labels.
+// Deviations: prices are not edited here, and there is no Actions column. The drill's search and attribute filters sit above the table's labels.
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -71,10 +70,9 @@ const STOCK_TONE: Record<StockState, StatusTone> = {
 };
 
 export type ProductsColumnId = 'image' | 'id' | 'name' | 'type' | 'sku' | 'barcode' | 'stock_quantity' | 'stock_status'
-  | 'categories' | 'tags' | 'price' | 'regular_price' | 'sale_price' | 'date_created_gmt' | 'date_modified_gmt';
+  | 'categories' | 'tags' | 'brands' | 'price' | 'regular_price' | 'sale_price' | 'date_created_gmt' | 'date_modified_gmt';
 // v2's products columns (ui-settings/initial-settings.json `products.columns`) that the synced product doc carries, in
-// its order, with v2's keys, its `show` and its labels (use-ui-label.ts). Not offered: brands (the schema has
-// it since 6.61.0; its column is a change of its own), cost_of_goods_sold, which the schema does not sync, and Actions.
+// its order, with v2's keys, its `show` and its labels (use-ui-label.ts). Not offered: cost_of_goods_sold, which the schema does not sync, and Actions.
 export const PRODUCTS_COLUMNS: readonly AreaColumn<ProductsColumnId>[] = [
   { id: 'image', label: 'Image', visible: true },
   { id: 'id', label: 'ID', visible: false },
@@ -88,6 +86,7 @@ export const PRODUCTS_COLUMNS: readonly AreaColumn<ProductsColumnId>[] = [
   { id: 'stock_status', label: 'Stock Status', visible: true },
   { id: 'categories', label: 'Categories', visible: true },
   { id: 'tags', label: 'Tags', visible: false },
+  { id: 'brands', label: 'Brands', visible: false },
   // v2's price `display` (initial-settings.json:322-332): the tax line, off.
   { id: 'price', label: 'Price', visible: true, display: [{ id: 'tax', label: 'Tax', visible: false }] },
   { id: 'regular_price', label: 'Regular Price', visible: true },
@@ -108,6 +107,7 @@ interface ProductDoc {
   sku?: string;
   barcode?: string;
   tags?: { name?: string }[];
+  brands?: { name?: string }[];
   date_created_gmt?: string | null;
   date_modified_gmt?: string;
   price?: string;
@@ -364,6 +364,7 @@ function productColumns(currency: string, locale: string | undefined, onDrill: O
       sortValue: doc => resolveStock(doc) },
     { id: 'categories', header: LABEL.categories, flex: 2, render: doc => <Text>{termNames(doc.categories)}</Text> },
     { id: 'tags', header: LABEL.tags, flex: 2, render: doc => <Text testID={`product-tags-${doc.id}`}>{termNames(doc.tags)}</Text> },
+    { id: 'brands', header: LABEL.brands, flex: 2, render: doc => <Text testID={`product-brands-${doc.id}`}>{termNames(doc.brands)}</Text> },
     priceColumn('price'),
     priceColumn('regular_price'),
     priceColumn('sale_price'),
@@ -418,7 +419,7 @@ function variationColumns(columns: (ProductTableColumn<ProductDoc> & { id: Produ
     id, header, flex, align, hideHeader,
     render: (variation: VariationDoc) => id === 'image' ? <ProductImage doc={parent} size={IMAGE_SIZE} />
       : id === 'name' ? <VariationNameCell variation={variation} parent={parent} />
-        : id === 'categories' || id === 'tags' ? null
+        : id === 'categories' || id === 'tags' || id === 'brands' ? null
           : id === 'stock_quantity' ? stock(variation, parent)
             : render({ ...variation, name: variationName(variation, parent.name) }),
   }));

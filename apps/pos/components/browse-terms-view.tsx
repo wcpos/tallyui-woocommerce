@@ -181,6 +181,7 @@ export function BrowseRootTable({ searchSlot, ...root }: RootEntries & { searchS
 // v2's useSourceLabel(source) for Browse by Categories: the crumb's root is the source.
 export const CATEGORIES_LABEL = 'Categories';
 export const TAGS_LABEL = 'Tags'; // v2 browse-stage.tsx:117-127, core.json:1332.
+export const BRANDS_LABEL = 'Brands';
 export const SHORTCUTS_LABEL = 'Shortcuts';
 // v2's pos_products.products_crumb: the drill-in's default parent (drill-in.tsx).
 export const PRODUCTS_LABEL = 'Products';

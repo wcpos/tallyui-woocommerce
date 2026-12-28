@@ -82,7 +82,8 @@ test('browseBy defaults to categories, and a missing or unknown stored value rea
   expect(CATALOGUE_VIEW_DEFAULTS.browseBy).toBe('categories');
   expect(readBrowseBy(undefined)).toBe('categories');
   expect(readBrowseBy('tags')).toBe('tags');
-  expect(readBrowseBy('brands')).toBe('categories');
+  expect(readBrowseBy('brands')).toBe('brands');
+  expect(readBrowseBy('vendors')).toBe('categories');
   expect(readBrowseBy('all')).toBe('all');
   const storage = new Map<string, string>();
   const store = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } } as Storage;

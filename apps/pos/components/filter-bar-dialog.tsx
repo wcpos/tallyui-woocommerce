@@ -16,7 +16,7 @@ import { FolderIcon } from './icons';
 import { QuickFilterEditor } from './quick-filter-editor';
 
 // v2's getFilterPillIcon (filter-bar-layout.ts:12-19): warehouse, featured, currency, and category for the terms.
-const PILL_ICONS = { stock_status: WarehouseIcon, featured: FeaturedIcon, on_sale: CurrencyIcon, categories: FolderIcon, tags: FolderIcon };
+const PILL_ICONS = { stock_status: WarehouseIcon, featured: FeaturedIcon, on_sale: CurrencyIcon, categories: FolderIcon, tags: FolderIcon, brands: FolderIcon };
 
 type Editing = { mode: 'new' } | { mode: 'edit'; quickFilter: QuickFilter } | null;
 

@@ -11,7 +11,7 @@ import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
 import { ArrowDownIcon, CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
 
 const PREVIEW_LIMIT = 200;
-const fieldLabels = { categories: 'Category', tags: 'Tag', price: 'Price', on_sale: 'On Sale', featured: 'Featured', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
+const fieldLabels = { categories: 'Category', tags: 'Tag', brands: 'Brand', price: 'Price', on_sale: 'On Sale', featured: 'Featured', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
 const stockLabels = { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' };
 const typeLabels = { simple: 'Simple', variable: 'Variable', grouped: 'Grouped', external: 'External' };
 const starterIcons = { category: CategoryIcon, currency: CurrencyIcon, arrowDown: ArrowDownIcon, warehouse: WarehouseIcon, tag: TagIcon };
@@ -20,7 +20,7 @@ const starterRowClass = 'flex-row items-center gap-3 border-b border-border px-3
 
 function createCondition(field: QuickFilterConditionField): QuickFilterCondition {
   switch (field) {
-    case 'categories': case 'tags': return { field, value: [] };
+    case 'categories': case 'tags': case 'brands': return { field, value: [] };
     case 'price': return { field, value: {} };
     case 'on_sale': case 'featured': return { field, value: true };
     case 'stock_status': return { field, value: 'instock' };
@@ -103,7 +103,7 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
       const update = (next: QuickFilterCondition) => setDraft({ ...draft, conditions: draft.conditions.map((row, i) => i === index ? next : row) });
       let editor: JSX.Element;
       switch (condition.field) {
-        case 'categories': case 'tags': {
+        case 'categories': case 'tags': case 'brands': {
           const terms = new Map<number, string>();
           for (const doc of products) {
             for (const term of doc[condition.field] ?? []) terms.set(term.id, term.name);

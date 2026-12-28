@@ -57,7 +57,7 @@ test('normalise drops malformed and invalid entries and keeps order', () => {
   expect(normalizeQuickFilters([
     first,
     { ...qf(), type: 'pill' },
-    { ...qf(), conditions: [{ field: 'brands', value: [1] }] },
+    { ...qf(), conditions: [{ field: 'vendor', value: [1] }] },
     { ...qf(), conditions: [{ field: 'stock_status', value: 'lowstock' }] },
     { ...qf(), sort: { field: 'rating', dir: 'asc' } },
     qf({ label: '  ' }), 7, second,
@@ -65,7 +65,7 @@ test('normalise drops malformed and invalid entries and keeps order', () => {
   expect(normalizeQuickFilters([
     null, [], new Date(), { ...qf(), id: '' }, { ...qf(), label: 7 },
     { ...qf(), conditions: {} }, { ...qf(), conditions: [null] },
-    { ...qf(), conditions: [{ field: 'brands', value: [1] }] },
+    { ...qf(), conditions: [{ field: 'vendor', value: [1] }] },
     { ...qf(), conditions: [{ field: 'categories', value: ['1'] }] },
     { ...qf(), conditions: [{ field: 'tags', value: 1 }] },
     { ...qf(), conditions: [{ field: 'search', value: 1 }] },
@@ -172,6 +172,16 @@ test('categories and tags match any listed id', () => {
   expect(matchesCatalogueFilters({}, { tags: [8] })).toBe(false);
 });
 
+test('a brands condition needs ids, keeps each once, and matches a product by its brands, never by its tags', () => {
+  expect(isQuickFilterValid(qf({ conditions: [{ field: 'brands', value: [51] }] }))).toBe(true);
+  expect(isQuickFilterValid(qf({ conditions: [{ field: 'brands', value: [] }] }))).toBe(false);
+  expect(normalizeQuickFilters([qf({ conditions: [{ field: 'brands', value: [51, 51, 52] }] })])[0].conditions)
+    .toEqual([{ field: 'brands', value: [51, 52] }]);
+  expect(matchesCatalogueFilters({ brands: [{ id: 51 }], tags: [{ id: 8 }] }, { brands: [51, 52] })).toBe(true);
+  expect(matchesCatalogueFilters({ brands: [{ id: 52 }], tags: [{ id: 51 }] }, { brands: [51] })).toBe(false);
+  expect(matchesCatalogueFilters({}, { brands: [51] })).toBe(false);
+});
+
 test('price bounds are inclusive and a blank price never matches a bound', () => {
   expect(matchesCatalogueFilters({ price: '10' }, { price: { min: 10 } })).toBe(true);
   expect(matchesCatalogueFilters({ price: '10' }, { price: { max: 10 } })).toBe(true);
@@ -266,11 +276,11 @@ test('describes conditions and sort like v2', () => {
   ], sort: { field: 'stock', dir: 'desc' } }), formatPrice))
     .toBe('Category: 2 selected · Price $5.00+ · Not on sale · Sort: Stock Quantity ↓');
   expect(describeQuickFilter(qf({ conditions: [
-    { field: 'tags', value: [1] }, { field: 'on_sale', value: true }, { field: 'search', value: 'red' },
+    { field: 'tags', value: [1] }, { field: 'brands', value: [51, 52] }, { field: 'on_sale', value: true }, { field: 'search', value: 'red' },
     { field: 'stock_status', value: 'instock' }, { field: 'stock_status', value: 'outofstock' },
     { field: 'stock_status', value: 'onbackorder' }, { field: 'type', value: 'simple' },
     { field: 'type', value: 'variable' }, { field: 'type', value: 'grouped' }, { field: 'type', value: 'external' },
-  ] }), formatPrice)).toBe('Tag: 1 selected · On Sale · Search: red · In Stock · Out of Stock · On Backorder · Simple · Variable · Grouped · External');
+  ] }), formatPrice)).toBe('Tag: 1 selected · Brand: 2 selected · On Sale · Search: red · In Stock · Out of Stock · On Backorder · Simple · Variable · Grouped · External');
   const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price', date_created_gmt: 'Date Created', date_modified_gmt: 'Date Modified',
     total_sales: 'Popularity', stock: 'Stock Quantity', stock_status: 'Stock Status', menu_order: 'Menu Order' } as const;
   for (const field of ['name', 'sku', 'barcode', 'type', 'price', 'date_created_gmt', 'date_modified_gmt', 'total_sales', 'stock', 'stock_status', 'menu_order'] as const) {
@@ -324,8 +334,9 @@ test('captureQuickFilter: an unchanged filter is not captured', () => {
 });
 
 test('captureQuickFilter: a changed filter becomes a condition', () => {
-  expect(capture({ stock_status: 'outofstock', on_sale: true, categories: [25] }).conditions).toEqual([
-    { field: 'categories', value: [25] }, { field: 'on_sale', value: true }, { field: 'stock_status', value: 'outofstock' },
+  expect(capture({ stock_status: 'outofstock', on_sale: true, brands: [51], tags: [8], categories: [25] }).conditions).toEqual([
+    { field: 'categories', value: [25] }, { field: 'tags', value: [8] }, { field: 'brands', value: [51] },
+    { field: 'on_sale', value: true }, { field: 'stock_status', value: 'outofstock' },
   ]);
   expect(capture({ stock_status: 'instock', on_sale: false }).conditions).toEqual([{ field: 'on_sale', value: false }]);
 });

@@ -62,11 +62,12 @@ export function CatalogueDisplayOptions({ state, onChange, products, quickFilter
   const tileSize = typeof state.gridColumns === 'number' ? state.gridColumns : 4;
   const categoryCount = termOptions(products, 'categories', 'category').length;
   const tagCount = termOptions(products, 'tags', 'tag').length;
+  const brandCount = termOptions(products, 'brands', 'brand').length;
   const browseRows: { value: string; label: string; help?: string; count?: number }[] = [
     { value: 'all', label: 'All products' },
     { value: 'categories', label: 'Categories', count: categoryCount, help: categoryCount === 0 ? 'No categories yet' : countLabel(categoryCount, 'category', 'categories') },
     { value: 'tags', label: 'Tags', count: tagCount, help: tagCount === 0 ? 'No tags yet' : countLabel(tagCount, 'tag', 'tags') },
-    { value: 'brands', label: 'Brands' },
+    { value: 'brands', label: 'Brands', count: brandCount, help: brandCount === 0 ? 'No brands yet' : countLabel(brandCount, 'brand', 'brands') },
     { value: 'shortcuts', label: 'Shortcuts', count: quickFilterCount, help: quickFilterCount === 0 ? 'No shortcuts yet' : countLabel(quickFilterCount, 'quick filter', 'quick filters') },
   ];
   const sortField = QUICK_FILTER_SORT_FIELDS.find(field => field === state.sort?.field);
@@ -101,8 +102,7 @@ export function CatalogueDisplayOptions({ state, onChange, products, quickFilter
           </View>}
           <View className="gap-1.5">
             <FieldLabel>Browse by</FieldLabel>
-            {/* v2's BrowseByField. All but Brands work (the browse stage in catalogue-view.tsx);
-                Brands waits for the connector to store them. */}
+            {/* v2's BrowseByField (the browse stage in catalogue-view.tsx). */}
             <View role="radiogroup" aria-label="Browse by" className="overflow-hidden rounded-lg border border-border">
               {browseRows.map((row, index) => {
                 const live = BROWSE_BY.find(value => value === row.value);

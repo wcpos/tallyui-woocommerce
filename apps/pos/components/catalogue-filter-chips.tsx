@@ -1,7 +1,6 @@
 // v2's always-visible catalogue filter chips (WCPOS monorepo
 // `packages/core/src/screens/main/pos/products/filter-bar/filter-bar.tsx`): Stock status, Featured,
-// On Sale, Category and Tag, in v2's `BUILT_IN_PILL_IDS` order without Brand, which needs
-// connector data this app does not sync yet.
+// On Sale, Category, Tag and Brand, in v2's `BUILT_IN_PILL_IDS` order.
 import { Fragment, useRef, useState } from 'react';
 import type { ComponentType, JSX, ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -12,6 +11,7 @@ import {
 } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
 import { Combobox as ComboboxPrimitive, Popover } from '@tallyui/primitives';
+import type { BrowseField } from '../lib/catalogue/browse-terms';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
 import type { CatalogueFilters, QuickFilter, QuickFilterStockStatus } from '../lib/catalogue/quick-filters';
 import { FiltersIcon, FolderIcon } from './icons';
@@ -105,7 +105,7 @@ function without(filters: CatalogueFilters, field: keyof CatalogueFilters): Cata
 interface ChipOption { value: string; label: string; testID: string }
 
 /** The distinct terms the synced products carry, by name. */
-export function termOptions(products: any[], field: 'categories' | 'tags', prefix: string): ChipOption[] {
+export function termOptions(products: any[], field: BrowseField, prefix: string): ChipOption[] {
   const names = new Map<number, string>();
   for (const doc of products) {
     if (!Array.isArray(doc[field])) continue;
@@ -118,7 +118,7 @@ export function termOptions(products: any[], field: 'categories' | 'tags', prefi
 /** v2's useActiveConditionLabels (filter-bar.tsx:63-123): the lit, shown pills and the active quick filters, in bar order, the place's own field left out. */
 export function activeConditionLabels({ products, filters, order, hidden, placeField, quickFilters, isActive }: {
   products: any[]; filters: CatalogueFilters; order: readonly string[]; hidden: readonly string[];
-  placeField?: 'categories' | 'tags'; quickFilters: readonly QuickFilter[]; isActive(qf: QuickFilter): boolean;
+  placeField?: BrowseField; quickFilters: readonly QuickFilter[]; isActive(qf: QuickFilter): boolean;
 }): string[] {
   return order.flatMap(id => {
     if (!BUILT_IN_PILL_IDS.includes(id as BuiltInPillId)) {
@@ -128,19 +128,19 @@ export function activeConditionLabels({ products, filters, order, hidden, placeF
     if (hidden.includes(id) || id === placeField) return [];
     if (id === 'stock_status') return filters.stock_status === undefined ? [] : [STOCK_LABELS[filters.stock_status]];
     if (id === 'featured' || id === 'on_sale') return filters[id] === true ? [BUILT_IN_PILL_LABELS[id]] : [];
-    if (id === 'categories' || id === 'tags') {
+    if (id === 'categories' || id === 'tags' || id === 'brands') {
       const ids = filters[id] ?? [];
       if (ids.length === 0) return [];
       const names = termOptions(products, id, id === 'categories' ? 'category' : 'tag')
         .filter(option => ids.includes(Number(option.value))).map(option => option.label);
-      return [names.join(', ') || (id === 'categories' ? 'Category' : 'Tag')];
+      return [names.join(', ') || { categories: 'Category', tags: 'Tag', brands: 'Brand' }[id]];
     }
     return [];
   });
 }
 
 /** v2's search box copy for the term chips (core en.json:771 common.search_categories, :779 common.search_tags). */
-const TERM_SEARCH = { categories: 'Search Categories', tags: 'Search Tags' } as const;
+const TERM_SEARCH = { categories: 'Search Categories', tags: 'Search Tags', brands: 'Search Brands' } as const;
 
 /** v2's term chip menu (filter-bar.tsx:344-381, collection-search.tsx:74-86): a search box over the terms, narrowing
  *  by name, and the empty copy on a miss. Flat: v2's category tree needs parent data the connector does not sync.
@@ -185,7 +185,7 @@ export function TermSearchMenu({ testID, options, selected, emptyText, search, o
 }
 
 function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, selected, options, emptyText, search, onChoose, onRemove, onLongPress }: {
-  field: 'stock_status' | 'categories' | 'tags';
+  field: 'stock_status' | BrowseField;
   icon: ComponentType<SvgIconProps>;
   active: boolean;
   dimmed?: boolean;
@@ -243,7 +243,7 @@ export interface CatalogueFilterChipsProps {
   dimmed?: boolean;
   /** v2's `place.field` (filter-bar.tsx:505, `item.id === place?.field` draws nothing): the field an open browse
    * level's crumb owns. The crumb is the place, so that field's own chip folds away; the other chips stay. */
-  placeField?: 'categories' | 'tags';
+  placeField?: BrowseField;
   /** Drawn last in the row: the Products screen's Clear all (v2 components/product/filter-bar/index.tsx:61-65). */
   trailing?: ReactNode;
   /** The built-ins switched off in the Filter bar dialog (v2 filter-bar.tsx:505, `!item.show` draws nothing). */
@@ -270,7 +270,7 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
       <CustomiseMenuItem id={id} onPress={menu.onCustomise} />
     </LongPressMenu>;
   }
-  function termChip(field: 'categories' | 'tags', prefix: string, baseLabel: string, emptyText: string): JSX.Element | null {
+  function termChip(field: BrowseField, prefix: string, baseLabel: string, emptyText: string): JSX.Element | null {
     if (field === placeField) return null;
     const options = termOptions(products, field, prefix);
     const ids = filters[field] ?? [];
@@ -301,6 +301,7 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
     if (id === 'on_sale') return toggleChip('on_sale', CurrencyIcon);
     if (id === 'categories') return termChip('categories', 'category', 'Category', 'No category found');
     if (id === 'tags') return termChip('tags', 'tag', 'Tag', 'No tag found');
+    if (id === 'brands') return termChip('brands', 'brand', 'Brand', 'No brand found');
     return null;
   }
   // Both callers (the till's catalogue-chip-row, the Products screen's products-chip-row) draw it in v2's horizontal ChipRow.

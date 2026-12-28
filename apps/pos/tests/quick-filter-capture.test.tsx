@@ -30,7 +30,7 @@ const props: CatalogueViewProps = {
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
 };
 
-const renderView = () => render(<><CatalogueView {...props} /><PortalHost /></>);
+const renderView = (docs: any[] = products) => render(<><CatalogueView {...props} products={docs} /><PortalHost /></>);
 const trigger = () => screen.queryByTestId('filter-bar-save-as-button');
 const stored = () => JSON.parse(localStorage.getItem(QUICK_FILTERS_KEY) ?? '[]');
 const visible = (name: string) => screen.queryByText(name) !== null;
@@ -127,6 +127,16 @@ test('a sort that differs from the settings is offered unticked and kept when ti
   fireEvent.click(sort());
   nameAndAdd('Coffee');
   expect(stored()[1]).toMatchObject({ label: 'Coffee', conditions: [{ field: 'categories', value: [25] }], sort: { field: 'price', dir: 'asc' } });
+});
+
+test('a brand filter is captured by name', () => {
+  renderView(products.map((doc, i) => i === 0 ? { ...doc, tags: [{ id: 7, name: 'Vegan' }] } : { ...doc, brands: [{ id: 50 + i, name: ['', 'Zenith', 'Acme'][i] }] }));
+  fireEvent.click(screen.getByTestId('filter-pill-brands'));
+  fireEvent.click(screen.getByTestId('brand-option-51'));
+  fireEvent.click(trigger()!);
+  expect(screen.getByTestId('quick-filter-capture-brands').textContent).toContain('From brand: Zenith');
+  nameAndAdd('Zenith');
+  expect(stored()[0].conditions).toEqual([{ field: 'brands', value: [51] }]);
 });
 
 test('Close leaves the bar as it was', () => {
