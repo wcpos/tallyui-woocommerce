@@ -11,11 +11,14 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import { legStatus, type CommandTransport, type Order, type useSale } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { dismissToast } from '../lib/toast/toast';
+import { parkedTabs } from './open-orders-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 
@@ -59,7 +62,7 @@ beforeEach(() => {
   });
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function OrderStoreReady() {
   const outbox = useOutbox();
@@ -70,10 +73,10 @@ const panes = ['single', 'split'] as const;
 type Pane = (typeof panes)[number];
 const ids = { single: { pane: 'checkout-tender', keys: 'checkout', take: 'checkout-commit' }, split: { pane: 'split-tender', keys: 'tender', take: 'tender-take' } };
 
-/** Four Espresso ($12.00) at checkout. `held` is taken in cash in the split pane first, since the single pane takes no part payment. */
-async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available' }: { held?: number; before?: Partial<Sale>; status?: OnlineStatus } = {}) {
+/** Four Espresso ($12.00) at checkout, or still in the cart, with the toasts drawn, when `checkout` is false. `held` is taken in cash in the split pane first, since the single pane takes no part payment. */
+async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available', checkout = true, sold = 1200 }: { held?: number; before?: Partial<Sale>; status?: OnlineStatus; checkout?: boolean; sold?: number } = {}) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
-    kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 1200 } })),
+    kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: sold } })),
   }));
   const transport = { send }, transportFor = () => transport, storage = getRxStorageMemory(), connector = createWooCommerceConnector();
   const ui = (split: boolean) => <OnlineStatusContext.Provider value={{ status }}>
@@ -83,6 +86,7 @@ async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-we
         <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
           storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={split} />
         <PortalHost />
+        {checkout ? null : <Toaster />}
       </OutboxProvider>
     </SessionProvider>
   </OnlineStatusContext.Provider>;
@@ -91,6 +95,7 @@ async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-we
   fireEvent.click(screen.getByText('Espresso'));
   setLineQuantity('Espresso', 4);
   lay(before);
+  if (!checkout) return send;
   fireEvent.click(screen.getByTestId('cart-checkout'));
   if (held) {
     till.skipComplete = held === 1200; // Paid in full, the split pane would complete the sale by itself.
@@ -106,11 +111,14 @@ async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-we
 
 /** What the sale itself holds, not what the screen says. */
 const taken = () => till.real!.order.payments.filter(p => p.takenAt !== undefined && legStatus(p) !== 'voided').map(p => p.amountMinor);
+function enter(pane: Pane, minor: number) {
+  for (const key of ['clear', ...String(minor)]) fireEvent.click(screen.getByTestId(`${ids[pane].keys}-keypad-key-${key}`));
+}
 /** Picks the method when its tile is there, types `minor` and presses the button that takes, when it is there. */
 async function tryTake(pane: Pane, minor: number, method = 'pos_cash') {
   const tile = screen.queryByTestId(`${ids[pane].keys}-method-${method}`);
   if (tile) fireEvent.click(tile);
-  for (const key of ['clear', ...String(minor)]) fireEvent.click(screen.getByTestId(`${ids[pane].keys}-keypad-key-${key}`));
+  enter(pane, minor);
   const button = screen.queryByTestId(ids[pane].take);
   if (button) fireEvent.click(button);
   await act(async () => {});
@@ -124,10 +132,10 @@ async function expectNothingTaken(send: Awaited<ReturnType<typeof openTill>>, he
   expect(till.real!.stage.kind).toBe('tender');
   expect(send).not.toHaveBeenCalled();
 }
-async function expectSold(send: Awaited<ReturnType<typeof openTill>>) {
+async function expectSold(send: Awaited<ReturnType<typeof openTill>>, amountMinor = 1200) {
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-  expect(send.mock.calls[0][0][0].payload.payments).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 1200 })]);
+  expect(send.mock.calls[0][0][0].payload.payments).toEqual([expect.objectContaining({ method: 'cash', amountMinor })]);
 }
 const disabled = (testID: string) => { const button = screen.getByTestId(testID); return button.getAttribute('aria-disabled') === 'true' || button.hasAttribute('disabled'); };
 const escape = () => act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
@@ -157,6 +165,20 @@ test('row 1, split: a press that began before the sale was finished elsewhere ta
   const { onClick } = (button as unknown as Record<string, { onClick(event: object): void }>)[key];
   lay({ finishedElsewhere: FINISHED });
   await act(async () => { onClick({ altKey: false, currentTarget: button, stopPropagation() {}, preventDefault() {} }); });
+  await expectNothingTaken(send);
+}, 20_000);
+
+interface Fiber { memoizedProps: { onPress?: () => void }; return: Fiber | null }
+test('row 1, single: a press that began before the sale was finished elsewhere takes nothing', async () => {
+  const send = await openTill('single');
+  // This button stays, disabled, and its DOM handler would see that: the pane's own press is kept as it was drawn before the mark.
+  const button = screen.getByTestId('checkout-commit');
+  const key = Object.keys(button).find(name => name.startsWith('__reactFiber$'))!;
+  let fiber = (button as unknown as Record<string, Fiber>)[key];
+  while (!fiber.memoizedProps.onPress) fiber = fiber.return!;
+  const { onPress } = fiber.memoizedProps;
+  lay({ finishedElsewhere: FINISHED });
+  await act(async () => { onPress(); });
   await expectNothingTaken(send);
 }, 20_000);
 
@@ -206,6 +228,18 @@ test.each(panes)('row 5, %s: finished elsewhere comes and goes, then $12.00 comp
   await expectSold(send);
 }, 20_000);
 
+test.each([
+  ['single', 2000, 'checkout-entry', '$20.00'], ['split', 1200, 'tender-entry-amount', '$12.00'],
+] as const)('row 5, %s: %d entered before the sale was finished elsewhere still stands after it, and completes the sale', async (pane, minor, entry, shown) => {
+  const send = await openTill(pane);
+  enter(pane, minor);
+  lay({ finishedElsewhere: FINISHED });
+  lay({ finishedElsewhere: null });
+  expect(screen.getByTestId(entry).textContent).toBe(shown);
+  fireEvent.click(screen.getByTestId(ids[pane].take));
+  await expectSold(send);
+}, 20_000);
+
 test.each(panes)('row 6, %s: a sale paid in full can still be completed, with no payment added', async pane => {
   const send = await openTill(pane, { held: 1200 });
   lay({ finishedElsewhere: FINISHED });
@@ -242,4 +276,21 @@ test('split: a payment the store refuses can still be given back', async () => {
   const reopened: Order = { ...order, balanceDueMinor: 0, storeOrder: { id: '115', revision: '1' }, payments: [{ ...leg, id: 'store', amountMinor: 1200, locked: true }, leg] };
   lay({ finishedElsewhere: FINISHED, order: reopened });
   expect(screen.getByTestId(`tender-leg-${leg.id}-refused-void`)).not.toBeNull();
+}, 20_000);
+
+test.each([
+  ['finished elsewhere: clears it, parks nothing', FINISHED, 0], ['not finished: parks it', null, 1],
+] as const)('817b, New order over a sale %s, and the next sale goes out once', async (_name, finishedElsewhere, parked) => {
+  const send = await openTill('single', { before: { finishedElsewhere }, checkout: false, sold: 300 });
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  await waitFor(() => expect(till.real!.order.lineItems).toEqual([]));
+  expect(screen.queryAllByText('This sale was already finished as another order, so it was cleared.')).toHaveLength(finishedElsewhere ? 1 : 0);
+  await waitFor(() => expect(parkedTabs()).toHaveLength(parked));
+  expect(send).not.toHaveBeenCalled();
+  lay({ finishedElsewhere: null });
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-tender');
+  await tryTake('single', 300);
+  await expectSold(send, 300);
 }, 20_000);

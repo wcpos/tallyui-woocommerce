@@ -11,6 +11,7 @@ const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
+export const FINISHED_CLEARED = 'This sale was already finished as another order, so it was cleared.';
 
 export function hasPaymentInProgress(sale: ReturnType<typeof useSale>) {
   return (sale.stage.kind !== 'receipt' && !!sale.enteredPayment)
@@ -71,6 +72,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // A parked cart has no payments, so a sale with one is never copied. An opened checkout has its own refusals.
   const paying = useRef(false);
   paying.current = hasPaymentInProgress(sale);
+  const finished = useRef(false);
+  finished.current = !!sale.finishedElsewhere;
   // The same order on every stage: it tells whether the till has left a sale, which its receipt has not.
   const latestOrder = useRef(sale.order);
   latestOrder.current = sale.order;
@@ -102,6 +105,15 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     running.current = name;
     try { return await work(); } finally { running.current = undefined; }
   }
+  // Clears a sale another order finished. No copy of it is stored: its new id would bring it back as an unpaid sale.
+  function clearFinished(): boolean {
+    if (!finished.current) return false;
+    const { id } = latestOrder.current;
+    sale.newSale();
+    if (sale.registerView().saleId === id) throw new Error(NOT_LEFT);
+    latest.current.say(FINISHED_CLEARED);
+    return true;
+  }
 
   // Stores a copy of the open sale. Every change makes a new order object, so when `order` is no longer the open one it was
   // paid, finished or edited meanwhile; when only the stage is another one, a checkout was opened or closed on it. Either
@@ -110,7 +122,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const stage = currentStage.current;
     const copy = parkCart(order, undefined, openedAtNow.current);
     await store.park(copy);
-    if (currentOrder.current === order && currentStage.current === stage) return copy;
+    if (currentOrder.current === order && currentStage.current === stage && !finished.current) return copy;
     await store.retire(copy.id);
     return undefined;
   }
@@ -132,6 +144,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   async function park() {
     if (paying.current) return PAYING;
     try {
+      if (clearFinished()) return null;
       const open = latestOrder.current;
       const copy = await storeCopy(open, context.store);
       if (!copy) return CHANGED;
@@ -161,8 +174,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const failure = await alone(async () => {
       const { store } = latest.current;
       if (paying.current) return PAYING;
-      const open = currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
       try {
+        const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
         const copy = open && await storeCopy(open, store);
         if (open && !copy) return CHANGED_RESUME;
         if (copy && !await leave(open, copy, store, true)) {
@@ -170,11 +183,11 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         }
         const refusal = await sale.resume(id);
         if (refusal !== null) return refusal;
+        if (open !== null) latest.current.say(undefined);
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
       setOpened({ id, at: parkedAt });
-      latest.current.say(undefined);
       return null;
     }, id);
     if (failure !== null) setResumingId(undefined);
@@ -209,7 +222,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try {
       if (!store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       if (paying.current) return PAYING;
-      const open = currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
+      const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
       const copy = open && await storeCopy(open, store);
       if (open && !copy) return CHANGED_RESUME;
       // The till could not leave the open sale (a payment on it, or a newSale that threw): its copy would be the same sale twice.
@@ -229,7 +242,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         return `${result.message} It is still in the parked sales.`;
       }
       // An older message goes before this resolves: the caller says the answer after it, and must not have it cleared.
-      latest.current.say(undefined);
+      if (open !== null) latest.current.say(undefined);
       return [...result.problems, ...notRemoved].join(' ') || null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -245,6 +258,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     if (sale.stage.kind !== 'cart' || !open?.lineItems.length) return undefined;
     let held: ParkedCart | undefined;
     try {
+      if (clearFinished()) return void await draftGone(context.drafts?.collection, open.id);
       held = await storeCopy(open, context.store);
       if (!held) return CHANGED;
       if (!await leave(open, held, context.store)) return NOT_LEFT;

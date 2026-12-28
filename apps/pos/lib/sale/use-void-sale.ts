@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { legStatus, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
+import { FINISHED_CLEARED } from './use-park-and-resume';
 import { toast } from '../toast/toast';
 
 export interface VoidSale {
@@ -19,6 +20,7 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
     if (sale.registerView().saleId === sale.order.id) return;
+    if (sale.finishedElsewhere) return context.say(FINISHED_CLEARED);
     context.say(undefined);
     toast({ type: 'success', title: 'Order removed', action: { label: 'Undo', onPress: () => { void undoVoid(voided); } } });
   }

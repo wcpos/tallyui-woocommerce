@@ -200,3 +200,12 @@ test('#817 row 9: while the sale saves, removeLeg, requestCancel and confirmCanc
   for (const call of [voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert]) expect(call).not.toHaveBeenCalled();
   expect(result.current.cancelling).toBe(false);
 });
+
+test('#817 row 9: a sale already saving at the first press opens no question and gives no payment back', async () => {
+  const { result, startSaving, voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert } = setup([takenCash('a', 400)]);
+  startSaving();
+  act(() => result.current.requestCancel());
+  expect(result.current.cancelling).toBe(false);
+  await act(async () => { await result.current.removeLeg('a'); });
+  for (const call of [voidTender, voidEarlierCash, removeTender, cancelTender, bulkInsert]) expect(call).not.toHaveBeenCalled();
+});

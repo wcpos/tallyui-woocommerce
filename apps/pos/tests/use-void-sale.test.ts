@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useVoidSale } from '../lib/sale/use-void-sale';
+import { sayAtTill } from '../lib/toast/till-message';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { createOrderBuilder } from '@tallyui/pos';
 
@@ -17,6 +18,17 @@ test('Void closes the till message and offers Undo', () => {
   act(() => result.current.voidSale());
   expect(say).toHaveBeenCalledExactlyOnceWith(undefined);
   expect(getToasts()).toMatchObject([{ title: 'Order removed', action: { label: 'Undo' } }]);
+});
+
+test('#817b row 7: Void of a sale finished as another order says it was cleared and offers no Undo', () => {
+  const sale = {
+    stage: { kind: 'cart' }, newSale: vi.fn(), registerView: () => ({ saleId: 'next' }), finishedElsewhere: 'Order 115 finished this sale.',
+    order: { id: 'finished', lineItems: [{ quantity: 1, discounts: [] }], payments: [], discounts: [] },
+  };
+  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say: sayAtTill }));
+  act(() => result.current.voidSale());
+  expect(sale.newSale).toHaveBeenCalledOnce();
+  expect(getToasts().map(({ title, action }) => [title, action])).toEqual([['This sale was already finished as another order, so it was cleared.', undefined]]);
 });
 
 test('row 30: refused Void offers no Undo', () => {
