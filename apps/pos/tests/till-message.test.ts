@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { LONG_MESSAGE_DURATION, sayAboutCashier, sayAtTill, TILL_CASHIER_TOAST_ID, TILL_MESSAGE_TOAST_ID } from '../lib/toast/till-message';
+import { LONG_MESSAGE_DURATION, sayAboutCashier, sayAtTill, TILL_CASHIER_TOAST_ID, TILL_MESSAGE_TOAST_ID, unsayAtTill } from '../lib/toast/till-message';
 import { dismissToast, getToasts, toast } from '../lib/toast/toast';
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -9,6 +9,15 @@ afterEach(() => {
 });
 
 const titles = () => getToasts().map(item => item.title);
+
+test('unsayAtTill closes the named message and leaves a replacement alone', () => {
+  sayAtTill('x');
+  sayAtTill('y');
+  unsayAtTill('x');
+  expect(titles()).toEqual(['y']);
+  unsayAtTill('y');
+  expect(titles()).toEqual([]);
+});
 
 test('a message is one warning toast, the next one replaces it, and it closes after 4 s', () => {
   sayAtTill('x');

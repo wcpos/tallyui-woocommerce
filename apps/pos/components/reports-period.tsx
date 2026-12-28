@@ -33,7 +33,8 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone,
   preset: DatePreset | 'custom'; range: DayRange; locale?: string; onPreset(next: DatePreset): void; onCustom?(range: DayRange): void; now?: Date;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<DayRange>(range);
+  // Null until the cashier presses a day: the calendar then follows the range, and Done changes nothing.
+  const [draft, setDraft] = useState<DayRange | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= NARROW_WIDTH;
   const today = presetRange('today', now, zone ?? 'device').from;
@@ -43,6 +44,7 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone,
     setOpen(false);
   };
   const apply = () => {
+    if (!draft) return setOpen(false);
     const match = DATE_PRESETS.find(p => {
       const candidate = presetRange(p, now, zone ?? 'device');
       return draft.from === candidate.from && draft.to === candidate.to;
@@ -59,7 +61,7 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone,
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
   return (
-    <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(range); setOpen(next); }}>
+    <Popover.Root open={open} onOpenChange={next => { if (next) setDraft(null); setOpen(next); }}>
       <Popover.Trigger asChild>
         {/* v2's ghost Button at its default size (components button/index.tsx: h-ctl 44, rounded-control 8 px,
             a text-base label), with the date button's own `gap-1 px-1`. */}
@@ -90,7 +92,7 @@ export function ReportsPeriod({ preset, range, locale, onPreset, onCustom, zone,
           })}
             </View>
             <View className="flex-1 p-2">
-              <Calendar testID="reports-period-calendar" mode="range" value={draft} onChange={setDraft} today={today} max={today} locale={locale} />
+              <Calendar testID="reports-period-calendar" mode="range" value={draft ?? range} onChange={setDraft} today={today} max={today} locale={locale} />
             </View>
           </View>
           <View className="flex-row items-center gap-2 border-t border-border p-2">

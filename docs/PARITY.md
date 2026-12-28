@@ -227,7 +227,7 @@ How v2 pays (`core/pos/checkout/checkout.tsx:68-89`): if the store serves `wcpos
 | 120 | Download PDF | receipt | none | MISSING | behaviour | S | |
 | 121 | Email receipt and the offline queue | receipt/email-queue | W/components/receipt-email.tsx | MATCH | – | – | |
 | 122 | Sync order from the receipt | receipt | W/components/receipt-sync-order.tsx | MATCH | – | – | |
-| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store); the time is in the store's zone, as are the register's and the closures' times and days. Still in the device's zone: the library's register panel and closure sheet, the products' modified date, and the printed stamp inside a store's own receipt template |
+| 123 | Copy marking on reprint | receipt | W/components/receipt-identity.tsx | PARTIAL | look | S | The wording is v2's, "COPY n · printed time". Prints are counted on this device only (v2 online: by the store); the time is in the store's zone, as are the printed stamp inside a store's own receipt template and the register's and the closures' times and days. The products' modified date is in the device's zone, as v2's own date cell is. Still in the device's zone: the library's register panel and closure sheet |
 | 124 | Auto print | receipt/headless-auto-print.tsx | W/components/auto-print-setting.tsx | PARTIAL | behaviour | S | Opens the browser dialog; v2 prints silently to a printer |
 | 125 | Built-in receipt layout | packages/receipt-renderer | L/components/src/sale/receipt.tsx | PARTIAL | look | S | No logo or QR outside store templates |
 | 126 | Real printer output (network, USB, Bluetooth, ePOS, Star, cloud) | packages/printer | W/lib/receipts/print-receipt.ts:64; L/pos/src/print/escpos unused | MISSING | behaviour | L | Everything is `window.print`; the library's ESC/POS code is not used |
@@ -278,7 +278,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 154 | Re-open an order into the cart | orders/use-reopen-order.ts | none (refused-order reopen only) | MISSING | behaviour | M | |
 | 155 | Delete an order | view.tsx | none | MISSING | behaviour | S | |
 | 156 | Invoice actions (cancel, send again) | view.tsx | none | MISSING | behaviour | S | |
-| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | order-detail.tsx, order-edit-tab.tsx | PARTIAL | behaviour | L | Missing status, customer, addresses, tax ids, currency, cashier, store, sale day and meta. |
+| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | order-detail.tsx, order-edit-tab.tsx | PARTIAL | behaviour | L | The note, billing and shipping rows are built. Missing status, customer, tax ids, currency, cashier, store, sale day and meta. Country and state are typed as codes and there is no "Same as billing": the library's form has neither yet. |
 | 158 | Per-order sync | view.tsx | order-detail.tsx | MATCH | – | – | |
 
 ### Products, customers, coupons screens

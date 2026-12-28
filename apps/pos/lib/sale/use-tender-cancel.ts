@@ -5,7 +5,7 @@ import { recordTenderVoids, type TenderVoidCollection } from './tender-voids';
 import { REGISTER_ID } from '../register/register-id';
 
 /** A journalled void that the sale subsequently refused. */
-export const VOID_RECORDED_KEPT = 'The void was recorded, but the sale kept the payment. Check the payments before you finish the sale.';
+export const VOID_RECORDED_KEPT = 'The void was recorded, but the sale kept the payment. Remove it again. If it stays, finish the sale with it or ask a manager.';
 
 /** The refusal voidTender or removeTender would give this leg now, read from the sale's state; undefined when neither would refuse for these reasons. */
 function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string | undefined {
@@ -13,6 +13,21 @@ function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string 
   if (sale.order.afterClose?.payments.some(leg => leg.id === payment.id)) return AFTER_CLOSE_PAYMENTS_CHANGED;
   if (payment.locked) return 'The store already holds this payment.';
   return undefined;
+}
+
+/**
+ * On a sale another order finished: 'held' payments are in that order too and are not given back. The library matches a manual
+ * payment without a time by amount only, a guess, so the cashier has to 'check' it. No entry: to give back.
+ */
+export function finishedOrderMarks(sale: Pick<ReturnType<typeof useSale>, 'finishedElsewhere' | 'heldElsewhere' | 'order'>): ReadonlyMap<string, 'held' | 'check'> {
+  const marks = new Map<string, 'held' | 'check'>();
+  if (!sale.finishedElsewhere) return marks;
+  for (const payment of sale.order.payments) {
+    if (legStatus(payment) === 'voided') continue;
+    if (payment.captureMode !== 'server' && payment.takenAt === undefined) marks.set(payment.id, 'check');
+    else if (sale.heldElsewhere.includes(payment.id)) marks.set(payment.id, 'held');
+  }
+  return marks;
 }
 
 export interface TenderCancel {
@@ -65,6 +80,11 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     }
   }
 
+  function takeOff(leg: Payment): boolean {
+    if (leg.takenAt !== undefined) return sale.voidTender(leg.id);
+    sale.removeTender(leg.id);
+    return sale.tenderAmount(leg.id) === null || ((leg.captureMode ?? 'manual') === 'manual' && sale.voidTender(leg.id));
+  }
   async function removePayment(payment: Payment, reason: TenderVoid['reason']): Promise<boolean> {
     const { id } = payment;
     if (sale.isEarlierCash(id)) {
@@ -73,8 +93,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       return true;
     }
     if (!(await voidTenders([payment], reason))) return false;
-    if (payment.takenAt === undefined) sale.removeTender(id);
-    else if (!sale.voidTender(id)) { setVoidError(VOID_RECORDED_KEPT); return false; }
+    if (!takeOff(payment)) { setVoidError(VOID_RECORDED_KEPT); return false; }
     return true;
   }
 
@@ -82,7 +101,8 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     if (sale.saving) return;
     const payment = sale.order.payments.find(payment => payment.id === id);
     if (!payment || legStatus(payment) === 'voided' || removing.current.has(id)) return;
-    if (payment.takenAt !== undefined && cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
+    if (finishedOrderMarks(sale).has(id)) { setCancelling(true); return; }
+    if (cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
     const reason = legRefusal(sale, payment);
     if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
     removing.current.add(id);
@@ -104,7 +124,14 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       if (cancelRunning.current) return;
       cancelRunning.current = true;
       try {
-      const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
+      const marks = finishedOrderMarks(sale);
+      const live = sale.order.payments.filter(p => legStatus(p) !== 'voided' && marks.get(p.id) !== 'held');
+      const close = async () => {
+        setCancelling(false);
+        // On such a copy complete() makes no order: it clears the copy, or says why it cannot.
+        if ([...marks.values()].includes('held')) await sale.complete();
+        else sale.cancelTender();
+      };
       for (const leg of live) {
         const reason = legRefusal(sale, leg);
         if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
@@ -113,15 +140,14 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
         for (const leg of [...live].reverse()) {
           if (!(await removePayment(leg, 'cancelled'))) return;
         }
-        setCancelling(false); sale.cancelTender();
+        await close();
         return;
       }
-      if (!(await voidTenders(live, 'cancelled'))) return;
+      if (live.length > 0 && !(await voidTenders(live, 'cancelled'))) return;
       for (const leg of [...live].reverse()) {
-        if (leg.takenAt === undefined) sale.removeTender(leg.id);
-        else if (!sale.voidTender(leg.id)) { setVoidError(VOID_RECORDED_KEPT); setCancelling(false); return; }
+        if (!takeOff(leg)) { setVoidError(VOID_RECORDED_KEPT); setCancelling(false); return; }
       }
-      setCancelling(false); sale.cancelTender();
+      await close();
       } finally { cancelRunning.current = false; }
     },
   };

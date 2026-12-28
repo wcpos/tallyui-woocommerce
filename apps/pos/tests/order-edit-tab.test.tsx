@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { OrderCreateEnvelope, OrderEdit, StoreOrder } from '@tallyui/core';
+import type { OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -10,6 +10,7 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import stores from './fixtures/stores.json';
 
 const order: StoreOrder = {
@@ -23,9 +24,13 @@ const order: StoreOrder = {
 const context = { connectorId: 'woo', baseUrl: 'https://shop.example', headers: {} };
 const read = vi.fn<OrderEdit['read']>();
 const update = vi.fn<OrderEdit['update']>();
+const getOrders = vi.fn<() => Promise<StoreOrder[]>>();
+const sync = vi.fn<() => Promise<StoreOrder>>();
 const change = { field: 'customerNote', from: 'Front door', to: 'Side door' };
 
 beforeEach(() => {
+  getOrders.mockReset().mockResolvedValue([order]);
+  sync.mockReset();
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -47,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  dismissToast();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -59,12 +65,13 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function openOrder(allowed = true) {
+const onePage = (...orders: StoreOrder[]) => async (_page: number): Promise<StoreOrderPage> => ({ orders, hasMore: false });
+async function openOrder(allowed = true, listed = order, list = onePage(listed)) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>();
   const storage = getRxStorageMemory();
-  const history = { list: async () => ({ orders: [order], hasMore: false }) };
+  const history = { list, get: sync };
   const connector = {
-    getOrders: async () => [order],
+    getOrders,
     orderEdit: { fields: ['customerNote', 'status', 'customer', 'billingAddress', 'shippingAddress'] as const, read, update },
   };
   const orderEdit = { connector, context, storageDegraded: false };
@@ -99,11 +106,12 @@ async function typeNote() {
 }
 
 test('a note is saved to the store and the totals stay', async () => {
+  getOrders.mockResolvedValue([{ ...order, totalMinor: 900 }]);
   await openOrder();
   const amounts = () => ['order-modal-total-total', 'order-modal-payment'].map(id => screen.getByTestId(id).textContent);
   expect(amounts()).toEqual(['Total$6.00', 'Cash$6.00']);
   await typeNote();
-  for (const row of ['status', 'customer', 'billing', 'shipping']) {
+  for (const row of ['status', 'customer']) {
     expect(screen.queryByTestId(`order-edit-form-${row}`)).toBeNull();
   }
   await pressSave();
@@ -112,6 +120,7 @@ test('a note is saved to the store and the totals stay', async () => {
   expect(save().getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(screen.getByTestId('order-modal-tabs-tab-view'));
   expect(amounts()).toEqual(['Total$6.00', 'Cash$6.00']);
+  expect(getOrders).not.toHaveBeenCalled();
 });
 
 test('a note changed on the store is not overwritten unseen', async () => {
@@ -248,4 +257,374 @@ test('redrawing the screen does not read the order again', async () => {
   redraw();
   expect(note().value).toBe('Side door');
   expect(read.mock.calls).toEqual([[context, '901']]);
+});
+
+const billing = { firstName: 'Ada', lastName: 'Byron', city: 'London', country: 'GB', email: 'ada@example.com' };
+const shipping = { firstName: 'Ada', lastName: 'Byron', city: 'Leeds' };
+const snapshot: OrderEditSnapshot = { customerNote: 'Front door', billingAddress: billing, shippingAddress: shipping };
+const paris = { ...billing, city: 'Paris' };
+const ada: StoreOrder = { ...order, customer: { name: 'Ada Byron', email: billing.email } };
+const NOT_READ = 'Saved, but this order could not be read again. What you see may be out of date. Press Sync.';
+
+type AddressRow = 'billing' | 'shipping';
+const field = (row: AddressRow, part: string) => screen.getByTestId(`order-edit-form-${row}-fields-${part}`) as HTMLInputElement;
+const type = (row: AddressRow, part: string, value: string) => fireEvent.change(field(row, part), { target: { value } });
+const saveOf = (row: AddressRow) => screen.getByTestId(`order-edit-form-${row}-save`);
+const pressSaveOf = (row: AddressRow) => act(async () => { fireEvent.click(saveOf(row)); });
+const text = (id: string) => screen.getByTestId(id).textContent;
+const toasts = () => getToasts().map(({ type, title }) => ({ type, title }));
+const updates = () => update.mock.calls.map(call => call[2]);
+
+async function openAddresses(listed = ada, list = onePage(listed)) {
+  read.mockResolvedValue(snapshot);
+  const redraw = await openOrder(true, listed, list);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  return redraw;
+}
+const willSave = (values: OrderEditSnapshot) => update.mockResolvedValueOnce({ status: 'saved', snapshot: { ...snapshot, ...values } });
+
+test('a billing address is saved and the order read again is shown', async () => {
+  const to = { ...paris, firstName: 'Grace' };
+  willSave({ billingAddress: to });
+  getOrders.mockResolvedValue([{ ...ada, customer: { name: 'Grace Byron', email: billing.email } }]);
+  await openAddresses();
+  expect(text('order-modal-customer')).toContain('Ada Byron');
+  type('billing', 'city', 'Paris');
+  type('billing', 'firstName', 'Grace');
+  await pressSaveOf('billing');
+  expect(update.mock.calls).toEqual([[context, '901', { field: 'billingAddress', from: billing, to }]]);
+  // Of the billing address the View tab draws the name and the email.
+  expect(text('order-modal-customer')).toContain('Grace Byron');
+  expect(text('history-901-customer')).toContain('Grace Byron');
+  expect(text('order-modal-total-total')).toBe('Total$6.00');
+  expect(toasts()).toEqual([]);
+});
+
+test('a pending order the store calculated again shows its new total in the sheet and the list', async () => {
+  const pending: StoreOrder = { ...ada, status: 'pending', payments: [] };
+  willSave({ billingAddress: { ...billing, country: 'FR' } });
+  getOrders.mockResolvedValue([{ ...pending, taxMinor: 120, totalMinor: 720 }]);
+  await openAddresses(pending);
+  expect(text('history-901-total')).toContain('$6.00');
+  type('billing', 'country', 'FR');
+  await pressSaveOf('billing');
+  expect(text('order-modal-total-tax')).toBe('Tax$1.20');
+  expect(text('order-modal-total-total')).toBe('Total$7.20');
+  expect(text('history-901-total')).toContain('$7.20');
+});
+
+test('a shipping address is saved without an email', async () => {
+  const to = { ...shipping, city: 'York' };
+  willSave({ shippingAddress: to });
+  await openAddresses();
+  expect(screen.queryByTestId('order-edit-form-shipping-fields-email')).toBeNull();
+  type('shipping', 'city', 'York');
+  await pressSaveOf('shipping');
+  expect(updates()).toEqual([{ field: 'shippingAddress', from: shipping, to }]);
+  expect(updates()[0].to).not.toHaveProperty('email');
+});
+
+test('a saved address whose order cannot be read again says so once', async () => {
+  willSave({ billingAddress: paris });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  const redraw = await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  redraw();
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+  expect(text('order-modal-customer')).toContain('Ada Byron');
+  expect(text('order-modal-total-total')).toBe('Total$6.00');
+  expect(text('history-901-total')).toContain('$6.00');
+  expect(field('billing', 'city').value).toBe('Paris');
+  expect(saveOf('billing').getAttribute('aria-disabled')).toBe('true');
+  expect(screen.queryByTestId('order-edit-form-billing-error')).toBeNull();
+});
+
+test('an address that was not saved never reads as saved when the order cannot be read either', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected')).mockResolvedValueOnce({ status: 'conflict', snapshot });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-error')).toBe('Could not save. Check the connection and try again.');
+  await pressSaveOf('billing');
+  expect(getOrders).toHaveBeenCalledTimes(2);
+  expect(toasts()).toEqual([]);
+});
+
+test('a refused address says why and keeps what was typed', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'This order is closed' });
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-error')).toBe('This order is closed');
+  expect(field('billing', 'city').value).toBe('Paris');
+  expect(getOrders).not.toHaveBeenCalled();
+  expect(text('order-modal-total-total')).toBe('Total$6.00');
+});
+
+test('an address changed on the store is not overwritten unseen', async () => {
+  const theirs = { ...billing, city: 'Bath' };
+  update.mockResolvedValueOnce({ status: 'conflict', snapshot: { ...snapshot, billingAddress: theirs } });
+  willSave({ billingAddress: paris });
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-conflict')).toContain('Changed in the store since you opened it');
+  expect(text('order-edit-form-billing-conflict')).toContain('Bath');
+  await pressSaveOf('billing');
+  expect(updates()).toEqual([{ field: 'billingAddress', from: billing, to: paris }, { field: 'billingAddress', from: theirs, to: paris }]);
+});
+
+test('a typed note outlives the save of an address', async () => {
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
+  await openAddresses();
+  await typeNote();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-modal-total-total')).toBe('Total$9.00');
+  expect(note().value).toBe('Side door');
+  expect(save().getAttribute('aria-disabled')).not.toBe('true');
+});
+
+test('a Sync after the save keeps its newer order', async () => {
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 700 }]);
+  sync.mockResolvedValue({ ...ada, totalMinor: 900 });
+  const redraw = await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-modal-total-total')).toBe('Total$7.00');
+  await act(async () => { fireEvent.click(screen.getByTestId('order-modal-sync')); });
+  redraw();
+  expect(text('order-modal-total-total')).toBe('Total$9.00');
+  expect(text('history-901-total')).toContain('$9.00');
+});
+
+test('offline locks both addresses', async () => {
+  const redraw = await openAddresses();
+  for (const row of ['billing', 'shipping'] as const) type(row, 'city', 'Paris');
+  redraw('offline');
+  for (const row of ['billing', 'shipping'] as const) {
+    expect(field(row, 'city').readOnly).toBe(true);
+    expect(saveOf(row).getAttribute('aria-disabled')).toBe('true');
+    await pressSaveOf(row);
+  }
+  expect(update).not.toHaveBeenCalled();
+});
+
+const disabled = (id: string) => screen.getByTestId(id).getAttribute('aria-disabled') === 'true';
+const press = (id: string) => act(async () => { fireEvent.click(screen.getByTestId(id)); });
+const totals = () => [text('order-modal-total-total'), text('history-901-total')];
+/** The next call of `mock` waits until the test answers it. */
+function hold<T>(mock: { mockImplementationOnce(run: () => Promise<T>): unknown }) {
+  let answer!: (value: T) => void;
+  mock.mockImplementationOnce(() => new Promise<T>(resolve => { answer = resolve; }));
+  return (value: T) => act(async () => { answer(value); });
+}
+
+/** The order as the store held it at `time`; every call makes a new copy, as every read does. */
+const dated = (time: string, totalMinor: number, more: Partial<StoreOrder> = {}): StoreOrder =>
+  ({ ...ada, modifiedAt: `2026-10-15T${time}:00.000Z`, totalMinor, ...more });
+const both = (total: string) => [`Total${total}`, expect.stringContaining(total)];
+const saveCity = async (city: string) => { type('billing', 'city', city); await pressSaveOf('billing'); };
+
+test('a billing address without an email can get one', async () => {
+  const { email: _none, ...bare } = billing;
+  read.mockResolvedValue({ ...snapshot, billingAddress: bare });
+  willSave({ billingAddress: billing });
+  await openOrder();
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'email').value).toBe('');
+  type('billing', 'email', 'ada@example.com');
+  await pressSaveOf('billing');
+  expect(updates()).toEqual([{ field: 'billingAddress', from: bare, to: billing }]);
+});
+
+test('an email the store removed is still seen after a conflict and can be cleared', async () => {
+  const { email: _removed, ...theirs } = billing;
+  update.mockResolvedValueOnce({ status: 'conflict', snapshot: { ...snapshot, billingAddress: theirs } });
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-conflict')).toContain('Email: (empty)');
+  expect(field('billing', 'email').value).toBe('ada@example.com');
+  type('billing', 'email', '');
+  await pressSaveOf('billing');
+  expect(updates()[1]).toEqual({ field: 'billingAddress', from: theirs, to: { ...theirs, city: 'Paris' } });
+  expect(updates()[1].to).not.toHaveProperty('email');
+});
+
+test('a Sync asked for before a save never brings the older order back', async () => {
+  const answerSync = hold(sync);
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([dated('10:05', 900)]);
+  await openAddresses(dated('10:00', 600));
+  await press('order-modal-sync');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  await answerSync(dated('10:00', 600));
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  expect(toasts()).toEqual([]);
+  expect(disabled('order-modal-sync')).toBe(false);
+});
+
+test('a Sync asked for before a refused save is still shown', async () => {
+  const answerSync = hold(sync);
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'This order is closed' });
+  await openAddresses();
+  await press('order-modal-sync');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(text('order-edit-form-billing-error')).toBe('This order is closed');
+  await answerSync({ ...ada, totalMinor: 700 });
+  expect(totals()).toEqual(['Total$7.00', expect.stringContaining('$7.00')]);
+});
+
+test('Receipt and Sync wait for the address being saved, and the receipt has the new total', async () => {
+  const answerSave = hold(update);
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(['order-modal-receipt', 'order-modal-sync', 'dialog-footer-close', 'order-modal-close'].map(disabled)).toEqual([true, true, false, false]);
+  await press('order-modal-receipt');
+  expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+  await answerSave({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris } });
+  expect(['order-modal-receipt', 'order-modal-sync'].map(disabled)).toEqual([false, false]);
+  await press('order-modal-receipt');
+  expect(text('receipt-print-area')).toContain('$9.00');
+});
+
+test('a save that outlives its closed sheet neither frees nor blocks the next one', async () => {
+  const [answerFirst, answerSecond] = [hold(update), hold(update)];
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  await press('dialog-footer-close');
+  await press('history-open-901');
+  await press('order-modal-tabs-tab-edit');
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  type('billing', 'city', 'Rome');
+  await pressSaveOf('billing');
+  await answerFirst({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris } });
+  expect(disabled('order-modal-receipt')).toBe(true);
+  await answerSecond({ status: 'refused', code: 'order_state' });
+  expect(disabled('order-modal-receipt')).toBe(false);
+});
+
+test('a save that throws gives Receipt and Sync back', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected'));
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-error')).toBe('Could not save. Check the connection and try again.');
+  expect(['order-modal-receipt', 'order-modal-sync'].map(disabled)).toEqual([false, false]);
+});
+
+test('an address the store already had also says once that the order could not be read', async () => {
+  update.mockResolvedValueOnce({ status: 'already', snapshot: { ...snapshot, billingAddress: paris } });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
+test('a second save whose order cannot be read keeps the total of the first', async () => {
+  willSave({ billingAddress: paris });
+  willSave({ billingAddress: { ...billing, city: 'Rome' } });
+  getOrders.mockResolvedValueOnce([{ ...ada, totalMinor: 900 }]).mockRejectedValueOnce(new Error('Disconnected'));
+  await openAddresses();
+  for (const city of ['Paris', 'Rome']) {
+    type('billing', 'city', city);
+    await pressSaveOf('billing');
+  }
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
+for (const first of ['Sync', 'recovery read'] as const) {
+  test(`a recovery read older than a Sync never wins when the ${first} answers first`, async () => {
+    const [answerRead, answerSync] = [hold(getOrders), hold(sync)];
+    update.mockRejectedValueOnce(new Error('Disconnected'));
+    await openAddresses(dated('10:00', 600));
+    await saveCity('Paris');
+    expect(getOrders).toHaveBeenCalledTimes(1);
+    await press('order-modal-sync');
+    expect(sync).toHaveBeenCalledTimes(1);
+    if (first === 'recovery read') await answerRead([dated('10:00', 600)]);
+    await answerSync(dated('10:05', 900));
+    expect(totals()).toEqual(both('$9.00'));
+    if (first === 'Sync') await answerRead([dated('10:00', 600)]);
+    expect(totals()).toEqual(both('$9.00'));
+    expect(toasts()).toEqual([]);
+  });
+}
+
+test('a Sync of one order is shown after an address of another was saved', async () => {
+  const answerSync = hold(sync);
+  const [first, second] = [dated('10:00', 600), dated('10:00', 600, { id: '902', reference: '902' })];
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([{ ...second, modifiedAt: '2026-10-15T10:10:00.000Z', totalMinor: 700 }]);
+  await openAddresses(first, onePage(first, second));
+  await press('order-modal-sync');
+  await press('dialog-footer-close');
+  await press('history-open-902');
+  await press('order-modal-tabs-tab-edit');
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  await saveCity('Paris');
+  expect(text('order-modal-total-total')).toBe('Total$7.00');
+  await answerSync(dated('10:05', 900));
+  expect([text('order-modal-total-total'), text('history-902-total')]).toEqual(both('$7.00'));
+  expect(text('history-901-total')).toContain('$9.00');
+  await press('dialog-footer-close');
+  await press('history-open-901');
+  expect(totals()).toEqual(both('$9.00'));
+});
+
+// RNW attaches onLayout to the node and jsdom has no ResizeObserver: rows shorter than the list ask for the next page.
+type Measured = Element & { __reactLayoutHandler(event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }): void };
+const report = (node: Element | null, height: number) =>
+  (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width: 900, height } } });
+
+test('a page asked for before a save never brings the older order back to the list or its receipt', async () => {
+  const list = vi.fn<(page: number) => Promise<StoreOrderPage>>().mockResolvedValueOnce({ orders: [dated('10:00', 600)], hasMore: true });
+  const answerPage = hold(list);
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([dated('10:05', 900)]);
+  await openAddresses(undefined, list);
+  const scroll = screen.getByTestId('orders-scroll');
+  await act(async () => { report(scroll.firstElementChild, 300); report(scroll, 600); });
+  expect(list.mock.calls.map(([page]) => page)).toEqual([1, 2]);
+  await saveCity('Paris');
+  expect(totals()).toEqual(both('$9.00'));
+  await answerPage({ orders: [dated('10:00', 600), dated('10:00', 500, { id: '902', reference: '902' })], hasMore: false });
+  expect(text('history-902-total')).toContain('$5.00');
+  expect(totals()).toEqual(both('$9.00'));
+  await press('order-modal-receipt');
+  expect(text('receipt-print-area')).toContain('$9.00');
+});
+
+test('a Sync answer that is not known to be older is shown', async () => {
+  const undated = (totalMinor: number): StoreOrder => ({ ...ada, totalMinor });
+  await openAddresses(dated('10:00', 600));
+  // An equal date, none on the incoming copy, none on the held one.
+  for (const [answer, total] of [[dated('10:00', 700), '$7.00'], [undated(800), '$8.00'], [dated('09:00', 900), '$9.00']] as const) {
+    sync.mockResolvedValueOnce(answer);
+    await press('order-modal-sync');
+    expect(totals()).toEqual(both(total));
+  }
+});
+
+test('a refund made at the store is shown by a Sync', async () => {
+  await openAddresses(dated('10:00', 600));
+  sync.mockResolvedValueOnce(dated('10:05', 600, { status: 'refunded' }));
+  await press('order-modal-sync');
+  expect([text('order-modal-status'), text('history-901-status')]).toEqual(['Refunded', 'Refunded']);
 });

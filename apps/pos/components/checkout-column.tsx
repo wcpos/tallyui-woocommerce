@@ -5,7 +5,7 @@ import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
 import { APP_PAYMENT_METHODS, TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
-import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
+import { finishedOrderMarks, type useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
 import { LedgerPane } from './ledger-pane';
@@ -65,7 +65,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
       {cancelling && live.length > 0 ? <>
         {voidLine}
-        <CancelPaymentView payments={live} currency={sale.order.currency} onKeep={keepPayments} onConfirm={confirmCancel} />
+        <CancelPaymentView payments={live} currency={sale.order.currency} marks={finishedOrderMarks(sale)} onKeep={keepPayments} onConfirm={confirmCancel} />
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}

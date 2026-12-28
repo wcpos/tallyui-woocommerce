@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
-import { initialOrderFilters, matchesOrderFilters, matchesOrderSearch, orderHistorySource, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
 
 const order: StoreOrder = {
   id: '901', reference: '901', status: 'on-hold', placedAt: '2026-10-15T10:00:00Z',
@@ -123,4 +123,15 @@ test('matchesOrderSearch matches the id, store number, customer, line name and S
   }
   expect(matchesOrderSearch(local, 'latte')).toBe(false);
   expect(matchesOrderSearch({ ...local, customer: null, serverRefs: undefined }, '305')).toBe(false);
+});
+
+test('laterCopy drops the incoming copy only when both are dated and it is strictly older', () => {
+  const [early, late] = ['2026-10-15T10:00:00.000Z', '2026-10-15T10:05:00.000Z'];
+  for (const [held, incoming, kept] of [
+    [early, late, 'incoming'], [early, early, 'incoming'], [late, early, 'held'],
+    [undefined, early, 'incoming'], [late, undefined, 'incoming'], [undefined, undefined, 'incoming'],
+  ] as const) {
+    const copies = { held: { ...order, modifiedAt: held }, incoming: { ...order, modifiedAt: incoming } };
+    expect(laterCopy(copies.held, copies.incoming)).toBe(copies[kept]);
+  }
 });
