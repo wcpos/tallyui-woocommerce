@@ -9,22 +9,26 @@ function takenCash(id: string, amountMinor: number): Payment {
 }
 
 function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'afterClose'> = {}, kind: 'receipt' | 'tender' = 'tender', parts: ReturnType<ReturnType<typeof useSale>['cashRoundingParts']> = [],
-  finished: { finishedElsewhere: string | null; heldElsewhere: string[] } = { finishedElsewhere: null, heldElsewhere: [] }) {
+  finished: { finishedElsewhere: string | null; heldElsewhere: string[] } = { finishedElsewhere: null, heldElsewhere: [] }, keep = false) {
   const order = { id: 'sale-1', currency: 'USD', payments, ...fields };
   const voidTender = vi.fn((id: string) => {
     if (cashVoidRefusal(order, id, parts)) return false;
     order.payments = order.payments.map(leg => leg.id === id ? { ...leg, status: 'voided' } : leg);
     return true;
   });
-  const removeTender = vi.fn(), cancelTender = vi.fn(), complete = vi.fn(async () => {});
+  const removeTender = vi.fn((id: string) => {
+    if (!keep) order.payments = order.payments.filter(p => p.id !== id);
+  });
+  const tenderAmount = (id: string) => order.payments.find(p => p.id === id)?.amountMinor ?? null;
+  const cancelTender = vi.fn(), complete = vi.fn(async () => {});
   const isEarlierCash = (id: string) => payments.some(p => p.id === id && p.sessionId === 'earlier' && p.method === 'cash');
   const voidEarlierCash = vi.fn(async (_id: string) => true);
-  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, order, voidRefusal: () => undefined, voidTender, removeTender, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
-  const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] }));
+  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, order, voidRefusal: () => undefined, voidTender, removeTender, tenderAmount, cancelTender, cashRoundingParts: () => parts } as unknown as ReturnType<typeof useSale>;
+  const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] as { status: number; documentId: string }[] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
   const { result, rerender } = renderHook(() => useTenderCancel(sale, context));
-  return { result, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
+  return { result, order, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -217,6 +221,66 @@ const untimed = (amountMinor: number): Payment => ({ id: 'u', method: 'cash', am
 const setupFinished = (payments: Payment[], heldElsewhere: string[], finishedElsewhere: string | null = 'Order 115 finished this sale.') =>
   setup(payments, {}, 'tender', [], { finishedElsewhere, heldElsewhere });
 const journalled = (bulkInsert: ReturnType<typeof setup>['bulkInsert']) => bulkInsert.mock.calls.map(([rows]) => rows.map(row => [row.paymentId, row.amountMinor]));
+
+const timed = takenCash('r', 400);
+const server: Payment = { ...untimed(400), method: 'external', captureMode: 'server' };
+test.each<{
+  row: number; payments: Payment[]; remove?: string; held?: string[]; journal: [string, number][][];
+  removed: string[]; voided: string[]; ends: 'cancelTender' | 'complete' | 'checkout' | 'kept';
+}>([
+  { row: 4, payments: [untimed(400)], held: [], journal: [[['u', 400]]], removed: ['u'], voided: ['u'], ends: 'cancelTender' },
+  { row: 5, payments: [H, untimed(300)], held: ['h'], journal: [[['u', 300]]], removed: ['u'], voided: ['u'], ends: 'complete' },
+  { row: 6, payments: [timed], remove: 'r', journal: [[['r', 400]]], removed: [], voided: ['r'], ends: 'checkout' },
+  { row: 6, payments: [timed], journal: [[['r', 400]]], removed: [], voided: ['r'], ends: 'cancelTender' },
+  { row: 7, payments: [timed, untimed(300)], journal: [[['r', 400], ['u', 300]]], removed: ['u'], voided: ['u', 'r'], ends: 'cancelTender' },
+  { row: 8, payments: [untimed(400)], remove: 'u', journal: [[['u', 400]]], removed: ['u'], voided: [], ends: 'checkout' },
+  { row: 8, payments: [untimed(400)], journal: [[['u', 400]]], removed: ['u'], voided: [], ends: 'cancelTender' },
+  { row: 9, payments: [untimed(400)], remove: 'u', journal: [[['u', 400]]], removed: ['u'], voided: ['u'], ends: 'kept' },
+  { row: 10, payments: [untimed(400)], journal: [[['u', 400]]], removed: ['u'], voided: ['u'], ends: 'kept' },
+  { row: 12, payments: [untimed(400), R], remove: 'u', journal: [], removed: [], voided: ['u'], ends: 'checkout' },
+  { row: 13, payments: [server], remove: 'u', journal: [[['u', 400]]], removed: ['u'], voided: [], ends: 'kept' },
+  { row: 13, payments: [server], journal: [[['u', 400]]], removed: ['u'], voided: [], ends: 'kept' },
+])('#829 row $row: Remove $remove or confirm ends at $ends', async ({ row, payments, remove, held, journal, removed, voided, ends }) => {
+  const fields = row === 12 ? { cashRoundings: [{ paymentId: 'u', minor: 2 }, { paymentId: 'r', minor: -1 }] } : {};
+  const finished = held && { finishedElsewhere: 'Order 115 finished this sale.', heldElsewhere: held };
+  const { result, order, voidTender, removeTender, cancelTender, complete, bulkInsert } = setup(payments, fields, 'tender', [], finished, row !== 8);
+  if (row === 9 || row === 10) voidTender.mockReturnValue(false);
+  if (remove) await act(async () => { await result.current.removeLeg(remove); });
+  else {
+    act(() => result.current.requestCancel());
+    expect(result.current.cancelling).toBe(true);
+    await act(async () => { await result.current.confirmCancel(); });
+  }
+  expect(journalled(bulkInsert)).toEqual(journal);
+  expect(removeTender.mock.calls.flat()).toEqual(removed);
+  expect(voidTender.mock.calls.flat()).toEqual(voided);
+  expect(cancelTender).toHaveBeenCalledTimes(ends === 'cancelTender' ? 1 : 0);
+  expect(complete).toHaveBeenCalledTimes(ends === 'complete' ? 1 : 0);
+  expect(result.current.cancelling).toBe(false);
+  expect(result.current.voidError).toBe(ends === 'kept' ? VOID_RECORDED_KEPT : undefined);
+  if (ends === 'kept' || row === 12) expect(order.payments).toEqual(payments);
+  else expect(order.payments.filter(p => p.status !== 'voided').map(p => p.id)).toEqual(held ?? []);
+});
+
+test('#829 row 11: a second Remove keeps the first journal row and clears the refusal', async () => {
+  const { result, order, bulkInsert, voidTender, removeTender } = setup([untimed(400)], {}, 'tender', [], undefined, true);
+  const stored: TenderVoid[] = [];
+  bulkInsert.mockImplementation(async ([row]) => {
+    if (stored.some(p => p.paymentId === row.paymentId)) return { success: [], error: [{ status: 409, documentId: row.paymentId }] };
+    stored.push(row);
+    return { success: [row], error: [] };
+  });
+  voidTender.mockReturnValueOnce(false);
+  await act(async () => { await result.current.removeLeg('u'); });
+  expect(result.current.voidError).toBe(VOID_RECORDED_KEPT);
+  await act(async () => { await result.current.removeLeg('u'); });
+  expect(journalled(bulkInsert)).toEqual([[['u', 400]], [['u', 400]]]);
+  expect(stored).toEqual(bulkInsert.mock.calls[0][0]);
+  expect(removeTender.mock.calls.flat()).toEqual(['u', 'u']);
+  expect(voidTender.mock.calls.flat()).toEqual(['u', 'u']);
+  expect(order.payments[0].status).toBe('voided');
+  expect(result.current.voidError).toBeUndefined();
+});
 
 interface Row {
   row: string; payments: Payment[]; held: string[]; finished?: null; ends: 'complete' | 'cancelTender';
