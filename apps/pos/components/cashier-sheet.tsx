@@ -12,6 +12,8 @@ import type { SalesTotal } from '../lib/cashier/sheet-figures';
 import { useIsOnline } from '../lib/online/online-status';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { useStoreZone } from '../lib/sale/store-settings-context';
+import { RegisterPane, RegisterRow, SwitchRegisterQuestion, useRegisterPane } from './cashier-sheet-register';
+import type { SheetRegister } from './cashier-sheet-register';
 import { SheetCloseButton } from './sheet';
 import { OpenExternalIcon } from './docs-link';
 import { PlusIcon } from './icons';
@@ -33,10 +35,10 @@ const SIDE_SHEET = 'fixed left-auto right-0 top-0 h-full max-w-lg translate-x-0 
 const KEY_LABEL = 'text-sm text-muted-foreground';
 const TILE_FIGURE = 'text-xl font-bold tabular-nums';
 
-function SheetDescription({ storeName, signedInAt }: { storeName?: string; signedInAt?: number }) {
+function SheetDescription({ storeName, registerName, signedInAt }: { storeName?: string; registerName?: string; signedInAt?: number }) {
   const now = useMinuteClock();
   const zone = useStoreZone();
-  const description = [storeName, signedInAt !== undefined && `since ${tillSinceTime(signedInAt, zone)}`,
+  const description = [storeName, registerName, signedInAt !== undefined && `since ${tillSinceTime(signedInAt, zone)}`,
     signedInAt !== undefined && tillAgeLabel(signedInAt, now.getTime())].filter(Boolean).join(' · ');
   return description ? <DialogDescription testID="user-sheet-description">{description}</DialogDescription> : null;
 }
@@ -96,6 +98,8 @@ export function CashierSheet(props: {
   /** v2's usePaymentInFlight (user-sheet.tsx:498): the sheet still opens, but holds the hand-over, Sign out and the drawer door. */
   paying?: boolean;
   storeName?: string;
+  /** Given only at a store with another register to go to: the Register row and its pane. */
+  register?: SheetRegister;
   signedInAt?: number;
   awaitingStore?: number;
   sales?: { orders: RxCollection<PosOrder>; cashierRef: string; currency: string; locale?: string } | null;
@@ -117,6 +121,7 @@ export function CashierSheet(props: {
   const [asking, setAsking] = useState(false);
   const [removing, setRemoving] = useState<CashierOption | null>(null);
   const [handingTo, setHandingTo] = useState<CashierOption | null>(null);
+  const pane = useRegisterPane(props.register, !!props.paying, () => setOpen(false));
   const n = props.awaitingStore ?? 0;
   // v2 user-sheet.tsx:496: counted while closed, so opening never flashes $0.00.
   const salesToday = useCashierSalesToday(props.sales?.orders, props.sales?.cashierRef ?? '', props.sales?.currency ?? '', useStoreZone());
@@ -124,7 +129,7 @@ export function CashierSheet(props: {
     {/* v2's CashierEntry (packages/core/src/screens/main/components/cashier-entry/index.tsx:91-101): the initials avatar
         on the bar itself; v2's `wash="accent"` is a press and hover wash only (pressable-surface/index.tsx:28), not a fill.
         The ghost IconButton gives the press wash (active:bg-accent); it has no hover wash. */}
-    <IconButton testID="register-bar-avatar" accessibilityLabel={props.name} className="rounded-lg" onPress={() => setOpen(true)}>
+    <IconButton testID="register-bar-avatar" accessibilityLabel={props.name} className="rounded-lg" onPress={() => { pane.reset(); setOpen(true); }}>
       {/* v2's Avatar default `xs`: `size-5`, 20 px, with `text-2xs` initials (monorepo packages/components/src/avatar/index.tsx:42,58,76). */}
       <View testID="register-bar-avatar-initials" className="size-5 items-center justify-center rounded-full bg-primary">
         <Text className="text-2xs font-medium text-primary-foreground">{getInitials(props.name)}</Text>
@@ -134,15 +139,15 @@ export function CashierSheet(props: {
       <DialogContent testID="user-sheet" className={SIDE_SHEET}>
         {/* v2's sheet header (user-sheet.tsx:654-676): the cashier's Avatar at its default `xs` (size-5, text-2xs initials;
             avatar/index.tsx:42,76) beside the title and description; `pr-6` keeps them clear of the ×. */}
-        <DialogHeader className="flex-row items-center gap-3 pr-6">
+        {pane.shown && props.register ? <RegisterPane register={props.register} pane={pane} /> : <DialogHeader className="flex-row items-center gap-3 pr-6">
           <View testID="user-sheet-avatar" className="size-5 items-center justify-center rounded-full bg-primary">
             <Text className="text-2xs font-medium text-primary-foreground">{getInitials(props.name)}</Text>
           </View>
           <View className="min-w-0 flex-1">
             <DialogTitle numberOfLines={1}>{props.name}</DialogTitle>
-            <SheetDescription storeName={props.storeName} signedInAt={props.signedInAt} />
+            <SheetDescription storeName={props.storeName} registerName={props.register?.name} signedInAt={props.signedInAt} />
           </View>
-        </DialogHeader>
+        </DialogHeader>}
         {/* v2's DialogContent close (dialog/index.tsx:213-233): an absolute h-ctl square at top-1 right-1, an 18 px glyph. */}
         <View className="absolute right-1 top-1">
           <IconButton variant="ghost" className="h-11 w-11" testID="user-sheet-close-x" accessibilityLabel="Close" onPress={() => setOpen(false)}><XIcon size={18} /></IconButton>
@@ -150,7 +155,7 @@ export function CashierSheet(props: {
         {/* v2's DialogBody (user-sheet.tsx:679) takes the height, so the links and the footer sit at the sheet's foot;
             its `gap-0` stacks the sections flush, the band's `mt-2` the only space before "Hand the till to".
             DialogBody's base `py-1` (dialog/index.tsx:277) is the 4 px between the header and "Your sales today". */}
-        <View testID="user-sheet-body" className="flex-1 gap-0 py-1">
+        {!pane.shown && <View testID="user-sheet-body" className="flex-1 gap-0 py-1">
         {props.sales && <SalesTodayRow total={salesToday} currency={props.sales.currency} locale={props.sales.locale} />}
         {props.drawer && (props.onOpenDrawer ? <DrawerDoor drawer={props.drawer} disabled={props.paying}
           onPress={() => { setOpen(false); props.onOpenDrawer!(); }} />
@@ -207,16 +212,17 @@ export function CashierSheet(props: {
         </View>
         {/* v2's StoreRow (user-sheet.tsx:435-470,725-733): a PropertyRow under the users, off a phone one line, min-h-ctl
             gap-3 py-1, the `key` rank in a w-32 key column, then the name (property-row/index.tsx). One store, no Switch. */}
-        {props.storeName && <View className="mt-2">
-          <View testID="user-sheet-row-store" className="min-h-11 flex-row items-center gap-3 py-1">
+        {(props.storeName || props.register) && <View className="mt-2">
+          {props.storeName && <View testID="user-sheet-row-store" className="min-h-11 flex-row items-center gap-3 py-1">
             <View className="min-h-9 w-32 shrink-0 justify-center"><Text className={KEY_LABEL}>Store</Text></View>
             <Text className="min-w-0 flex-1 text-base text-foreground">{props.storeName}</Text>
-          </View>
+          </View>}
+          {props.register && <RegisterRow register={props.register} paying={props.paying} pane={pane} />}
         </View>}
-        </View>
+        </View>}
         {/* v2's foot (user-sheet.tsx:773-787): the open-external glyph (size sm, muted) before the `key` rank label.
             `-mx-4` takes the rule to the sheet's edges, as v2's, past the sheet's px-4. */}
-        {props.adminUrl && <View testID="user-sheet-foot" className="-mx-4 flex-row items-center gap-4 border-t border-border px-4 py-2">
+        {props.adminUrl && !pane.shown && <View testID="user-sheet-foot" className="-mx-4 flex-row items-center gap-4 border-t border-border px-4 py-2">
           <Pressable testID="user-sheet-wp-admin" role="link" className="flex-row items-center gap-1" onPress={() => { void Linking.openURL(props.adminUrl!); }}>
             <OpenExternalIcon testID="user-sheet-wp-admin-icon" size={16} strokeWidth={1.5} className="text-muted-foreground" />
             <Text className="text-sm text-muted-foreground">WordPress Admin</Text>
@@ -225,8 +231,8 @@ export function CashierSheet(props: {
         {/* v2's DialogFooter (dialog/index.tsx:376-413; user-sheet.tsx:800-822): Sign out as the `destructive` slot, v2's
             `outline-destructive` (button/index.tsx:53, border-destructive bg-card, the label in the foreground ink), apart
             on the left, and the Close dismiss on the right; a full-width rule over pt-4. */}
-        <View testID="user-sheet-footer" className="-mx-4 flex-row items-center justify-between border-t border-border px-4 pt-4">
-          <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying} onPress={() => { if (props.openRegister) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>
+        <View testID="user-sheet-footer" className={`-mx-4 flex-row items-center border-t border-border px-4 pt-4 ${pane.shown ? 'justify-end' : 'justify-between'}`}>
+          {!pane.shown && <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying} onPress={() => { if (props.openRegister) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>}
           <SheetCloseButton testID="user-sheet-close" onPress={() => setOpen(false)} />
         </View>
       </DialogContent>
@@ -264,6 +270,7 @@ export function CashierSheet(props: {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
+    {open && <SwitchRegisterQuestion pane={pane} />}
     {/* v2 switch-confirm.tsx:261-304: offer to close the register before signing out. */}
     {asking && props.openRegister && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
       <AlertDialogContent testID="sign-out-confirm">
