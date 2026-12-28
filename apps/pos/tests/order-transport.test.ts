@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readWooCapabilities } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import { woocommerceCoupons } from '@tallyui/core';
-import { createOrderBuilder, finalizeOrder, toOrderCreateEnvelope } from '@tallyui/pos';
+import { createOrderBuilder, finalizeOrder, outboxLogger, toOrderCreateEnvelope } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { CashierChangedError, orderTransport, ownerToken } from '../lib/sale/order-transport';
+import stores from './fixtures/stores.json';
 
 const session: Session = {
   site: {
@@ -373,5 +374,57 @@ describe('ADR-094 cash rounding', () => {
     builder.addPayment({ method: 'cash', amountMinor: 505 }, { minor: 2 });
     await expect(send(builder)).resolves.toMatchObject(expected);
     expect(fetchStub).not.toHaveBeenCalled();
+  });
+});
+
+describe('readCapabilities with a dead /status (#855)', () => {
+  // What an endpoint answers at the nth read, counted from 1.
+  type Answer = (read: number) => Response;
+  const http = (status: number, body = '{}'): Answer => () => new Response(body, { status });
+  const rejects: Answer = () => { throw new TypeError('Offline'); };
+  const plugin = (version: string): Answer => () => Response.json({ wcpos_version: version });
+  const none = undefined;
+  // Seconds after the first read: the first four follow the pauses of store-version.ts.
+  const USUAL = [0, 5, 15, 35, 75, 135, 195, 255, 315, 375];
+
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  test.each<{ row: string; stores?: Answer; status: Answer; site: Answer; at?: number[]; gives: (number | undefined)[]; assumed?: boolean }>([
+    { row: '1 /status 500', status: http(500), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '2 four quick reads', status: http(500), site: plugin('2.0.11'), at: [0, 2, 5, 10, 31], gives: [none, none, none, none, 14], assumed: true },
+    { row: '3a /status 403', status: http(403), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '3b /status HTML', status: http(200, '<html>Blocked</html>'), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '3c /status rejects', status: rejects, site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '4 /status 401', status: http(401), site: plugin('2.0.11'), gives: [none, none, none, none, none, none] },
+    { row: '5 /status answers once', status: read => http(read === 4 ? 200 : 500, '{"capabilities":[]}')(read), site: plugin('2.0.11'),
+      gives: [none, none, none, 14, none, none, none] },
+    { row: '6 /site 500 for six reads', status: http(500), site: read => (read > 6 ? plugin('2.0.11') : http(500))(read),
+      gives: [none, none, none, none, none, none, 14], assumed: true },
+    { row: '7 2.0.5 takes no note', status: http(500), site: plugin('2.0.5'), gives: [none, none, none, none, none, none] },
+    { row: '8 1.10.19 takes no note', status: http(500), site: plugin('1.10.19'), gives: [none, none, none, none, none, none] },
+    { row: '9 1.10.20', status: http(500), site: plugin('1.10.20'), gives: [none, none, none, 7], assumed: true },
+    // Reads 7 to 9 stay unread, so the six before them counted nothing.
+    { row: '10 /stores 500 for six reads', stores: read => read > 6 ? Response.json(stores) : http(500)(read), status: http(500),
+      site: plugin('2.0.11'), gives: [none, none, none, none, none, none, none, none, none, 14], assumed: true },
+  ])('row $row', async ({ stores: storesAnswer = () => Response.json(stores), status, site, at = USUAL, gives, assumed }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
+    const warn = vi.spyOn(outboxLogger, 'warn').mockImplementation(() => {});
+    let read = 0;
+    vi.stubGlobal('fetch', async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
+      return (url.endsWith('/stores') ? storesAnswer : url.endsWith('/status') ? status : site)(read);
+    });
+    const transport = orderTransport(session, () => 't1');
+    const answers: Awaited<ReturnType<typeof transport.readCapabilities>>[] = [];
+    for (read = 1; read <= gives.length; read++) {
+      vi.setSystemTime(start + at[read - 1] * 1000);
+      answers.push(await transport.readCapabilities());
+    }
+    expect(answers.map(answer => answer?.orderCreate)).toEqual(gives);
+    for (const answer of answers) {
+      expect(answer?.customLineFacts).toEqual(answer?.orderCreate === 14 ? { virtual: true, downloadable: true } : undefined);
+    }
+    expect(warn.mock.calls).toEqual(assumed ? [["The store's status could not be read, so its plugin version decides"]] : []);
   });
 });

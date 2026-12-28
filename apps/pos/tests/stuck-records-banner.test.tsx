@@ -7,7 +7,8 @@ import { addPosOrderCollection, type OutboxState, type PosOrder } from '@tallyui
 import { StuckRecordsBanner } from '../components/stuck-records-banner';
 
 const mocks = vi.hoisted(() => ({ outbox: { enabled: false } as any, push: vi.fn() }));
-vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => mocks.outbox }));
+vi.mock('../lib/sale/outbox-context', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/sale/outbox-context')>(), useOutbox: () => mocks.outbox }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: mocks.push }) }));
 
 let db: RxDatabase;
@@ -56,6 +57,17 @@ test('one sale waiting for store settings has a reason, Retry and View log', () 
   fireEvent.click(screen.getByTestId('db-attention-retry'));
   expect(mocks.outbox.flush).toHaveBeenCalledOnce();
   expect(screen.getByTestId('db-attention-view-log')).not.toBeNull();
+});
+
+test('a store that stays unread says what to do in WordPress', () => {
+  openOutbox([], { pending: 1 });
+  mocks.outbox.storeUnread = true;
+  mocks.outbox.storeStuck = true;
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-reason').textContent).toBe(
+    "This till still cannot read the store's settings, so its sales wait here. In WordPress, open Plugins and check that WCPOS is active "
+    + 'and up to date. If a security plugin runs there, let it allow addresses that contain /wcpos/v2/. The sales go out by themselves '
+    + 'once the store answers.');
 });
 
 test('waiting for store settings counts a stuck sale once and includes refused sales', () => {

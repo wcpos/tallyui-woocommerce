@@ -324,3 +324,141 @@ test.each([
   expect(stored?.payments.map(payment => payment.amountMinor)).toEqual([1200]);
   expect(JSON.parse(calls('/payments')[0][1]!.body as string).payment).toMatchObject({ method_id: 'pos_cash', amount: '12.00' });
 });
+
+// The till with no catalogue, in front of a store whose `/status` is dead unless `status` is given. Records the order.
+async function sellAt({ order, site, status = () => new Response('{}', { status: 500 }), offline }: {
+  order: ReturnType<typeof finalizeOrder>; site: () => string | undefined; status?: () => Response; offline?: boolean;
+}) {
+  signIn();
+  const fetchStub = vi.fn<typeof fetch>(async input => {
+    const url = String(input);
+    if (url.endsWith('/stores')) return Response.json(stores);
+    if (url.endsWith('/status')) return status();
+    if (url.endsWith('/site')) return site() ? Response.json({ wcpos_version: site() }) : new Response('{}', { status: 500 });
+    if (url.endsWith('/push/orders')) return Response.json({
+      document: { id: 115, status: site() === '2.0.11' ? 'pending' : 'completed', total: '12.000000' }, currentRevision: 'r1',
+    }, { status: 201 });
+    if (url.endsWith('/payments')) return Response.json({ revision: 'r2' });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  const calls = (suffix: string) => fetchStub.mock.calls.filter(([url]) => String(url).endsWith(suffix));
+  let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  function Probe() {
+    const outbox = useOutbox();
+    if (outbox.enabled) box = outbox;
+    return null;
+  }
+  render(
+    <SessionProvider>
+      <CatalogueContext.Provider value={NO_CATALOGUE}>
+        <OnlineStatusProvider wpApiUrl={null}>
+          <OutboxProvider storage={getRxStorageMemory()}><Probe /></OutboxProvider>
+        </OnlineStatusProvider>
+      </CatalogueContext.Provider>
+    </SessionProvider>,
+  );
+  await waitFor(() => expect(box.orders).not.toBeNull());
+  if (offline) act(() => { window.dispatchEvent(new Event('offline')); });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  // Each step ends its own act(), so `box` is what the till shows. A step is far shorter than the shortest pause.
+  const until = async (met: () => boolean) => {
+    for (let step = 0; step < 1000 && !met(); step++) await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(met()).toBe(true);
+  };
+  const endPause = () => act(async () => { await vi.advanceTimersByTimeAsync(box.state.nextAttemptAt! - Date.now()); });
+  let recorded!: Promise<void>;
+  await act(async () => { recorded = box.record(order); });
+  return {
+    box: () => box, endPause,
+    pushes: () => calls('/push/orders').map(([, init]) => JSON.parse(init!.body as string)),
+    // Runs the clock into the pause after the nth failed read.
+    async fail(read: number) {
+      if (read > 1) await endPause();
+      await until(() => calls('/stores').length === read && box.state.nextAttemptAt !== undefined);
+      await recorded;
+    },
+    applied: () => until(() => calls('/push/orders').length > 0 && box.state.pending === 0),
+  };
+}
+
+const billing = { country: 'DE', city: 'Berlin', postcode: '10115' };
+const shipping = { country: 'AT', city: 'Wien', postcode: '1010' };
+const taxIds = [{ type: 'eu_vat', value: 'DE123456789' }];
+
+function sale(customer: { shipping?: typeof shipping; taxIds?: typeof taxIds }, options: Parameters<typeof finalizeOrder>[1]) {
+  const builder = createOrderBuilder({
+    currency: 'USD', taxContext: { getTaxRatePpm: () => 0, getTaxRates: () => [], pricesIncludeTax: false,
+      rounding: { granularity: 'woocommerce', roundAtSubtotal: false } },
+  });
+  builder.addLine({
+    productId: '80', variantId: '80', name: 'Espresso', quantity: 1, unitPrice: { amount: 1200, currency: 'USD' },
+  });
+  builder.setCustomer({ id: '7', name: 'Alex', billing, ...customer });
+  builder.setNote('Leave at the door');
+  builder.addPayment({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 });
+  return finalizeOrder(builder.getSnapshot(), options);
+}
+
+test('a dead /status: the sale goes out whole after the fourth failure', async () => {
+  const order = sale({ shipping, taxIds }, { capabilities: { orderCreate: 14 } });
+  const till = await sellAt({ order, site: () => '2.0.11' });
+  for (const read of [1, 2, 3]) {
+    await till.fail(read);
+    expect(till.pushes()).toHaveLength(0);
+  }
+  await till.endPause();
+  await till.applied();
+  expect(till.pushes()).toHaveLength(1);
+  expect(till.pushes()[0].payload).toMatchObject({ customer_note: 'Leave at the door', billing, shipping, tax_ids: taxIds });
+  expect((await till.box().orders!.findOne(order.id).exec())?.sentVersion).toBe(12);
+  expect(till.box().storeUnread).not.toBe(true);
+});
+
+test('a fork with a dead /status gets the same body as when /status answers', async () => {
+  const order = sale({}, { capabilities: { orderCreate: 8 }, taxLocation: {
+    taxBasedOn: 'billing', location: { ...billing, state: '' }, addressUsed: 'billing',
+  } });
+  const dead = await sellAt({ order, site: () => '1.10.20' });
+  for (const read of [1, 2, 3]) await dead.fail(read);
+  expect(dead.pushes()).toHaveLength(0);
+  await dead.endPause();
+  await dead.applied();
+  const [body, ...more] = dead.pushes();
+  expect(more).toEqual([]);
+  expect(body.payload).toMatchObject({ customer_note: 'Leave at the door', billing });
+  expect(body.payload.meta_data).toContainEqual({ key: '_woocommerce_pos_tax_based_on', value: 'billing' });
+
+  cleanup();
+  vi.useRealTimers();
+  const healthy = await sellAt({ order, site: () => '1.10.20', status: () => Response.json({ capabilities: ['order_create_v5'] }) });
+  await healthy.applied();
+  expect(healthy.pushes()).toEqual([body]);
+});
+
+test('a dead /site as well: the till says it is stuck after the fourth failure and sends once /site answers', async () => {
+  let version: string | undefined;
+  const till = await sellAt({ order: sale({}, { capabilities: { orderCreate: 14 } }), site: () => version });
+  for (const read of [1, 2, 3]) {
+    await till.fail(read);
+    expect(till.box().storeStuck).not.toBe(true);
+  }
+  await till.fail(4);
+  expect(till.box().storeStuck).toBe(true);
+  expect(till.pushes()).toHaveLength(0);
+  version = '2.0.11';
+  await act(async () => { void till.box().flush(); });
+  await till.applied();
+  expect(till.pushes()).toHaveLength(1);
+  expect(till.box().storeStuck).not.toBe(true);
+});
+
+test('an offline till is not stuck on the store until it is online again', async () => {
+  const till = await sellAt({ order: sale({}, { capabilities: { orderCreate: 14 } }), site: () => undefined, offline: true });
+  for (const read of [1, 2, 3, 4]) await till.fail(read);
+  expect(till.box().storeUnread).toBe(true);
+  expect(till.box().storeStuck).not.toBe(true);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(till.box().storeStuck).toBe(true);
+  expect(till.pushes()).toHaveLength(0);
+});

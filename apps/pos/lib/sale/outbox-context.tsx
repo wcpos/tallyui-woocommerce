@@ -18,7 +18,16 @@ const DEVICE_ID_KEY = 'tallywoo.device_id';
 // Kept apart from the register list's 15 s wait: tests tell the two timers apart by their delay.
 const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
 
-type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean; storeUnread?: boolean }) | { enabled: false };
+// After this many failed reads in a row the wait is not a hiccup, so the till says what to do at the store.
+const STORE_STUCK_READS = 4;
+
+/** What the cashier reads while `storeStuck`; `sales` names them as the screen does. */
+export const storeStuckText = (sales: 'new sales' | 'its sales') => `This till still cannot read the store's settings, so ${sales} wait here. `
+  + 'In WordPress, open Plugins and check that WCPOS is active and up to date. If a security plugin runs there, let it allow addresses '
+  + 'that contain /wcpos/v2/. The sales go out by themselves once the store answers.';
+
+type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean; storeUnread?: boolean; storeStuck?: boolean })
+  | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
 
 export function OutboxProvider({ children, transportFor, storage }: {
@@ -77,8 +86,9 @@ export function OutboxProvider({ children, transportFor, storage }: {
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
   const value: Outbox = transport ? { ...outbox, enabled: true, openFailed } : { enabled: false };
   if (value.enabled && version && waiting) {
-    const { nextAt } = waiting;
+    const { nextAt, failed } = waiting;
     value.storeUnread = true;
+    value.storeStuck = online && failed >= STORE_STUCK_READS;
     value.state = { ...outbox.state, sending: nextAt === undefined, nextAttemptAt: nextAt, lastRetryReason: 'store_unread' };
     value.flush = () => { version.wake(); return outbox.flush(); };
   }

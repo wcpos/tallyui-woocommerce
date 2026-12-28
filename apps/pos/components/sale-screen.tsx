@@ -25,7 +25,7 @@ import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import { pickReceiptTemplate, receiptPaperWidth, receiptStoreTax, receiptTemplateIdFor, renderedStoreReceipt, type StoreReceiptTax } from '../lib/receipts/store-receipt';
 import { useStoreTemplates } from '../lib/receipts/use-store-templates';
-import { useOutbox } from '../lib/sale/outbox-context';
+import { storeStuckText, useOutbox } from '../lib/sale/outbox-context';
 import { isSaleOpen } from '../lib/sale/sale-open';
 import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
@@ -564,7 +564,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       {outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
         <SyncStatus state={outbox.state} />
         {outbox.storeUnread && <Text testID="sync-status-store-unread" className="px-4 pb-2 text-xs text-muted-foreground">
-          This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers.
+          {outbox.storeStuck ? storeStuckText('new sales')
+            : "This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers."}
         </Text>}
       </View> : null}
     </View>

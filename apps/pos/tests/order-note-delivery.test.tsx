@@ -154,3 +154,43 @@ test('a cash sale shows why it waits and retries when the till comes online', as
   await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
   expect(posts().filter(([url]) => String(url).endsWith('/push/orders'))).toHaveLength(1);
 }, 20_000);
+
+test('a store that stays unread tells the cashier what to do in WordPress after the fourth failure', async () => {
+  vi.spyOn(CatalogueContext, 'useCatalogue').mockReturnValue({ catalogue: null, products, status: 'ready' });
+  const fetchStub = vi.fn<typeof fetch>(async input => String(input).endsWith('/stores') ? Response.json(stores)
+    : String(input).endsWith('/status') ? Response.json({ capabilities: [] }) : Response.json({}, { status: 500 }));
+  vi.stubGlobal('fetch', fetchStub);
+  const calls = (suffix: string) => fetchStub.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
+  render(
+    <SessionProvider>
+      <OnlineStatusProvider wpApiUrl={null}>
+        <OutboxProvider storage={getRxStorageMemory()}>
+          <OrderStoreReady />
+          <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+            storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
+          <PortalHost />
+        </OutboxProvider>
+      </OnlineStatusProvider>
+    </SessionProvider>,
+  );
+  await screen.findByText('Order store ready');
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await screen.findByTestId('receipt-order');
+  await screen.findByTestId('sync-status-store-unread');
+  const text = () => screen.getByTestId('sync-status-store-unread').textContent;
+  // Coming online again ends a pause at once, so the test does not wait 35 seconds.
+  for (const read of [2, 3, 4]) {
+    expect(text()).toBe(
+      "This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers.");
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(calls('/site')).toBe(read));
+  }
+  await waitFor(() => expect(text()).toBe(
+    "This till still cannot read the store's settings, so new sales wait here. In WordPress, open Plugins and check that WCPOS is active "
+    + 'and up to date. If a security plugin runs there, let it allow addresses that contain /wcpos/v2/. The sales go out by themselves '
+    + 'once the store answers.'));
+  expect(calls('/push/orders')).toBe(0);
+}, 20_000);
