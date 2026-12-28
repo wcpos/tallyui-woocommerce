@@ -924,7 +924,7 @@ const espressoMissing: Partial<SaleScreenProps> = {
   productsLoaded: true, productsDownloaded: false, status: 'syncing',
 };
 
-test('row 41 (E3): a sale holding a captured payment opens at once while a product of its lines is missing', async () => {
+test('row 41 (E3, a guard: also true before this change): a sale holding a captured payment opens at once while a product of its lines is missing', async () => {
   await reloadWithFourHeld(espressoMissing);
   await screen.findByTestId('cart-restored');
   expect(screen.queryByTestId('cart-stock-waiting')).toBeNull();
@@ -934,7 +934,7 @@ test('row 41 (E3): a sale holding a captured payment opens at once while a produ
 
 test.each([['failed', espressoMissing, 'remove: Espresso.'], ['failed', stockUnknown, 'Products are still loading'],
   ['pending', espressoMissing, null], ['authorized', espressoMissing, null]] as const)(
-  'row 42 (E4): a sale whose only payment is %s waits for a missing product only when that payment holds no money (%#)', async (legState, props, wait) => {
+  'row 42 (E4; pending and authorized are guards, also true before this change): a sale whose only payment is %s waits for a missing product only when that payment holds no money (%#)', async (legState, props, wait) => {
     await reloadWithFourHeld(props, draft => {
       delete draft.payments[0].takenAt;
       draft.payments[0].status = legState;
