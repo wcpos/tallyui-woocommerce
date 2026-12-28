@@ -125,7 +125,7 @@ test('Sort By lists the fields the catalogue can sort in v2\'s order and copy', 
   openSheet();
   fireEvent.click(screen.getByTestId('sort-by'));
   expect(screen.getAllByTestId(/^sort-by-option-/).map(node => node.textContent))
-    .toEqual(['Name', 'SKU', 'Barcode', 'Type', 'Price', 'Date Modified', 'Stock Quantity', 'Stock Status']);
+    .toEqual(['Name', 'SKU', 'Barcode', 'Type', 'Price', 'Date Created', 'Date Modified', 'Popularity', 'Stock Quantity', 'Stock Status', 'Menu Order']);
 });
 
 test('Sort By is v2\'s select: its trigger ends in a chevron', () => {
@@ -156,6 +156,17 @@ test('Date Modified, Descending puts the last changed product first and saves th
   fireEvent.click(screen.getByTestId('sort-direction-segment-desc'));
   expect(tiles()).toEqual(['Espresso', 'T-Shirt', 'Cold Brew']);
   expect(stored().sort).toEqual({ field: 'date_modified_gmt', dir: 'desc' });
+});
+
+test('Popularity, Descending puts the most sold product first and saves the sort', () => {
+  // Neither the name order nor the fixture order, in either direction.
+  const sold = [40, 0, 5];
+  openSheet({ products: products.map((doc, index) => ({ ...doc, total_sales: sold[index] })) });
+  fireEvent.click(screen.getByTestId('sort-by'));
+  fireEvent.click(screen.getByTestId('sort-by-option-total_sales'));
+  fireEvent.click(screen.getByTestId('sort-direction-segment-desc'));
+  expect(tiles()).toEqual(['Espresso', 'T-Shirt', 'Cold Brew']);
+  expect(stored().sort).toEqual({ field: 'total_sales', dir: 'desc' });
 });
 
 test('Browse by draws v2\'s sources with All products and Categories available', () => {

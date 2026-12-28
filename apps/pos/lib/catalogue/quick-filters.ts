@@ -19,12 +19,14 @@ export type QuickFilterConditionField = QuickFilterCondition['field'];
 // v2's condition order, without brands.
 export const QUICK_FILTER_CONDITION_FIELDS: readonly QuickFilterConditionField[] =
   ['categories', 'tags', 'price', 'on_sale', 'featured', 'stock_status', 'type', 'search'];
-export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'type' | 'price' | 'date_modified_gmt' | 'stock' | 'stock_status';
+export type QuickFilterSortField = 'name' | 'sku' | 'barcode' | 'type' | 'price' | 'date_created_gmt' | 'date_modified_gmt'
+  | 'total_sales' | 'stock' | 'stock_status' | 'menu_order';
 export const SORT_LABELS: Record<QuickFilterSortField, string> = {
   name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price',
-  date_modified_gmt: 'Date Modified', stock: 'Stock Quantity', stock_status: 'Stock Status',
+  date_created_gmt: 'Date Created', date_modified_gmt: 'Date Modified', total_sales: 'Popularity',
+  stock: 'Stock Quantity', stock_status: 'Stock Status', menu_order: 'Menu Order',
 };
-// v2's sort order, without Date Created, Popularity and Menu Order: they wait for the connector to store them.
+// v2's sort order.
 export const QUICK_FILTER_SORT_FIELDS = Object.keys(SORT_LABELS) as readonly QuickFilterSortField[];
 export interface QuickFilterSort extends ProductSort { field: QuickFilterSortField }
 export interface QuickFilter {
@@ -215,7 +217,9 @@ export function matchesCatalogueFilters(doc: any, filters: CatalogueFilters): bo
 export function catalogueSortValue(...[doc, field, traits, context]: Parameters<typeof productSortValue<any>>): ProductSortValue {
   switch (field) {
     case 'type': return doc.type ?? 'simple';
-    case 'date_modified_gmt': case 'stock_status': return doc[field] || undefined;
+    case 'date_created_gmt': case 'date_modified_gmt': case 'stock_status': return doc[field] || undefined;
+    case 'total_sales': return productSortValue(doc, 'sales', traits, context);
+    case 'menu_order': return productSortValue(doc, 'menuOrder', traits, context);
     default: return productSortValue(doc, field, traits, context);
   }
 }

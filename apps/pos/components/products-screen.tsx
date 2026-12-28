@@ -71,10 +71,10 @@ const STOCK_TONE: Record<StockState, StatusTone> = {
 };
 
 export type ProductsColumnId = 'image' | 'id' | 'name' | 'type' | 'sku' | 'barcode' | 'stock_quantity' | 'stock_status'
-  | 'categories' | 'tags' | 'price' | 'regular_price' | 'sale_price' | 'date_modified_gmt';
+  | 'categories' | 'tags' | 'price' | 'regular_price' | 'sale_price' | 'date_created_gmt' | 'date_modified_gmt';
 // v2's products columns (ui-settings/initial-settings.json `products.columns`) that the synced product doc carries, in
-// its order, with v2's keys, its `show` and its labels (use-ui-label.ts). Not offered: brands, cost_of_goods_sold and
-// date_created_gmt, which the product schema does not sync, and Actions.
+// its order, with v2's keys, its `show` and its labels (use-ui-label.ts). Not offered: brands (the schema has
+// it since 6.61.0; its column is a change of its own), cost_of_goods_sold, which the schema does not sync, and Actions.
 export const PRODUCTS_COLUMNS: readonly AreaColumn<ProductsColumnId>[] = [
   { id: 'image', label: 'Image', visible: true },
   { id: 'id', label: 'ID', visible: false },
@@ -92,11 +92,12 @@ export const PRODUCTS_COLUMNS: readonly AreaColumn<ProductsColumnId>[] = [
   { id: 'price', label: 'Price', visible: true, display: [{ id: 'tax', label: 'Tax', visible: false }] },
   { id: 'regular_price', label: 'Regular Price', visible: true },
   { id: 'sale_price', label: 'Sale Price', visible: true },
+  { id: 'date_created_gmt', label: 'Date Created', visible: false },
   { id: 'date_modified_gmt', label: 'Date Modified', visible: false },
 ];
 // Only ids whose column in productColumns supplies a sortValue can restore a saved sort.
 export const PRODUCTS_SORT_FIELDS: readonly ProductsColumnId[] = [
-  'id', 'name', 'type', 'sku', 'barcode', 'stock_quantity', 'stock_status', 'price',
+  'id', 'name', 'type', 'sku', 'barcode', 'stock_quantity', 'stock_status', 'price', 'date_created_gmt',
 ];
 const LABEL = Object.fromEntries(PRODUCTS_COLUMNS.map(({ id, label }) => [id, label])) as Record<ProductsColumnId, string>;
 
@@ -107,6 +108,7 @@ interface ProductDoc {
   sku?: string;
   barcode?: string;
   tags?: { name?: string }[];
+  date_created_gmt?: string | null;
   date_modified_gmt?: string;
   price?: string;
   regular_price?: string;
@@ -366,6 +368,10 @@ function productColumns(currency: string, locale: string | undefined, onDrill: O
     priceColumn('regular_price'),
     priceColumn('sale_price'),
     // v2's RecordDateCell; derived on each render (v2's per-minute heartbeat refresh is not here).
+    { id: 'date_created_gmt', header: LABEL.date_created_gmt, flex: 1.2,
+      render: doc => <Text testID={`product-date_created_gmt-${doc.id}`}>{gmtAgoText(doc.date_created_gmt, locale, new Date())}</Text>,
+      sortValue: doc => doc.date_created_gmt || undefined },
+    // Not sortable: v2 has `disableSort` on it.
     { id: 'date_modified_gmt', header: LABEL.date_modified_gmt, flex: 1.2,
       render: doc => <Text testID={`product-date_modified_gmt-${doc.id}`}>{gmtAgoText(doc.date_modified_gmt, locale, new Date())}</Text> },
   ];
@@ -373,7 +379,7 @@ function productColumns(currency: string, locale: string | undefined, onDrill: O
 
 /** v2 use-date-format.tsx: under 24 hours old (differenceInHours, truncated) date-fns formatDistance with addSuffix,
  *  else 'MMMM d, yyyy' in the locale; '' when empty or unreadable. A future date (clock skew) reads as the date. */
-export function gmtAgoText(value: string | undefined, locale: string | undefined, now: Date): string {
+export function gmtAgoText(value: string | null | undefined, locale: string | undefined, now: Date): string {
   const date = value ? utcDate(value) : null;
   if (!date || Number.isNaN(date.getTime())) return '';
   const seconds = (now.getTime() - date.getTime()) / 1000;

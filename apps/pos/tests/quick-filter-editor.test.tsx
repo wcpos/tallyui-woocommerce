@@ -36,6 +36,8 @@ const KEPT_STARTERS = [
   ['category', 'A category', 'One tap straight to a category'],
   ['sale_in_category', 'On sale in a category', 'Sale wines, sale shoes…'],
   ['under_price', 'Under a price', 'Gifts under a price, stocking fillers'],
+  ['best_sellers', 'Best sellers', 'Everything, most sold first'],
+  ['new_arrivals', 'New arrivals', 'Everything, newest first'],
   ['low_stock', 'Low stock', 'Fewest left first'],
   ['tag', 'A tag', 'Gluten free, Local, Gift…'],
 ];
@@ -52,8 +54,6 @@ test("a new quick filter opens on v2's starter list", () => {
   }
   expect(screen.getAllByTestId(/^quick-filter-starter-/).map(row => row.getAttribute('data-testid')))
     .toEqual(KEPT_STARTERS.map(([id]) => `quick-filter-starter-${id}`));
-  expect(screen.queryByTestId('quick-filter-starter-best_sellers')).toBeNull();
-  expect(screen.queryByTestId('quick-filter-starter-new_arrivals')).toBeNull();
   expect(screen.getByTestId('quick-filter-start-scratch').textContent).toBe('Start from scratch');
   expect(screen.queryByTestId('quick-filter-name')).toBeNull();
 });
@@ -72,6 +72,21 @@ test('a sort starter fills the name and the order', () => {
     id: expect.any(String), type: 'quick', label: 'Low stock', conditions: [], sort: { field: 'stock', dir: 'asc' },
   });
   expect(isQuickFilterValid(onSave.mock.calls[0][0])).toBe(true);
+});
+
+test.each([
+  ['best_sellers', 'Best sellers', 'Popularity', 'total_sales'],
+  ['new_arrivals', 'New arrivals', 'Date Created', 'date_created_gmt'],
+])('the %s starter fills its name and order, descending', (id, title, order, field) => {
+  const { onSave } = renderEditor(null, { starters: true });
+  fireEvent.click(screen.getByTestId(`quick-filter-starter-${id}`));
+  expect(nameValue()).toBe(title);
+  expect(screen.getByTestId('quick-filter-sort-field').textContent).toBe(order);
+  expect(screen.getByTestId('quick-filter-sort-direction-desc').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('quick-filter-save'));
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({
+    id: expect.any(String), type: 'quick', label: title, conditions: [], sort: { field, dir: 'desc' },
+  });
 });
 
 test('a condition starter fills its conditions and leaves the name empty', () => {
@@ -370,6 +385,17 @@ test('Order by, Type changes the first product in the preview', () => {
   fireEvent.click(screen.getByTestId('quick-filter-sort-option-type'));
   act(() => vi.advanceTimersByTime(250));
   expect(screen.getByTestId('quick-filter-preview-item-0').textContent).toBe('Espresso');
+});
+
+test('the preview of Best sellers lists the most sold product first', () => {
+  // Fixture order: Espresso, Cold Brew, T-Shirt. By name: Cold Brew, Espresso, T-Shirt.
+  const sold = [5, 0, 40];
+  render(<><QuickFilterEditor initial={null} products={products.map((doc, index) => ({ ...doc, total_sales: sold[index] }))}
+    connector={createWooCommerceConnector()} currency={stores[0].currency}
+    baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
+  fireEvent.click(screen.getByTestId('quick-filter-starter-best_sellers'));
+  act(() => vi.advanceTimersByTime(250));
+  expect([0, 1, 2].map(i => screen.getByTestId(`quick-filter-preview-item-${i}`).textContent)).toEqual(['T-Shirt', 'Espresso', 'Cold Brew']);
 });
 
 test('a selected category missing from the products can be removed', () => {
