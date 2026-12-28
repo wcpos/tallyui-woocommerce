@@ -389,13 +389,13 @@ test('Order by, Type changes the first product in the preview', () => {
 
 test('the preview of Best sellers lists the most sold product first', () => {
   // Fixture order: Espresso, Cold Brew, T-Shirt. By name: Cold Brew, Espresso, T-Shirt.
-  const sold = [5, 0, 40];
+  const sold = [0, 40, 5];
   render(<><QuickFilterEditor initial={null} products={products.map((doc, index) => ({ ...doc, total_sales: sold[index] }))}
     connector={createWooCommerceConnector()} currency={stores[0].currency}
     baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
   fireEvent.click(screen.getByTestId('quick-filter-starter-best_sellers'));
   act(() => vi.advanceTimersByTime(250));
-  expect([0, 1, 2].map(i => screen.getByTestId(`quick-filter-preview-item-${i}`).textContent)).toEqual(['T-Shirt', 'Espresso', 'Cold Brew']);
+  expect([0, 1, 2].map(i => screen.getByTestId(`quick-filter-preview-item-${i}`).textContent)).toEqual(['Cold Brew', 'T-Shirt', 'Espresso']);
 });
 
 test('a selected category missing from the products can be removed', () => {

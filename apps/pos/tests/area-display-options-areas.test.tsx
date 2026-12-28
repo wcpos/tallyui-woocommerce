@@ -283,16 +283,21 @@ test("Products: Date Modified reads v2's relative words under a day, else the lo
 test('Products: Date Created switched on sits before Date Modified and reads the same words for the same instant', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-13T18:00:00Z'));
-  const cases: [string | null, string][] = [['2026-11-13T17:55:00', '5 minutes ago'], ['2026-11-12T12:00:00', 'November 12, 2026'], [null, '']];
-  render(<ProductsScreen products={cases.map(([gmt], i) => product(i + 1, `P${i + 1}`, { date_created_gmt: gmt, date_modified_gmt: gmt ?? '' }))}
+  // Created, modified, then the words of each. 10:30 GMT is the same day from UTC-10 to UTC+13.
+  const cases: [string | null, string, string, string][] = [
+    ['2026-11-13T17:55:00', '2026-11-13T17:55:00', '5 minutes ago', '5 minutes ago'],
+    ['2026-11-12T10:30:00', '2026-11-12T10:30:00', 'November 12, 2026', 'November 12, 2026'],
+    ['2026-10-05T10:30:00', '2026-11-12T10:30:00', 'October 5, 2026', 'November 12, 2026'], [null, '', '', '']];
+  render(<ProductsScreen products={cases.map(([created, modified], i) => product(i + 1, `P${i + 1}`, { date_created_gmt: created, date_modified_gmt: modified }))}
     connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} />, { wrapper: ({ children }) => <>{children}<PortalHost /></> });
   openPanel('products');
   toggle('products', 'date_created_gmt');
   toggle('products', 'date_modified_gmt');
   expect(headers()).toEqual([...PRODUCT_DEFAULT_HEADERS, 'Date Created', 'Date Modified']);
-  for (const field of ['date_created_gmt', 'date_modified_gmt']) {
-    cases.forEach(([, reads], i) => expect(screen.getByTestId(`product-${field}-${i + 1}`).textContent).toBe(reads));
-  }
+  cases.forEach(([, , created, modified], i) => {
+    expect(screen.getByTestId(`product-date_created_gmt-${i + 1}`).textContent).toBe(created);
+    expect(screen.getByTestId(`product-date_modified_gmt-${i + 1}`).textContent).toBe(modified);
+  });
 });
 
 test('Products: a narrow window keeps the trigger and its list', async () => {
