@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
+import type { Customer, OrderCreateEnvelope, OrderEdit, OrderEditSnapshot, StoreOrder, StoreOrderPage } from '@tallyui/core';
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -59,7 +59,7 @@ beforeEach(() => {
   });
   read.mockReset().mockResolvedValue({
     customerNote: 'Front door', status: { value: 'completed', label: 'Completed', options: [] },
-    customer: { id: null, label: 'Guest' }, billingAddress: {}, shippingAddress: {},
+    ...customerSnapshot,
   });
   update.mockReset().mockResolvedValue({ status: 'saved', snapshot: { customerNote: 'Side door' } });
 });
@@ -81,7 +81,8 @@ function OrderStoreReady() {
 }
 
 const onePage = (...orders: StoreOrder[]) => async (_page: number): Promise<StoreOrderPage> => ({ orders, hasMore: false });
-async function openOrder(allowed = true, listed = order, list = onePage(listed), canEditOrderStatus = true, sales: PosOrder[] = []) {
+async function openOrder(allowed = true, listed = order, list = onePage(listed), canEditOrderStatus = true, sales: PosOrder[] = [],
+  choices: Customer[] | null = [lovelace, grace]) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(() => new Promise(() => {}));
   const storage = getRxStorageMemory();
   const history = { list, get: sync };
@@ -89,7 +90,8 @@ async function openOrder(allowed = true, listed = order, list = onePage(listed),
     getOrders,
     orderEdit: { fields: ['customerNote', 'status', 'customer', 'billingAddress', 'shippingAddress'] as const, read, update },
   };
-  const orderEdit = { connector, context, storageDegraded: false, canEditOrderStatus };
+  const customers = choices && { search: async () => choices, create: vi.fn() };
+  const orderEdit = { connector, context, customers, storageDegraded: false, canEditOrderStatus };
   const tree = (lock?: 'offline' | 'storage', source = history) => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={storage}>
@@ -132,7 +134,6 @@ test('a note is saved to the store and the totals stay', async () => {
   const amounts = () => ['order-modal-total-total', 'order-modal-payment'].map(id => screen.getByTestId(id).textContent);
   expect(amounts()).toEqual(['Total$6.00', 'Cash$6.00']);
   await typeNote();
-  expect(screen.queryByTestId('order-edit-form-customer')).toBeNull();
   await pressSave();
   expect(update.mock.calls).toEqual([[context, '901', change]]);
   expect(note().value).toBe('Side door');
@@ -814,6 +815,7 @@ const underpaid = { ...sale, syncStatus: 'rejected' as const, error: { code: 'un
 const applied = { ...sale, syncStatus: 'applied' as const };
 
 const unsentAddress = 'This till has not finished sending this sale. Its addresses can be changed after that.';
+const unsentCustomer = 'This till has not finished sending this sale. Its customer can be changed after that.';
 const rejected = { ...sale, syncStatus: 'rejected' as const, error: { code: 'store_configuration', message: 'Not set up' } };
 const apart: PosOrder = { ...rejected, subtotalMinor: 1200, totalMinor: 1200, payments: [{ id: 'cash', method: 'cash', amountMinor: 1200 }],
   error: { code: 'invalid_payload', message: 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.',
@@ -834,11 +836,15 @@ test.each([
     status: { value: 'pos-partial', label: 'Partially paid' }, rows: [sale], reason: unsentAddress },
   { name: 'unsent pending order listed as completed', listed: { ...pendingOrder, status: 'completed' },
     status: pending, rows: [sale], reason: unsentAddress },
-])('both addresses are read-only for $name', async ({ listed, status, rows, reason, fail, saveNote }) => {
+])('the customer and both addresses are read-only for $name', async ({ listed, status, rows, reason, fail, saveNote }) => {
   saleRead.fail = !!fail;
-  read.mockResolvedValueOnce({ ...snapshot, status: { ...status, options } });
+  read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer, status: { ...status, options } });
   await openOrder(true, listed, undefined, true, rows);
   await screen.findByText(reason, { selector: '[data-testid="order-edit-form-billing-reason"]' });
+  expect(text(`${customerRow}-value`)).toBe(lovelace.name);
+  expect(text(`${customerRow}-reason`)).toBe(reason === unsentAddress ? unsentCustomer : reason);
+  expect(screen.queryByTestId(customerSelect)).toBeNull();
+  expect(screen.queryByTestId(customerSave)).toBeNull();
   if (reason === apartReason) expectReadOnly('Pending payment', reason);
   for (const row of ['billing', 'shipping']) {
     const id = `order-edit-form-${row}`;
@@ -1050,4 +1056,193 @@ test('a saved cancellation turns the status read-only', async () => {
   await openPending();
   await updateStatus('cancelled');
   expectReadOnly('Cancelled', 'Not editable from Cancelled');
+});
+
+const lovelace = { id: '7', name: 'Ada Lovelace' };
+const originalCustomer = { id: '7', label: 'Ada Lovelace' };
+const customerSnapshot = { customer: originalCustomer, billingAddress: billing, shippingAddress: shipping, taxIds: [] };
+const contact = { firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com' };
+const grace = { id: '8', name: 'Grace Hopper', ...contact, billing: { ...contact, city: 'New York' },
+  shipping: { city: 'Arlington', country: 'US' }, taxIds: [{ type: 'eu_vat', value: 'DE123', country: 'DE' }] };
+const nextCustomer = { id: '8', label: 'Grace Hopper' };
+const customerRow = 'order-edit-form-customer';
+const customerSelect = 'order-edit-customer-select';
+const customerSave = 'order-edit-form-customer-save';
+
+async function openCustomer(choices?: Customer[] | null) {
+  const redraw = await openOrder(true, { ...order, customer: lovelace }, undefined, true, [], choices);
+  await screen.findByTestId(`${customerRow}-value`);
+  return redraw;
+}
+
+async function pickCustomer(customer: Customer | null = grace) {
+  await press(customerSelect);
+  if (!customer) return press('customer-option-guest');
+  const label = customer.email ? `${customer.name}, ${customer.email}` : customer.name;
+  fireEvent.click(await screen.findByLabelText(label));
+}
+
+test.each([
+  { name: 'applied POS sale', listed: posPending, status: pending, rows: [applied] },
+  { name: 'online order without a sale', listed: pendingOrder, status: pending, rows: [] },
+  { name: 'online order with an unreadable queue', listed: pendingOrder, status: pending, rows: [applied], fail: true },
+  { name: 'online order on hold without a sale', listed: pendingOrder, status: onHold, rows: [] },
+  { name: 'online order on hold with an unreadable queue', listed: pendingOrder, status: onHold, rows: [applied], fail: true },
+  { name: 'completed POS order with an unsent sale', listed: posPending, status: completed, rows: [sale] },
+  { name: 'applied POS sale without status permission', listed: posPending, status: pending, rows: [applied], allowed: false },
+])('the customer can be changed ($name)', async ({ listed, status, rows, fail, allowed = true }) => {
+  saleRead.fail = !!fail;
+  const current = { ...listed, status: status.value, customer: lovelace };
+  const value = { ...status, options };
+  read.mockResolvedValueOnce({ ...customerSnapshot, status: value });
+  willSave({ status: value, customer: nextCustomer, billingAddress: grace.billing, shippingAddress: grace.shipping, taxIds: grace.taxIds });
+  getOrders.mockResolvedValue([{ ...current, customer: grace }]);
+  await openOrder(true, current, undefined, allowed, rows);
+  await screen.findByTestId(customerSelect);
+  if (!allowed) expect(text(customerRow)).not.toContain(permission);
+  await pickCustomer();
+  await press(customerSave);
+  expect(updates()[0]).toMatchObject({ field: 'customer', from: originalCustomer, to: nextCustomer });
+});
+
+test('the store reason for the customer comes before the unsent sale reason', async () => {
+  read.mockResolvedValueOnce({ status: { ...pending, options }, readOnly: {
+    customer: { value: originalCustomer, reason: 'Customer is read-only' },
+  } });
+  await openPending(true, [sale]);
+  await screen.findByText(unsent);
+  expect(text(`${customerRow}-reason`)).toBe('Customer is read-only');
+});
+
+test('Change customer sends both addresses and tax IDs and refreshes View and the list', async () => {
+  willSave({ customer: nextCustomer, billingAddress: grace.billing, shippingAddress: grace.shipping, taxIds: grace.taxIds });
+  getOrders.mockResolvedValue([{ ...order, customer: { id: grace.id, name: grace.name } }]);
+  await openCustomer();
+  await pickCustomer();
+  expect(text(customerSave)).toBe('Change customer');
+  await press(customerSave);
+  expect(update.mock.calls).toStrictEqual([[context, '901', {
+    field: 'customer', from: originalCustomer, to: nextCustomer,
+    billingAddress: { from: billing, to: grace.billing }, shippingAddress: { from: shipping, to: grace.shipping },
+    taxIds: { from: [], to: grace.taxIds },
+  }]]);
+  expect(text(`${customerRow}-tax-ids`)).toContain('DE123');
+  await press('order-modal-tabs-tab-view');
+  expect(text('order-modal-customer')).toContain(grace.name);
+  expect(text('history-901-customer')).toContain(grace.name);
+});
+
+test.each([
+  { billing: { city: 'Paris', firstName: '', email: '' }, expected: { ...contact, city: 'Paris' } },
+  { billing: { firstName: 'G', email: 'office@example.com' }, expected: { firstName: 'G', lastName: 'Hopper', email: 'office@example.com' } },
+])('only missing billing names and email are filled for $billing', async ({ billing: address, expected }) => {
+  await openCustomer([{ ...grace, billing: address }]);
+  await pickCustomer();
+  await press(customerSave);
+  expect(updates()[0]).toMatchObject({ billingAddress: { from: billing, to: expected } });
+});
+
+test.each([
+  { pick: { id: '8', name: 'Grace Hopper', ...contact }, to: nextCustomer, address: contact },
+  { pick: { id: '9', name: 'Acme', email: '' }, to: { id: '9', label: 'Acme' }, address: {} },
+  { pick: null, to: { id: null, label: 'Guest' }, address: {} },
+])('$to.label replaces the previous addresses and clears the tax IDs', async ({ pick, to, address }) => {
+  const taxIds = [{ type: 'eu_vat', value: 'GB789' }];
+  read.mockResolvedValueOnce({ ...customerSnapshot, taxIds });
+  await openCustomer(pick ? [pick] : []);
+  await pickCustomer(pick);
+  await press(customerSave);
+  expect(updates()).toStrictEqual([{
+    field: 'customer', from: originalCustomer, to, billingAddress: { from: billing, to: address },
+    shippingAddress: { from: shipping, to: {} }, taxIds: { from: taxIds, to: [] },
+  }]);
+});
+
+test("no pick and the order's own customer both leave Change customer disabled", async () => {
+  await openCustomer();
+  expect(disabled(customerSave)).toBe(true);
+  await press(customerSave);
+  await pickCustomer(lovelace);
+  expect(disabled(customerSave)).toBe(true);
+  await press(customerSave);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('a conflict drops the pick and the next save uses the fresh customer', async () => {
+  const fresh = { id: '10', label: 'Mary Jackson' };
+  update.mockResolvedValueOnce({ status: 'conflict', snapshot: { ...customerSnapshot, customer: fresh } });
+  await openCustomer();
+  await pickCustomer();
+  await press(customerSave);
+  expect(text(`${customerRow}-conflict`)).toContain('Changed in the store since you opened it');
+  expect(text(`${customerRow}-conflict`)).toContain(fresh.label);
+  expect(text(customerSelect)).toBe(fresh.label);
+  expect(disabled(customerSave)).toBe(true);
+  await pickCustomer();
+  await press(customerSave);
+  expect(updates()[1]).toMatchObject({ field: 'customer', from: fresh, to: nextCustomer });
+});
+
+test('a refused customer change shows the message and keeps View and the list', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'forbidden', message: 'Not allowed' });
+  await openCustomer();
+  await pickCustomer();
+  await press(customerSave);
+  expect(text(`${customerRow}-error`)).toBe('Not allowed');
+  await press('order-modal-tabs-tab-view');
+  expect(text('order-modal-customer')).toContain(lovelace.name);
+  expect(text('history-901-customer')).toContain(lovelace.name);
+});
+
+test('a saved customer followed by a failed read warns once', async () => {
+  willSave({ customer: nextCustomer });
+  getOrders.mockRejectedValueOnce(new Error('Disconnected'));
+  const redraw = await openCustomer();
+  await pickCustomer();
+  await press(customerSave);
+  redraw();
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
+test('going offline closes the customer panel and disables the trigger', async () => {
+  const redraw = await openCustomer();
+  await press(customerSelect);
+  await screen.findByTestId('customer-select-list');
+  redraw('offline');
+  expect(disabled(customerSelect)).toBe(true);
+  await press(customerSelect);
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  expect(screen.queryByTestId('customer-option-guest')).toBeNull();
+  expect(text(customerSelect)).toBe(lovelace.name);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('without a source the customer is read-only and the note still saves', async () => {
+  await openCustomer(null);
+  expect(text(`${customerRow}-value`)).toBe(lovelace.name);
+  expect(screen.queryByTestId(customerSelect)).toBeNull();
+  expect(screen.queryByTestId(customerSave)).toBeNull();
+  await typeNote();
+  await pressSave();
+  expect(updates()).toEqual([change]);
+});
+
+test('Escape closes the customer panel before the order dialog', async () => {
+  await openCustomer();
+  await press(customerSelect);
+  await screen.findByTestId('customer-select-list');
+  fireEvent.keyDown(screen.getByPlaceholderText('Search Customers'), { key: 'Escape' });
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+  expect(screen.getByTestId('order-modal')).not.toBeNull();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+});
+
+test('a snapshot without tax IDs leaves them out of the customer change', async () => {
+  read.mockResolvedValueOnce({ ...snapshot, customer: originalCustomer });
+  await openCustomer();
+  await pickCustomer();
+  await press(customerSave);
+  expect(updates()[0]).toMatchObject({ field: 'customer', to: nextCustomer });
+  expect(updates()[0]).not.toHaveProperty('taxIds');
 });

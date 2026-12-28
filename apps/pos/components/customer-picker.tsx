@@ -38,10 +38,12 @@ function GuestMark({ testID }: { testID?: string }) {
   );
 }
 
-export function CustomerPicker({ source, customer, onChange, face = 'chip', label = 'Customer', testID = 'customer-select-trigger' }: {
+export function CustomerPicker({ source, customer, onChange, onPick, disabled, face = 'chip', label = 'Customer', testID = 'customer-select-trigger' }: {
   source: CustomerSource;
   customer: CustomerSummary | null;
   onChange(customer: CustomerSummary | null): void;
+  onPick?(customer: Customer): void;
+  disabled?: boolean;
   face?: 'chip' | 'select';
   label?: string;
   testID?: string;
@@ -71,8 +73,12 @@ export function CustomerPicker({ source, customer, onChange, face = 'chip', labe
     setError(undefined);
   }
 
+  useEffect(() => { if (disabled && open) close(); }, [disabled, open]);
+
   function pick(selected: Customer) {
-    onChange({ id: selected.id, name: selected.name, ...(selected.email ? { email: selected.email } : {}),
+    if (disabled) return;
+    if (onPick) onPick(selected);
+    else onChange({ id: selected.id, name: selected.name, ...(selected.email ? { email: selected.email } : {}),
       ...(selected.billing ? { billing: selected.billing } : {}), ...(selected.shipping ? { shipping: selected.shipping } : {}),
       ...saleTaxIds(selected.taxIds) });
     close();
@@ -138,14 +144,15 @@ export function CustomerPicker({ source, customer, onChange, face = 'chip', labe
     <View ref={row} className={face === 'select' ? 'w-full' : 'flex-row items-center gap-2'}>
       {face === 'chip' && <Text className="text-muted-foreground">Customer</Text>}
       <Popover open={open} onOpenChange={next => { if (next) openPanel(); else close(); }}>
-        <PopoverTrigger asChild>
+        <PopoverTrigger asChild disabled={disabled}>
           {face === 'select' ? (
-          <Pressable accessibilityRole="button" testID={testID}
-            accessibilityLabel={`${label}: ${name}`} className={CUSTOMER_SELECT_FACE}>
+          <Pressable accessibilityRole="button" testID={testID} disabled={disabled}
+            accessibilityLabel={`${label}: ${name}`}
+            className={disabled ? `${CUSTOMER_SELECT_FACE} opacity-45 web:cursor-not-allowed` : CUSTOMER_SELECT_FACE}>
             <CustomerSelectFace name={name} testID={testID} />
           </Pressable>
           ) : (
-          <Pressable accessibilityRole="button" testID="cart-customer-name"
+          <Pressable accessibilityRole="button" testID="cart-customer-name" disabled={disabled}
             // v2 a1c1d3340 / core.json:797: while the search is open the chip reads Select customer with the customer icon.
             accessibilityLabel={open ? 'Select customer' : `Customer: ${name}`}
             // h-11: v2's default Chip, `h-ctl px-3`, 44 px (monorepo packages/components/src/chip/index.tsx:158).
@@ -160,7 +167,7 @@ export function CustomerPicker({ source, customer, onChange, face = 'chip', labe
         <PopoverContent ref={panel} testID="customer-select-panel" sheet={false} align="start" className="w-80 gap-2">
           {/* v2 lists Guest first in the customer search, even when the order already is a guest. */}
           <Pressable accessibilityRole="button" testID="customer-option-guest" className="flex-row items-center gap-2"
-            onPress={() => { onChange(null); close(); }}>
+            onPress={() => { if (disabled) return; onChange(null); close(); }}>
             <GuestMark />
             <Text>Guest</Text>
           </Pressable>

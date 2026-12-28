@@ -6,7 +6,8 @@ import Orders from '../app/orders';
 const mocks = vi.hoisted(() => ({
   session: {} as unknown,
   catalogue: {} as unknown,
-  orderEdit: undefined as { context: SyncContext } | undefined,
+  customers: { search: vi.fn(), create: vi.fn() },
+  orderEdit: undefined as { context: SyncContext; customers: unknown } | undefined,
 }));
 
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
@@ -18,10 +19,10 @@ vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ catalogue: mocks.catalogue, error: null }),
 }));
-vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => null }));
+vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => mocks.customers }));
 vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));
 vi.mock('../components/orders-screen', () => ({
-  OrdersScreen: ({ orderEdit }: { orderEdit?: { context: SyncContext } }) => { mocks.orderEdit = orderEdit; return null; },
+  OrdersScreen: ({ orderEdit }: { orderEdit?: typeof mocks.orderEdit }) => { mocks.orderEdit = orderEdit; return null; },
 }));
 
 const connector = {
@@ -44,6 +45,11 @@ const open = (cashier: unknown, withConnector: unknown = connector) => {
 
 beforeEach(() => { mocks.orderEdit = undefined; signIn('first'); open(mayReopen); });
 afterEach(cleanup);
+
+test('the customer source reaches the order edit', () => {
+  render(<Orders />);
+  expect(mocks.orderEdit!.customers).toBe(mocks.customers);
+});
 
 test('a renewed token keeps the edit context and is used', () => {
   const { rerender } = render(<Orders />);

@@ -1,20 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Button, Loader, OrderEditForm, Text } from '@tallyui/components';
-import type { StoreOrder, SyncContext } from '@tallyui/core';
+import { Button, Loader, OrderEditForm, Text, type OrderEditCustomer } from '@tallyui/components';
+import type { Customer, StoreOrder, SyncContext } from '@tallyui/core';
 import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
+import type { CustomerSource } from '../lib/customers/customer-source';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import { totalsApartReason } from '../lib/orders/use-refused-orders';
 import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
+import { CustomerPicker } from './customer-picker';
 
 // The store recalculates these on address changes (WooCommerce is_editable plus the plugin's pos-partial).
 // This till never makes a pos-open order.
 const UNPAID_STATUSES = ['pending', 'on-hold', 'pos-partial'];
 
-export function OrderEditTab({ connector, context, order, storageDegraded, canEditOrderStatus, onOrder, onSaving }: {
+function orderCustomer(customer: Customer | null): OrderEditCustomer {
+  const billingAddress = { ...customer?.billing };
+  for (const key of ['firstName', 'lastName', 'email'] as const) {
+    const value = billingAddress[key] || customer?.[key];
+    if (value) billingAddress[key] = value;
+    else delete billingAddress[key];
+  }
+  return { id: customer?.id ?? null, label: customer?.name ?? 'Guest', billingAddress,
+    shippingAddress: customer?.shipping ?? {}, taxIds: customer?.taxIds ?? [] };
+}
+
+export function OrderEditTab({ connector, context, customers, order, storageDegraded, canEditOrderStatus, onOrder, onSaving }: {
+  customers: CustomerSource | null;
   connector: UseOrderEditOptions['connector']; context: SyncContext; order: StoreOrder; storageDegraded: boolean; canEditOrderStatus: boolean; onOrder(order: StoreOrder): void; onSaving(saving: boolean): void;
 }) {
   const outbox = useOutbox();
@@ -54,16 +68,24 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
     } } : row;
 
   if (edit.kind === 'open') {
-    const { status, billingAddress, shippingAddress } = edit.form;
+    const { status, billingAddress, shippingAddress, customer: row } = edit.form;
     const addressReason = status && !UNPAID_STATUSES.includes(status.value) ? null
       : sale === 'unsent' ? 'This till has not finished sending this sale. Its addresses can be changed after that.'
       : saleReason;
+    const customer = addressReason === null ? counted(row) : row && {
+      ...row, onSave: undefined, reason: row.reason ?? (sale === 'unsent'
+        ? 'This till has not finished sending this sale. Its customer can be changed after that.'
+        : addressReason) };
     return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-      {/* The customer row is not built yet. */}
       <OrderEditForm note={edit.form.note}
         billingAddress={addressReason === null
           ? counted(billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
           : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}
+        customer={customer ? { ...customer, renderPicker: customers ? ({ selected, onSelect, disabled }) => (
+          <CustomerPicker source={customers} face="select" label="Customer" testID="order-edit-customer-select" disabled={disabled}
+            customer={selected.id === null ? null : { id: selected.id, name: selected.label }}
+            onPick={picked => onSelect(orderCustomer(picked))} onChange={() => onSelect(orderCustomer(null))} />
+        ) : undefined } : undefined}
         status={statusReason === null ? counted(edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
           reason: edit.form.status.reason ?? statusReason }}
