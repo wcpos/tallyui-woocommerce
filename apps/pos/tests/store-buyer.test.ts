@@ -255,6 +255,10 @@ const accounts: { row: string; held: PosOrder['customer']; sentVersion?: PosOrde
   { row: '11: the store left the customer out and answers a guest', held: heldOlga, localWarnings: omitted.localWarnings,
     snapshot: empty, expected: heldOlga, reads: 0 },
   { row: '12: an answer without any buyer field', held: heldOlga, snapshot: {}, expected: heldOlga, reads: 0 },
+  { row: '13: an order the till may not edit names the customer', held: heldOlga, snapshot: { readOnly: {
+    customer: { value: same, reason: 'Old' }, billingAddress: { value: { email: vera.email }, reason: 'Old' },
+    shippingAddress: { value: {}, reason: 'Old' },
+  } }, expected: { ...heldOlga, name: vera.name }, reads: 1 },
 ];
 
 describe('refreshBuyer', () => {

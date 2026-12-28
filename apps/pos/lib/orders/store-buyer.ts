@@ -72,7 +72,8 @@ export async function refreshBuyer(orders: RxCollection<PosOrder> | null, sale: 
     let customer = storeBuyer(sale, snapshot), accountUnread = false;
     // A registered customer's name in neither address is the till's memory: the account has the name.
     // Only a customer the store's order names: storeBuyer can also give the till's own buyer back.
-    if (account && customer?.id && snapshot.customer?.id === customer.id && customer.name &&
+    const named = snapshot.customer ?? snapshot.readOnly?.customer?.value;
+    if (account && customer?.id && named?.id === customer.id && customer.name &&
       !person(customer.billing) && !person(customer.shipping)) {
       const name = await account(customer.id).then(found => found?.name, () => undefined);
       if (name?.trim()) customer = { ...customer, name };
