@@ -93,6 +93,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(0); // A count: a save can outlive its closed sheet and overlap the next one's.
+  const shows = useRef(0); // Orders shown so far: a Sync answer asked for before the last one is the older of the two.
   const { term, query: search, type, set } = useSearchTerm();
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
   const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
@@ -158,6 +160,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   // An order as the store holds it now takes its older copy's place in the list and in the open sheet.
   function show(fresh: StoreOrder) {
+    shows.current += 1;
     setOrders(current => current.map(order => order.id === fresh.id ? fresh : order));
     setViewing(current => current?.id === fresh.id ? fresh : current);
   }
@@ -166,9 +169,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   async function sync(id: string) {
     setSyncing(true);
     try {
-      const fresh = await history!.get!(id);
+      const before = shows.current, fresh = await history!.get!(id);
       if (!fresh) throw new Error('The store has no such order');
-      show(fresh);
+      if (shows.current === before) show(fresh);
     } catch { toast({ type: 'warning', title: ORDER_REFRESH_FAILED }); }
     finally { setSyncing(false); }
   }
@@ -261,8 +264,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => open(toHistoryRow(viewing))} onClose={() => setViewing(null)}
-        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show} /> : undefined}
-        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing}
+        edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show} onSaving={on => setSaving(n => n + (on ? 1 : -1))} /> : undefined}
+        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} saving={saving > 0}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
     </View>
   );

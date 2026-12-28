@@ -413,3 +413,129 @@ test('offline locks both addresses', async () => {
   }
   expect(update).not.toHaveBeenCalled();
 });
+
+const disabled = (id: string) => screen.getByTestId(id).getAttribute('aria-disabled') === 'true';
+const press = (id: string) => act(async () => { fireEvent.click(screen.getByTestId(id)); });
+const totals = () => [text('order-modal-total-total'), text('history-901-total')];
+/** The next call of `mock` waits until the test answers it. */
+function hold<T>(mock: { mockImplementationOnce(run: () => Promise<T>): unknown }) {
+  let answer!: (value: T) => void;
+  mock.mockImplementationOnce(() => new Promise<T>(resolve => { answer = resolve; }));
+  return (value: T) => act(async () => { answer(value); });
+}
+
+test('a billing address without an email can get one', async () => {
+  const { email: _none, ...bare } = billing;
+  read.mockResolvedValue({ ...snapshot, billingAddress: bare });
+  willSave({ billingAddress: billing });
+  await openOrder();
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'email').value).toBe('');
+  type('billing', 'email', 'ada@example.com');
+  await pressSaveOf('billing');
+  expect(updates()).toEqual([{ field: 'billingAddress', from: bare, to: billing }]);
+});
+
+test('an email the store removed is still seen after a conflict and can be cleared', async () => {
+  const { email: _removed, ...theirs } = billing;
+  update.mockResolvedValueOnce({ status: 'conflict', snapshot: { ...snapshot, billingAddress: theirs } });
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-conflict')).toContain('Email: (empty)');
+  expect(field('billing', 'email').value).toBe('ada@example.com');
+  type('billing', 'email', '');
+  await pressSaveOf('billing');
+  expect(updates()[1]).toEqual({ field: 'billingAddress', from: theirs, to: { ...theirs, city: 'Paris' } });
+  expect(updates()[1].to).not.toHaveProperty('email');
+});
+
+test('a Sync asked for before a save never brings the older order back', async () => {
+  const answerSync = hold(sync);
+  willSave({ billingAddress: paris });
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
+  await openAddresses();
+  await press('order-modal-sync');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  await answerSync(ada);
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  expect(toasts()).toEqual([]);
+  expect(disabled('order-modal-sync')).toBe(false);
+});
+
+test('a Sync asked for before a refused save is still shown', async () => {
+  const answerSync = hold(sync);
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'This order is closed' });
+  await openAddresses();
+  await press('order-modal-sync');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  await answerSync({ ...ada, totalMinor: 700 });
+  expect(totals()).toEqual(['Total$7.00', expect.stringContaining('$7.00')]);
+});
+
+test('Receipt and Sync wait for the address being saved, and the receipt has the new total', async () => {
+  const answerSave = hold(update);
+  getOrders.mockResolvedValue([{ ...ada, totalMinor: 900 }]);
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(['order-modal-receipt', 'order-modal-sync', 'dialog-footer-close', 'order-modal-close'].map(disabled)).toEqual([true, true, false, false]);
+  await press('order-modal-receipt');
+  expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+  await answerSave({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris } });
+  expect(['order-modal-receipt', 'order-modal-sync'].map(disabled)).toEqual([false, false]);
+  await press('order-modal-receipt');
+  expect(text('receipt-print-area')).toContain('$9.00');
+});
+
+test('a save that outlives its closed sheet neither frees nor blocks the next one', async () => {
+  const [answerFirst, answerSecond] = [hold(update), hold(update)];
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  await press('dialog-footer-close');
+  await press('history-open-901');
+  await press('order-modal-tabs-tab-edit');
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  type('billing', 'city', 'Rome');
+  await pressSaveOf('billing');
+  await answerFirst({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris } });
+  expect(disabled('order-modal-receipt')).toBe(true);
+  await answerSecond({ status: 'refused', code: 'order_state' });
+  expect(disabled('order-modal-receipt')).toBe(false);
+});
+
+test('a save that throws gives Receipt and Sync back', async () => {
+  update.mockRejectedValueOnce(new Error('Disconnected'));
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(text('order-edit-form-billing-error')).toBe('Could not save. Check the connection and try again.');
+  expect(['order-modal-receipt', 'order-modal-sync'].map(disabled)).toEqual([false, false]);
+});
+
+test('an address the store already had also says once that the order could not be read', async () => {
+  update.mockResolvedValueOnce({ status: 'already', snapshot: { ...snapshot, billingAddress: paris } });
+  getOrders.mockRejectedValue(new Error('Disconnected'));
+  await openAddresses();
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
+
+test('a second save whose order cannot be read keeps the total of the first', async () => {
+  willSave({ billingAddress: paris });
+  willSave({ billingAddress: { ...billing, city: 'Rome' } });
+  getOrders.mockResolvedValueOnce([{ ...ada, totalMinor: 900 }]).mockRejectedValueOnce(new Error('Disconnected'));
+  await openAddresses();
+  for (const city of ['Paris', 'Rome']) {
+    type('billing', 'city', city);
+    await pressSaveOf('billing');
+  }
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(totals()).toEqual(['Total$9.00', expect.stringContaining('$9.00')]);
+  expect(toasts()).toEqual([{ type: 'warning', title: NOT_READ }]);
+});
