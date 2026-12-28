@@ -5,7 +5,7 @@ import { recordTenderVoids, type TenderVoidCollection } from './tender-voids';
 import { REGISTER_ID } from '../register/register-id';
 
 /** A journalled void that the sale subsequently refused. */
-export const VOID_RECORDED_KEPT = 'The void was recorded, but the sale kept the payment. Check the payments before you finish the sale.';
+export const VOID_RECORDED_KEPT = 'The void was recorded, but the sale kept the payment. Remove it again. If it stays, finish the sale with it or ask a manager.';
 
 /** The refusal voidTender or removeTender would give this leg now, read from the sale's state; undefined when neither would refuse for these reasons. */
 function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string | undefined {
@@ -80,6 +80,11 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     }
   }
 
+  function takeOff(leg: Payment): boolean {
+    if (leg.takenAt !== undefined) return sale.voidTender(leg.id);
+    sale.removeTender(leg.id);
+    return sale.tenderAmount(leg.id) === null || ((leg.captureMode ?? 'manual') === 'manual' && sale.voidTender(leg.id));
+  }
   async function removePayment(payment: Payment, reason: TenderVoid['reason']): Promise<boolean> {
     const { id } = payment;
     if (sale.isEarlierCash(id)) {
@@ -88,8 +93,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       return true;
     }
     if (!(await voidTenders([payment], reason))) return false;
-    if (payment.takenAt === undefined) sale.removeTender(id);
-    else if (!sale.voidTender(id)) { setVoidError(VOID_RECORDED_KEPT); return false; }
+    if (!takeOff(payment)) { setVoidError(VOID_RECORDED_KEPT); return false; }
     return true;
   }
 
@@ -98,7 +102,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
     const payment = sale.order.payments.find(payment => payment.id === id);
     if (!payment || legStatus(payment) === 'voided' || removing.current.has(id)) return;
     if (finishedOrderMarks(sale).has(id)) { setCancelling(true); return; }
-    if (payment.takenAt !== undefined && cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
+    if (cashVoidRefusal(sale.order, id, sale.cashRoundingParts())) { sale.voidTender(id); return; }
     const reason = legRefusal(sale, payment);
     if (reason) { setVoidError(`The payment was kept: ${reason}`); return; }
     removing.current.add(id);
@@ -141,8 +145,7 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       }
       if (live.length > 0 && !(await voidTenders(live, 'cancelled'))) return;
       for (const leg of [...live].reverse()) {
-        if (leg.takenAt === undefined) sale.removeTender(leg.id);
-        else if (!sale.voidTender(leg.id)) { setVoidError(VOID_RECORDED_KEPT); setCancelling(false); return; }
+        if (!takeOff(leg)) { setVoidError(VOID_RECORDED_KEPT); setCancelling(false); return; }
       }
       await close();
       } finally { cancelRunning.current = false; }

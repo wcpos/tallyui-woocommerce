@@ -254,6 +254,43 @@ test.each(['Close', 'Escape'] as const)('row 7: %s with $4 held asks first; Keep
   expect(await voids()).toBe(1);
 });
 
+test.each([
+  { row: 1, multiplePayments: false, method: 'cash' },
+  { row: 1, multiplePayments: true, method: 'cash' },
+  { row: 3, multiplePayments: false, method: 'external' },
+])('#829 row $row: Remove restores the full balance for untimed $method (multiplePayments=$multiplePayments)', async ({ multiplePayments, method }) => {
+  await reloadWithFourHeld({ multiplePayments }, draft => {
+    delete draft.payments[0].takenAt;
+    draft.payments[0].method = method;
+  });
+  await screen.findByTestId('cart-restored');
+  const { id } = (await drafts())[0].payments[0];
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId(`checkout-remove-leg-${id}`));
+  await waitFor(async () => expect((await drafts())[0].payments).toMatchObject([{ id, status: 'voided' }]));
+  expect(await voids()).toBe(1);
+  expect(await orders().database.collections.tender_voids.find().exec()).toMatchObject([{ paymentId: id, amountMinor: 400, method, reason: 'removed' }]);
+  expect(screen.getByTestId('checkout-ledger-remaining').textContent).toBe('$10.00');
+});
+
+test('#829 row 2: Cancel payments gives back untimed cash and the cart can be voided', async () => {
+  await reloadWithFourHeld({ multiplePayments: true }, draft => { delete draft.payments[0].takenAt; });
+  await screen.findByTestId('cart-restored');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId('checkout-cancel-payment'));
+  fireEvent.click(await screen.findByTestId('checkout-cancel-confirm'));
+  await screen.findByTestId('cart-checkout');
+  await waitFor(async () => expect((await drafts())[0].payments).toMatchObject([{ status: 'voided', amountMinor: 400 }]));
+  expect(await voids()).toBe(1);
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  fireEvent.click(screen.getByTestId('order-details-void'));
+  expect(await screen.findByText(EMPTY_CART_TEXT)).not.toBeNull();
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  await ringTen();
+  await draftSaved();
+});
+
 test.each(['Close', 'Escape'] as const)('row 8: %s with nothing held goes back to the cart at once', async key => {
   await openPage();
   await ringTen();
