@@ -93,10 +93,15 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   const online = useIsOnline();
   const onlineNow = useRef(online);
   onlineNow.current = online;
+  const saleNow = useRef(sale);
+  saleNow.current = sale;
   const base = useMemo(() => cashRounding ? methods : methods.map(noRounding), [methods, cashRounding]);
   const balance = sale.order.balanceDueMinor;
   const entries = remainderEntriesMinor(sale.order);
-  const offered = useMemo(() => [...boundWriteOff(base, balance, entries)], [base, balance, entries]);
+  const finished = sale.finishedElsewhere;
+  // Finished as another order: no method can take. Never an empty list, which the pane's give-back of a refused payment reads.
+  const offered = useMemo(() => boundWriteOff(base, balance, entries)
+    .map(method => finished ? { ...method, unavailable: { message: finished } } : method), [base, balance, entries, finished]);
   const tenderMethods = useMemo(() => [...base], [base]);
   const { state, dispatch } = useTender(sale, tenderMethods);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -109,6 +114,9 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   // D3: offline, a take waits for the cashier; the app's timeout always settles it and closes the dialog with it.
   const pendingAsk = useRef<Asking | null>(null);
   const beforeTake = useCallback(({ methodId, amountMinor }: { methodId: string; amountMinor: number }) => {
+    // Asked at the press, and again when the cashier answers: the sale can start saving or be finished elsewhere in between.
+    const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere;
+    if (barred()) return false;
     if (onlineNow.current) return true;
     return new Promise<boolean>(resolve => {
       let done = false;
@@ -118,7 +126,7 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
         clearTimeout(timer);
         if (pendingAsk.current === ask) pendingAsk.current = null;
         setAsking(current => current === ask ? null : current);
-        resolve(ok);
+        resolve(ok && !barred());
       };
       const ask: Asking = { methodId, amountMinor, settle };
       const timer = setTimeout(() => settle(false), TAKE_CONFIRM_TIMEOUT_MS);

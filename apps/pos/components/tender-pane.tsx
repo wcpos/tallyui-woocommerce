@@ -135,6 +135,9 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
   const failed = sale.saving && sale.error !== null && !sale.canContinue && !completing;
   const taking = useRef(false);
+  /** The sale as last drawn, for a take whose press began before it. */
+  const saleNow = useRef(sale);
+  saleNow.current = sale;
   useEffect(() => { taking.current = false; }, [sale.order.payments.length]);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
@@ -185,7 +188,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   };
 
   function take() {
-    if (taking.current || voiding?.()) return;
+    // Another order finished this sale and holds the customer's payment: it takes no more.
+    if (taking.current || voiding?.() || saleNow.current.finishedElsewhere) return;
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });
@@ -205,6 +209,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   };
   return <View ref={pane} dataSet={{ print: 'hide' }} testID="checkout-tender" className="gap-4 p-4 web:outline-none"
     {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
+    {sale.finishedElsewhere ? <Text accessibilityRole="alert" testID="checkout-finished-elsewhere" className="text-destructive">{sale.finishedElsewhere}</Text> : null}
     {/* WCPOS v2: tender-pane.tsx:415-429. */}
     <View className="flex-row items-center justify-center gap-2">
       <Text testID="checkout-label" className="text-center text-sm text-muted-foreground">
@@ -278,12 +283,12 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     {method.method === 'external' ? <TextInput accessibilityLabel="Terminal reference" placeholder="Terminal reference" maxLength={REFERENCE_MAX}
       value={reference} onChangeText={setReference} editable={!sale.saving} className="rounded-md border border-border px-3 py-2 text-foreground" /> : null}
     </>}
-    <Button size="lg" testID="checkout-commit" disabled={!failed && (sale.saving || (!settled && (applied <= 0 || applied < balance || noChange)))} onPress={press}>
+    <Button size="lg" testID="checkout-commit" disabled={!failed && (sale.saving || (!settled && (!!sale.finishedElsewhere || applied <= 0 || applied < balance || noChange)))} onPress={press}>
       {/* WCPOS v2: tender-pane.tsx:1055-1072 (loading while saving), button/index.tsx:258-266 (a Loader before the label). */}
       {sale.saving && !failed ? <Loader size="sm" testID="checkout-commit-spinner" /> : null}
       <Text>{failed ? 'Try again' : sale.saving ? 'Saving order…' : settled ? 'Complete sale' : `Take ${fmt(applied)} in ${method.title}`}</Text>
     </Button>
-    {sale.error ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
+    {sale.error && sale.error !== sale.finishedElsewhere ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
     {cartChanged ? <Text accessibilityRole="alert" testID="checkout-cart-changed" className="text-destructive">The cart changed. Check the amount, then take the payment again.</Text> : null}
     {sale.canContinue ? <>
       <Text className="text-foreground">This sale is stored and will be sent. Continue to the next sale.</Text>
