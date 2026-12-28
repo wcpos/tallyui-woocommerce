@@ -137,7 +137,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 |---|---|---|---|---|---|---|---|
 | 48 | Grid and table views, tile size 2 to 8 | core/pos/products | W/components/catalogue-display-options.tsx | MATCH | – | – | |
 | 49 | Tile fields | products/tiles | L catalogue tile fields | PARTIAL | look | S | No cost-of-goods field; tile visuals not checkable from code |
-| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | PARTIAL | behaviour | S | No date created, popularity or menu order: the connector does not store them |
+| 50 | Product sort | ui-settings-form (11 fields) | catalogue-display-options.tsx:28 | MATCH | – | – | All eleven of v2's fields |
 | 51 | Large catalogues | products/index.tsx (paged DB query) | W catalogue-context.tsx | PARTIAL | behaviour | M | Whole collection loaded into memory and sorted; fine small, a risk at tens of thousands |
 | 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
@@ -285,11 +285,11 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 159 | Products columns | core/products/products.tsx | W/components/products-screen.tsx | PARTIAL | look | S | No brands, cost, date created |
+| 159 | Products columns | core/products/products.tsx | W/components/products-screen.tsx | PARTIAL | look | S | No brands, cost |
 | 160 | Inline price and sale price edit | products/cells EditablePrice | products-screen.tsx:1-11 "read-only" | MISSING | money | L | |
 | 161 | Inline stock and Manage switch | cells/stock-quantity.tsx | products-screen.tsx | MATCH | behaviour | M | Someone who may not edit sees the count as text, where v2 draws the field and switch disabled. A plugin before 2.0.8 cannot take a count |
 | 162 | Product and variation edit dialog, delete, per-row sync | products/edit | none | MISSING | behaviour | L | |
-| 163 | Products sort | products.tsx | products-screen.tsx | PARTIAL | behaviour | S | The same columns sort as in v2, and Products, Coupons and Customers remember the choice. There is no Date created column, which the product schema does not sync |
+| 163 | Products sort | products.tsx | products-screen.tsx | MATCH | – | – | The same columns sort as in v2, and Products, Coupons and Customers remember the choice |
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
 | 165 | Products filter chips | filter bar | products-screen.tsx | PARTIAL | behaviour | S | No Brands |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |

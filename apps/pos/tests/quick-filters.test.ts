@@ -59,7 +59,7 @@ test('normalise drops malformed and invalid entries and keeps order', () => {
     { ...qf(), type: 'pill' },
     { ...qf(), conditions: [{ field: 'brands', value: [1] }] },
     { ...qf(), conditions: [{ field: 'stock_status', value: 'lowstock' }] },
-    { ...qf(), sort: { field: 'total_sales', dir: 'asc' } },
+    { ...qf(), sort: { field: 'rating', dir: 'asc' } },
     qf({ label: '  ' }), 7, second,
   ])).toEqual([first, second]);
   expect(normalizeQuickFilters([
@@ -271,8 +271,9 @@ test('describes conditions and sort like v2', () => {
     { field: 'stock_status', value: 'onbackorder' }, { field: 'type', value: 'simple' },
     { field: 'type', value: 'variable' }, { field: 'type', value: 'grouped' }, { field: 'type', value: 'external' },
   ] }), formatPrice)).toBe('Tag: 1 selected · On Sale · Search: red · In Stock · Out of Stock · On Backorder · Simple · Variable · Grouped · External');
-  const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price', date_modified_gmt: 'Date Modified', stock: 'Stock Quantity', stock_status: 'Stock Status' } as const;
-  for (const field of ['name', 'sku', 'barcode', 'type', 'price', 'date_modified_gmt', 'stock', 'stock_status'] as const) {
+  const labels = { name: 'Name', sku: 'SKU', barcode: 'Barcode', type: 'Type', price: 'Price', date_created_gmt: 'Date Created', date_modified_gmt: 'Date Modified',
+    total_sales: 'Popularity', stock: 'Stock Quantity', stock_status: 'Stock Status', menu_order: 'Menu Order' } as const;
+  for (const field of ['name', 'sku', 'barcode', 'type', 'price', 'date_created_gmt', 'date_modified_gmt', 'total_sales', 'stock', 'stock_status', 'menu_order'] as const) {
     expect(describeQuickFilter(qf({ conditions: [], sort: { field, dir: 'asc' } }), formatPrice)).toBe(`Sort: ${labels[field]} ↑`);
   }
 });
@@ -355,7 +356,7 @@ test('captureQuickFilter: the sort is kept only when it differs from the setting
   expect(capture({ stock_status: 'instock' }, '', { field: 'date_created', dir: 'desc' }).sort).toBeUndefined();
 });
 
-test.each(['type', 'date_modified_gmt', 'stock_status'] as const)('normalise keeps a quick filter sorted by %s', field => {
+test.each(['type', 'date_created_gmt', 'date_modified_gmt', 'total_sales', 'stock_status', 'menu_order'] as const)('normalise keeps a quick filter sorted by %s', field => {
   const quickFilter = qf({ conditions: [], sort: { field, dir: 'desc' } });
   expect(normalizeQuickFilters([quickFilter])).toEqual([quickFilter]);
 });
@@ -377,6 +378,25 @@ test('sorts by date modified, a missing date last', () => {
   expect(namesBy(docs, 'date_modified_gmt', 'asc')).toEqual(['Old', 'Mid', 'New', 'Missing', 'Empty']);
 });
 
+test('sorts by date created, a missing, empty or null date last', () => {
+  const docs = [{ name: 'Missing' }, { name: 'Empty', date_created_gmt: '' }, { name: 'Null', date_created_gmt: null },
+    { name: 'Mid', date_created_gmt: '2026-10-05T22:20:33' }, { name: 'New', date_created_gmt: '2026-12-01T08:00:00' }, { name: 'Old', date_created_gmt: '2025-12-31T23:59:59' }];
+  expect(namesBy(docs, 'date_created_gmt', 'desc')).toEqual(['New', 'Mid', 'Old', 'Missing', 'Empty', 'Null']);
+  expect(namesBy(docs, 'date_created_gmt', 'asc')).toEqual(['Old', 'Mid', 'New', 'Missing', 'Empty', 'Null']);
+});
+
+test('sorts by popularity: 0 sold is a number, a missing one comes last', () => {
+  const docs = [{ name: 'Missing' }, { name: 'Five', total_sales: 5 }, { name: 'None sold', total_sales: 0 }, { name: 'Forty', total_sales: 40 }];
+  expect(namesBy(docs, 'total_sales', 'desc')).toEqual(['Forty', 'Five', 'None sold', 'Missing']);
+  expect(namesBy(docs, 'total_sales', 'asc')).toEqual(['None sold', 'Five', 'Forty', 'Missing']);
+});
+
+test('sorts by menu order: a negative and 0 are numbers, a missing one comes last', () => {
+  const docs = [{ name: 'Missing' }, { name: 'Zero', menu_order: 0 }, { name: 'Three', menu_order: 3 }, { name: 'Minus', menu_order: -1 }];
+  expect(namesBy(docs, 'menu_order', 'asc')).toEqual(['Minus', 'Zero', 'Three', 'Missing']);
+  expect(namesBy(docs, 'menu_order', 'desc')).toEqual(['Three', 'Zero', 'Minus', 'Missing']);
+});
+
 test('sorts by stock status', () => {
   // The quantities run the other way, so sorting by quantity would not pass.
   const docs = [{ name: 'Missing', stock_quantity: 5 }, { name: 'Out', stock_status: 'outofstock', stock_quantity: 1 },
@@ -392,8 +412,8 @@ test.each(['name', 'sku', 'barcode', 'price', 'stock'])('the five older fields s
 });
 
 test('an unknown field leaves the order alone', () => {
-  const docs = [{ name: 'B', total_sales: 2 }, { name: 'C', total_sales: 3 }, { name: 'A', total_sales: 1 }];
-  expect(docs.map(doc => catalogueSortValue(doc, 'total_sales', traits))).toEqual([undefined, undefined, undefined]);
-  expect(namesBy(docs, 'total_sales', 'asc')).toEqual(['B', 'C', 'A']);
-  expect(namesBy(docs, 'total_sales', 'desc')).toEqual(['B', 'C', 'A']);
+  const docs = [{ name: 'B', rating: 2 }, { name: 'C', rating: 3 }, { name: 'A', rating: 1 }];
+  expect(docs.map(doc => catalogueSortValue(doc, 'rating', traits))).toEqual([undefined, undefined, undefined]);
+  expect(namesBy(docs, 'rating', 'asc')).toEqual(['B', 'C', 'A']);
+  expect(namesBy(docs, 'rating', 'desc')).toEqual(['B', 'C', 'A']);
 });

@@ -127,6 +127,22 @@ test('Price order survives reopening and the third tap restores name order on th
   expect(rowIds()).toEqual(['product-row-1', 'product-row-2', 'product-row-3']);
 });
 
+test('Date Created sorts oldest first, then newest first, a product without a date last, and survives reopening', () => {
+  saveAreaColumns('products', PRODUCTS_COLUMNS.map(column => ({ ...column, visible: column.visible || column.id === 'date_created_gmt' })));
+  // By name: 1, 2, 3, 4.
+  const products = [product(1, 'Americano', { date_created_gmt: null }), product(2, 'Beans', { date_created_gmt: '2026-10-05T22:20:33' }),
+    product(3, 'Cortado', { date_created_gmt: '2026-12-01T08:00:00' }), product(4, 'Doppio', { date_created_gmt: '2025-12-31T23:59:59' })];
+  const tapCreated = () => fireEvent.click(screen.getByTestId('product-table-sort-date_created_gmt'));
+  const first = renderScreen(products);
+  tapCreated();
+  expect(rowIds()).toEqual(['product-row-4', 'product-row-2', 'product-row-3', 'product-row-1']);
+  tapCreated();
+  expect(rowIds()).toEqual(['product-row-3', 'product-row-2', 'product-row-4', 'product-row-1']);
+  first.unmount();
+  renderScreen(products);
+  expect(rowIds()).toEqual(['product-row-3', 'product-row-2', 'product-row-4', 'product-row-1']);
+});
+
 test('only the fields accepted for a saved sort draw sort heads with all columns shown', () => {
   saveAreaColumns('products', PRODUCTS_COLUMNS.map(column => ({ ...column, visible: true })));
   renderScreen([product(1, 'Tea')]);

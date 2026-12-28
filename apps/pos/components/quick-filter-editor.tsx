@@ -8,13 +8,13 @@ import type { ProductSort } from '@tallyui/pos';
 import { catalogueSortValue, createQuickFilterId, isQuickFilterValid, matchesCatalogueFilters, QUICK_FILTER_CONDITION_FIELDS, QUICK_FILTER_SORT_FIELDS, quickFilterToQueryPatch, SORT_LABELS } from '../lib/catalogue/quick-filters';
 import type { QuickFilter, QuickFilterCondition, QuickFilterConditionField, QuickFilterSort } from '../lib/catalogue/quick-filters';
 import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
-import { CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
+import { ArrowDownIcon, CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
 
 const PREVIEW_LIMIT = 200;
 const fieldLabels = { categories: 'Category', tags: 'Tag', price: 'Price', on_sale: 'On Sale', featured: 'Featured', stock_status: 'Stock Status', type: 'Type', search: 'Search' };
 const stockLabels = { instock: 'In Stock', outofstock: 'Out of Stock', onbackorder: 'On Backorder' };
 const typeLabels = { simple: 'Simple', variable: 'Variable', grouped: 'Grouped', external: 'External' };
-const starterIcons = { category: CategoryIcon, currency: CurrencyIcon, warehouse: WarehouseIcon, tag: TagIcon };
+const starterIcons = { category: CategoryIcon, currency: CurrencyIcon, arrowDown: ArrowDownIcon, warehouse: WarehouseIcon, tag: TagIcon };
 // v2's ListRow: a hairline under each row, a bg-muted wash on press and hover.
 const starterRowClass = 'flex-row items-center gap-3 border-b border-border px-3 py-2 web:hover:bg-muted active:bg-muted';
 
