@@ -8,19 +8,23 @@ import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { toast } from '../lib/toast/toast';
 
+// The store recalculates these on address changes (WooCommerce is_editable plus the plugin's pos-partial).
+// This till never makes a pos-open order.
+const UNPAID_STATUSES = ['pending', 'on-hold', 'pos-partial'];
+
 export function OrderEditTab({ connector, context, order, storageDegraded, canEditOrderStatus, onOrder, onSaving }: {
   connector: UseOrderEditOptions['connector']; context: SyncContext; order: StoreOrder; storageDegraded: boolean; canEditOrderStatus: boolean; onOrder(order: StoreOrder): void; onSaving(saving: boolean): void;
 }) {
   const outbox = useOutbox();
   const sale = useUnsentSale(order.clientOrderId);
-  const statusReason = !canEditOrderStatus ? "Your account can't change the status of an order."
-    : sale === null || (order.createdVia !== 'woocommerce-pos' && (sale === 'absent' || sale === 'unknown')) ? null
+  const saleReason = sale === null || (order.createdVia !== 'woocommerce-pos' && (sale === 'absent' || sale === 'unknown')) ? null
     : {
       unsent: 'This till has not finished sending this sale. Its status can be changed after that.',
       refused: 'The store refused this sale. Send it again from Health, Database first.',
       absent: "This till has no record of taking this sale. Its payment may still be waiting on another till or under another cashier, so check there first.",
       unknown: "This till can't check its own sales right now. Try again in a moment.",
     }[sale];
+  const statusReason = canEditOrderStatus ? saleReason : "Your account can't change the status of an order.";
   const options = {
     connector, context, orderId: order.id, order,
     lock: {
@@ -45,16 +49,25 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
       return answer;
     } } : row;
 
-  if (edit.kind === 'open') return (
-    <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+  if (edit.kind === 'open') {
+    const { status, billingAddress, shippingAddress } = edit.form;
+    const addressReason = status && !UNPAID_STATUSES.includes(status.value) ? null
+      : sale === 'unsent' ? 'This till has not finished sending this sale. Its addresses can be changed after that.'
+      : saleReason;
+    return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       {/* The customer row is not built yet. */}
-      <OrderEditForm note={edit.form.note} billingAddress={counted(edit.form.billingAddress && { ...edit.form.billingAddress, showEmail: true })} // Empty too: it can be added, and a kept one seen.
+      <OrderEditForm note={edit.form.note}
+        billingAddress={addressReason === null
+          ? counted(billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
+          : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}
         status={statusReason === null ? counted(edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
           reason: edit.form.status.reason ?? statusReason }}
-        shippingAddress={counted(edit.form.shippingAddress)} locked={edit.form.locked} />
-    </ScrollView>
-  );
+        shippingAddress={addressReason === null ? counted(shippingAddress) : shippingAddress && {
+          ...shippingAddress, onSave: undefined, reason: shippingAddress.reason ?? addressReason }}
+        locked={edit.form.locked} />
+    </ScrollView>;
+  }
   switch (edit.kind) {
     case 'reading': return <Loader testID="order-edit-reading" />;
     case 'read_failed': return (
