@@ -113,7 +113,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const receiptId = opened ? opened.posOrder?.id ?? opened.data.header.orderNumber : null;
   const copies = useReceiptPrintCount(receiptId);
   const localOrders = outbox.enabled ? outbox.orders : null;
-  const buyer = useStoreBuyer(opened, localOrders, history?.buyer);
+  const buyer = useStoreBuyer(opened, localOrders, history?.buyer, history?.account);
   const data = useMemo(() => opened?.posOrder && buyer.customer !== undefined
     ? buildReceiptDataFromPosOrder({ ...opened.posOrder, customer: buyer.customer }, opened.config)
     : opened?.data, [opened, buyer.customer]);
@@ -180,7 +180,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     if (read && localOrders && fresh.clientOrderId) {
       void localOrders.findOne(fresh.clientOrderId).exec().then(async row => {
         if (row?.syncStatus === 'applied' && row.serverRefs?.orderId && row.serverRefs.orderId === fresh.id) {
-          await refreshBuyer(localOrders, row.toMutableJSON(), read);
+          await refreshBuyer(localOrders, row.toMutableJSON(), read, history.account);
         }
       }).catch(() => { /* Opening the receipt checks again. */ });
     }

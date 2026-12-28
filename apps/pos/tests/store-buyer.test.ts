@@ -3,7 +3,7 @@ import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } fro
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
-import type { OrderEditSnapshot } from '@tallyui/core';
+import type { Customer, OrderEditSnapshot } from '@tallyui/core';
 import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
 import { refreshBuyer, storeBuyer } from '../lib/orders/store-buyer';
 
@@ -226,6 +226,34 @@ test.each<PosOrder>([unsent, { ...couponSale, sentVersion: 6 }])(
   expect(storeBuyer({ ...held, customer }, emailOnly)).toStrictEqual(guestSale.customer);
 });
 
+const heldOlga = { ...vera, name: 'Olga Other', taxIds: ids };
+const heldGuest = { name: 'Olga Other', email: vera.email, taxIds: ids };
+const noNames = { customer: same, billingAddress: { email: vera.email } };
+// Everything but the name differs from the held buyer: only the name may come from here.
+const veraAccount: Customer = { id: vera.id, name: vera.name, email: 'account@example.invalid', billing: town, shipping, taxIds: replacement };
+type Account = (id: string) => Promise<Customer | null>;
+const found: Account = async () => veraAccount;
+const accounts: { row: string; held: PosOrder['customer']; sentVersion?: PosOrder['sentVersion']; snapshot: OrderEditSnapshot; account?: Account;
+  expected: PosOrder['customer']; unread?: boolean; reads: number }[] = [
+  { row: '1: no names, the account answers', held: heldOlga, snapshot: noNames,
+    expected: { ...heldOlga, name: vera.name }, reads: 1 },
+  { row: '2: no names, the account read fails', held: heldOlga, snapshot: noNames, account: async () => { throw new Error('offline'); },
+    expected: heldOlga, unread: true, reads: 1 },
+  { row: '3: no names, the store has no such account', held: heldOlga, snapshot: noNames, account: async () => null,
+    expected: heldOlga, unread: true, reads: 1 },
+  { row: '3: no names, the account has an empty name', held: heldOlga, snapshot: noNames, account: async () => ({ ...veraAccount, name: ' ' }),
+    expected: heldOlga, unread: true, reads: 1 },
+  { row: '4: a billing name', held: heldOlga, snapshot: { customer: same, billingAddress: { ...billing, email: vera.email } },
+    expected: { ...heldOlga, name: 'Tess Town', billing }, reads: 0 },
+  { row: '5: a shipping name only', held: heldOlga, snapshot: { ...noNames, shippingAddress: shipping },
+    expected: { ...heldOlga, shipping }, reads: 0 },
+  { row: '6: a guest', held: heldGuest, snapshot: emailOnly, expected: heldGuest, reads: 0 },
+  { row: '7: another customer', held: heldOlga, snapshot: { ...noNames, customer: other },
+    expected: { id: '12', email: vera.email }, reads: 0 },
+  { row: '8: the sent billing name was cleared', held: { ...heldOlga, billing: olga }, sentVersion: 12, snapshot: noNames,
+    expected: { id: vera.id, email: vera.email, taxIds: ids }, reads: 0 },
+];
+
 describe('refreshBuyer', () => {
   let db: RxDatabase, orders: RxCollection<PosOrder>;
   const stored = async () => (await orders.findOne(sale.id).exec(true)).toJSON(true);
@@ -237,6 +265,49 @@ describe('refreshBuyer', () => {
     await orders.insert(sale);
   });
   afterEach(async () => { vi.restoreAllMocks(); await db.close(); });
+
+  async function hold(customer: PosOrder['customer'], sentVersion: PosOrder['sentVersion'] = 4) {
+    await (await orders.findOne(sale.id).exec(true)).incrementalPatch({ customer, sentVersion });
+    return (await orders.findOne(sale.id).exec(true)).toMutableJSON();
+  }
+
+  test.each(accounts)('account row $row', async ({ held, sentVersion, snapshot, account = found, expected, unread, reads }) => {
+    const read = vi.fn(account);
+    expect(await refreshBuyer(orders, await hold(held, sentVersion), async () => snapshot, read))
+      .toStrictEqual({ customer: expected, ...(unread ? { accountUnread: true } : {}) });
+    expect((await stored()).customer).toStrictEqual(expected);
+    expect(read.mock.calls).toEqual(Array.from({ length: reads }, () => [vera.id]));
+  });
+
+  test('account row 9: a newer read that finishes while the account is held keeps its buyer', async () => {
+    const held = await hold(heldOlga);
+    let answer!: (customer: Customer) => void;
+    const account = vi.fn<Account>(() => new Promise(resolve => { answer = resolve; }));
+    const older = refreshBuyer(orders, held, async () => noNames, account);
+    await vi.waitFor(() => expect(account).toHaveBeenCalledOnce());
+    await refreshBuyer(orders, held, async () => full, account);
+    answer(veraAccount);
+    expect(await older).toStrictEqual({ customer: { ...heldOlga, name: vera.name } });
+    expect((await stored()).customer).toEqual(tess);
+    expect(account).toHaveBeenCalledOnce();
+  });
+
+  test("account row 10: the account's name already held leaves the revision alone", async () => {
+    const held = await hold({ ...heldOlga, name: vera.name });
+    const { revision } = await orders.findOne(sale.id).exec(true);
+    const account = vi.fn(found);
+    expect(await refreshBuyer(orders, held, async () => noNames, account)).toStrictEqual({ customer: held.customer });
+    expect((await orders.findOne(sale.id).exec(true)).revision).toBe(revision);
+    expect(account).toHaveBeenCalledOnce();
+  });
+
+  test('no account is read when the order is gone or could not be read, and none is missed without the reader', async () => {
+    const held = await hold(heldOlga), account = vi.fn(found);
+    expect(await refreshBuyer(orders, held, async () => null, account)).toBe('gone');
+    await expect(refreshBuyer(orders, held, async () => { throw new Error('offline'); }, account)).rejects.toThrow('offline');
+    expect(account).not.toHaveBeenCalled();
+    expect(await refreshBuyer(orders, held, async () => noNames)).toStrictEqual({ customer: heldOlga });
+  });
 
   test('a cleared guest name stays off the stored sale after both reads', async () => {
     const row = await orders.findOne(sale.id).exec(true);
