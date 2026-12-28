@@ -57,6 +57,7 @@ test.each<CashierCapabilities>([
     canCreateCustomers: false,
     canDeleteCustomers: false,
     canReopenSales: false,
+    canEditOrderStatus: false,
   });
 });
 
@@ -69,6 +70,13 @@ test('only reopen_woocommerce_pos_sales permits editing a store order', () => {
       expect(deriveUserCapabilities(cashier)).toMatchObject({ canReopenSales: true, canEditProducts: false });
     }
   }
+});
+
+test('only edit_woocommerce_pos_order_status permits a status change with a registry', () => {
+  expect(deriveUserCapabilities({ known: true, registry: true, granted: ['reopen_woocommerce_pos_sales'] }).canEditOrderStatus).toBe(false);
+  expect(deriveUserCapabilities({ known: true, registry: true, granted: ['edit_woocommerce_pos_order_status'] }).canEditOrderStatus).toBe(true);
+  expect(deriveUserCapabilities({ known: true, registry: false, granted: [] }).canEditOrderStatus).toBe(true);
+  expect(deriveUserCapabilities({ known: false, reason: 'Unavailable' }).canEditOrderStatus).toBe(true);
 });
 
 test.each(['create_customers', 'promote_users'])('%s permits creating customers', capability => {

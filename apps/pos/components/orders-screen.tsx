@@ -41,7 +41,7 @@ export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on th
 
 export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
-  orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; storageDegraded: boolean };
+  orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
   cashierId?: string;
   /** The cashiers signed in on this device, for the table's Cashier cells and the order sheet's identity line. */
