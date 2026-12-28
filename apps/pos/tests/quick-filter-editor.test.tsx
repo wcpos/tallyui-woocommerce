@@ -251,9 +251,9 @@ test('each field can be used once', () => {
   }
   expect(add.getAttribute('aria-disabled')).toBe('true');
   expect(screen.getAllByTestId(/^quick-filter-condition-field-/).map(row => row.textContent)).toEqual([
-    'Category', 'Tag', 'Price', 'On Sale', 'Featured', 'Stock Status', 'Type', 'Search',
+    'Category', 'Tag', 'Brand', 'Price', 'On Sale', 'Featured', 'Stock Status', 'Type', 'Search',
   ]);
-  expect(screen.getAllByText('and')).toHaveLength(7);
+  expect(screen.getAllByText('and')).toHaveLength(8);
   fireEvent.click(screen.getByTestId('quick-filter-condition-field-0'));
   expect(screen.getAllByTestId(/^quick-filter-condition-option-0-/)).toHaveLength(1);
   expect(screen.getByTestId('quick-filter-condition-option-0-categories').textContent).toBe('Category');
