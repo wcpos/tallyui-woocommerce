@@ -419,6 +419,53 @@ test('831c row 12', async () => {
   expect(voidTender.mock.calls).toEqual([[timed.id]]);
 });
 
+test.each([{ payments: [earlier] }, { payments: [timed, earlier] }])('831c row 13: Cancel payments on $payments.length', async ({ payments }) => {
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender, removeTender, cancelTender, complete } = setup(payments);
+  const payout = Promise.withResolvers<boolean>();
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  act(() => result.current.requestCancel());
+  const pending = result.current.confirmCancel();
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  const open = changeSale('sale-2');
+  await act(async () => {
+    payout.resolve(true);
+    await pending;
+  });
+  expect(voidEarlierCash).toHaveBeenCalledTimes(1);
+  expect(bulkInsert).toHaveBeenCalledTimes(1);
+  expect(bulkInsert.mock.calls[0][0]).toMatchObject([{ saleId: 'sale-1', paymentId: earlier.id, reason: 'cancelled' }]);
+  for (const call of [voidTender, removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+  expect(open.payments).toEqual(payments);
+  expect(result.current.cancelling).toBe(true);
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test.each([
+  { late: 'a journal write that succeeds', payment: timed },
+  { late: 'a payout that answers false', payment: earlier },
+])('831c row 14: $late', async ({ payment }) => {
+  const locked: Payment = { ...takenCash('k', 300), locked: true };
+  const { result, changeSale, voidEarlierCash, bulkInsert, voidTender } = setup([payment, locked]);
+  const write = Promise.withResolvers<Awaited<ReturnType<typeof bulkInsert>>>(), payout = Promise.withResolvers<boolean>();
+  bulkInsert.mockReturnValueOnce(write.promise);
+  voidEarlierCash.mockReturnValueOnce(payout.promise);
+  const pending = result.current.removeLeg(payment.id);
+  expect(bulkInsert).toHaveBeenCalledTimes(payment === timed ? 1 : 0);
+  expect(voidEarlierCash).toHaveBeenCalledTimes(payment === earlier ? 1 : 0);
+  const open = changeSale('sale-2');
+  await act(async () => { await result.current.removeLeg(locked.id); });
+  const sentence = `The payment was kept: ${lockedReason}`;
+  expect(result.current.voidError).toBe(sentence);
+  await act(async () => {
+    write.resolve({ success: [], error: [] });
+    payout.resolve(false);
+    await pending;
+  });
+  expect(result.current.voidError).toBe(sentence);
+  expect(voidTender).not.toHaveBeenCalled();
+  expect(open.payments).toEqual([payment, locked]);
+});
+
 const server: Payment = { ...untimed(400), method: 'external', captureMode: 'server' };
 test.each<{
   row: number; payments: Payment[]; remove?: string; held?: string[]; journal: [string, number][][];
