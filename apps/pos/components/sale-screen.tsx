@@ -38,6 +38,7 @@ import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { useShippingMethods } from '../lib/sale/use-shipping-methods';
 import { useVoidsInMotion } from './split-tender-pane';
 import { useOfflineLegs } from '../lib/sale/offline-legs';
 import { useTenderStart } from '../lib/sale/use-tender-start';
@@ -223,6 +224,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const singleSave = useSingleSave(sale);
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
+  const shippingMethods = useShippingMethods(methodsConnector, requestContext);
   // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
@@ -466,6 +468,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
           {/* B7: quantity and price open keypad popovers, as v2's cart/cells/quantity-keypad.tsx and cart/cells/price.tsx do. */}
           <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
+            shippingMethods={shippingMethods}
             notice={<>{stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} unmet={unmet} /> : null}<CartConditionsNotice unmet={unmet.filter(u => u.fix !== 'wait')}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} /></>}
             taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}

@@ -30,10 +30,11 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 
 type CartProps = ComponentProps<typeof Cart>;
 
-export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
+export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
   canApplyDiscounts = true, canAddCustomLines = true }: {
   sale: CartProps['sale'];
   taxClasses?: CartProps['taxClasses'];
+  shippingMethods?: CartProps['shippingMethods'];
   coupons: RxCollection | null; // the synced coupons, when the app has them
   couponsOffered: boolean;      // the sale screen's coupon gate
   customers?: CustomerSource | null;     // the store's customers; without them there is no Add new customer
@@ -97,13 +98,14 @@ export function CartAddMenu({ sale, taxClasses, coupons, couponsOffered, custome
       <DialogContent testID={`add-${dialog}-dialog`} className="w-full max-w-lg">
         {/* As the library Cart wires its ChargeForm (4.2.0), plus `sku` for v2's custom item SKU; v2 cart/add-fee.tsx, add-shipping.tsx, add-misc-product.tsx. */}
         <ChargeForm kind={dialog === 'misc-product' ? 'custom' : dialog} currency={sale.order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses}
+          shippingMethods={shippingMethods}
           allowPercent pricesIncludeTax={sale.order.pricesIncludeTax} shippingNoTax={(sale.capabilities?.orderCreate ?? 0) >= 6} sku
           virtual={facts?.virtual === true} downloadable={facts?.downloadable === true}
           shippingTaxFromStore={sale.capabilities?.taxRounding?.granularity === 'woocommerce'} onClose={close}
-          onApply={({ kind: chargeKind, name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent, sku, virtual, downloadable }) => {
+          onApply={({ kind: chargeKind, name, amountMinor, taxStatus, taxClass, amountIncludesTax, methodId, percent, sku, virtual, downloadable }) => {
             const result = chargeKind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass, sku, virtual, downloadable })
               : chargeKind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent })
-                : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax });
+                : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, ...(methodId ? { methodId } : {}) });
             if (typeof result !== 'string') cartLogger.info(chargeKind === 'fee' ? `Fee added: ${name}` : chargeKind === 'shipping' ? `Shipping added: ${name}` : `${name} added to cart`);
             return typeof result === 'string' ? result : null;
           }} />

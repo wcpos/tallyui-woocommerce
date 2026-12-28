@@ -512,6 +512,19 @@ test('restores the parked customer through real useSale', () => {
   expect(order.customer).toEqual(gee);
 });
 
+test('a shipping line keeps its method when the sale is parked and restored', () => {
+  const { result } = restore(undefined, products, 5);
+  act(() => {
+    result.current.add(espressoEntry, traits);
+    result.current.addShipping({ name: 'Delivery', amountMinor: 500, methodId: 'flat_rate' });
+  });
+  const parked = parkCart(result.current.order);
+  expect(parked.shipping![0].methodId).toBe('flat_rate');
+  const { order, problems } = restore(parked, products, 5);
+  expect(problems).toEqual([]);
+  expect(order.shipping![0].methodId).toBe('flat_rate');
+});
+
 test('parks and restores a fee, shipping and a custom line with an equal total', () => {
   const { result } = renderHook(() => useSale({ currency: 'USD' }, {
     registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 5 },
