@@ -6,7 +6,8 @@ import type { Period } from '../lib/reports/sales-room';
 import { salesSummary } from '../lib/reports/sales-summary';
 
 /** The Reports screen's printed sales summary (v2 `HeroPrint`), printed the way the closure reprint is. */
-export function SalesSummaryPrint({ storeName, scope, date, period, money, cashierName, locale = 'en-US', preview }: {
+export function SalesSummaryPrint({ storeName, scope, date, period, money, cashierName, zone, locale = 'en-US', preview }: {
+  zone?: string;
   storeName: string; scope: string; date: string; period: Period; money(minor: number): string; cashierName(ref: string): string; locale?: string; preview?: boolean;
 }) {
   useEffect(() => {
@@ -17,7 +18,7 @@ export function SalesSummaryPrint({ storeName, scope, date, period, money, cashi
     document.head.appendChild(style);
     return () => style.remove();
   }, [preview]);
-  const printed = formatClosureDate(new Date().toISOString(), { timezone: 'device', locale: locale.replaceAll('_', '-') }).datetime;
+  const printed = formatClosureDate(new Date().toISOString(), { timezone: zone ?? 'device', locale: locale.replaceAll('_', '-') }).datetime;
   const number = (n: number) => new Intl.NumberFormat(locale.replaceAll('_', '-')).format(n);
   const summary = salesSummary(period, { money, number, cashierName });
   // The preview's own ids: with the print mounted beside it, no id is on screen twice.
