@@ -24,9 +24,14 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
 
   const id = customer?.id ?? null;
   const billingName = person(bill);
-  // A name added then cleared in Edit still prints if the original version omitted addresses.
+  // A name the store had is the store's to clear. On a sale sent without its addresses,
+  // a name added and then cleared in the Edit tab still prints.
   const version = held.sentVersion ?? 0;
-  const sentAddresses = version >= 11 || (version >= 8 && !!held.taxAddress);
+  const codeOnly = held.coupons?.some(coupon => !coupon.carried && !coupon.lines);
+  const sentAddresses = (version >= 11 && !codeOnly) || (version >= 8 && !!held.taxAddress);
+  const oldName = old?.name?.trim();
+  const storeHadName = sentAddresses && ((!!bill && oldName === person(old?.billing)) ||
+    (!!ship && oldName === person(old?.shipping)));
   const cleared = !!bill && !billingName && !!person(old?.billing) && sentAddresses;
   const billingEmail = bill?.email?.trim().toLowerCase();
   const company = bill?.company?.trim();
@@ -36,11 +41,11 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
       (!company || company === old?.billing?.company?.trim());
   const same = id === (old?.id ?? null) && (id !== null || sameGuest);
   const billing = address(bill), shipping = address(ship);
-  if (!cleared && !id && !billing && !shipping && !bill?.email &&
+  if (!cleared && !storeHadName && !id && !billing && !shipping && !bill?.email &&
     held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
 
   const email = bill ? bill.email : same && old?.email;
-  const name = billingName || (same && !cleared && old?.name) || person(ship);
+  const name = billingName || (same && !cleared && !storeHadName && old?.name) || person(ship);
   const taxIds = snapshot.taxIds === undefined ? (same ? old?.taxIds : undefined)
     : sameOrderEditTaxIds(snapshot.taxIds, old?.taxIds ?? []) ? old?.taxIds
     : snapshot.taxIds.map(({ type, value, country, label }) => ({ type, value,

@@ -39,6 +39,17 @@ const cleared = { customer: guest, billingAddress: { ...vat, email: vera.email }
 const changed = { customer: guest, billingAddress: { ...town, email } };
 const emailOnly = { customer: guest, billingAddress: { email: vera.email } };
 const empty = { customer: guest, billingAddress: {}, taxIds: [] };
+const coupon = { code: 'save', couponId: '301', discountMinor: 50, discountTaxMinor: 0 };
+const couponSale: PosOrder = { ...sent, sentVersion: 16, coupons: [coupon] };
+const sam = { name: 'Sam Ship', email: vera.email, shipping, taxIds: ids };
+const bareVera: PosOrder = { ...unsent, customer: { name: vera.name, taxIds: ids } };
+const samAnswer = { ...cleared, shippingAddress: shipping };
+const samBuyer = { name: 'Sam Ship', billing: vat, email: vera.email, shipping };
+const olga = { firstName: 'Olga', lastName: 'Other' };
+const shippingChanges = [
+  { action: 'cleared', shippingAddress: {}, expected: { billing: vat, email: vera.email } },
+  { action: 'changed', shippingAddress: olga, expected: { name: 'Olga Other', billing: vat, email: vera.email, shipping: olga } },
+];
 
 const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
   ['another buyer, only allowed non-empty address parts', sale, full, tess],
@@ -108,16 +119,55 @@ const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
     guestSale.customer],
   ['omitted id with sent name cleared', { ...sent, localWarnings: omitted.localWarnings }, empty, null],
   ['omitted id with unsent name', { ...unsent, localWarnings: omitted.localWarnings }, empty, guestVera],
+  ['version 16 with a code-only coupon', couponSale, emailOnly, guestSale.customer],
+  ['version 16 with a code-only coupon and a billing tax address', { ...couponSale, taxAddress: 'billing' }, cleared,
+    { billing: vat, email: vera.email }],
+  ['version 16 with coupon lines', { ...couponSale, coupons: [{ ...coupon,
+    lines: [{ lineId: '1', discountMinor: 50, discountTaxMinor: 0 }] }] }, cleared,
+    { billing: vat, email: vera.email }],
+  ['version 16 with a carried coupon without lines', { ...couponSale, coupons: [{ ...coupon, carried: true }] }, cleared,
+    { billing: vat, email: vera.email }],
+  ['unchanged shipping name keeps guest tax ids', { ...sent, customer: sam },
+    { ...emailOnly, shippingAddress: shipping }, sam],
+  ['clearing shipping keeps a guest name absent from both addresses',
+    { ...sent, customer: { name: vera.name, shipping, taxIds: ids } },
+    { customer: guest, billingAddress: {}, shippingAddress: {} }, bareVera.customer],
+  ['omitted customer with sent shipping name cleared',
+    { ...omitted, sentVersion: 12, customer: { name: 'Sam Ship', shipping } }, { ...empty, shippingAddress: {} }, null],
+  ['known limit: a new email replaces a guest without email', bareVera,
+    { customer: guest, billingAddress: { email } }, { email }],
+  ['known limit: a new company replaces a guest without email', bareVera,
+    { customer: guest, billingAddress: town }, { billing: town }],
 ];
 
 test.each(cases)('storeBuyer: %s', (_, held, snapshot, expected) => {
   expect(storeBuyer(held, snapshot)).toStrictEqual(expected);
 });
 
-test('known limit: a name added and then cleared on a sale sent without its address still prints', () => {
-  const customer = storeBuyer(unsent, { customer: guest, billingAddress: { ...veraBilling, email: vera.email } });
+test.each(shippingChanges)('storeBuyer: guest shipping name $action on the second read', ({ shippingAddress, expected }) => {
+  const customer = storeBuyer(sent, samAnswer);
+  expect(customer).toStrictEqual(samBuyer);
+  expect(storeBuyer({ ...sent, customer }, { ...cleared, shippingAddress })).toStrictEqual(expected);
+});
+
+test('storeBuyer: the same shipping answer twice gives the same guest', () => {
+  const customer = storeBuyer(sent, samAnswer);
+  expect(customer).toStrictEqual(samBuyer);
+  expect(storeBuyer({ ...sent, customer }, samAnswer)).toStrictEqual(customer);
+});
+
+test.each(shippingChanges)('storeBuyer: registered shipping name $action on the second read', ({ shippingAddress, expected }) => {
+  const customer = storeBuyer({ ...sent, customer: registered }, { ...samAnswer, customer: same });
+  expect(customer).toStrictEqual({ ...samBuyer, id: vera.id, taxIds: ids });
+  expect(storeBuyer({ ...sent, customer }, { ...cleared, customer: same, shippingAddress }))
+    .toStrictEqual({ ...expected, id: vera.id, taxIds: ids });
+});
+
+test.each<PosOrder>([unsent, { ...couponSale, sentVersion: 6 }])(
+  'known limit: a name added and then cleared on a sale sent without its address still prints', held => {
+  const customer = storeBuyer(held, { customer: guest, billingAddress: { ...veraBilling, email: vera.email } });
   expect(customer).toStrictEqual({ ...guestSale.customer, billing: veraBilling });
-  expect(storeBuyer({ ...unsent, customer }, emailOnly)).toStrictEqual(guestSale.customer);
+  expect(storeBuyer({ ...held, customer }, emailOnly)).toStrictEqual(guestSale.customer);
 });
 
 describe('refreshBuyer', () => {
@@ -141,6 +191,16 @@ describe('refreshBuyer', () => {
     expect(refreshed.customer).toStrictEqual({ billing: vat, email: vera.email });
     await refreshBuyer(orders, refreshed, read);
     expect((await stored()).customer).toStrictEqual({ billing: vat, email: vera.email });
+  });
+
+  test.each(shippingChanges)('guest shipping name $action on the stored sale after two reads', async ({ shippingAddress, expected }) => {
+    const row = await orders.findOne(sale.id).exec(true);
+    await row.incrementalPatch({ customer: guestVera, sentVersion: 12 });
+    await refreshBuyer(orders, sent, async () => samAnswer);
+    const refreshed = (await orders.findOne(sale.id).exec(true)).toMutableJSON();
+    expect(refreshed.customer).toStrictEqual(samBuyer);
+    await refreshBuyer(orders, refreshed, async () => ({ ...cleared, shippingAddress }));
+    expect((await stored()).customer).toStrictEqual(expected);
   });
 
   test('reads by store id and changes only customer on the till row', async () => {
