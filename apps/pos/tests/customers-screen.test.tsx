@@ -984,3 +984,118 @@ test('a customer row that throws shows the bar; Sync, which returns a healthy cu
   expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
   expect(search.mock.calls).toEqual([[''], ['']]);
 });
+
+// The store's own order (PARITY 169). In last-name order gee, ada, bea; by email ada (none), bea, gee.
+const byLast = { field: 'last_name', dir: 'asc' } as const;
+const byEmail = { field: 'email', dir: 'asc' } as const;
+const rowIds = () => screen.getAllByTestId(/^customers-row-\d+$/).map(r => r.getAttribute('data-testid')!.slice('customers-row-'.length));
+const press = (id: string) => fireEvent.click(screen.getByTestId(`data-table-header-${id}`));
+function deferred() {
+  let resolve!: (page: CustomerPage) => void;
+  return { promise: new Promise<CustomerPage>(r => { resolve = r; }), resolve: (page: CustomerPage) => act(async () => { resolve(page); }) };
+}
+// Answers the given pages in turn, then never.
+function renderSorted(...pages: (CustomerPage | Promise<CustomerPage> | Error)[]) {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>(() => new Promise(() => {}));
+  for (const page of pages) searchPage.mockImplementationOnce(async () => { if (page instanceof Error) throw page; return page; });
+  render(<CustomersScreen source={{ search: vi.fn(), searchPage, create: vi.fn(), sorts: ['first_name', 'last_name', 'email', 'date_created'] }}
+    onBack={vi.fn()} createBlockedReason={undefined} />);
+  return searchPage;
+}
+
+test.each([
+  [null, byLast],
+  [{ field: 'date_created_gmt', direction: 'desc' }, { field: 'date_created', dir: 'desc' }],
+])('with the stored sort %j the first page is asked in that order', async (stored, sort) => {
+  if (stored) localStorage.setItem('tallywoo.customers_sort.v1', JSON.stringify(stored));
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  expect(searchPage.mock.calls).toEqual([['', undefined, sort]]);
+});
+
+test('a press with more in the store sorts the rows, loads page 1 again in that order, and page 2 follows it', async () => {
+  const again = deferred();
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, again.promise);
+  await screen.findByTestId('customers-row-7');
+  measure(600, 1200);
+  press('email');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byEmail]]);
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(screen.queryByTestId('customers-skeleton')).toBeNull();
+  expect(screen.getByTestId('data-table-sync-active')).not.toBeNull();
+  scrollTo(600, 1200);
+  expect(searchPage).toHaveBeenCalledTimes(2);
+  await again.resolve({ customers: [bea], total: 57 });
+  expect(rowIds()).toEqual(['11']);
+  expect(screen.queryByTestId('data-table-sync-active')).toBeNull();
+  // The new rows are as tall as the old ones, whose end was already reached.
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  expect(searchPage.mock.calls.slice(2)).toEqual([['', 2, byEmail]]);
+});
+
+test("a press on ID asks nothing, and page 2 keeps the first page's order", async () => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'id', visible: true }]));
+  const searchPage = renderSorted({ customers: [{ ...gee, id: '20' }, ada], total: 57 });
+  await screen.findByTestId('customers-row-20');
+  expect(rowIds()).toEqual(['20', '9']);
+  press('id');
+  expect(rowIds()).toEqual(['9', '20']);
+  expect(searchPage).toHaveBeenCalledTimes(1);
+  measure(600, 1200);
+  scrollTo(600, 1200);
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', 2, byLast]]);
+});
+
+test('with every match loaded a press only sorts the rows', async () => {
+  const searchPage = renderSorted({ customers: [gee, ada], total: 2 });
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  expect(rowIds()).toEqual(['9', '7']);
+  expect(searchPage).toHaveBeenCalledTimes(1);
+});
+
+test('a second press before the answer drops the first one\'s late answer', async () => {
+  const [up, down] = [deferred(), deferred()];
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, up.promise, down.promise);
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  press('email');
+  expect(searchPage.mock.calls.slice(1)).toEqual([['', undefined, byEmail], ['', undefined, { field: 'email', dir: 'desc' }]]);
+  await down.resolve({ customers: [bea], total: 57 });
+  await up.resolve({ customers: [ada], total: 57 });
+  expect(rowIds()).toEqual(['11']);
+});
+
+test('a press while the first page loads asks again and keeps the placeholder rows', () => {
+  const searchPage = renderSorted();
+  press('email');
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', undefined, byEmail]]);
+  expect(screen.getByTestId('customers-skeleton')).not.toBeNull();
+});
+
+test('a typed search asks in the current order over placeholder rows', async () => {
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  expect(await screen.findByTestId('customers-skeleton')).not.toBeNull();
+  expect(searchPage.mock.calls.slice(1)).toEqual([['gee', undefined, byLast]]);
+});
+
+test('a failed load after a press says so, and Try again asks in the pressed order', async () => {
+  const searchPage = renderSorted({ customers: [gee, ada], total: 57 }, new Error('Offline'), { customers: [bea], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  press('email');
+  expect((await screen.findByTestId('customers-error')).textContent).toBe("Could not reach the store's customers: Offline");
+  await act(async () => {});
+  fireEvent.click(screen.getByTestId('customers-retry'));
+  await screen.findByTestId('customers-row-11');
+  expect(searchPage.mock.calls.slice(1)).toEqual([['', undefined, byEmail], ['', undefined, byEmail]]);
+});
+
+test('without searchPage the plain search is asked in the order too', async () => {
+  const search = vi.fn<CustomerSource['search']>().mockResolvedValue([gee, ada]);
+  render(<CustomersScreen source={{ search, create: vi.fn(), sorts: ['last_name'] }} onBack={vi.fn()} createBlockedReason={undefined} />);
+  await screen.findByTestId('customers-row-7');
+  expect(search.mock.calls).toEqual([['', byLast]]);
+});

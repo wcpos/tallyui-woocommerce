@@ -9,7 +9,7 @@ import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
-import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers } from '../lib/customers/customer-table';
+import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers, storeSort } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
@@ -117,7 +117,8 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const { term, query, type, set } = useSearchTerm();
   const [results, setResults] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
-  const [last, setLast] = useState<{ page: number; count: number; total?: number }>();
+  const [last, setLast] = useState<{ page: number; count: number; total?: number; sort?: ReturnType<typeof storeSort>; load: number }>();
+  const allLoaded = last !== undefined && (!last.count || (last.total === undefined ? last.count !== CUSTOMERS_PAGE_SIZE : last.page * CUSTOMERS_PAGE_SIZE >= last.total));
   const [more, setMore] = useState<'loading' | 'failed'>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
@@ -129,12 +130,14 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     const next = nextSort(sort, field);
     setSort(next);
     saveAreaSort('customers', next);
+    if (!allLoaded && storeSort(next, source?.sorts)) { keepRows.current = true; retry(); }
   };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
   const request = useRef(0);
+  const keepRows = useRef(false); // The next load is the same search in a new order: the old rows stay until its answer.
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158); the search placeholders follow the row they stand in for.
   const pointer = usePointer();
@@ -147,9 +150,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
 
   useLayoutEffect(() => { // Before a scroll can reach loadMore with the new search and the old page.
     const mine = ++request.current;
-    setResults([]);
-    setTotal(null);
-    setLast(undefined);
+    if (keepRows.current) keepRows.current = false; else { setResults([]); setTotal(null); setLast(undefined); }
     setMore(undefined);
     setError(undefined);
     if (!source) {
@@ -157,10 +158,11 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       return;
     }
     setSearching(true);
-    (source.searchPage ? source.searchPage(asked) : source.search(asked).then((customers): CustomerPage => ({ customers }))).then(page => {
+    const order = storeSort(sort, source.sorts);
+    (source.searchPage ? (order ? source.searchPage(asked, undefined, order) : source.searchPage(asked)) : (order ? source.search(asked, order) : source.search(asked)).then((customers): CustomerPage => ({ customers }))).then(page => {
       if (mine !== request.current) return;
       setResults(page.customers); setTotal(page.total ?? null);
-      setLast({ page: 1, count: page.customers.length, total: page.total });
+      setLast({ page: 1, count: page.customers.length, total: page.total, sort: order, load: mine });
     }, cause => {
       if (mine === request.current) setError(searchErrorMessage(cause));
     }).finally(() => {
@@ -170,15 +172,14 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
 
   function loadMore(retrying = false) {
     if (!source?.searchPage || !last || searching || more === 'loading' || (more === 'failed' && !retrying)) return;
-    const { page, count, total } = last;
-    if (!count || (total === undefined ? count !== CUSTOMERS_PAGE_SIZE : page * CUSTOMERS_PAGE_SIZE >= total)) return;
+    if (allLoaded) return;
     const mine = request.current;
     setMore('loading');
-    source.searchPage(asked, page + 1).then(result => {
+    (last.sort ? source.searchPage(asked, last.page + 1, last.sort) : source.searchPage(asked, last.page + 1)).then(result => {
       if (mine !== request.current) return;
       setResults(rows => [...new Map([...rows, ...result.customers].map(c => [c.id, c])).values()]);
       setTotal(previous => result.total ?? previous);
-      setLast({ page: page + 1, count: result.customers.length, total: result.total ?? total });
+      setLast({ ...last, page: last.page + 1, count: result.customers.length, total: result.total ?? last.total });
       setMore(undefined);
     }, () => { if (mine === request.current) setMore('failed'); });
   }
@@ -220,7 +221,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       <Text testID="customers-error" accessibilityRole="alert" className="text-destructive">{error}</Text>
       <Button testID="customers-retry" variant="outline" onPress={retry}><Text>Try again</Text></Button>
     </View>
-  ) : searching ? (
+  ) : searching && results.length === 0 ? (
     // v2 customers/index.tsx:96 and data-table/skeleton.tsx:31-70,79-120: the header stays over placeholder rows, one
     // line per visible column, in a body that clips; a phone (v2's coarse pointer) has no header.
     <View testID="customers-skeleton" accessibilityLabel="Searching…" aria-busy className="flex-1 overflow-hidden">
@@ -240,7 +241,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     <EmptyState kind={asked ? 'no-results' : 'empty'} title={asked ? 'No customers match your search' : 'No customers yet'} description={asked ? undefined : 'Customers you add, and anyone who buys from you, will appear here.'} action={asked ? { label: 'Clear search', onPress: clear } : undefined} />
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
-      <CustomersList onEndReached={loadMore}>
+      <CustomersList key={last?.load /* a new first page is a new list, or near-end keeps the old one's memory */} onEndReached={loadMore}>
         {touchRows ? shown.map(c => (
           <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
@@ -270,7 +271,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         </>}
       </CustomersList>
   );
-  const listing = !error && !searching && results.length > 0;
+  const listing = !error && results.length > 0;
   const addButton = <IconButton testID="customers-add-button" accessibilityLabel="Add new customer" variant="ghost" accessibilityHint={createBlockedReason}
     disabled={createBlockedReason !== undefined} onPress={() => setAdding(true)}><AddCustomerIcon size={20} /></IconButton>;
 
