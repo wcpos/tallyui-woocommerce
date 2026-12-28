@@ -1173,7 +1173,8 @@ test('an edit of the phone alone reads the three pages again in order, and keeps
   await screen.findByTestId('customers-row-300');
   scrollTo(900, 2400);
   const jump = vi.fn();
-  screen.getByTestId('customers-body').scroll = jump;
+  const list = screen.getByTestId('customers-body');
+  list.scroll = jump;
   saveEdit('100', 'Phone number', '456');
   await editorClosed();
   for (const [i, customers] of [[edited, ...one.slice(1)], newTwo, three].entries()) {
@@ -1184,6 +1185,8 @@ test('an edit of the phone alone reads the three pages again in order, and keeps
   expect(rowIds()).toEqual(ids(one, three, newTwo));
   expect(searchPage).toHaveBeenCalledTimes(6);
   expect(jump).not.toHaveBeenCalled();
+  expect(screen.getByTestId('customers-body')).toBe(list);
+  expect(list.scrollTop).toBe(900);
   fireEvent.click(within(screen.getByTestId('customers-row-100')).getByTestId('customer-open-button'));
   expect((within(screen.getByTestId('edit-customer-dialog')).getByPlaceholderText('Phone number') as HTMLInputElement).value).toBe('456');
 });
@@ -1432,4 +1435,54 @@ test('a pressed head keeps the focus when the new first page arrives, and the li
   expect(screen.getByTestId('data-table-header-email')).toBe(head);
   expect(document.activeElement).toBe(head);
   expect(screen.getByTestId('customers-body').scrollTop).toBe(0);
+});
+
+test('a create that answers after Cancel and a cleared search loads the empty search, not the old one', async () => {
+  let created!: (customer: Customer) => void;
+  const create = vi.fn<CustomerSource['create']>(() => new Promise(resolve => { created = resolve; }));
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>(async query =>
+    query ? { customers: [gee, ada], total: 2 } : { customers: [bea], total: 1 });
+  render(<><CustomersScreen source={{ search: vi.fn(), searchPage, create }} onBack={vi.fn()} createBlockedReason={undefined} /><PortalHost /></>);
+  await screen.findByTestId('customers-row-11');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  await screen.findByTestId('customers-row-7');
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.change(screen.getByPlaceholderText('email@example.com'), { target: { value: 'new@example.com' } });
+  fireEvent.click(screen.getByTestId('customer-form-add'));
+  expect(create).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('customer-form-close'));
+  await screen.findByTestId('customers-row-7');
+  fireEvent.change(searchBox(), { target: { value: '' } });
+  await screen.findByTestId('customers-row-11');
+  expect(searchPage.mock.calls).toEqual([[''], ['gee'], ['gee'], ['']]);
+  await act(async () => { created({ ...gee, id: '12' }); });
+  await screen.findByTestId(/^customers-row-\d+$/);
+  expect(searchPage.mock.calls.slice(4)).toEqual([['']]);
+  expect(rowIds()).toEqual(['11']);
+});
+
+test('a save whose reload fails over an empty list says so, and Try again reads page 1', async () => {
+  stubMatchMedia({ ...FINE });
+  const again = deferred();
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...gee, phone: '456' });
+  const found = { customers: [gee], total: 1 };
+  const searchPage = renderEditable(update, { customers: [bea], total: 1 }, found, again.promise, new Error('Offline'), found);
+  await screen.findByTestId('customers-row-11');
+  fireEvent.change(searchBox(), { target: { value: 'gee' } });
+  await screen.findByTestId('customers-row-7');
+  saveEdit('7', 'Phone number', '456');
+  await editorClosed();
+  // The row is opened again before the first reload answers without it.
+  fireEvent.click(within(screen.getByTestId('customers-row-7')).getByTestId('customer-open-button'));
+  await again.resolve({ customers: [], total: 0 });
+  expect(screen.getByTestId('no-data-message-title').textContent).toBe('No customers match your search');
+  fireEvent.change(within(screen.getByTestId('edit-customer-dialog')).getByPlaceholderText('Phone number'), { target: { value: '789' } });
+  fireEvent.click(screen.getByTestId('customer-editor-save'));
+  await editorClosed();
+  expect((await screen.findByTestId('customers-error')).textContent).toBe("Could not reach the store's customers: Offline");
+  await act(async () => {});
+  fireEvent.click(screen.getByTestId('customers-retry'));
+  await screen.findByTestId('customers-row-7');
+  expect(screen.queryByTestId('customers-error')).toBeNull();
+  expect(searchPage.mock.calls.slice(1)).toEqual(Array(4).fill(['gee', undefined, byLast]));
 });

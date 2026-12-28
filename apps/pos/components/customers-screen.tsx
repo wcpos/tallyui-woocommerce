@@ -125,6 +125,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [more, setMore] = useState<'loading' | 'failed'>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   // Restore the last sort even when its column is hidden.
   const [sort, setSort] = useState<CustomerSort>(() =>
     loadAreaSort('customers', CUSTOMERS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_CUSTOMER_SORT));
@@ -141,7 +142,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
   // The list's one generation (`n`): an answer to an older one changes nothing. It is to hold `pages` pages; `read` of them
   // were read, `all` once the last one was. `held` is how many the screen shows: 0 until the first page of a new search or
-  // order, and a save keeps it.
+  // order and while the list is empty, and a save keeps it.
   const request = useRef({ n: 0, source, asked: '', order: undefined as ReturnType<typeof storeSort>, held: 0, pages: 1, rows: [] as Customer[], read: 0, total: undefined as number | undefined, all: false });
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158); the search placeholders follow the row they stand in for.
@@ -153,7 +154,9 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   // '' is the default list; one typed character keeps it rather than loading it again.
   const asked = query.length < MIN_QUERY_CHARS ? '' : query;
 
-  useLayoutEffect(retry, [source, asked]); // Before a scroll can reach loadMore with the new search and the old page.
+  useLayoutEffect(() => { // Before a scroll can reach loadMore with the new search and the old page.
+    setResults([]); setTotal(null); load({ source, asked, order: storeSort(sort, source?.sorts) });
+  }, [source, asked, attempt]);
 
   // The next generation. With `first` it starts a list at page 1; without, it reads the same pages of the same list again.
   function load(first?: Partial<typeof request.current>) {
@@ -163,7 +166,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
     setSearching(true);
     readPages();
   }
-  function retry() { setResults([]); setTotal(null); load({ source, asked, order: storeSort(sort, source?.sorts) }); }
+  function retry() { setAttempt(n => n + 1); } // A late create calls an old render's: the effect loads what is on the screen now.
   // Reads the generation's next page once the one before it was read, up to `pages`; the screen takes them in one step.
   function readPages(mine = request.current, rows = mine.rows, page = mine.read + 1) {
     const { source, asked, order } = mine;
@@ -175,7 +178,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       Object.assign(mine, { total, all: !customers.length || (total === undefined ? customers.length !== CUSTOMERS_PAGE_SIZE : page * CUSTOMERS_PAGE_SIZE >= total) });
       if (!mine.all && page < mine.pages) return readPages(mine, got, page + 1);
       setResults(got); setTotal(total ?? null); if (!mine.held) setList(mine.n);
-      Object.assign(mine, { rows: got, read: page, held: page });
+      Object.assign(mine, { rows: got, read: page, held: got.length && page });
       setMore(undefined); setSearching(false);
     }, cause => {
       if (mine === request.current) { setSearching(false); if (mine.held) setMore('failed'); else setError(searchErrorMessage(cause)); }
