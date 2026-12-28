@@ -563,7 +563,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
         );
       })() : null}
-      {outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status"><SyncStatus state={outbox.state} /></View> : null}
+      {outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
+        <SyncStatus state={outbox.state} />
+        {outbox.storeUnread && <Text testID="sync-status-store-unread" className="px-4 pb-2 text-xs text-muted-foreground">
+          This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers.
+        </Text>}
+      </View> : null}
     </View>
   );
 

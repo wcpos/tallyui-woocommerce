@@ -102,6 +102,15 @@ test('orderRowCells names the customer as v2: email, then "ID: {id}", then Guest
   expect(orderRowCells({ kind: 'local', order: posOrder({ customer: { id: '12' } }) }, now).customer).toBe('ID: 12');
 });
 
+test('a till row names its customer as the receipt: billing name, shipping name, name, then email', () => {
+  const till = (customer: PosOrder['customer']) => orderRowCells({ kind: 'local', order: posOrder({ customer }) }, now).customer;
+  const email = 'vera@example.invalid', billing = { firstName: 'Vera', lastName: 'Vat' };
+  expect(till({ email, billing })).toBe('Vera Vat');
+  expect(till({ email, shipping: { firstName: 'Sam', lastName: 'Ship' } })).toBe('Sam Ship');
+  expect(till({ name: 'Olga Other', email, billing })).toBe('Vera Vat');
+  expect(till({ email })).toBe(email);
+});
+
 test("a till row's day comes from its createdAt", () => {
   const cells = orderRowCells({ kind: 'local', order: posOrder({ createdAt: at(2026, 11, 9, 9, 5) }) }, now);
   expect(cells.day).toBe('Yesterday');

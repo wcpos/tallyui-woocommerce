@@ -2,16 +2,13 @@ import { sameOrderEditTaxIds, type OrderEditAddress, type OrderEditSnapshot } fr
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { deepEqual } from 'rxdb/plugins/utils';
+import { person } from './customer-name';
 
 const parts = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
 
 function address(value?: OrderEditAddress) {
   const entries = parts.flatMap(key => value?.[key] ? [[key, value[key]]] : []);
   return entries.length ? Object.fromEntries(entries) : undefined;
-}
-
-function person(value?: OrderEditAddress) {
-  return [value?.firstName?.trim(), value?.lastName?.trim()].filter(Boolean).join(' ');
 }
 
 export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrder['customer'] {
@@ -24,13 +21,31 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
 
   const id = customer?.id ?? null;
   const billingName = person(bill);
-  const same = id === (old?.id ?? null) &&
-    (id !== null || !billingName || billingName === (old?.name?.trim() || person(old?.billing)));
+  // A guest's name from the store stays only in the address, so clearing it there clears it here.
+  // A name the store had is the store's to clear. On a sale sent without its addresses,
+  // a name the till had, typed again in the Edit tab and then cleared, still prints.
+  const version = held.sentVersion ?? 0;
+  const codeOnly = held.coupons?.some(coupon => !coupon.carried && !coupon.lines);
+  const sentAddresses = (version >= 11 && !codeOnly) || (version >= 8 && !!held.taxAddress);
+  const oldName = old?.name?.trim();
+  const storeHadName = sentAddresses && ((!!bill && oldName === person(old?.billing)) ||
+    (!!ship && oldName === person(old?.shipping)));
+  const cleared = !!bill && !billingName && !!person(old?.billing) && sentAddresses;
+  const billingEmail = bill?.email?.trim().toLowerCase();
+  const company = bill?.company?.trim();
+  const sameGuest = billingName
+    ? billingName === (old?.name?.trim() || person(old?.billing) || person(old?.shipping))
+    : !cleared && (!billingEmail || billingEmail === old?.email?.trim().toLowerCase()) &&
+      (!company || company === old?.billing?.company?.trim());
+  const same = id === (old?.id ?? null) && (id !== null || sameGuest);
   const billing = address(bill), shipping = address(ship);
-  if (!id && !billing && !shipping && !bill?.email && held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
+  // The till keeps a buyer it had to leave out, unless the store had an address of theirs: that is the store's to clear.
+  if (!(sentAddresses && (old?.billing || old?.shipping)) && !storeHadName && !id && !billing && !shipping && !bill?.email &&
+    held.localWarnings?.some(w => w.code === 'customer_omitted')) return old;
 
   const email = bill ? bill.email : same && old?.email;
-  const name = billingName || (same && old?.name) || person(ship);
+  const kept = same && !cleared && !storeHadName && old?.name;
+  const name = id ? billingName || kept || person(ship) : kept;
   const taxIds = snapshot.taxIds === undefined ? (same ? old?.taxIds : undefined)
     : sameOrderEditTaxIds(snapshot.taxIds, old?.taxIds ?? []) ? old?.taxIds
     : snapshot.taxIds.map(({ type, value, country, label }) => ({ type, value,

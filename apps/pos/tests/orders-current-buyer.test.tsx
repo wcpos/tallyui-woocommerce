@@ -114,6 +114,22 @@ test('the reprint and email use Tess and the till keeps its own amounts and paym
   expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(tess.email);
 });
 
+test.each([
+  { company: 'Vat Ltd', email: vera.email },
+  { company: 'Town Ltd', email: tess.email },
+])('the receipt for $company leaves off the cleared guest name', async billingAddress => {
+  const customer = { name: vera.name, email: vera.email, taxIds: vera.taxIds, billing: { ...vera.billing, company: 'Vat Ltd' } };
+  buyer.mockResolvedValueOnce({ customer: { id: null, label: 'Guest' }, billingAddress });
+  await setup({ row: { ...sale, customer, sentVersion: 12 } });
+  open();
+  const area = await screen.findByTestId('receipt-print-area');
+  expect(area.textContent?.replace(billingAddress.company, '')).not.toMatch(/Vera|Vat/);
+  if (billingAddress.email === tess.email) {
+    fireEvent.click(screen.getByTestId('receipt-email-button'));
+    expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(tess.email);
+  }
+});
+
 test('Back during the check closes it and the late answer cannot open a receipt', async () => {
   let answer!: (snapshot: OrderEditSnapshot) => void;
   buyer.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
