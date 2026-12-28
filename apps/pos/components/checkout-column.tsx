@@ -14,9 +14,10 @@ import { heldMinor, TenderPane, type useSingleSave } from './tender-pane';
 
 /** Close and Escape: a tender with a held payment asks first; an untaken Card preset goes, so only held payments are listed and voided. */
 export function leaveCheckout(sale: ReturnType<typeof useSale>, multi: boolean, requestCancel: () => void): void {
+  if (sale.saving) return;
   if (multi) return requestCancel();
   if (heldMinor(sale.order.payments) === 0) return sale.cancelTender();
-  if (!sale.saving) sale.setTender(null);
+  sale.setTender(null);
   requestCancel();
 }
 
