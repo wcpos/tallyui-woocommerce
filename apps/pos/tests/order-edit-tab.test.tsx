@@ -745,7 +745,7 @@ function expectReadOnly(label: string, reason: string) {
 
 const unsent = 'This till has not finished sending this sale. Its status can be changed after that.';
 const refused = 'The store refused this sale. Send it again from Health, Database first.';
-const absent = "This till has no record of taking this sale. Change its status in the store's admin.";
+const absent = "This till has no record of taking this sale. Its payment may still be waiting on another till or under another cashier, so check there first.";
 const sale: PosOrder = {
   id: pendingOrder.clientOrderId, commandId: crypto.randomUUID(), syncStatus: 'pending',
   createdAt: '2026-10-15T10:00:00.000Z', updatedAt: '2026-10-15T10:00:00.000Z',

@@ -18,7 +18,7 @@ export function OrderEditTab({ connector, context, order, storageDegraded, canEd
     : {
       unsent: 'This till has not finished sending this sale. Its status can be changed after that.',
       refused: 'The store refused this sale. Send it again from Health, Database first.',
-      absent: "This till has no record of taking this sale. Change its status in the store's admin.",
+      absent: "This till has no record of taking this sale. Its payment may still be waiting on another till or under another cashier, so check there first.",
       unknown: "This till can't check its own sales right now. Try again in a moment.",
     }[sale];
   const options = {
