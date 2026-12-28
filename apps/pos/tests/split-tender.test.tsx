@@ -232,6 +232,7 @@ test('the existing outbox transport sees a catalogue capability that arrives lat
   const catalogue = vi.spyOn(CatalogueContext, 'useCatalogue').mockReturnValue({ catalogue: null, products: [], status: 'starting' });
   // connector 5.6.1 reads /site (stock WCPOS 1.10.20) and /status, which must advertise order_payments_list for a split.
   const fetchStub = vi.fn<typeof fetch>(async input => String(input).endsWith('/site') ? Response.json({ wcpos_version: '1.10.20' })
+    : String(input).endsWith('/stores') ? Response.json(stores)
     : String(input).endsWith('/payment-methods') ? new Response(null, { status: 404 })
     : String(input).endsWith('/status') ? Response.json({ capabilities: ['order_payments_list'] }) : Response.json({
     document: { id: 115, status: 'completed', total: '6.000000' }, currentRevision: 'r1',
