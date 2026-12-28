@@ -27,6 +27,26 @@ export function ownerToken(owner: Session, getLive: () => Session | null): () =>
   };
 }
 
+/** The body when it is a JSON object. Reads a clone, so the response keeps its own. */
+async function jsonObject(response: Response): Promise<Record<string, unknown> | undefined> {
+  const body = await response.clone().json().catch(() => undefined);
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : undefined;
+}
+
+// A sale with several payments asks /status before it goes out. A dead answer becomes a 500 here, because the outbox passes
+// over a sale the store fails, but not over a lost connection. When /site rejects as well, the connection is lost.
+const sendFetch: typeof fetch = async (input, init) => {
+  const url = String(input);
+  if (!url.endsWith('/status')) return globalThis.fetch(input, init);
+  let response: Response | undefined;
+  try {
+    response = await globalThis.fetch(input, init);
+  } catch {
+    await globalThis.fetch(url.replace(/status$/, 'site'), init);
+  }
+  return response && (!response.ok || await jsonObject(response)) ? response : new Response(null, { status: 500 });
+};
+
 export function orderTransport(session: Session, getToken: () => string): CommandTransport<OrderCreateEnvelope> & {
   readCapabilities(): Promise<ServerCapabilities | undefined>;
 } {
@@ -36,7 +56,7 @@ export function orderTransport(session: Session, getToken: () => string): Comman
   const getHeaders = () => connector.auth.getHeaders({ token: getToken() });
   let statusFailures = 0, statusFailedAt = 0;
   return {
-    ...createWooCommandTransport({ baseUrl, getHeaders }),
+    ...createWooCommandTransport({ baseUrl, getHeaders, fetch: sendFetch }),
     async readCapabilities() {
       // The connector also reports 3 when either of these requests fails.
       let status = false, site = false, assumed = false;
@@ -50,8 +70,8 @@ export function orderTransport(session: Session, getToken: () => string): Comman
               throw error;
             });
             if (response.ok && (url.endsWith('/status') || url.endsWith('/site'))) {
-              const body = await response.clone().json().catch(() => undefined);
-              if (body && typeof body === 'object' && !Array.isArray(body)) {
+              const body = await jsonObject(response);
+              if (body) {
                 if (url.endsWith('/status')) status = true;
                 else site = typeof body.wcpos_version === 'string' && body.wcpos_version.length > 0;
               }

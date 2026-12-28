@@ -371,6 +371,12 @@ async function sellAt({ order, site, status = () => new Response('{}', { status:
   await act(async () => { recorded = box.record(order); });
   return {
     box: () => box, endPause,
+    // Ends the pause and runs the clock into the next one.
+    async nextPause() {
+      const ended = box.state.nextAttemptAt;
+      await endPause();
+      await until(() => box.state.nextAttemptAt !== undefined && box.state.nextAttemptAt !== ended);
+    },
     pushes: () => calls('/push/orders').map(([, init]) => JSON.parse(init!.body as string)),
     // Runs the clock into the pause after the nth failed read.
     async fail(read: number) {
@@ -386,7 +392,7 @@ const billing = { country: 'DE', city: 'Berlin', postcode: '10115' };
 const shipping = { country: 'AT', city: 'Wien', postcode: '1010' };
 const taxIds = [{ type: 'eu_vat', value: 'DE123456789' }];
 
-function sale(customer: { shipping?: typeof shipping; taxIds?: typeof taxIds }, options: Parameters<typeof finalizeOrder>[1]) {
+function sale(customer: { shipping?: typeof shipping; taxIds?: typeof taxIds }, options: Parameters<typeof finalizeOrder>[1], cardMinor = 0) {
   const builder = createOrderBuilder({
     currency: 'USD', taxContext: { getTaxRatePpm: () => 0, getTaxRates: () => [], pricesIncludeTax: false,
       rounding: { granularity: 'woocommerce', roundAtSubtotal: false } },
@@ -396,7 +402,8 @@ function sale(customer: { shipping?: typeof shipping; taxIds?: typeof taxIds }, 
   });
   builder.setCustomer({ id: '7', name: 'Alex', billing, ...customer });
   builder.setNote('Leave at the door');
-  builder.addPayment({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 });
+  builder.addPayment({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 - cardMinor });
+  if (cardMinor) builder.addPayment({ method: 'external', amountMinor: cardMinor });
   return finalizeOrder(builder.getSnapshot(), options);
 }
 
@@ -461,4 +468,18 @@ test('an offline till is not stuck on the store until it is online again', async
   act(() => { window.dispatchEvent(new Event('online')); });
   expect(till.box().storeStuck).toBe(true);
   expect(till.pushes()).toHaveLength(0);
+});
+
+test('a split sale waits on a /status that rejects, and the cash sale behind it goes out', async () => {
+  const options = { capabilities: { orderCreate: 7, multiplePayments: true } };
+  const split = sale({}, options, 800);
+  const till = await sellAt({ order: split, site: () => '1.10.20', status: () => { throw new TypeError('Failed to fetch'); } });
+  for (const read of [1, 2, 3]) await till.fail(read);
+  const cash = sale({}, options);
+  await act(async () => { await till.box().record(cash); });
+  // The fourth read lets sales go. After five failed sends the outbox sends one sale at a time: the split one, then the cash one.
+  for (let pause = 0; pause < 10 && !till.pushes().length; pause++) await till.nextPause();
+  expect(till.pushes().map(push => push.mutationId)).toEqual([cash.commandId]);
+  expect((await till.box().orders!.findOne(cash.id).exec())?.syncStatus).toBe('applied');
+  expect((await till.box().orders!.findOne(split.id).exec())?.syncStatus).toBe('pending');
 });

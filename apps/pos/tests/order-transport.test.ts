@@ -245,6 +245,40 @@ test('two tenders are rejected when the store does not advertise order_payments_
   expect(fetchStub).not.toHaveBeenCalled();
 });
 
+describe('a split sale with a dead /status (#855)', () => {
+  const rejects = (): Response => { throw new TypeError('Failed to fetch'); };
+  const site = () => Response.json({ wcpos_version: '1.10.20' });
+  const unknown = { kind: 'retry', reason: 'store_status_unknown' };
+
+  // The connector reads /site once before /status; a second read asks whether the connection is lost.
+  // S5, a healthy /status, is 'sends two tenders when the store advertises order_payments_list' and T2 below.
+  test.each<{ row: string; status: () => Response; secondSite?: () => Response; expected: object; siteReads: number }>([
+    { row: 'S1 /status []', status: () => Response.json([]), expected: unknown, siteReads: 1 },
+    { row: 'S2 /status HTML', status: () => new Response('<html>Blocked</html>'), expected: unknown, siteReads: 1 },
+    { row: 'S3 /status rejects', status: rejects, expected: unknown, siteReads: 2 },
+    { row: 'S4 /status and then /site reject', status: rejects, secondSite: rejects, expected: { kind: 'retry', reason: 'network' }, siteReads: 2 },
+    { row: 'S6 /status {}', status: () => Response.json({}), siteReads: 1, expected: { kind: 'results', results: [{
+      status: 'rejected', error: { code: 'invalid_payload', message: 'WooCommerce orders take one payment.' },
+    }] } },
+    { row: 'S7 /status 401', status: () => new Response('{}', { status: 401 }), expected: { kind: 'unauthorized' }, siteReads: 1 },
+  ])('$row', async ({ status, secondSite = site, expected, siteReads }) => {
+    envelope.payload.payments = [
+      { clientPaymentId: 'cash', method: 'cash', amountMinor: 200 },
+      { clientPaymentId: 'card', method: 'external', amountMinor: 400 },
+    ];
+    let reads = 0;
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const url = String(args[0]);
+      if (url === `${session.site.wcposApiUrl}/status`) return status();
+      if (url === `${session.site.wcposApiUrl}/site`) return ++reads === 1 ? site() : secondSite();
+      return fetchStub(...args);
+    });
+    await expect(orderTransport(session, () => 't1').send([envelope])).resolves.toMatchObject(expected);
+    expect(reads).toBe(siteReads);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+});
+
 describe('ADR-094 cash rounding', () => {
   function espresso(amount: number) {
     const builder = createOrderBuilder({
@@ -406,6 +440,9 @@ describe('readCapabilities with a dead /status (#855)', () => {
     // Reads 7 to 9 stay unread, so the six before them counted nothing.
     { row: '10 /stores 500 for six reads', stores: read => read > 6 ? Response.json(stores) : http(500)(read), status: http(500),
       site: plugin('2.0.11'), gives: [none, none, none, none, none, none, none, none, none, 14], assumed: true },
+    { row: '11 three failures in 40 s', status: http(500), site: plugin('2.0.11'), at: [0, 20, 40, 60], gives: [none, none, none, 14], assumed: true },
+    { row: '12 a 401 starts the count again', status: read => http(read === 4 ? 401 : 500)(read), site: plugin('2.0.11'),
+      gives: [none, none, none, none, none, none, none, 14], assumed: true },
   ])('row $row', async ({ stores: storesAnswer = () => Response.json(stores), status, site, at = USUAL, gives, assumed }) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const start = Date.now();
