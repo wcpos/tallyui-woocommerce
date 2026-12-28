@@ -244,6 +244,7 @@ test('a quantity typed by hand on the open keypad still applies with Enter (#794
 test('a four-digit scan closes the quantity keypad before its Enter (6.60.0)', () => {
   openShortCodeTill();
   openLineQuantity('Cold Brew');
+  expect(screen.getByTestId('quantity-popover').contains(document.activeElement)).toBe(true);
   vi.useFakeTimers();
   const press = (key: string) => act(() => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));

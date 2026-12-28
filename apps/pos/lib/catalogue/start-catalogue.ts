@@ -55,8 +55,8 @@ export interface Catalogue {
   cadence: SyncCadenceRunner;
   // The products replication's notice; it follows the replication across clearAndSync.
   notice$: Observable<SyncNotice | undefined>;
-  // False until the first products sync resolves. A products or coupons reset sets it false again until that
-  // collection's records are stored again; with both reset, until the later one is back.
+  // False until the first products sync resolves, or with no product held until they are stored. A products or coupons
+  // reset sets it false again until that collection's records are stored again; with both reset, until the later one is back.
   productsReady$: Observable<boolean>;
   // v2's Clear and Refresh: empties the collection, drops its checkpoint and check state, downloads it again.
   // Resolves once the records are stored again, rejects when the store refuses them, and stays pending when stop()
@@ -141,6 +141,8 @@ export async function startCatalogue(
   const { pullBatchSize } = cadenceProfile;
   const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };
   const couponOptions = { collection: db.coupons, adapter: connector.replication!.coupons!, context, pullBatchSize };
+  // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
+  const noProducts = !await db.products.findOne().exec();
   // A collection that was ever reset resumes under its generation's checkpoint.
   let replication = startReplication({ ...productOptions, generation: await replicationGeneration(db.products) });
   let couponReplication = startReplication({ ...couponOptions, generation: await replicationGeneration(db.coupons) });
@@ -175,7 +177,7 @@ export async function startCatalogue(
     const end = () => { if (waiting.get(name) === state) back(name); };
     void synced.then(end, end);
   }
-  watchReady('products', replication, replication.awaitInitialReplication());
+  watchReady('products', replication, noProducts ? downloaded('products', replication) : replication.awaitInitialReplication());
   let stopped = false;
   const resets = new Map<string, Promise<void>>();
   // stop() waits for these, the swaps of a replication, but not for a re-download.

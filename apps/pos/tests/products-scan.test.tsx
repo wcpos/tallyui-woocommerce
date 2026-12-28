@@ -164,13 +164,15 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
   const before = trigger.textContent;
   fireEvent.click(trigger);
   expect(screen.getByTestId('product-edit-basePrice-dialog').contains(document.activeElement)).toBe(true);
-  // The keypad has to go before the screen acts on the code: an Escape after it could close what the scan opened.
+  // The keypad has to go before the screen acts on the code: at the last digit, not by an Escape that could close what the scan opened.
   const toastsAtEscape: number[] = [];
   const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') toastsAtEscape.push(getToasts().length); };
   document.addEventListener('keydown', listen, true);
+  let beforeEnter: unknown;
   vi.useFakeTimers();
   try {
     for (const key of [...'4711', 'Enter']) {
+      if (key === 'Enter') beforeEnter = { keypad: screen.queryByTestId('product-edit-basePrice-keypad'), toasts: getToasts().length };
       act(() => {
         document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         vi.advanceTimersByTime(5);
@@ -180,7 +182,8 @@ test('a four-digit scan closes an open product price keypad and sends nothing to
     vi.useRealTimers();
     document.removeEventListener('keydown', listen, true);
   }
-  expect(toastsAtEscape).toEqual([0]);
+  expect(beforeEnter).toEqual({ keypad: null, toasts: 0 });
+  expect(toastsAtEscape.filter(count => count > 0)).toEqual([]);
   expect(screen.queryByTestId('product-edit-basePrice-keypad')).toBeNull();
   expect(edit.commit).not.toHaveBeenCalled();
   expect(trigger.textContent).toBe(before);

@@ -844,3 +844,56 @@ test('R15 (refused records): a 403 that comes after stop() leaves the call pendi
   await settle();
   expect(ended).not.toHaveBeenCalled();
 });
+
+/** Starts a till whose start checks pass while the store refuses (401) every product request with the first token. */
+async function startRefused(storage = getRxStorageMemory()) {
+  const store = fakeStore({});
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => new URL(String(input)).pathname.endsWith('/products')
+    && new Headers(init?.headers).get('Authorization') === 'Bearer t1' ? refused(401) : store(String(input), init)));
+  const catalogue = await startCatalogue(session, { storage });
+  // The sign-in hold stands, and the first sync has ended on its empty page.
+  await vi.waitFor(async () => expect(await firstValueFrom(catalogue.notice$)).toMatchObject({ fixedBy: 'till' }));
+  await catalogue.replication.awaitInitialReplication();
+  await settle();
+  return catalogue;
+}
+const allIds = products.map(product => product.id).sort((a, b) => a - b);
+const heldIds = async (catalogue: Catalogue) => (await productIds(catalogue)).sort((a, b) => a - b);
+
+test('a first download the store refuses (401) is not ready until the products are stored', async () => {
+  const catalogue = await startRefused();
+  try {
+    expect(await heldIds(catalogue)).toEqual([]);
+    expect(await firstValueFrom(catalogue.productsReady$)).toBe(false);
+    catalogue.setAccessToken('t2');
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual(allIds);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a till that holds products is ready although the store refuses (401) their next download', async () => {
+  const storage = getRxStorageMemory();
+  vi.stubGlobal('fetch', fakeStore({}));
+  const first = await startCatalogue(session, { storage });
+  await first.replication.awaitInitialReplication().finally(() => first.stop());
+  const catalogue = await startRefused(storage);
+  try {
+    expect(await firstValueFrom(catalogue.productsReady$)).toBe(true);
+    expect(await heldIds(catalogue)).toEqual(allIds);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('a store without products is ready once its first download ends', async () => {
+  vi.stubGlobal('fetch', fakeStore({ productList: () => [] }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    await firstValueFrom(catalogue.productsReady$.pipe(filter(Boolean)));
+    expect(await heldIds(catalogue)).toEqual([]);
+  } finally {
+    await catalogue.stop();
+  }
+});
