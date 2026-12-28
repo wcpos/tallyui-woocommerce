@@ -80,7 +80,7 @@ test.each([['single-payment push (1.10.20)', '1.10.20'], ['ledger push (2.0.3)',
     builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
     const order = finalizeOrder(builder.getSnapshot(), { registerId: 'web', cashierRef: '2', capabilities });
     const envelope = toOrderCreateEnvelope(order, 'test-device', 1, { maxVersion: capabilities.orderCreate });
-    const result = await orderTransport(session, () => 't1', () => true, () => true)
+    const result = await orderTransport(session, () => 't1')
       .send([envelope], { local: { orders: new Map([[envelope.id, order]]) } });
 
     const push = fetchStub.mock.calls.find(([input]) => String(input).endsWith('/push/orders'));
