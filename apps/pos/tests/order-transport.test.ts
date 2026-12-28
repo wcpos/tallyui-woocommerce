@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readWooCapabilities } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import { woocommerceCoupons } from '@tallyui/core';
-import { createOrderBuilder, finalizeOrder, toOrderCreateEnvelope } from '@tallyui/pos';
+import { createOrderBuilder, finalizeOrder, outboxLogger, toOrderCreateEnvelope } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { CashierChangedError, orderTransport, ownerToken } from '../lib/sale/order-transport';
+import stores from './fixtures/stores.json';
 
 const session: Session = {
   site: {
@@ -244,6 +245,40 @@ test('two tenders are rejected when the store does not advertise order_payments_
   expect(fetchStub).not.toHaveBeenCalled();
 });
 
+describe('a split sale with a dead /status (#855)', () => {
+  const rejects = (): Response => { throw new TypeError('Failed to fetch'); };
+  const site = () => Response.json({ wcpos_version: '1.10.20' });
+  const unknown = { kind: 'retry', reason: 'store_status_unknown' };
+
+  // The connector reads /site once before /status; a second read asks whether the connection is lost.
+  // S5, a healthy /status, is 'sends two tenders when the store advertises order_payments_list' and T2 below.
+  test.each<{ row: string; status: () => Response; secondSite?: () => Response; expected: object; siteReads: number }>([
+    { row: 'S1 /status []', status: () => Response.json([]), expected: unknown, siteReads: 1 },
+    { row: 'S2 /status HTML', status: () => new Response('<html>Blocked</html>'), expected: unknown, siteReads: 1 },
+    { row: 'S3 /status rejects', status: rejects, expected: unknown, siteReads: 2 },
+    { row: 'S4 /status and then /site reject', status: rejects, secondSite: rejects, expected: { kind: 'retry', reason: 'network' }, siteReads: 2 },
+    { row: 'S6 /status {}', status: () => Response.json({}), siteReads: 1, expected: { kind: 'results', results: [{
+      status: 'rejected', error: { code: 'invalid_payload', message: 'WooCommerce orders take one payment.' },
+    }] } },
+    { row: 'S7 /status 401', status: () => new Response('{}', { status: 401 }), expected: { kind: 'unauthorized' }, siteReads: 1 },
+  ])('$row', async ({ status, secondSite = site, expected, siteReads }) => {
+    envelope.payload.payments = [
+      { clientPaymentId: 'cash', method: 'cash', amountMinor: 200 },
+      { clientPaymentId: 'card', method: 'external', amountMinor: 400 },
+    ];
+    let reads = 0;
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const url = String(args[0]);
+      if (url === `${session.site.wcposApiUrl}/status`) return status();
+      if (url === `${session.site.wcposApiUrl}/site`) return ++reads === 1 ? site() : secondSite();
+      return fetchStub(...args);
+    });
+    await expect(orderTransport(session, () => 't1').send([envelope])).resolves.toMatchObject(expected);
+    expect(reads).toBe(siteReads);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+});
+
 describe('ADR-094 cash rounding', () => {
   function espresso(amount: number) {
     const builder = createOrderBuilder({
@@ -373,5 +408,60 @@ describe('ADR-094 cash rounding', () => {
     builder.addPayment({ method: 'cash', amountMinor: 505 }, { minor: 2 });
     await expect(send(builder)).resolves.toMatchObject(expected);
     expect(fetchStub).not.toHaveBeenCalled();
+  });
+});
+
+describe('readCapabilities with a dead /status (#855)', () => {
+  // What an endpoint answers at the nth read, counted from 1.
+  type Answer = (read: number) => Response;
+  const http = (status: number, body = '{}'): Answer => () => new Response(body, { status });
+  const rejects: Answer = () => { throw new TypeError('Offline'); };
+  const plugin = (version: string): Answer => () => Response.json({ wcpos_version: version });
+  const none = undefined;
+  // Seconds after the first read: the first four follow the pauses of store-version.ts.
+  const USUAL = [0, 5, 15, 35, 75, 135, 195, 255, 315, 375];
+
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  test.each<{ row: string; stores?: Answer; status: Answer; site: Answer; at?: number[]; gives: (number | undefined)[]; assumed?: boolean }>([
+    { row: '1 /status 500', status: http(500), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '2 four quick reads', status: http(500), site: plugin('2.0.11'), at: [0, 2, 5, 10, 31], gives: [none, none, none, none, 14], assumed: true },
+    { row: '3a /status 403', status: http(403), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '3b /status HTML', status: http(200, '<html>Blocked</html>'), site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '3c /status rejects', status: rejects, site: plugin('2.0.11'), gives: [none, none, none, 14], assumed: true },
+    { row: '4 /status 401', status: http(401), site: plugin('2.0.11'), gives: [none, none, none, none, none, none] },
+    { row: '5 /status answers once', status: read => http(read === 4 ? 200 : 500, '{"capabilities":[]}')(read), site: plugin('2.0.11'),
+      gives: [none, none, none, 14, none, none, none] },
+    { row: '6 /site 500 for six reads', status: http(500), site: read => (read > 6 ? plugin('2.0.11') : http(500))(read),
+      gives: [none, none, none, none, none, none, 14], assumed: true },
+    { row: '7 2.0.5 takes no note', status: http(500), site: plugin('2.0.5'), gives: [none, none, none, none, none, none] },
+    { row: '8 1.10.19 takes no note', status: http(500), site: plugin('1.10.19'), gives: [none, none, none, none, none, none] },
+    { row: '9 1.10.20', status: http(500), site: plugin('1.10.20'), gives: [none, none, none, 7], assumed: true },
+    // Reads 7 to 9 stay unread, so the six before them counted nothing.
+    { row: '10 /stores 500 for six reads', stores: read => read > 6 ? Response.json(stores) : http(500)(read), status: http(500),
+      site: plugin('2.0.11'), gives: [none, none, none, none, none, none, none, none, none, 14], assumed: true },
+    { row: '11 three failures in 40 s', status: http(500), site: plugin('2.0.11'), at: [0, 20, 40, 60], gives: [none, none, none, 14], assumed: true },
+    { row: '12 a 401 starts the count again', status: read => http(read === 4 ? 401 : 500)(read), site: plugin('2.0.11'),
+      gives: [none, none, none, none, none, none, none, 14], assumed: true },
+  ])('row $row', async ({ stores: storesAnswer = () => Response.json(stores), status, site, at = USUAL, gives, assumed }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
+    const warn = vi.spyOn(outboxLogger, 'warn').mockImplementation(() => {});
+    let read = 0;
+    vi.stubGlobal('fetch', async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
+      return (url.endsWith('/stores') ? storesAnswer : url.endsWith('/status') ? status : site)(read);
+    });
+    const transport = orderTransport(session, () => 't1');
+    const answers: Awaited<ReturnType<typeof transport.readCapabilities>>[] = [];
+    for (read = 1; read <= gives.length; read++) {
+      vi.setSystemTime(start + at[read - 1] * 1000);
+      answers.push(await transport.readCapabilities());
+    }
+    expect(answers.map(answer => answer?.orderCreate)).toEqual(gives);
+    for (const answer of answers) {
+      expect(answer?.customLineFacts).toEqual(answer?.orderCreate === 14 ? { virtual: true, downloadable: true } : undefined);
+    }
+    expect(warn.mock.calls).toEqual(assumed ? [["The store's status could not be read, so its plugin version decides"]] : []);
   });
 });

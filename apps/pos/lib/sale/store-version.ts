@@ -15,10 +15,11 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
   let wake: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
-  let waiting: { nextAt: number | undefined } | undefined;
+  // failed: the failed reads in a row of this wait.
+  let waiting: { nextAt: number | undefined; failed: number } | undefined;
 
   function setWaiting(next: typeof waiting) {
-    if (waiting === next || (waiting && next && waiting.nextAt === next.nextAt)) return;
+    if (waiting === next || (waiting && next && waiting.nextAt === next.nextAt && waiting.failed === next.failed)) return;
     waiting = next;
     for (const listener of listeners) listener();
   }
@@ -30,6 +31,7 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
     const promise = new Promise<number>(done => { resolve = done; });
     pending = promise;
     let delay = 0;
+    let failed = 0;
     let signalled = false;
 
     async function attempt() {
@@ -37,7 +39,7 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
       timer = undefined;
       let catalogue = known();
       if (!trusted(catalogue) && !saved) {
-        if (delay) setWaiting({ nextAt: undefined });
+        if (delay) setWaiting({ nextAt: undefined, failed });
         let answer: Capabilities;
         try { answer = await read(); } catch { answer = undefined; }
         if (pending !== promise) return;
@@ -54,11 +56,12 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
         return;
       }
       if (!delay) outboxLogger.warn('The store could not be read, so new sales wait');
+      failed++;
       delay = Math.min(delay * 2 || 5_000, 60_000);
       if (signalled) void attempt();
       else {
         timer = setTimeout(attempt, delay);
-        setWaiting({ nextAt: Date.now() + delay });
+        setWaiting({ nextAt: Date.now() + delay, failed });
       }
     }
 
