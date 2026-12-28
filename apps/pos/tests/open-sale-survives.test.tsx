@@ -578,6 +578,9 @@ test('row 22: a sale paid in full completes with every method of the store switc
   fireEvent.click(commit());
   await receipt();
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+  // Guard: the held $10 is sent once, as it was taken.
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toEqual([[expect.objectContaining({ method: 'cash', amountMinor: 1000 })]]);
 });
 
 const type = (keys: string) => { for (const key of keys) fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key }); };

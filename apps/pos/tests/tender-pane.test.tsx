@@ -125,13 +125,15 @@ function classesOf(testID: string): string[] {
   return found;
 }
 
-async function sentPayments(send: Awaited<ReturnType<typeof startTender>>) {
+/** What the one order sent carries, once the receipt shows. */
+async function sentOrder(send: Awaited<ReturnType<typeof startTender>>) {
   await screen.findByTestId('receipt-order');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   const envelopes = send.mock.calls.flatMap(([batch]) => batch);
   expect(envelopes).toHaveLength(1);
-  return envelopes[0].payload.payments;
+  return envelopes[0].payload;
 }
+const sentPayments = async (send: Awaited<ReturnType<typeof startTender>>) => (await sentOrder(send)).payments;
 
 test('cash: a keypad entry above the total shows the change and takes the total in cash', async () => {
   const send = await startTender('Cash');
@@ -953,7 +955,8 @@ async function completesFree(send: Awaited<ReturnType<typeof openCart>>, multi: 
   expect([button.textContent, button.getAttribute('aria-disabled') === 'true']).toEqual(['Complete sale', false]);
   fireEvent.click(button);
   expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
-  expect(await sentPayments(send)).toEqual([]);
+  const { totalMinor, payments } = await sentOrder(send);
+  expect({ totalMinor, payments }).toEqual({ totalMinor: 0, payments: [] });
   expect((await stored()).map(({ totalMinor, payments }) => ({ totalMinor, payments }))).toEqual([{ totalMinor: 0, payments: [] }]);
 }
 
