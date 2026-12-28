@@ -1039,15 +1039,18 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   catalogue.setAccessToken('t2');
   await vi.waitFor(() => {
     expect(asked).toHaveBeenCalled();
-    expect(inSync).toHaveBeenCalledTimes(1);
+    // The products' second wait is the one that turns productsDownloaded$ true.
+    expect(inSync).toHaveBeenCalledTimes(name === 'products' ? 2 : 1);
   });
   expect(ended).not.toHaveBeenCalled();
   const stopped = catalogue.stop();
   answer.resolve(refused(403));
   await stopped;
-  // RxDB does say it is in sync; the call must not pass that on.
-  await expect(inSync.mock.results[0].value).resolves.toBe(true);
+  // RxDB does say it is in sync, to every wait; the call must not pass that on.
+  for (const { value } of inSync.mock.results) await expect(value).resolves.toBe(true);
   await settle();
   expect(ended).not.toHaveBeenCalled();
+  // A stopped download never counts as finished.
+  if (name === 'products') expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
   expect(seen).toEqual([true, false]);
 });
