@@ -226,8 +226,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  // Only a payment being taken keeps them: one a restored sale holds (`takenAt`) would freeze the tiles for the whole sale.
-  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => p.takenAt === undefined && legStatus(p) !== 'voided'));
+  // Only a payment being entered keeps the tiles. A restored sale can hold a payment even without a time.
+  const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => legStatus(p) !== 'voided' && !sale.tenderHeld(p.id)));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
   const offlineLegs = useOfflineLegs(sale.order.id);
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
