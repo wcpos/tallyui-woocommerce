@@ -99,7 +99,7 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   const showRows = filter !== 'open';
   const byDay = new Map<string, Closure[]>();
   for (const row of rows) {
-    const day = row.business_day ?? '';
+    const day = row.business_day ?? formatClosureDate(row.opened_at, { timezone, locale }).date_ymd;
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day)!.push(row);
   }
