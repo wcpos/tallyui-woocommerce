@@ -74,12 +74,12 @@ async function setup({ offline = false, row = sale, withoutBuyer = false, orders
 } = {}) {
   const history = { list: async () => ({ orders, hasMore: false }), buyer: withoutBuyer ? undefined : buyer };
   const storage = getRxStorageMemory();
-  const tree = (off: boolean) => (
+  const tree = (off: boolean, source = history) => (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send: () => new Promise<never>(() => {}) })} storage={storage}>
         <Sales />
         <OnlineStatusContext.Provider value={{ status: off ? 'offline' : 'online-website-available' }}>
-          <OrdersScreen onBack={() => {}} history={history} storeName={stores[0].name} cashierName="Paul"
+          <OrdersScreen onBack={() => {}} history={source} storeName={stores[0].name} cashierName="Paul"
             receiptEmails={emails} mailer={{ send: async () => {} }} orderEdit={orderEdit} />
           <PortalHost />
         </OnlineStatusContext.Provider>
@@ -90,7 +90,7 @@ async function setup({ offline = false, row = sale, withoutBuyer = false, orders
   await vi.waitFor(() => expect(sales).not.toBeNull());
   await act(async () => { await sales!.insert(row); });
   await screen.findByTestId(orders.length ? 'history-open-901' : 'order-open-sale');
-  return () => rerender(tree(true));
+  return (off: boolean, read?: typeof buyer) => rerender(tree(off, read ? { ...history, buyer: read } : history));
 }
 
 const open = () => fireEvent.click(screen.getByTestId('order-open-sale'));
@@ -130,6 +130,29 @@ test('Back during the check closes it and the late answer cannot open a receipt'
   expect(screen.queryByTestId('receipt-order')).toBeNull();
 });
 
+test('a late answer for the first sale leaves the second sale checking its own buyer', async () => {
+  let first!: (snapshot: OrderEditSnapshot) => void, second!: (snapshot: OrderEditSnapshot) => void;
+  buyer.mockImplementationOnce(() => new Promise(resolve => { first = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { second = resolve; }));
+  await setup();
+  await act(async () => {
+    await sales!.insert({ ...sale, id: 'second', commandId: 'second-command', serverRefs: { orderId: '902', totalMinor: 300 } });
+  });
+  await screen.findByTestId('order-open-second');
+  open();
+  fireEvent.click(screen.getByTestId('receipt-checking-back'));
+  fireEvent.click(screen.getByTestId('order-open-second'));
+  expect(buyer).toHaveBeenNthCalledWith(1, '901');
+  expect(buyer).toHaveBeenNthCalledWith(2, '902');
+  await act(async () => { first(snapshot); });
+  await vi.waitFor(async () => expect((await stored()).customer).toEqual(tess));
+  expect(screen.getByTestId('receipt-checking')).not.toBeNull();
+  expect(screen.queryByTestId('receipt-print-area')).toBeNull();
+  await act(async () => { second({ customer: { id: vera.id, label: vera.name }, billingAddress: vera.billing }); });
+  expect(await screen.findByText('Customer: Vera Vat')).not.toBeNull();
+  expect(screen.queryByText('Customer: Tess Town')).toBeNull();
+});
+
 test('an offline reprint is immediate and its warning is outside the print area', async () => {
   await setup({ offline: true });
   open();
@@ -141,16 +164,40 @@ test('an offline reprint is immediate and its warning is outside the print area'
 });
 
 test('an offline reprint uses the buyer saved on the previous opening', async () => {
-  const offline = await setup();
+  const setOffline = await setup();
   open();
   await screen.findByText('Customer: Tess Town');
   close();
   await screen.findByText('Tess Town');
-  offline();
+  setOffline(true);
   open();
   expect(screen.getByText('Customer: Tess Town')).not.toBeNull();
   expect(note()?.textContent).toBe(unread);
   expect(buyer).toHaveBeenCalledOnce();
+});
+
+test('reconnecting keeps the receipt and typed email open until the held answer arrives', async () => {
+  let answer!: (snapshot: OrderEditSnapshot) => void;
+  buyer.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const setOffline = await setup();
+  open();
+  expect(screen.getByTestId('receipt-checking')).not.toBeNull();
+  setOffline(true);
+  const area = screen.getByTestId('receipt-print-area');
+  expect(area.textContent).toContain('Customer: Vera Vat');
+  expect(note()?.textContent).toBe(unread);
+  fireEvent.click(screen.getByTestId('receipt-email-button'));
+  const typed = 'typed@example.invalid';
+  fireEvent.change(await screen.findByTestId('receipt-email-address'), { target: { value: typed } });
+  setOffline(false);
+  expect(screen.getByTestId('receipt-print-area')).toBe(area);
+  expect(screen.queryByTestId('receipt-checking')).toBeNull();
+  expect(note()?.textContent).toBe(unread);
+  expect((screen.getByTestId('receipt-email-address') as HTMLInputElement).value).toBe(typed);
+  expect(buyer).toHaveBeenCalledOnce();
+  await act(async () => { answer(snapshot); });
+  expect(await screen.findByText('Customer: Tess Town')).not.toBeNull();
+  expect(note()).toBeNull();
 });
 
 test('a failed read and then a missing order show distinct notes on the till copy', async () => {
@@ -192,11 +239,23 @@ test.each(['pending', 'rejected', 'applied'] as const)('a %s sale without a stor
   expect(buyer).not.toHaveBeenCalled();
 });
 
-test('a source without buyer opens the till receipt immediately', async () => {
-  await setup({ withoutBuyer: true });
+test.each(['pending', 'rejected'] as const)('a %s sale with a store id opens immediately', async syncStatus => {
+  await setup({ row: { ...sale, syncStatus } });
   open();
   expect(screen.getByText('Customer: Vera Vat')).not.toBeNull();
   expect(note()).toBeNull();
+  expect(buyer).not.toHaveBeenCalled();
+});
+
+test('a source without buyer opens the till receipt immediately', async () => {
+  const rerender = await setup({ withoutBuyer: true });
+  open();
+  expect(screen.getByText('Customer: Vera Vat')).not.toBeNull();
+  expect(note()).toBeNull();
+  rerender(false, buyer);
+  expect(screen.getByText('Customer: Vera Vat')).not.toBeNull();
+  expect(screen.queryByTestId('receipt-checking')).toBeNull();
+  expect(buyer).not.toHaveBeenCalled();
 });
 
 test('changing the customer in Edit refreshes the sale without opening a receipt', async () => {
