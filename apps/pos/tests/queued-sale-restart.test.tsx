@@ -1,6 +1,6 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { woocommerceCoupons } from '@tallyui/core';
-import { createOrderBuilder, finalizeOrder } from '@tallyui/pos';
+import { createOrderBuilder, finalizeOrder, outboxLogger } from '@tallyui/pos';
 import type { ContextType } from 'react';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -9,21 +9,17 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { openOrderStore } from '../lib/sale/order-store';
+import stores from './fixtures/stores.json';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-test.each([
-  { sale: 'split', site: '1.10.20', status: 200, expected: 'applied' },
-  { sale: 'coupon', site: '1.10.20', status: 200, expected: 'applied' },
-  { sale: 'split', site: '1.10.20', status: 500, expected: 'pending' },
-  { sale: 'coupon', site: 500, status: 200, expected: 'pending' },
-  { sale: 'coupon', site: '1.8.9', status: 200, expected: 'rejected' },
-])('queued $sale sale is $expected before the catalogue loads (/site $site, /status $status)', async ({
-  sale, site, status, expected,
-}) => {
+function signIn() {
   const data = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => data.get(key) ?? null,
@@ -37,6 +33,23 @@ test.each([
       user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
   });
 
+  return wcposApiUrl;
+}
+
+test.each([
+  { sale: 'split', site: '1.10.20', status: 200, expected: 'applied' },
+  { sale: 'coupon', site: '1.10.20', status: 200, expected: 'applied' },
+  { sale: 'split', site: '1.10.20', status: 500, expected: 'pending' },
+  { sale: 'coupon', site: 500, status: 200, expected: 'pending' },
+  { sale: 'coupon', site: '1.8.9', status: 200, expected: 'rejected' },
+  { sale: 'coupon and split', site: '1.10.20', status: 200, expected: 'applied' },
+  { sale: 'coupon and split', site: '1.10.20', status: 500, expected: 'pending' },
+  { sale: 'coupon and split', site: 500, status: 200, expected: 'pending' },
+  { sale: 'coupon and split', site: '1.8.9', status: 200, expected: 'rejected' },
+])('queued $sale sale is $expected before the catalogue loads (/site $site, /status $status)', async ({
+  sale, site, status, expected,
+}) => {
+  const wcposApiUrl = signIn();
   const capabilities = { orderCreate: 7, multiplePayments: true, coupons: true };
   const builder = createOrderBuilder({
     currency: 'USD', taxContext: { getTaxRatePpm: () => 0, getTaxRates: () => [], pricesIncludeTax: false,
@@ -45,16 +58,19 @@ test.each([
   builder.addLine({
     productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 600, currency: 'USD' },
   });
-  if (sale === 'split') {
-    builder.addPayment({ method: 'cash', amountMinor: 400 });
-    builder.addPayment({ method: 'external', amountMinor: 800 });
-  } else {
+  if (sale !== 'split') {
     const coupon = { id: 7, code: 'save10', discount_type: 'percent' as const, amount: '10' };
     builder.setCoupons(['save10'], {
       configs: woocommerceCoupons.toCouponConfigs(['save10'], new Map([['save10', coupon]])),
       couponIds: new Map([['save10', '7']]), productCategories: new Map(), calcDiscountsSequentially: false,
     });
-    builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
+  }
+  const total = builder.getSnapshot().totalMinor;
+  if (sale === 'coupon') {
+    builder.addPayment({ method: 'cash', amountMinor: total });
+  } else {
+    builder.addPayment({ method: 'cash', amountMinor: 400 });
+    builder.addPayment({ method: 'external', amountMinor: total - 400 });
   }
   const order = finalizeOrder(builder.getSnapshot(), { capabilities });
 
@@ -99,6 +115,7 @@ test.each([
   await act(async () => { await box.record(order); });
   await waitFor(() => expect(box.state.nextAttemptAt).toBeDefined());
   expect(pushes()).toHaveLength(1);
+  const firstCommand = JSON.parse(pushes()[0][1]!.body as string).mutationId;
   expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('pending');
   first.unmount();
 
@@ -106,7 +123,7 @@ test.each([
   restarted = true;
   mount(NO_CATALOGUE);
   if (expected === 'pending') {
-    const endpoint = sale === 'split' ? 'status' : 'site';
+    const endpoint = status === 500 ? 'status' : 'site';
     await waitFor(() => expect(fetchStub).toHaveBeenCalledWith(
       `${wcposApiUrl}/${endpoint}`, expect.objectContaining({ method: 'GET' }),
     ));
@@ -122,11 +139,163 @@ test.each([
     return;
   }
   expect(pushes()).toHaveLength(1);
-  const { payload } = JSON.parse(pushes()[0][1]!.body as string);
-  if (sale === 'split') {
+  const { payload, mutationId } = JSON.parse(pushes()[0][1]!.body as string);
+  expect(mutationId).toBe(firstCommand);
+  expect(mutationId).toBe(order.commandId);
+  if (sale !== 'coupon') {
     const payments = payload.meta_data.find((entry: { key: string }) => entry.key === '_woocommerce_pos_payments');
-    expect(JSON.parse(payments.value)).toMatchObject([{ amount: '4.00' }, { amount: '8.00' }]);
-  } else {
+    if (sale === 'split') {
+      expect(JSON.parse(payments.value)).toMatchObject([{ amount: '4.00' }, { amount: '8.00' }]);
+    } else {
+      expect(JSON.parse(payments.value)).toMatchObject([{ amount: '4.00' }, { amount: '6.80' }]);
+    }
+  }
+  if (sale !== 'split') {
     expect(payload.coupon_lines).toEqual([{ code: 'save10' }]);
   }
+});
+
+test.each([
+  { name: 'no catalogue' },
+  { name: '/status 500 once', failure: 'status' },
+  { name: '/site 500 once', failure: 'site' },
+  { name: '/stores offline once', failure: 'offline' },
+  { name: '/status HTML once', failure: 'html' },
+  { name: '/stores 401 once', failure: 'unauthorized' },
+  { name: 'catalogue says 3 without coupons', catalogue: 'poor' },
+  { name: '1.10.19 answers at once', old: true },
+  { name: '1.10.19 answers for two sales', old: true, second: true },
+  { name: 'trusted catalogue', catalogue: 'trusted' },
+  { name: 'trusted catalogue arrives during the wait', failure: 'status', wake: true },
+  { name: 'unmount during the wait and reopen the same storage', failure: 'status', restart: true },
+])('first send with $name', async ({ old, second, catalogue, failure, wake, restart }) => {
+  signIn();
+  const capabilities = { orderCreate: 14, customLineFacts: { virtual: true } } as const;
+  const billing = { country: 'DE', city: 'Berlin', postcode: '10115' };
+  const taxIds = [{ type: 'eu_vat', value: 'DE123456789' }];
+  const builder = createOrderBuilder({
+    currency: 'USD', taxContext: { getTaxRatePpm: () => 0, getTaxRates: () => [], pricesIncludeTax: false,
+      rounding: { granularity: 'woocommerce', roundAtSubtotal: false } },
+  });
+  // Only a custom-line fact selects 14. A catalogue item can also go at 3.
+  builder.addLine({
+    ...(old ? { productId: '80', variantId: '80', name: 'Espresso' }
+      : { productId: 'custom:lesson', custom: true, virtual: true, name: 'Lesson' }),
+    quantity: 1, unitPrice: { amount: 1200, currency: 'USD' },
+  });
+  builder.setCustomer({ id: '7', name: 'Alex', billing, taxIds });
+  builder.setNote('Leave at the door');
+  builder.addPayment({ method: 'cash', methodId: 'pos_cash', amountMinor: 1200 });
+  const order = finalizeOrder(builder.getSnapshot(), { capabilities });
+
+  let reads = 0, restarted = false;
+  const fetchStub = vi.fn<typeof fetch>(async input => {
+    const url = String(input);
+    if (url.endsWith('/stores')) {
+      reads++;
+      if (reads === 1 && failure === 'offline') throw new TypeError('Offline');
+      if (reads === 1 && failure === 'unauthorized') return Response.json({}, { status: 401 });
+      return Response.json(stores);
+    }
+    if (url.endsWith('/status')) {
+      if (failure === 'status' && (reads === 1 || wake || (restart && !restarted))) return Response.json({}, { status: 500 });
+      if (reads === 1 && failure === 'html') return new Response('<html>Offline</html>');
+      return Response.json({ capabilities: [] });
+    }
+    if (url.endsWith('/site')) {
+      if (reads === 1 && failure === 'site') return Response.json({}, { status: 500 });
+      return Response.json({ wcpos_version: old ? '1.10.19' : '2.0.11' });
+    }
+    if (url.endsWith('/push/orders')) return Response.json({
+      document: { id: 115, status: old ? 'completed' : 'pending', total: (order.totalMinor / 100).toFixed(6) }, currentRevision: 'r1',
+    }, { status: 201 });
+    if (url.endsWith('/payments') || url.endsWith('/close')) return Response.json({}, { status: 500 });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  const calls = (suffix: string) => fetchStub.mock.calls.filter(([url]) => String(url).endsWith(suffix));
+  const warn = vi.spyOn(outboxLogger, 'warn');
+  const storage = getRxStorageMemory();
+  let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  function Probe() {
+    const outbox = useOutbox();
+    if (outbox.enabled) box = outbox;
+    return null;
+  }
+  const view = (source?: string) => (
+    <SessionProvider>
+      <CatalogueContext.Provider value={source ? {
+        catalogue: { capabilities: source === 'trusted' ? capabilities : { orderCreate: 3, coupons: false } } as Catalogue,
+        status: 'ready', products: [], productsLoaded: true,
+      } : NO_CATALOGUE}>
+        <OutboxProvider storage={storage}><Probe /></OutboxProvider>
+      </CatalogueContext.Provider>
+    </SessionProvider>
+  );
+  const first = render(view(catalogue));
+  await waitFor(() => expect(box.orders).not.toBeNull());
+  const name = box.orders!.database.name;
+  if (failure) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  await act(async () => {
+    const recorded = box.record(order);
+    if (failure) await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('The store could not be read, so new sales wait'));
+    await recorded;
+  });
+  if (failure) {
+    expect(box.state.pending).toBe(1);
+    expect(calls('/push/orders')).toHaveLength(0);
+    const waiting = await box.orders!.findOne(order.id).exec();
+    expect(waiting?.syncStatus).toBe('pending');
+    expect(waiting?.sentVersion).toBeUndefined();
+    if (restart) {
+      first.unmount();
+      await vi.advanceTimersByTimeAsync(5_001);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      vi.useRealTimers();
+      expect(reads).toBe(1);
+      expect(calls('/push/orders')).toHaveLength(0);
+      const reopened = await openOrderStore(name, storage);
+      try {
+        const saved = await reopened.orders.findOne(order.id).exec();
+        expect(saved?.syncStatus).toBe('pending');
+        expect(saved?.sentVersion).toBeUndefined();
+      } finally {
+        await reopened.close();
+      }
+      restarted = true;
+      render(view());
+    } else if (wake) {
+      first.rerender(view('trusted'));
+    } else {
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    }
+  }
+
+  if (old) {
+    await waitFor(async () => expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('applied'));
+    expect(calls('/push/orders')).toHaveLength(1);
+    expect((await box.orders!.findOne(order.id).exec())?.sentVersion).toBe(3);
+    if (second) {
+      const another = finalizeOrder(builder.getSnapshot(), { capabilities });
+      await act(async () => { await box.record(another); });
+      await waitFor(async () => expect((await box.orders!.findOne(another.id).exec())?.syncStatus).toBe('applied'));
+      expect((await box.orders!.findOne(another.id).exec())?.sentVersion).toBe(3);
+      expect(calls('/push/orders')).toHaveLength(2);
+    }
+    expect(calls('/status')).toHaveLength(1);
+    return;
+  }
+  await act(async () => {
+    await vi.waitFor(() => expect(calls('/payments')).toHaveLength(1));
+  });
+  expect(reads).toBe(catalogue === 'trusted' ? 0 : failure && !wake ? 2 : 1);
+  expect(calls('/push/orders')).toHaveLength(1);
+  const { payload } = JSON.parse(calls('/push/orders')[0][1]!.body as string);
+  expect(payload).toMatchObject({ customer_note: order.note, tax_ids: taxIds, billing });
+  const stored = await box.orders!.findOne(order.id).exec();
+  expect(stored?.sentVersion).toBe(14);
+  expect(stored?.totalMinor).toBe(1200);
+  expect(stored?.payments.map(payment => payment.amountMinor)).toEqual([1200]);
+  expect(JSON.parse(calls('/payments')[0][1]!.body as string).payment).toMatchObject({ method_id: 'pos_cash', amount: '12.00' });
 });

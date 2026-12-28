@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import type { RxStorage } from 'rxdb';
 import type { OrderCreateEnvelope } from '@tallyui/core';
@@ -7,8 +7,10 @@ import type { CommandTransport } from '@tallyui/pos';
 import type { Session } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { useCatalogue } from '../catalogue/catalogue-context';
+import { useIsOnline } from '../online/online-status';
 import { openOrderStore, ordersDatabaseName } from './order-store';
 import { orderTransport, ownerToken } from './order-transport';
+import { storeVersion } from './store-version';
 
 // The key this device's id is kept under in web storage, sent on every order command (getDeviceId)
 const DEVICE_ID_KEY = 'tallywoo.device_id';
@@ -21,11 +23,14 @@ const OutboxContext = createContext<Outbox>({ enabled: false });
 
 export function OutboxProvider({ children, transportFor, storage }: {
   children: ReactNode;
-  transportFor?: (session: Session) => CommandTransport<OrderCreateEnvelope> | null;
+  transportFor?: (session: Session) => (CommandTransport<OrderCreateEnvelope> & {
+    readCapabilities?: ReturnType<typeof orderTransport>['readCapabilities'];
+  }) | null;
   storage?: RxStorage<any, any>;
 }): JSX.Element {
   const { session } = useSession();
   const { catalogue } = useCatalogue();
+  const online = useIsOnline();
   const latest = useRef(session);
   const latestCatalogue = useRef(catalogue);
   latest.current = session;
@@ -35,6 +40,16 @@ export function OutboxProvider({ children, transportFor, storage }: {
     const createTransport = transportFor ?? (s => orderTransport(s, ownerToken(s, () => latest.current)));
     return session ? createTransport(session) : null;
   }, [storeKey]);
+  // Test transports without a store reader keep using the catalogue alone.
+  const version = useMemo(() => transport?.readCapabilities
+    ? storeVersion(transport.readCapabilities, () => latestCatalogue.current?.capabilities)
+    : undefined, [transport, storeKey]);
+  useEffect(() => {
+    version?.start();
+    return () => version?.stop();
+  }, [version]);
+  useEffect(() => { if (online) version?.wake(); }, [version, online]);
+  useEffect(() => { version?.wake(); }, [version, catalogue?.capabilities]);
   const [lastOpen, setLastOpen] = useState<{ key: string; failed: boolean } | null>(null);
   const outbox = useOrderOutbox({
     storeKey: transport ? storeKey : null,
@@ -54,10 +69,8 @@ export function OutboxProvider({ children, transportFor, storage }: {
       }
     },
     transport: () => transport!,
-    // Without the store maximum, every first send is capped at v3; v7 carries the note (TallyUI ADR-083).
-    getMaxOrderCreateVersion: () => latestCatalogue.current?.capabilities?.orderCreate,
-    // ADR-099: the store's custom-line facts, read on a first send; absent means none (order.create 14 only for listed facts).
-    getCustomLineFacts: () => latestCatalogue.current?.capabilities?.customLineFacts,
+    getMaxOrderCreateVersion: version?.getMaxOrderCreateVersion ?? (() => latestCatalogue.current?.capabilities?.orderCreate),
+    getCustomLineFacts: version?.getCustomLineFacts ?? (() => latestCatalogue.current?.capabilities?.customLineFacts),
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
