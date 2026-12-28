@@ -14,6 +14,7 @@ import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import { removeLine } from './cart-line-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -257,7 +258,7 @@ test('E2: with other products stored, a line whose product is missing waits for 
 test('E2: removing the line that waits opens Checkout before the download ends', async () => {
   await espressoMissing();
   expect(waitingLine()).toBe(espressoWait);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+  removeLine('Espresso');
   expect(waitingLine()).toBeUndefined();
   fireEvent.click(checkoutButton());
   expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
