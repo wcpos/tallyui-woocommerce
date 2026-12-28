@@ -1127,6 +1127,25 @@ test('134: the focus goes to Back with the pane and to Switch with the way back,
   expect(focused()).not.toBe('user-sheet-register-switch');
 });
 
+test('134: the focus moves once per press: a new list leaves it where the cashier put it, and so does the next opening', () => {
+  const { set, open } = sheetAtBar();
+  const focused = () => document.activeElement?.getAttribute('data-testid');
+  press('user-sheet-register-switch');
+  expect(focused()).toBe('user-sheet-pane-back');
+  act(() => screen.getByTestId('user-sheet-close-x').focus());
+  expect(focused()).toBe('user-sheet-close-x');
+  set({ registers: [...REGISTERS, { id: 'r6', name: 'Door' }] });
+  expect(screen.getByTestId('user-sheet-register-r6')).not.toBeNull();
+  expect(focused()).toBe('user-sheet-close-x');
+  press('user-sheet-pane-back');
+  // Closed before the pane was drawn: that press moves no focus at the next opening.
+  act(() => { press('user-sheet-register-switch'); press('user-sheet-close-x'); });
+  expect(screen.queryByTestId('user-sheet')).toBeNull();
+  open();
+  expectFirstPage();
+  expect(focused()).not.toBe('user-sheet-register-switch');
+});
+
 test.each([
   ['a reason not to move', { blocked: 'Not now.' }, {}],
   ['a payment', {}, { paying: true }],

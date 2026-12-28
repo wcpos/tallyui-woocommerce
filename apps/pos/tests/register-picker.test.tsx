@@ -1318,6 +1318,7 @@ async function addNote() {
   fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
   fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'Leave at the door' } });
   fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByTestId('cart-line-total'));
   fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
   await waitFor(() => expect(espressoInCart()).toBeNull());
 }
@@ -1541,12 +1542,15 @@ test.each([
   expect(writes()).toBe(before);
   expect(app.register.boundRegisterId).toBe(FRONT.id);
   expect(await runningBinding(app)).toEqual(FRONT);
+  // The sheet stays at the registers, for another choice.
+  await settle();
+  expect(screen.getByTestId('user-sheet-pane-back')).not.toBeNull();
 });
 
 test('134: a request answered after the next cashier signed in changes nothing at their till, and holds none of theirs back', async () => {
   const { site } = loadSession()!;
   const slow = pending();
-  const list = lists(FRONT, BACK).mockResolvedValueOnce(THREE).mockImplementationOnce(slow.list);
+  const list = lists(FRONT, GONE, BACK).mockResolvedValueOnce(THREE).mockImplementationOnce(slow.list).mockResolvedValueOnce([FRONT, BACK]);
   const app = await atFront(list);
   act(() => app.register.refreshRegisters());
   await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
@@ -1554,12 +1558,14 @@ test('134: a request answered after the next cashier signed in changes nothing a
   await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(app.register.registerList).toBe('ready'));
   expect(app.register.registers).toEqual([FRONT, BACK]);
+  // The first cashier's request still runs: the next one's own is sent all the same, and its answer shows.
+  await act(async () => app.register.refreshRegisters());
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(app.register.registers).toEqual([FRONT, GONE, BACK]));
   await act(async () => slow.answer(GONE));
   await settle();
   expect(app.register.registerList).toBe('ready');
-  expect(app.register.registers).toEqual([FRONT, BACK]);
-  await act(async () => app.register.refreshRegisters());
-  await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+  expect(app.register.registers).toEqual([FRONT, GONE, BACK]);
 });
 
 test.each(['fails', 'never answers'] as const)('134: a second request that %s leaves the registers as they were, and the till sells', async end => {

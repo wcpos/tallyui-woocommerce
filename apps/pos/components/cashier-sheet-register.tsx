@@ -1,6 +1,6 @@
 // The cashier sheet's register: its row under the Store row, the pane "Switch" opens in the same dialog, and the
 // question a register asks first. v2's register rows of the user sheet, without the live state v2 shows on each.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import type { RegisterInfo } from '@tallyui/core';
@@ -37,23 +37,23 @@ export function useRegisterPane(register: SheetRegister | undefined, paying: boo
   const running = useRef(false);
   // The opening of the sheet a switch was confirmed in: a late answer must not close a sheet opened again since.
   const visit = useRef(0);
-  // The page's own button takes the focus when Switch or Back was pressed, never when the sheet opens.
-  const backRef = useRef<View>(null);
-  const switchRef = useRef<View>(null);
+  // The page's own button takes the focus when Switch or Back was pressed, never when the sheet opens: as the
+  // button is mounted, for the dialog draws its page through a portal, later than an effect of this hook.
   const moveFocus = useRef(false);
-  useEffect(() => {
-    if (moveFocus.current) (shown ? backRef : switchRef).current?.focus?.();
+  const focusRef = useCallback((button: View | null) => {
+    if (!button || !moveFocus.current) return;
     moveFocus.current = false;
-  }, [shown]);
+    button.focus();
+  }, []);
   const held = paying || !register || !!register.blocked;
   useEffect(() => { if (held) setAsking(null); }, [held]);
   const target = held ? undefined : register.registers.find(info => info.id === asking && canPick(register, info));
   return {
-    shown: shown && !!register, held, busy, target, ask: setAsking, backRef, switchRef,
+    shown: shown && !!register, held, busy, target, ask: setAsking, focusRef,
     show: () => { moveFocus.current = true; setShown(true); register?.onOpen?.(); },
     back: () => { moveFocus.current = true; setShown(false); },
     /** Each opening of the sheet starts at its first page. */
-    reset: () => { visit.current += 1; setShown(false); setAsking(null); },
+    reset: () => { visit.current += 1; moveFocus.current = false; setShown(false); setAsking(null); },
     confirm: async (id: string) => {
       if (!register || held || running.current) return;
       const here = visit.current;
@@ -78,7 +78,7 @@ export function RegisterRow({ register, paying, pane }: { register: SheetRegiste
       {/* While a payment runs the sheet's own "Finish the payment first" says why. */}
       {register.blocked && !paying && <Text testID="user-sheet-register-blocked" className="text-sm text-muted-foreground">{register.blocked}</Text>}
     </View>
-    <Button ref={pane.switchRef} variant="link" size="sm" testID="user-sheet-register-switch" disabled={pane.held} onPress={pane.show}><Text>Switch</Text></Button>
+    <Button ref={pane.focusRef} variant="link" size="sm" testID="user-sheet-register-switch" disabled={pane.held} onPress={pane.show}><Text>Switch</Text></Button>
   </View>;
 }
 
@@ -91,7 +91,7 @@ function registerLine(info: RegisterInfo): string | null {
 export function RegisterPane({ register, pane }: { register: SheetRegister; pane: Pane }): JSX.Element {
   return <>
     <DialogHeader className="flex-row items-center gap-3 pr-6">
-      <IconButton ref={pane.backRef} testID="user-sheet-pane-back" accessibilityLabel="Back" onPress={pane.back}><ChevronLeftIcon size={18} /></IconButton>
+      <IconButton ref={pane.focusRef} testID="user-sheet-pane-back" accessibilityLabel="Back" onPress={pane.back}><ChevronLeftIcon size={18} /></IconButton>
       <DialogTitle numberOfLines={1} className="min-w-0 flex-1">Switch register</DialogTitle>
     </DialogHeader>
     <ScrollView className="min-h-0 flex-1">
