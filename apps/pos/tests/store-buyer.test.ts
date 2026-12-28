@@ -234,7 +234,7 @@ const veraAccount: Customer = { id: vera.id, name: vera.name, email: 'account@ex
 type Account = (id: string) => Promise<Customer | null>;
 const found: Account = async () => veraAccount;
 const accounts: { row: string; held: PosOrder['customer']; sentVersion?: PosOrder['sentVersion']; snapshot: OrderEditSnapshot; account?: Account;
-  expected: PosOrder['customer']; unread?: boolean; reads: number }[] = [
+  localWarnings?: PosOrder['localWarnings']; expected: PosOrder['customer']; unread?: boolean; reads: number }[] = [
   { row: '1: no names, the account answers', held: heldOlga, snapshot: noNames,
     expected: { ...heldOlga, name: vera.name }, reads: 1 },
   { row: '2: no names, the account read fails', held: heldOlga, snapshot: noNames, account: async () => { throw new Error('offline'); },
@@ -252,6 +252,9 @@ const accounts: { row: string; held: PosOrder['customer']; sentVersion?: PosOrde
     expected: { id: '12', email: vera.email }, reads: 0 },
   { row: '8: the sent billing name was cleared', held: { ...heldOlga, billing: olga }, sentVersion: 12, snapshot: noNames,
     expected: { id: vera.id, email: vera.email, taxIds: ids }, reads: 0 },
+  { row: '11: the store left the customer out and answers a guest', held: heldOlga, localWarnings: omitted.localWarnings,
+    snapshot: empty, expected: heldOlga, reads: 0 },
+  { row: '12: an answer without any buyer field', held: heldOlga, snapshot: {}, expected: heldOlga, reads: 0 },
 ];
 
 describe('refreshBuyer', () => {
@@ -266,14 +269,16 @@ describe('refreshBuyer', () => {
   });
   afterEach(async () => { vi.restoreAllMocks(); await db.close(); });
 
-  async function hold(customer: PosOrder['customer'], sentVersion: PosOrder['sentVersion'] = 4) {
-    await (await orders.findOne(sale.id).exec(true)).incrementalPatch({ customer, sentVersion });
+  async function hold(customer: PosOrder['customer'], sentVersion: PosOrder['sentVersion'] = 4,
+    localWarnings?: PosOrder['localWarnings']) {
+    await (await orders.findOne(sale.id).exec(true))
+      .incrementalPatch({ customer, sentVersion, ...(localWarnings ? { localWarnings } : {}) });
     return (await orders.findOne(sale.id).exec(true)).toMutableJSON();
   }
 
-  test.each(accounts)('account row $row', async ({ held, sentVersion, snapshot, account = found, expected, unread, reads }) => {
+  test.each(accounts)('account row $row', async ({ held, sentVersion, localWarnings, snapshot, account = found, expected, unread, reads }) => {
     const read = vi.fn(account);
-    expect(await refreshBuyer(orders, await hold(held, sentVersion), async () => snapshot, read))
+    expect(await refreshBuyer(orders, await hold(held, sentVersion, localWarnings), async () => snapshot, read))
       .toStrictEqual({ customer: expected, ...(unread ? { accountUnread: true } : {}) });
     expect((await stored()).customer).toStrictEqual(expected);
     expect(read.mock.calls).toEqual(Array.from({ length: reads }, () => [vera.id]));
