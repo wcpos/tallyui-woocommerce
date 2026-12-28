@@ -4,7 +4,7 @@ import { Avatar, Button, Dialog, DialogContent, IconButton, RecordTabs, Text, XI
 import { type StoreOrder } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { customerInitials } from '../lib/customers/customer-table';
-import { orderCustomerName } from '../lib/orders/customer-name';
+import { orderCustomerName, storedBuyerName } from '../lib/orders/customer-name';
 import { wooStatusLabel } from '../lib/orders/order-history';
 import { orderIdentity, type KnownIdentity } from '../lib/orders/order-identity';
 import { useStoreZone } from '../lib/sale/store-settings-context';
@@ -117,6 +117,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
   const partial = refunded > 0 && refunded < order.totalMinor;
   const statusLabel = partial ? 'Partially refunded' : wooStatusLabel(order.status);
   const payment = orderPaymentState(order);
+  const buyerName = storedBuyerName(order.customer);
 
   const rowCount = order.lines.length + order.fees.length;
   const rowClass = (index: number) => `flex-row items-center gap-3 py-2.5 ${index < rowCount - 1 ? 'border-b border-border' : ''}`;
@@ -280,8 +281,8 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
           {/* v2 orders/view/sections/customer.tsx:78-93 and user-avatar/customer-avatar.tsx CustomerAvatar. */}
           <View className="flex-row items-center gap-2">
             {/* v2's Guest glyph (icon="customer") waits on an Avatar icon slot in @tallyui/components. */}
-            <Avatar testID="order-modal-customer-avatar" size="md" tone={order.customer?.id || order.customer?.name ? 'primary' : 'muted'}
-              fallback={order.customer?.id || order.customer?.name ? customerInitials({ name: order.customer.name || order.customer.email || '', email: order.customer.email }) : ''} />
+            <Avatar testID="order-modal-customer-avatar" size="md" tone={order.customer?.id || buyerName ? 'primary' : 'muted'}
+              fallback={order.customer?.id || buyerName ? customerInitials({ name: buyerName || order.customer?.email || '', email: order.customer?.email }) : ''} />
             <View className="min-w-0 flex-1">
               <Text className="font-medium text-foreground" numberOfLines={1}>{orderCustomerName(order.customer)}</Text>
               {order.customer?.email ? <Text className="text-xs text-muted-foreground" numberOfLines={1}>{order.customer.email}</Text> : null}
