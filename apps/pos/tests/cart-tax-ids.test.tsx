@@ -176,6 +176,17 @@ test('81t row 7: a repeated ID is held once and says so, until it differs again'
   absent(row(1, 'duplicate'));
 });
 
+test('81t row 7: the same value under another type is no repeat', () => {
+  const till = mount({ ...german, taxIds: [own, french] });
+  openDialog();
+  type(row(1, 'value'), 'DE123456789');
+  expect(screen.getByTestId(row(1, 'duplicate')).textContent).toBe(DUPLICATE);
+  expect(till.holds()).toStrictEqual([[own], 'sale']);
+  pick(row(1, 'type'), 'gb_vat');
+  absent(row(1, 'duplicate'));
+  expect(till.holds()).toStrictEqual([[own, { type: 'gb_vat', value: 'DE123456789', country: 'GB' }], 'sale']);
+});
+
 test('81t row 8: half a country is on the screen only', () => {
   const till = mount({ ...german, taxIds: [french] });
   openDialog();
