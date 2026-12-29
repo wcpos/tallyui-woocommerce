@@ -134,7 +134,12 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
       onAsking(true);
     });
   }, [onAsking]);
-  useEffect(() => () => pendingAsk.current?.settle(false), []);
+  useEffect(() => () => {
+    if (!pendingAsk.current) return;
+    pendingAsk.current.settle(false);
+    // The till keeps the entry, and a scan that ended under the question cleared nothing: the amount goes with its question.
+    dispatch({ type: 'set-entry-mode', mode: 'money' });
+  }, []);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
   // WCPOS v2: tender-pane.tsx:207-213.

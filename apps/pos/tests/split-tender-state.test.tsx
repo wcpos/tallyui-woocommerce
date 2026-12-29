@@ -299,3 +299,36 @@ test('S14. an offline question that goes with its pane does not keep the next sc
   scanEnds();
   expect(shown()).toEqual(cleared);
 }, 20_000);
+
+/** The pane goes to the phone layout with its offline question open: the whole sale is asked for again, with nothing taken. */
+async function questionGoesWithPane(resize: (width: number, height: number) => void) {
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  resize(390, 800);
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(shown()).toEqual({ amount: '$10.00', change: undefined, notice: undefined, off: false });
+  expect(text('tender-take')).toBe('Take $10.00 in Cash');
+}
+
+test('S15. a scanned amount goes with its pane when the offline question is unanswered', async () => {
+  const { resize } = await openCart(undefined, 'offline');
+  await openCheckout();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  scan('00001500');
+  expect(shown()).toEqual({ ...fifteen, change: 'Change $5.00' });
+  press('tender-take');
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  scanEnds();
+  await questionGoesWithPane(resize);
+}, 20_000);
+
+test('S16. a typed amount goes with its pane when the offline question is unanswered', async () => {
+  const { resize } = await openCart(undefined, 'offline');
+  await openCheckout();
+  typeThree();
+  expect(text('tender-take')).toBe('Take $3.00 in Cash');
+  press('tender-take');
+  await act(async () => {});
+  await questionGoesWithPane(resize);
+}, 20_000);
