@@ -62,7 +62,7 @@ beforeEach(() => {
   });
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
 });
-afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function OrderStoreReady() {
   const outbox = useOutbox();
@@ -339,3 +339,47 @@ test.each(panes.flatMap(pane => [{ row: 4, pane, heldElsewhere: [] }, { row: 5, 
     fireEvent.click(screen.getByTestId('checkout-remove-leg-u'));
     expect(question()).toEqual({ ...CANCEL_TEXTS, goesBack: false, lines: ['$4.00 Cash. Check the finished order before giving this back.'] });
   }, 20_000);
+
+/** The digits of a scan of $15.00 on the pane, 5 ms apart, on a clock that only the test moves. */
+function scanOnPane(pane: Pane) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  for (const key of '00001500') {
+    fireEvent.keyDown(screen.getByTestId(ids[pane].pane), { key });
+    act(() => { vi.advanceTimersByTime(5); });
+  }
+}
+/** The amount drawn, and whether the scan's notice is. */
+const entered = (pane: Pane) => [screen.getByTestId(pane === 'single' ? 'checkout-entry' : 'tender-entry-amount').textContent,
+  screen.queryByTestId('checkout-scan-cleared') !== null];
+
+test.each(panes)('#876 a scan that ends while the sale is saving clears the amount only after the save, %s', async pane => {
+  await openTill(pane);
+  scanOnPane(pane);
+  expect(entered(pane)).toEqual(['$15.00', false]);
+  lay({ saving: true });
+  // Swallowed: the keys were a scan.
+  expect(fireEvent.keyDown(screen.getByTestId(ids[pane].pane), { key: 'Enter' })).toBe(false);
+  expect(entered(pane)).toEqual(['$15.00', false]);
+  lay({});
+  expect(entered(pane)).toEqual(['$0.00', true]);
+}, 20_000);
+
+test('#876 a yes the till refused leaves the scan to clear the amount', async () => {
+  const send = await openTill('split', { status: 'offline' });
+  scanOnPane('split');
+  expect(entered('split')).toEqual(['$15.00', false]);
+  fireEvent.click(screen.getByTestId('tender-take'));
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  lay({ saving: true });
+  fireEvent.click(screen.getByTestId('checkout-offline-confirm'));
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(entered('split')).toEqual(['$15.00', false]);
+  lay({});
+  expect(entered('split')).toEqual(['$0.00', true]);
+  vi.useRealTimers();
+  await expectNothingTaken(send);
+}, 20_000);
