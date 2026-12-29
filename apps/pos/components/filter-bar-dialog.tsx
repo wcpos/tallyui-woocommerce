@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
-import { moneyFromMajor } from '@tallyui/core';
-import { useFormatStoreMoney } from '../lib/money/store-money';
 import type { TallyConnector } from '@tallyui/core';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, FeaturedIcon, Switch, Text } from '@tallyui/components';
 import type { ProductSort } from '@tallyui/pos';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS } from '../lib/catalogue/filter-bar-pills';
 import type { BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
+import { useFilterPrice } from '../lib/catalogue/filter-price';
 import { describeQuickFilter, isQuickFilterValid } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, CatalogueFilters, QuickFilter } from '../lib/catalogue/quick-filters';
 import { CaptureQuickFilter } from './capture-quick-filter';
@@ -42,7 +41,7 @@ export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, or
   /** A chip menu's Edit or Remove from bar (v2 filter-bar.tsx:205-249, modal.tsx:51-66): each new object seeds the editor or the confirm. */
   start?: { mode: 'edit' | 'delete'; quickFilter: QuickFilter } | null;
 }): JSX.Element {
-  const formatMoney = useFormatStoreMoney();
+  const formatPrice = useFilterPrice(currency);
   const [editing, setEditing] = useState<Editing>(null);
   const [captureDraft, setCaptureDraft] = useState<QuickFilter | null>(null);
   const [deleting, setDeleting] = useState<QuickFilter | null>(null);
@@ -51,10 +50,6 @@ export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, or
     else if (start?.mode === 'delete') setDeleting(start.quickFilter);
   }, [start]);
   const { height } = useWindowDimensions();
-  const formatPrice = (value: number) => {
-    const money = moneyFromMajor(value, currency);
-    return (money && formatMoney(money)) ?? String(value);
-  };
   function close() {
     onOpenChange(false);
     setEditing(null);

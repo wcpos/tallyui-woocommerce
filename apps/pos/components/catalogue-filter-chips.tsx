@@ -119,7 +119,8 @@ export function termOptions(products: any[], field: BrowseField, prefix: string)
 }
 
 /** v2's useActiveConditionLabels (filter-bar.tsx:63-123): the lit, shown pills and the active quick filters, in bar order, the place's own field left out.
- *  Beyond v2, the limits only the row's extra chips show are named too, as the row draws them. */
+ *  Beyond v2, the limits only the row's extra chips show are named too, as the row draws them; a text said twice (a quick
+ *  filter called "On Sale") is given once, and selected terms without a name are counted, as on the pill. */
 export function activeConditionLabels({ products, filters, order, hidden, placeField, quickFilters, isActive, limits }: {
   products: any[]; filters: CatalogueFilters; order: readonly string[]; hidden: readonly string[];
   placeField?: BrowseField; quickFilters: readonly QuickFilter[]; isActive(qf: QuickFilter): boolean; limits?: UnshownLimits;
@@ -135,13 +136,15 @@ export function activeConditionLabels({ products, filters, order, hidden, placeF
     if (id === 'categories' || id === 'tags' || id === 'brands') {
       const ids = filters[id] ?? [];
       if (ids.length === 0) return [];
-      const names = termOptions(products, id, id === 'categories' ? 'category' : 'tag')
-        .filter(option => ids.includes(Number(option.value))).map(option => option.label);
-      return [names.join(', ') || { categories: 'Category', tags: 'Tag', brands: 'Brand' }[id]];
+      const named = termOptions(products, id, id === 'categories' ? 'category' : 'tag')
+        .filter(option => ids.includes(Number(option.value)));
+      if (named.length === 0) return [{ categories: 'Category', tags: 'Tag', brands: 'Brand' }[id]];
+      const unnamed = ids.filter(termId => !named.some(option => option.value === String(termId))).length;
+      return [named.map(option => option.label).join(', ') + (unnamed > 0 ? ` +${unnamed}` : '')];
     }
     return [];
   });
-  return [...labels, ...(limits?.keys ?? []).filter(key => !pillDrawsLit(key, filters[key])).map(key => limits!.describe(key))];
+  return [...new Set([...labels, ...(limits?.keys ?? []).filter(key => !pillDrawsLit(key, filters[key])).map(key => limits!.describe(key))])];
 }
 
 /** v2's search box copy for the term chips (core en.json:771 common.search_categories, :779 common.search_tags). */
@@ -232,7 +235,7 @@ function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, s
       </SelectGroup></SelectContent>
     </Select>}
     {/* The clear sits beside the Select's trigger, not in it, so its press never opens the menu. */}
-    {active && <Pressable testID={`filter-pill-remove-${field}`} role="button" accessibilityLabel="Remove"
+    {active && <Pressable testID={`filter-pill-remove-${field}`} role="button" accessibilityLabel={`Remove filter: ${label}${extra > 0 ? ` +${extra}` : ''}`}
       className={CHIP_CLEAR_CELL_CLASS} onPress={onRemove}>
       <XIcon size={CHIP_CLEAR_GLYPH_SIZE} className={chipGlyphClassName(true)} />
     </Pressable>}
@@ -243,7 +246,7 @@ function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, s
 function LimitChip({ field, text, dimmed, onRemove }: { field: string; text: string; dimmed: boolean; onRemove(): void }): JSX.Element {
   const chip = <View testID={`filter-limit-${field}`} className={filterChipClassName(true, dimmed)}>
     <Text className={filterChipTextClassName(true)}>{text}</Text>
-    {!dimmed && <Pressable testID={`filter-limit-remove-${field}`} role="button" accessibilityLabel="Remove" className={CHIP_CLEAR_CELL_CLASS} onPress={onRemove}>
+    {!dimmed && <Pressable testID={`filter-limit-remove-${field}`} role="button" accessibilityLabel={`Remove filter: ${text}`} className={CHIP_CLEAR_CELL_CLASS} onPress={onRemove}>
       <XIcon size={CHIP_CLEAR_GLYPH_SIZE} className={chipGlyphClassName(true)} />
     </Pressable>}
   </View>;
@@ -297,10 +300,11 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
     if (field === placeField) return null;
     const options = termOptions(products, field, prefix);
     const ids = filters[field] ?? [];
-    const firstId = ids[0];
-    const label = firstId === undefined ? baseLabel : options.find(option => option.value === String(firstId))?.label ?? `#${firstId}`;
-    return slot(field, onLongPress => <SelectChip field={field} icon={FolderIcon} active={ids.length > 0} dimmed={dimmed} label={label} extra={Math.max(ids.length - 1, 0)}
-      selected={firstId === undefined ? undefined : { value: String(firstId), label }} options={options} emptyText={emptyText} search={TERM_SEARCH[field]}
+    // The first selected term with a name, so the pill and the sentence name the same one; else the first id.
+    const named = ids.map(id => options.find(option => option.value === String(id))).find(option => option !== undefined);
+    const shownTerm = named ?? (ids.length > 0 ? { value: String(ids[0]), label: `#${ids[0]}` } : undefined);
+    return slot(field, onLongPress => <SelectChip field={field} icon={FolderIcon} active={ids.length > 0} dimmed={dimmed} label={shownTerm?.label ?? baseLabel} extra={Math.max(ids.length - 1, 0)}
+      selected={shownTerm} options={options} emptyText={emptyText} search={TERM_SEARCH[field]}
       onChoose={value => onChange({ ...filters, [field]: [Number(value)] })} onRemove={() => onChange(without(filters, field))} onLongPress={onLongPress} />);
   }
   /** v2's toggle pills: a press turns the field on, or takes its key off the filters. */
