@@ -12,6 +12,8 @@ export interface CatalogueQuery {
   filters: CatalogueFilters;
   sortOverride: ProductSort | null;
   place: BrowsePlace | null;
+  /** The quick filter whose chip was pressed last, kept exactly as long as it matches without a break: it tells filters that mean the same apart. */
+  appliedId?: string;
 }
 
 export type CatalogueQueryAction =
@@ -25,6 +27,8 @@ export type CatalogueQueryAction =
   | { type: 'sortSettingChanged' }
   | { type: 'browseByChanged' }
   | { type: 'applyQuickFilter'; quickFilter: QuickFilter; baseline: CatalogueFilters }
+  /** The pressed quick filter no longer matches what the catalogue shows. */
+  | { type: 'pressedStopped' }
   /** Pressing the active quick filter restores the baseline and returns to the browse root, as v2. */
   | { type: 'clearQuickFilter'; baseline: CatalogueFilters }
   /** Close a deleted or changed shortcut, keeping another applied chip in full, or reset a lost applied chip.
@@ -73,12 +77,13 @@ export function takeOutShortcut(state: CatalogueQuery): CatalogueQuery {
   return {
     draft: ownSearch ? '' : state.draft, term: ownSearch ? '' : state.term,
     filters: filtersBeyondShortcut(state.filters, state.place), sortOverride: ownSort ? null : state.sortOverride, place: null,
+    appliedId: state.appliedId,
   };
 }
 
-function applied(state: CatalogueQuery, quickFilter: QuickFilter, baseline: CatalogueFilters): CatalogueQuery {
+function applied(state: CatalogueQuery, quickFilter: QuickFilter, baseline: CatalogueFilters, appliedId?: string): CatalogueQuery {
   const { search, filters } = quickFilterToQueryPatch(quickFilter);
-  return { ...state, draft: search, term: search, filters: { ...baseline, ...filters }, sortOverride: quickFilter.sort ?? null };
+  return { ...state, draft: search, term: search, filters: { ...baseline, ...filters }, sortOverride: quickFilter.sort ?? null, appliedId };
 }
 
 /** v2's liveness: a shortcut's level holds while its own filters and search do. Another search spans the whole catalogue,
@@ -105,18 +110,22 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
     };
     case 'sortSettingChanged': return { ...state, sortOverride: null };
     case 'browseByChanged': return { ...takeOutShortcut(state), place: null };
-    case 'applyQuickFilter': return applied(state, action.quickFilter, action.baseline);
+    case 'applyQuickFilter': return applied(state, action.quickFilter, action.baseline, action.quickFilter.id);
+    case 'pressedStopped': return { ...state, appliedId: undefined };
     case 'clearQuickFilter': return initialCatalogueQuery(action.baseline);
     case 'quickFilterGone': {
       const { previous, saved, goneIds, baseline, baselineSort, hiddenPills, placeField } = action;
       const isActive = (qf: QuickFilter, query: CatalogueQuery) => isQuickFilterActive(qf,
         { filters: query.filters, search: query.term, sort: query.sortOverride ?? baselineSort }, baselineSort, baseline);
       const own = state.place?.kind === 'shortcut' ? state.place.quickFilter : null;
-      const active = previous.find(qf => isActive(qf, state));
-      let next = state;
+      // The one the cashier pressed, while it still matches; filters that mean the same all match, so else the first.
+      const pressed = previous.find(qf => qf.id === state.appliedId && isActive(qf, state));
+      const active = pressed ?? previous.find(qf => isActive(qf, state));
+      // A pressed quick filter that goes is forgotten, whichever way the query settles below.
+      let next = goneIds.some(id => id === state.appliedId) ? { ...state, appliedId: undefined } : state;
       if (own && goneIds.includes(own.id)) {
-        next = !isActive(own, state) && active && !goneIds.includes(active.id)
-          ? applied({ ...state, place: null }, active, baseline) : takeOutShortcut(state);
+        next = (pressed || !isActive(own, state)) && active && !goneIds.includes(active.id)
+          ? applied({ ...state, place: null }, active, baseline, pressed?.id) : takeOutShortcut(next);
       } else if (active && goneIds.includes(active.id)) {
         next = reduce(state, { type: 'appliedQuickFilterGone', baseline });
       }
@@ -137,10 +146,10 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
       }
       return next;
     }
-    case 'appliedQuickFilterGone': return state.place?.kind === 'shortcut' ? applied(state, state.place.quickFilter, action.baseline) : { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null };
+    case 'appliedQuickFilterGone': return state.place?.kind === 'shortcut' ? applied(state, state.place.quickFilter, action.baseline) : { ...state, draft: '', term: '', filters: action.baseline, sortOverride: null, appliedId: undefined };
     case 'clearAll': {
       if (action.keep === 'shortcut') return state.place?.kind === 'shortcut'
-        ? { ...applied(state, state.place.quickFilter, action.baseline), sortOverride: state.sortOverride } : state;
+        ? { ...applied(state, state.place.quickFilter, action.baseline, state.appliedId), sortOverride: state.sortOverride } : state;
       const kept = action.keep ? state.filters[action.keep] : undefined;
       return { ...takeOutShortcut(state), draft: '', term: '', filters: kept?.length ? { ...action.baseline, [action.keep!]: kept } : action.baseline };
     }

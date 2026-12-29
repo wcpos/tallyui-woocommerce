@@ -360,3 +360,145 @@ test('in the table a product opened inside a shortcut comes back to its level', 
   expect(crumb()).toBe('ShortcutsShirts');
   expect(rows()).toEqual(['product-row-102']);
 });
+
+test.each([
+  ['leaves the hidden out-of-stock products out', false, breakfast, ['Cold Brew', 'Espresso', 'Iced Espresso']],
+  ['counts out-of-stock products the till shows', true, breakfast, ['Cold Brew', 'Decaf', 'Espresso', 'Iced Espresso']],
+  ["lets the filter's own stock condition win", false, out, ['Decaf', 'Old Mug']],
+] as const)("the editor's preview %s", (_name, showOutOfStock, quickFilter, names) => {
+  open([quickFilter], 'grid', { viewState: { ...CATALOGUE_VIEW_DEFAULTS, showOutOfStock }, onViewStateChange: () => {} });
+  openFilterBar();
+  vi.useFakeTimers();
+  press(`filter-bar-edit-${quickFilter.id}`);
+  act(() => { vi.advanceTimersByTime(250); });
+  expect(screen.getByTestId('quick-filter-preview-count').textContent).toBe(`${names.length} products match on this device`);
+  expect(screen.getAllByTestId(/^quick-filter-preview-item-\d+$/).map(node => node.textContent)).toEqual(names);
+});
+
+// Two quick filters that mean the same, bee saved first; the cashier presses cee.
+const bee = quick('bee', 'Bee', [{ field: 'on_sale', value: true }]);
+const cee = quick('cee', 'Cee', bee.conditions);
+
+test.each(['deleting', 'editing'])('%s the pressed quick filter resets the list though its twin still matches', change => {
+  open([bee, cee]);
+  press('quick-filter-cee');
+  expect(tiles()).toEqual([84]);
+  openFilterBar();
+  if (change === 'deleting') {
+    press('filter-bar-delete-cee');
+    press('filter-bar-delete-confirm');
+  } else {
+    press('filter-bar-edit-cee');
+    press('quick-filter-toggle-on_sale-no');
+    press('quick-filter-save');
+  }
+  expect(tiles()).toEqual([]);
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-bee', ...(change === 'editing' ? ['browse-shortcut-cee'] : [])]);
+  expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('false');
+});
+
+test('deleting the twin of the pressed quick filter keeps the list limited and its chip lit', () => {
+  open([bee, cee]);
+  press('quick-filter-cee');
+  openFilterBar();
+  press('filter-bar-delete-bee');
+  press('filter-bar-delete-confirm');
+  expect(screen.queryByTestId('quick-filter-bee')).toBeNull();
+  expect(tiles()).toEqual([84]);
+  expect(lit('cee')).toBe('true');
+});
+
+const low = quick('low', 'Low', [...bee.conditions, ...out.conditions]);
+const dearBee = { ...bee, sort: dear.sort }, dearCee = { ...cee, sort: dear.sort };
+const cheapestBee: QuickFilter = { ...bee, sort: { field: 'price', dir: 'asc' } };
+const settings = (...testIDs: string[]) => ['catalogue-settings-button', ...testIDs].forEach(press);
+
+// The pressed quick filter counts as pressed only while it has matched without a break.
+test.each<[string, 'root' | 'cee', QuickFilter[], () => void | Promise<void>]>([
+  ['N1 the pressed one stops matching and an edit makes it match again', 'root', [bee, low], () => {
+    press('browse-shortcut-bee');
+    press('quick-filter-low');
+    settings('show-out-of-stock');
+    expect(lit('low')).toBe('false');
+    openFilterBar();
+    ['filter-bar-edit-low', 'quick-filter-condition-remove-1', 'quick-filter-save'].forEach(press);
+    expect(lit('low')).toBe('true');
+  }],
+  ['N2 the stock status already chosen is chosen again', 'cee', [bee, cee], () => {
+    press('quick-filter-cee');
+    pick('stock_status', 'stock-status-option-instock');
+  }],
+  ['N3 Browse by moves away from the open shortcut', 'cee', [dear, bee, cee], () => {
+    press('browse-shortcut-dear');
+    press('quick-filter-cee');
+    settings('ui-settings-browse-by-categories');
+  }],
+  ['N4 the settings sort by Price', 'cee', [bee, cee], () => {
+    press('quick-filter-cee');
+    settings('sort-by', 'sort-by-option-price');
+  }],
+  ['N5 the settings sort leaves its sort and comes back to it', 'root', [dearBee, dearCee], () => {
+    press('quick-filter-cee');
+    settings('sort-direction-segment-desc');
+    expect(lit('cee')).toBe('false');
+    settings('sort-by', 'sort-by-option-price');
+    expect(lit('cee')).toBe('true');
+  }],
+  ['N6 a pill goes on and off again', 'root', [bee, cee], () => {
+    press('quick-filter-cee');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('false');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('true');
+  }],
+  ['N7 a search runs and is cleared', 'root', [bee, cee], async () => {
+    press('quick-filter-cee');
+    fireEvent.change(search(), { target: { value: 'Shirt' } });
+    await waitFor(() => expect(lit('cee')).toBe('false'));
+    fireEvent.change(search(), { target: { value: '' } });
+    await waitFor(() => expect(lit('cee')).toBe('true'));
+  }],
+  ['N8 a match kept when the open shortcut is deleted was not pressed', 'root', [cheapestBee, cee, dear], () => {
+    press('browse-shortcut-dear');
+    press('quick-filter-cee');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('false');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('true');
+    openFilterBar();
+    ['filter-bar-delete-dear', 'filter-bar-delete-confirm', 'filter-bar-modal-close'].forEach(press);
+    expect(lit('cee')).toBe('true');
+    settings('sort-by', 'sort-by-option-price');
+    expect(lit('bee')).toBe('true');
+  }],
+])('%s: deleting the first twin then shows %s', async (_name, result, saved, steps) => {
+  open(saved);
+  await steps();
+  openFilterBar();
+  press('filter-bar-delete-bee');
+  press('filter-bar-delete-confirm');
+  expect(screen.queryByTestId('quick-filter-bee')).toBeNull();
+  if (result === 'cee') {
+    expect(tiles()).toEqual([84]);
+    expect(lit('cee')).toBe('true');
+  } else {
+    expect(tiles()).toEqual([]);
+    expect(root()).toEqual(['browse-all-products', `browse-shortcut-${saved[1].id}`]);
+    expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('false');
+  }
+});
+
+test("giving the pressed quick filter the settings' own sort gives the open shortcut its order back", () => {
+  open([dear, bee]);
+  press('browse-shortcut-dear');
+  press('quick-filter-bee');
+  expect(tiles()).toEqual([84]);
+  openFilterBar();
+  press('filter-bar-edit-bee');
+  press('quick-filter-sort-field');
+  press('quick-filter-sort-option-name');
+  press('quick-filter-save');
+  expect(JSON.parse(localStorage.getItem(QUICK_FILTERS_KEY)!)[1]).toEqual({ ...bee, sort: { field: 'name', dir: 'asc' } });
+  expect(crumb()).toBe('ShortcutsDearest first');
+  expect(tiles()).toEqual([102, 92, 84, 80]);
+});

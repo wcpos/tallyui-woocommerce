@@ -9,7 +9,7 @@ import type { ProductSort } from '@tallyui/pos';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS } from '../lib/catalogue/filter-bar-pills';
 import type { BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
 import { describeQuickFilter, isQuickFilterValid } from '../lib/catalogue/quick-filters';
-import type { CapturedQuickFilter, QuickFilter } from '../lib/catalogue/quick-filters';
+import type { CapturedQuickFilter, CatalogueFilters, QuickFilter } from '../lib/catalogue/quick-filters';
 import { CaptureQuickFilter } from './capture-quick-filter';
 import { CurrencyIcon, WarehouseIcon } from './catalogue-filter-chips';
 import { FolderIcon } from './icons';
@@ -21,7 +21,7 @@ const PILL_ICONS = { stock_status: WarehouseIcon, featured: FeaturedIcon, on_sal
 type Editing = { mode: 'new' } | { mode: 'edit'; quickFilter: QuickFilter } | null;
 
 /** Controlled: v2 opens it from Product settings › Customise filter bar (ui-settings-form.tsx), not from the chip row. */
-export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, order, onOrderChange, hiddenPills, onShowPill, products, connector, currency, baselineSort, captured = null, start = null }: {
+export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, order, onOrderChange, hiddenPills, onShowPill, products, connector, currency, baseline, baselineSort, captured = null, start = null }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   quickFilters: QuickFilter[];
@@ -35,6 +35,7 @@ export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, or
   products: any[];
   connector: TallyConnector;
   currency: string;
+  baseline: CatalogueFilters;
   baselineSort: ProductSort | null;
   /** v2's capture mode (modal.tsx:40,114): the bar's Save as button opens the dialog on what is on screen now. */
   captured?: CapturedQuickFilter | null;
@@ -123,7 +124,7 @@ export function FilterBarDialog({ open, onOpenChange, quickFilters, onChange, or
             <View className="md:flex-1">
               {editing ? <QuickFilterEditor key={editing.mode === 'new' ? 'new' : editing.quickFilter.id}
                 initial={editing.mode === 'edit' ? editing.quickFilter : null} products={products} connector={connector}
-                currency={currency} baselineSort={baselineSort} onSave={handleSave} onCancel={() => setEditing(null)} />
+                currency={currency} baseline={baseline} baselineSort={baselineSort} onSave={handleSave} onCancel={() => setEditing(null)} />
                 : <Text testID="filter-bar-hint">Select a quick filter to edit it, or add a new one.</Text>}
             </View>
           </View>}
