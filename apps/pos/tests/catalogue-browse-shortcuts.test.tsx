@@ -69,7 +69,7 @@ function longPress(testID: string) {
   fireEvent.mouseUp(chip, { button: 0 });
   vi.useRealTimers();
 }
-// The search and the chips change place between the root and a level in a wide window.
+// The search and the chips stay in the one window head, at the root and in a level.
 const wideWindow = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
 
 test.each(['grid', 'table'] as const)('the %s root lists All products, then the shortcuts in the bar order, and counts only products', view => {
@@ -264,6 +264,7 @@ test.each(['deleting', 'editing'])('%s the open shortcut keeps another applied q
   const expected = tiles();
   expect(expected).toEqual([84, 80]);
   press('quick-filter-cheap');
+  press('products-breadcrumb-back');
 
   press('browse-shortcut-coffee');
   expect(tiles()).toEqual([84, 80, 92]);

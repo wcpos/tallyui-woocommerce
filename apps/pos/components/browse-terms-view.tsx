@@ -147,7 +147,7 @@ function TermRow({ entry, onPress }: { entry: Entry; onPress(): void }): JSX.Ele
 }
 
 /** The term set at the root as the product grid lays it out: All products first, then the terms or the shortcuts, on the grid's columns. */
-export function BrowseRootGrid({ numColumns, searchSlot, ...root }: RootEntries & { numColumns: number; searchSlot?: ReactNode }): JSX.Element {
+export function BrowseRootGrid({ numColumns, ...root }: RootEntries & { numColumns: number }): JSX.Element {
   const compact = useCompactTiles();
   // v2's tile ground (data-table/surface.tsx:49-56 `TileGround`, lib/ground.ts:46-72 `tiles`): the tiles a gutter from
   // the column's edge, 12 in a window (`px-2` plus the cell's 4) and 16 on a phone (`px-3` plus 4); in a window the first
@@ -155,7 +155,6 @@ export function BrowseRootGrid({ numColumns, searchSlot, ...root }: RootEntries 
   const wide = useIsWide();
   const tiles = wide ? 'px-2' : 'px-3 py-1';
   return <VStack space="none" className="flex-1" testID="browse-root">
-    {searchSlot && <View className="px-3 py-2">{searchSlot}</View>}
     <FlatList key={numColumns} testID="browse-root-tiles" data={entriesOf(root)} numColumns={numColumns} keyExtractor={keyOf} contentContainerClassName={tiles}
       renderItem={({ item }) => <View style={{ width: `${100 / numColumns}%` }} testID={`browse-root-cell-${keyOf(item)}`} className={wide ? 'px-1 pb-2' : 'p-1'}>
         <TermTile entry={item} compact={compact} onPress={() => openEntry(item, root)} />
@@ -166,12 +165,11 @@ export function BrowseRootGrid({ numColumns, searchSlot, ...root }: RootEntries 
 /**
  * The term set at the root as rows of the products table: All products first, then the terms or the shortcuts, on v2's table
  * card (term-table.tsx:58-72, data-table/surface.tsx:31-36): white, a hairline border, rounded, inset by the
- * page gutter (`mx-gutter`, the search slot's `px-3` here) in a window; edge to edge under a hairline on a phone.
+ * page gutter (`mx-gutter`, the search's `px-3` here) in a window; edge to edge under a hairline on a phone.
  */
-export function BrowseRootTable({ searchSlot, ...root }: RootEntries & { searchSlot?: ReactNode }): JSX.Element {
+export function BrowseRootTable(root: RootEntries): JSX.Element {
   const card = useIsWide() ? 'mx-3 mb-2 overflow-hidden rounded-lg border' : 'mb-2 border-t';
   return <VStack space="none" className="flex-1" testID="browse-root">
-    {searchSlot && <View className="px-3 py-2">{searchSlot}</View>}
     <View testID="browse-root-card" className={`min-h-0 flex-1 border-border bg-card ${card}`}>
       <FlatList data={entriesOf(root)} keyExtractor={keyOf} renderItem={({ item }) => <TermRow entry={item} onPress={() => openEntry(item, root)} />} />
     </View>
