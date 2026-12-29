@@ -7,7 +7,7 @@ import type { CatalogueFilters, QuickFilter } from '../lib/catalogue/quick-filte
 import {
   CATALOGUE_FILTER_BASELINE, QUICK_FILTERS_KEY, captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, describeQuickFilter, isQuickFilterActive, isQuickFilterValid,
   loadQuickFilters, matchesCatalogueFilters, normalizeQuickFilters, quickFilterToQueryPatch,
-  rebaseStockStatus, saveQuickFilters, useQuickFilters,
+  rebaseStockStatus, saveQuickFilters, unshownLimits, useQuickFilters,
 } from '../lib/catalogue/quick-filters';
 import products from './fixtures/products.json';
 import { memoryStorage } from './memory-storage';
@@ -428,4 +428,12 @@ test('an unknown field leaves the order alone', () => {
   expect(docs.map(doc => catalogueSortValue(doc, 'rating', traits))).toEqual([undefined, undefined, undefined]);
   expect(namesBy(docs, 'rating', 'asc')).toEqual(['B', 'C', 'A']);
   expect(namesBy(docs, 'rating', 'desc')).toEqual(['B', 'C', 'A']);
+});
+
+test("a limit on the open level's own field is shown by its crumb, also with its pill switched off", () => {
+  const limits: Parameters<typeof unshownLimits>[0] = {
+    filters: { categories: [25], stock_status: 'instock' }, baseline: { stock_status: 'instock' }, hidden: ['categories'], lit: [],
+  };
+  expect(unshownLimits({ ...limits, placeField: 'categories' })).toEqual([]);
+  expect(unshownLimits(limits)).toEqual(['categories']);
 });

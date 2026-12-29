@@ -215,6 +215,22 @@ test.each(BOTH)('$name: the pane takes nothing while the offline question is ope
   expect(focus).not.toHaveBeenCalled();
 }, 20_000);
 
+test('split: a focus outside the checkout stays where it is when the offline question closes', async () => {
+  const cancel = await ask(true);
+  // Disabled under the question, so the payment has lost the button that had the focus.
+  expect(take().matches(':disabled')).toBe(true);
+  const own = document.body.appendChild(document.createElement('button'));
+  act(() => own.focus());
+  expect(document.activeElement).toBe(own);
+  const focus = vi.spyOn(pane(), 'focus');
+  fireEvent.click(cancel);
+  await waitFor(() => expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull());
+  await tick();
+  expect(document.activeElement).toBe(own);
+  expect(focus).not.toHaveBeenCalled();
+  own.remove();
+}, 20_000);
+
 test.each(BOTH)('$name: a Terminal reference field that goes does not hand its keys to the amount', async ({ multi }) => {
   await startTender(multi);
   const tile = `${multi ? 'tender' : 'checkout'}-method-pos_`;
