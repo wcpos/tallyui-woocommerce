@@ -12,7 +12,7 @@ const STORE_ERROR_TAIL = 'If this stays, open Plugins in WordPress and check tha
 // Plain words for the two codes a cashier meets while the store fails; Logs and the debug info keep the code.
 // Once the store refuses the whole batch the outbox plans no retry, so the cashier has to press Retry.
 function uploadProblem(reason: string, { sending, nextAttemptAt }: OutboxState): string {
-  const next = sending || nextAttemptAt !== undefined ? 'The till tries again by itself.' : 'Press Retry to send it again.';
+  const next = sending || nextAttemptAt !== undefined ? 'The till tries again by itself.' : 'Press Retry to try the waiting sales again.';
   const status = /^status_(5\d\d)$/.exec(reason)?.[1];
   if (status) return `the store answered with an error (${status}). ${next} ${STORE_ERROR_TAIL}`;
   return reason === 'store_status_unknown' ? `the till could not read the store's status. ${next} ${STORE_ERROR_TAIL}` : reason;

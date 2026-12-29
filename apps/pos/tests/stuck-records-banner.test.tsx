@@ -170,7 +170,7 @@ test('offline, a failing sale keeps its own reason and Retry', () => {
 const stays = ' If this stays, open Plugins in WordPress and check that WCPOS is active and up to date. '
   + 'If a security plugin runs there, let it allow addresses that contain /wcpos/v2/.';
 const tail = ` The till tries again by itself.${stays}`;
-const pressTail = ` Press Retry to send it again.${stays}`;
+const pressTail = ` Press Retry to try the waiting sales again.${stays}`;
 const reasonText = () => screen.getByTestId('db-attention-reason').textContent;
 test.each([
   ['status_500', `the store answered with an error (500).${tail}`],
