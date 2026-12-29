@@ -18,8 +18,9 @@ export interface CatalogueQuery {
 
 export type CatalogueQueryAction =
   | { type: 'draft'; draft: string }
-  /** As v2, a search looks in every product: it closes an open term or All products. `placeField` is the open level's own field. */
-  | { type: 'search'; term: string; placeField?: BrowseField }
+  /** As v2, a search looks in every product: it closes an open term or All products. Unlike v2's takeOutProjection it touches
+   *  no filter: a limit whose chip went out and that has no pill would hide products unseen. */
+  | { type: 'search'; term: string }
   | { type: 'filter'; filters: CatalogueFilters }
   | { type: 'open'; place: BrowsePlace | null }
   /** Browse by Shortcuts: applies the quick filter as its chip does, and opens its level. */
@@ -106,15 +107,7 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
     case 'draft': return { ...state, draft: action.draft };
     case 'search': {
       const next: CatalogueQuery = { ...state, draft: action.term, term: action.term };
-      const { place, filters } = state;
-      const { placeField } = action;
-      if (!action.term.trim() || place === null || place.kind === 'shortcut') return next;
-      next.place = null;
-      // A quick filter pressed in the level can have put the level's own term in the filters: it goes with the level.
-      if (place.kind === 'term' && placeField && isExactly(filters[placeField], place.id)) {
-        next.filters = { ...filters };
-        delete next.filters[placeField];
-      }
+      if (action.term.trim() && state.place?.kind !== 'shortcut') next.place = null;
       return next;
     }
     case 'filter': return { ...state, filters: action.filters };

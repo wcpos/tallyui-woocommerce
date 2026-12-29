@@ -37,11 +37,12 @@ test('a blank search keeps the open level, and a search closes All products', ()
   expect(catalogueQuery(inAll, { type: 'search', term: 'cotton' })).toEqual({ ...state, draft: 'cotton', term: 'cotton', place: null });
 });
 
-test("a search takes the open level's own term out of the filters, and leaves every other filter", () => {
-  const search = (categories: number[]) => catalogueQuery({ ...state, filters: { categories, on_sale: true } },
-    { type: 'search', term: 'cotton', placeField: 'categories' });
-  expect(search([7])).toStrictEqual({ ...state, draft: 'cotton', term: 'cotton', filters: { on_sale: true }, place: null });
-  expect(search([3])).toStrictEqual({ ...state, draft: 'cotton', term: 'cotton', filters: { categories: [3], on_sale: true }, place: null });
+test.each([["the open level's own term", [7]], ['another term', [3]]])('a search closes the level and leaves the filters as they are, with %s in them', (_name, categories) => {
+  const filters: CatalogueFilters = { categories, on_sale: true };
+  const next = catalogueQuery({ ...state, filters }, { type: 'search', term: 'cotton' });
+  expect(next.place).toBeNull();
+  expect(next.filters).toBe(filters);
+  expect(filters).toStrictEqual({ categories, on_sale: true });
 });
 
 const hats = (value: number[]) => ({ field: 'categories' as const, value });

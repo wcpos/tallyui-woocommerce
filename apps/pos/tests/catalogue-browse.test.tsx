@@ -380,17 +380,39 @@ test('the On sale pill narrows the open level and keeps it', () => {
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
 });
 
-test('a quick filter that names the open level keeps it, and a search then takes only the level out of the filters', async () => {
+test('a quick filter that names the open level keeps it, and a search then closes the level and shows its term in the pill', async () => {
   saveSale({ field: 'categories', value: [25] });
-  // T-Shirt is on sale too, so that the On sale left over from the quick filter lets the search find it.
-  render(<CatalogueView {...props} products={catalogue.map(doc => doc.id === 102 ? { ...doc, on_sale: true } : doc)} />);
+  render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   fireEvent.click(screen.getByTestId('quick-filter-sale'));
   expect(productTiles()).toEqual(['product-tile-84']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
   search('T-Shirt');
-  await waitFor(() => expect(productTiles()).toEqual(['product-tile-102']));
-  expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('true');
+  await waitFor(() => expect(productTiles()).toEqual([]));
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  expect(screen.getByTestId('filter-pill-categories').textContent).toBe('Coffee');
+  expect(screen.getByTestId('filter-pill-remove-categories')).toBeTruthy();
+  search('');
+  await waitFor(() => expect(productTiles()).toEqual(['product-tile-84']));
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  expect(screen.getByTestId('quick-filter-sale').getAttribute('aria-pressed')).toBe('true');
+});
+
+// Price has no pill: only the quick filter's chip tells the cashier why Cold Brew (4) is not there.
+test('a quick filter with a highest price, pressed in the level it names, lights again when a search is cleared', async () => {
+  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'cheap', type: 'quick', label: 'Cheap coffee',
+    conditions: [{ field: 'categories', value: [25] }, { field: 'price', value: { max: 3 } }] }]));
+  render(<CatalogueView {...props} />);
+  const lit = () => screen.getByTestId('quick-filter-cheap').getAttribute('aria-pressed');
+  fireEvent.click(screen.getByTestId('browse-term-25'));
+  fireEvent.click(screen.getByTestId('quick-filter-cheap'));
+  expect(lit()).toBe('true');
+  search('Espresso');
+  await waitFor(() => expect(lit()).toBe('false'));
+  expect(productTiles()).toEqual(['product-tile-80']);
+  search('');
+  await waitFor(() => expect(lit()).toBe('true'));
+  expect(productTiles()).toEqual(['product-tile-80']);
 });
 
 test('a quick filter at the root shows the products it matches, not the tiles', () => {
@@ -435,6 +457,11 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   fireEvent.click(clear!);
   expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
+  // Outside the level only the kept field still narrows the products.
+  fireEvent.click(screen.getByTestId('products-breadcrumb-back'));
+  expect(productTiles()).toEqual(['product-tile-80']);
+  expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Hot');
+  expect(screen.getByTestId('filter-pill-remove-tags')).toBeTruthy();
 });
 
 const saveQuick = (conditions: object[], sort?: object) => localStorage.setItem(QUICK_FILTERS_KEY,

@@ -151,8 +151,8 @@ export function CatalogueView({
   };
   function scan(code: string) {
     const result = onScan?.(code);
-    if (result === 'clear') dispatch({ type: 'search', term: '', placeField });
-    else if (result === 'search') dispatch({ type: 'search', term: code, placeField });
+    if (result === 'clear') dispatch({ type: 'search', term: '' });
+    else if (result === 'search') dispatch({ type: 'search', term: code });
   }
   const ownsScan = useWedgeScanner(scan, Boolean(onScan) && scanActive !== false);
   // v2 pos/products/index.tsx:331: the inline camera scanner; its decodes take the wedge's scan path.
@@ -172,6 +172,11 @@ export function CatalogueView({
   const [query, dispatch] = useReducer(catalogueQuery, viewState.showOutOfStock,
     showOutOfStock => initialCatalogueQuery(catalogueFilterBaseline(showOutOfStock)));
   const { draft, term, filters, sortOverride, place } = query;
+  useEffect(() => {
+    if (draft === term) return;
+    const timer = setTimeout(() => dispatch({ type: 'search', term: draft }), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, term]);
   const baseline = useMemo(() => catalogueFilterBaseline(viewState.showOutOfStock), [viewState.showOutOfStock]);
   // As v2: the stock filter rebases only when the setting moves, and a sort set in the sheet replaces a quick filter's.
   function changeViewState(next: AppCatalogueViewState) {
@@ -199,11 +204,6 @@ export function CatalogueView({
     : { ...place, quickFilter: quickFilters.find(qf => qf.id === place.quickFilter.id) ?? place.quickFilter }, [browsing, place, quickFilters]);
   const shortcut = level?.kind === 'shortcut' ? level : null;
   const placeField = level === null ? undefined : field ?? undefined;
-  useEffect(() => {
-    if (draft === term) return;
-    const timer = setTimeout(() => dispatch({ type: 'search', term: draft, placeField }), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [draft, term, placeField]);
   // The terms count what the baseline lets through: with out-of-stock hidden, only in-stock products.
   const baselineProducts = useMemo(() => products.filter(doc => matchesCatalogueFilters(doc, baseline)), [products, baseline]);
   const terms = useMemo(() => field === null ? [] : browseTerms(baselineProducts, field), [baselineProducts, field]);
