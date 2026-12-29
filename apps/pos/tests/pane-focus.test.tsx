@@ -161,10 +161,16 @@ test('split: a press beside the open offline question, then Cancel, gives the ke
   const backdrop = wrapper.previousElementSibling!.querySelector<HTMLElement>('[tabindex="-1"]')!;
   expect(backdrop).not.toBeNull();
   expect(backdrop.closest('[aria-modal]')).toBeNull();
+  // A browser does not focus a disabled element. jsdom does: the closing dialog's focus on the disabled Take would hide a loss.
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options) {
+    if (!this.matches(':disabled')) focus.call(this, options);
+  });
   fireEvent.pointerDown(backdrop);
   // The dialog may take the focus back at once: which of the two has it now does not matter.
   act(() => backdrop.focus());
-  fireEvent.click(cancel);
+  fireEvent.pointerDown(cancel);
+  press(cancel);
   await waitFor(() => expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull());
   await paneHasFocus();
   type('5');
