@@ -68,7 +68,7 @@ function presses(query: CatalogueQuery, hidden: BuiltInPillId[]): [string, Catal
   return [
     ...(query.place ? [] : places.map(([name, place]): [string, CatalogueQuery] => [name, catalogueQuery(query, { type: 'open', place })])),
     ...quickFilters.map((qf): [string, CatalogueQuery] => [qf.label, catalogueQuery(query, lit.includes(qf)
-      ? { type: 'clearQuickFilter', baseline } : { type: 'applyQuickFilter', quickFilter: qf, baseline })]),
+      ? { type: 'clearQuickFilter', baseline } : { type: 'applyQuickFilter', quickFilter: qf, baseline, placeField: query.place ? 'categories' : undefined })]),
     ...drawn(query, hidden).map(({ key, after }): [string, CatalogueQuery] => [`× ${key}`, filterTo(query, after)]),
     ...(inForce(query).filter(key => key !== keep).length < 2 ? [] : [['Clear all', catalogueQuery(query, { type: 'clearAll', baseline, keep })] as [string, CatalogueQuery]]),
   ];

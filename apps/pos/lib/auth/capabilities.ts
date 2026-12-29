@@ -30,6 +30,7 @@ export interface SellingCapabilities {
   canApplyCoupons: boolean;
   canAddCustomLines: boolean;
   canVoidSales: boolean;
+  canEditTaxes: boolean;
 }
 
 export const DISCOUNTS_DENIED: string = "You don't have permission to apply discounts. An administrator can grant it in WP Admin > POS > Settings > Access.";
@@ -97,6 +98,7 @@ export function deriveSellingCapabilities(cashier: CashierCapabilities): Selling
     canApplyCoupons: has('apply_woocommerce_pos_coupons'),
     canAddCustomLines: has('add_woocommerce_pos_custom_lines'),
     canVoidSales: has('void_woocommerce_pos_sales'),
+    canEditTaxes: has('edit_woocommerce_pos_taxes'),
   };
 }
 

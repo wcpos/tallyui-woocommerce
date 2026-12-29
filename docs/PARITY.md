@@ -28,8 +28,9 @@ is not there yet.
    and edit; coupon add and edit.
 5. **Orders and customers are fetched online, page by page** (v2 is local-first). Reports cover this device only,
    count rejected and pending sales, and ignore refunds.
-6. **Tax fidelity:** the cart ignores `tax_display_cart`, always itemises, labels "Tax n%". There is no tax exempt;
-   the till's tax and number-format overrides are locked; address tax needs the fork plugin.
+6. **Tax fidelity:** the cart ignores `tax_display_cart`, itemises the tax by rate (an exempt sale shows one
+   "Tax exempt" row instead), labels a rate by its store name
+   ("Tax n%" when it has none, or shares its percentage with another name); the till's tax and number-format overrides are locked.
 7. **Cart depth:** no line edit dialog, decimal quantities, stock guard, customer address edit, order meta or
    remove-undo; thin fee, shipping and custom-item forms.
 8. **No store pick, no store switch, no manager approval at close.**
@@ -141,8 +142,8 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 51 | Large catalogues | products/index.tsx (paged DB query) | W catalogue-context.tsx | PARTIAL | behaviour | M | Whole collection loaded into memory and sorted; fine small, a risk at tens of thousands |
 | 52 | Search: fields, debounce | QuerySearchInput | L/pos/src/product/search-products.ts | PARTIAL | behaviour | S | No merchant meta keys |
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
-| 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
-| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MATCH | – | – | All of v2's sources |
+| 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | A search or a quick filter leaves the open category, as in v2 |
+| 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MATCH | – | – | All of v2's sources. A search or a quick filter leaves the open brand, as in v2 |
 | 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills. Beyond v2: a limit in force whose pill is off, or that has none, gets a chip with an ×. A category named by a quick filter stays as a lit pill after a search, where v2's search takes it out. When an × makes a quick filter match again, its button lights and the returned pill goes in the same press: the limit is still named. |
 | 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | MATCH | – | – | Brand condition included |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
@@ -177,7 +178,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 82 | Tax recalculated by customer address | totals hooks | W sale-screen.tsx:150-152 | PARTIAL | money | S | From order.create 8 the customer's address, or one typed on the sale, taxes it again; below 8 the shop base. |
 | 83 | Tax totals: itemised or single, rate names | cart/totals/taxes.tsx:24-52 | L CartTotal, W/lib/sale/tax-labels.ts | PARTIAL | money | S | Rate names ("CA Tax") are shown since wiring pass 4, for the sale's tax address; a percentage shared by two names (a blank name counts), or unnamed, reads "Tax n%"; v2 names each rate by its id, so two rates at one percentage keep their own names there. The store receipt follows `tax_total_display` (single, itemised) and `calc_taxes` (no breakdown) since #646 (W lib/receipts/store-receipt.ts `receiptStoreTax`). The cart and the built-in receipt are always itemised: v2's single "Total Tax" row is not in 4.2.0 (`@tallyui/components` Cart/Receipt need a `taxTotalDisplay` option). The cart shows "Including tax" or "Excluding tax" beside the tax total |
 | 84 | Cart prices incl or excl tax per `tax_display_cart` | product-total.tsx:25, subtotal.tsx:27 | L order-builder.ts:71,233 | PARTIAL | money | M | The store receipt takes `tax_display_cart` since #646. The cart and the built-in receipt show prices in the mode they are entered in, so a store entering excl and displaying incl shows different figures there (`@tallyui/pos` has no display mode apart from the entry mode) |
-| 85 | Tax exempt | edit-order-meta/tax-exempt-row | none | MISSING | money | M | |
+| 85 | Tax exempt | edit-order-meta/tax-exempt-row | W/components/order-tax-exempt-row.tsx | MATCH | money | M | A switch in Order details, for a cashier who may edit taxes; it stays on the sale when it is parked. A store whose prices include tax, or whose plugin does not take it, shows no row, except on a sale that is exempt already, so it can be switched off. A press that cannot be taken is refused with the reason, where v2 disables the switch with the reason beforehand. A coupon and an exemption never go together (no store reports that it takes both). The order screens do not show the mark |
 | 86 | Order note | cart/note-row.tsx | W/components/cart-note-row.tsx | MATCH | – | – | |
 | 87 | Order details sheet (hand-over, cashier, currency, custom fields) | cart/order-sheet.tsx | W/components/order-details-sheet.tsx | PARTIAL | behaviour | M | Note, Void, Print, Close only; library `setMeta` unwired |
 | 88 | Save the open order to the server | order-sheet save-to-server | none | MISSING | behaviour | M | Carts are local until checkout |

@@ -420,7 +420,7 @@ test('Escape in the search input inside a level changes nothing', () => {
   renderView();
   fireEvent.click(screen.getByTestId('browse-term-27'));
   const input = screen.getByPlaceholderText('Search products');
-  expect(screen.getByTestId('catalogue-level-back').contains(input)).toBe(true);
+  expect(screen.getByTestId('catalogue-level-back').contains(input)).toBe(false);
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(screen.queryByTestId('browse-root')).toBeNull();
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesMerch');
@@ -472,7 +472,7 @@ test('a second Escape on the focused crumb returns to the root, with no click', 
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
 });
 
-test('the crumb focuses once on mount, without scrolling; a search in the level does not refocus it', async () => {
+test('the crumb focuses once on mount, without scrolling; a search closes the level and moves no focus', async () => {
   const focus = vi.spyOn(HTMLElement.prototype, 'focus');
   view({ browseBy: 'categories' });
   renderView();
@@ -482,7 +482,7 @@ test('the crumb focuses once on mount, without scrolling; a search in the level 
   const searchProducts = vi.spyOn(pos, 'searchProducts');
   fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'shirt' } });
   await waitFor(() => expect(searchProducts).toHaveBeenCalled());
-  expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesMerch');
+  await waitFor(() => expect(screen.queryByTestId('products-breadcrumb')).toBeNull());
   expect(focus).toHaveBeenCalledTimes(1);
 });
 

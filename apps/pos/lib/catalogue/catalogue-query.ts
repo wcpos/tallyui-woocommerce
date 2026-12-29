@@ -18,6 +18,8 @@ export interface CatalogueQuery {
 
 export type CatalogueQueryAction =
   | { type: 'draft'; draft: string }
+  /** As v2, a search looks in every product: it closes an open term or All products. Unlike v2's takeOutProjection it touches
+   *  no filter: a limit whose chip went out and that has no pill would hide products unseen. */
   | { type: 'search'; term: string }
   | { type: 'filter'; filters: CatalogueFilters }
   | { type: 'open'; place: BrowsePlace | null }
@@ -26,10 +28,11 @@ export type CatalogueQueryAction =
   | { type: 'stockSettingChanged'; showOutOfStock: boolean }
   | { type: 'sortSettingChanged' }
   | { type: 'browseByChanged' }
-  | { type: 'applyQuickFilter'; quickFilter: QuickFilter; baseline: CatalogueFilters }
+  /** As v2, the open level stays only when the quick filter names exactly that level in the level's own field. */
+  | { type: 'applyQuickFilter'; quickFilter: QuickFilter; baseline: CatalogueFilters; placeField?: BrowseField }
   /** The pressed quick filter no longer matches what the catalogue shows. */
   | { type: 'pressedStopped' }
-  /** Pressing the active quick filter restores the baseline and returns to the browse root, as v2. */
+  /** Pressing the active quick filter restores the baseline; as v2, All products stays open and any other level closes. */
   | { type: 'clearQuickFilter'; baseline: CatalogueFilters }
   /** Close a deleted or changed shortcut, keeping another applied chip in full, or reset a lost applied chip.
    *  Restore the baseline for any remaining limit that no chip, pill or open level shows. */
@@ -84,6 +87,8 @@ export function takeOutShortcut(state: CatalogueQuery): CatalogueQuery {
   };
 }
 
+const isExactly = (ids: number[] | undefined, id: number) => ids?.length === 1 && ids[0] === id;
+
 function applied(state: CatalogueQuery, quickFilter: QuickFilter, baseline: CatalogueFilters, appliedId?: string): CatalogueQuery {
   const { search, filters } = quickFilterToQueryPatch(quickFilter);
   return { ...state, draft: search, term: search, filters: { ...baseline, ...filters }, sortOverride: quickFilter.sort ?? null, appliedId };
@@ -103,7 +108,11 @@ export function catalogueQuery(state: CatalogueQuery, action: CatalogueQueryActi
 function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQuery {
   switch (action.type) {
     case 'draft': return { ...state, draft: action.draft };
-    case 'search': return { ...state, draft: action.term, term: action.term };
+    case 'search': {
+      const next: CatalogueQuery = { ...state, draft: action.term, term: action.term };
+      if (action.term.trim() && state.place?.kind !== 'shortcut') next.place = null;
+      return next;
+    }
     case 'filter': return { ...state, filters: action.filters };
     case 'open': return { ...takeOutShortcut(state), place: action.place };
     case 'openShortcut': return { ...applied(state, action.quickFilter, action.baseline), place: { kind: 'shortcut', quickFilter: action.quickFilter, baseline: action.baseline } };
@@ -113,9 +122,16 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
     };
     case 'sortSettingChanged': return { ...state, sortOverride: null };
     case 'browseByChanged': return { ...takeOutShortcut(state), place: null };
-    case 'applyQuickFilter': return applied(state, action.quickFilter, action.baseline, action.quickFilter.id);
+    case 'applyQuickFilter': {
+      const next = applied(state, action.quickFilter, action.baseline, action.quickFilter.id);
+      const { place } = state;
+      if (place === null || place.kind === 'shortcut') return next;
+      const own = action.placeField && next.filters[action.placeField];
+      const holds = !next.term.trim() && (place.kind === 'all' ? !own?.length : isExactly(own, place.id));
+      return holds ? next : { ...next, place: null };
+    }
     case 'pressedStopped': return { ...state, appliedId: undefined };
-    case 'clearQuickFilter': return initialCatalogueQuery(action.baseline);
+    case 'clearQuickFilter': return { ...initialCatalogueQuery(action.baseline), place: state.place?.kind === 'all' ? state.place : null };
     case 'quickFilterGone': {
       const { previous, saved, goneIds, baseline, baselineSort, hiddenPills, placeField } = action;
       const isActive = (qf: QuickFilter, query: CatalogueQuery) => isQuickFilterActive(qf,

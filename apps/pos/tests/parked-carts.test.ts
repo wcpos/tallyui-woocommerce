@@ -47,9 +47,9 @@ function orderFixture(withOrderDiscount = false) {
 
 function restore(parked?: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>,
   { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD', customLineFacts = undefined as ServerCapabilities['customLineFacts'],
-    customerTaxIdsCopied = undefined as ServerCapabilities['customerTaxIdsCopied'] } = {}) {
+    customerTaxIdsCopied = undefined as ServerCapabilities['customerTaxIdsCopied'], taxExempt = undefined as boolean | undefined } = {}) {
   const { result } = renderHook(() => useSale({ currency, preventOverselling }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts, customerTaxIdsCopied }, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts, customerTaxIdsCopied, taxExempt }, taxContextFor,
     stockFor: preventOverselling ? id => traits.getStock(catalogue.find(product => String(product.id) === id)!) : undefined,
   }), {
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, {
@@ -175,14 +175,14 @@ type Customer = ParkedCart['customer'];
 
 /**
  * Restores the fixture sale parked for `parkedFor`, with `late` as the till's default customer between the first step and the next.
- * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all.
+ * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all. `taxExempt` parks it exempt, for a store that takes it.
  */
-function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxContextFor }: {
-  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
+function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxExempt, taxContextFor }: {
+  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxExempt?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
 } = {}) {
   const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied && !customer.taxIdSource ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
   const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: Customer }) => useSale({ currency: 'USD' }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied }, defaultCustomer, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied, taxExempt }, defaultCustomer, taxContextFor,
   }), {
     initialProps: {},
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
@@ -191,7 +191,7 @@ function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreat
   const given = (sale: ReturnType<typeof useSale>) => ({ ...sale, error: calls > accepted ? 'Not now' : sale.error,
     setCustomer: (customer: Parameters<typeof sale.setCustomer>[0]) => { if (++calls <= accepted) sale.setCustomer(customer); } });
   const { customer: _, ...cart } = parkCart(orderFixture());
-  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}) }, products, traits, 'USD');
+  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}), ...(taxExempt ? { taxExempt } : {}) }, products, traits, 'USD');
   act(() => { steps.next(given(result.current)); });
   const before = result.current;
   // Ids typed on the sale are not the customer's: the customer comes without them first.
@@ -258,6 +258,13 @@ test.each<[string, Customer, Customer, string]>([
   expect(problems).toEqual([problem]);
 });
 
+test('85 row 37c: a refused customer leaves the sale exempt', () => {
+  const { order, problems, calls } = resumeWithLateDefault({ ...gee, taxIds }, gee, { accepted: 1, taxExempt: true });
+  expect(calls).toBe(2);
+  expect(problems).toEqual(['Gee Four was refused: Not now.']);
+  expect(order.taxExempt).toBe(true);
+});
+
 test('#626: without the capability useSale refuses a customer with eleven tax ids, and takes them through saleTaxIds', () => {
   const raw = restore().result;
   act(() => raw.current.setCustomer({ ...gee, taxIds: elevenIds }));
@@ -284,13 +291,13 @@ test.each<[string, NonNullable<Customer>, string | null]>([
   }
 });
 
-test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v9 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v10 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(9);
+    expect(parkedCartSchema.version).toBe(10);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -356,6 +363,7 @@ test('a v2 parked cart migrates to v3 unchanged', async () => {
   const v2Properties = JSON.parse(JSON.stringify(parkedCartSchema.properties));
   delete v2Properties.coupons;
   delete v2Properties.currency;
+  delete v2Properties.taxExempt;
   delete v2Properties.customer.properties.taxIds;
   delete v2Properties.customer.properties.taxIdSource;
   const v2Schema = { ...parkedCartSchema, version: 2, properties: v2Properties } as RxJsonSchema<ParkedCart>;
@@ -390,6 +398,7 @@ test('a v3 parked cart with a customer and no addresses migrates to v5 unchanged
   const v3Customer = { ...parkedCartSchema.properties.customer, properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' } } };
   const v3Properties: Record<string, unknown> = { ...parkedCartSchema.properties, customer: v3Customer };
   delete v3Properties.currency;
+  delete v3Properties.taxExempt;
   const v3Schema = { ...parkedCartSchema, version: 3, properties: v3Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_addresses_migration', multiInstance: false, storage };
@@ -430,6 +439,7 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
   fields.itemCount.type = 'integer';
   delete fields.note;
   delete fields.currency;
+  delete fields.taxExempt;
   delete fields.lines.items.properties.price;
   delete fields.lines.items.properties.sku;
   delete fields.lines.items.properties.picks;
@@ -473,7 +483,7 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
 });
 
 test('migrates a v0 cart unchanged, without a customer, after reopening the database', async () => {
-  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses'>> = {
+  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses' | 'taxExempt'>> = {
     version: 0, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -579,7 +589,7 @@ test('parks and restores a fee, shipping and a custom line with an equal total',
 });
 
 test('migrates a v1 cart unchanged and restores it', async () => {
-  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses'>> = {
+  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses' | 'taxExempt'>> = {
     version: 1, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -964,9 +974,10 @@ test('a flagged item the sale will not put back is reported, and the next line f
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
 });
 
-test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
+test('a v5 cart with a custom line migrates to v10 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
+  delete v5Schema.properties.taxExempt;
   delete v5Schema.properties.addresses;
   delete v5Schema.properties.customer.properties.taxIds;
   delete v5Schema.properties.customer.properties.taxIdSource;
@@ -987,7 +998,7 @@ test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
   } finally {
@@ -995,9 +1006,10 @@ test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
   }
 });
 
-test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and restores', async () => {
+test('#626: a v6 cart whose customer has addresses migrates to v10 unchanged and restores', async () => {
   const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v6Schema.version = 6;
+  delete v6Schema.properties.taxExempt;
   delete v6Schema.properties.addresses;
   delete v6Schema.properties.customer.properties.taxIds;
   delete v6Schema.properties.customer.properties.taxIdSource;
@@ -1016,7 +1028,7 @@ test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     const { order, problems } = restore(carts[0].toJSON() as ParkedCart);
@@ -1261,14 +1273,15 @@ test('81tb row 11: a customer refused at resume takes the typed ids along, and o
   expect(writes).toBe(0);
 });
 
-test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async () => {
+test("a v8 cart with the customer's own tax ids migrates to v10 unchanged", async () => {
   const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v8Schema.version = 8;
+  delete v8Schema.properties.taxExempt;
   delete v8Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_typed_ids_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, taxIds } });
-  const { 9: _, ...toV8 } = parkedCartMigrationStrategies;
+  const { 9: _, 10: __, ...toV8 } = parkedCartMigrationStrategies;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({ parked_carts: { schema: v8Schema, migrationStrategies: toV8 } });
   await old.parked_carts.insert(parked);
@@ -1284,9 +1297,10 @@ test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async
   }
 });
 
-test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async () => {
+test('a v7 cart migrates to v10 unchanged, and v10 stores typed addresses', async () => {
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
+  delete v7Schema.properties.taxExempt;
   delete v7Schema.properties.addresses;
   delete v7Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
@@ -1304,7 +1318,7 @@ test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     for (const typed of [parkCart(typedSale(undefined, bonn)), parkCart(typedSale({ ...gee, billing }))]) {
@@ -1314,4 +1328,206 @@ test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async 
   } finally {
     await db.remove();
   }
+});
+
+const EXEMPT_LOST = 'This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.';
+const exemptStore = { rate: 100000, taxExempt: true };
+/** Espresso 3.00, a fee of 5.00 and a custom line of 3.00: 12.10 with 10 % tax, 11.00 exempt. */
+function chargedSale(exempt: boolean) {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 500 }); });
+  act(() => { result.current.addCustomLine({ name: 'Gift wrap', priceMinor: 300 }); });
+  expect(result.current.order.totalMinor).toBe(1210);
+  if (!exempt) return result.current.order;
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  expect(result.current.order.totalMinor).toBe(1100);
+  return result.current.order;
+}
+
+test('85 row 18: an exempt sale parks, is stored and comes back exempt at its total', async () => {
+  const parked = await stored(parkCart(chargedSale(true)));
+  expect(parked.taxExempt).toBe(true);
+  const { order, problems } = restore(parked, products, 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+  expect(order.totalMinor).toBe(1100);
+  expect(parked.totalMinor).toBe(1100);
+});
+
+test('85 row 19: a taxed sale is stored without the mark, and its restore does not ask for it', async () => {
+  for (const exempt of [true, false]) {
+    const parked = await stored(parkCart(chargedSale(exempt)));
+    expect('taxExempt' in parked).toBe(exempt);
+    const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+    const asked: boolean[] = [];
+    const counting = () => ({ ...result.current, setTaxExempt: (on: boolean) => { asked.push(on); return result.current.setTaxExempt(on); } });
+    const steps = restoreCart(counting(), parked, products, traits, 'USD');
+    let step: IteratorResult<void, string[]>;
+    do act(() => { step = steps.next(counting()); }); while (!step!.done);
+    expect(step!.value).toEqual([]);
+    expect(asked).toEqual(exempt ? [true] : []);
+    expect(result.current.order.totalMinor).toBe(exempt ? 1100 : 1210);
+  }
+});
+
+test('85 row 20: a store that no longer takes it gets the sale back taxed, and the cashier is told', async () => {
+  const parked = await stored(parkCart(chargedSale(true)));
+  const { order, problems } = restore(parked, products, 14, undefined, undefined, { rate: 100000 });
+  expect(problems).toEqual([EXEMPT_LOST]);
+  expect('taxExempt' in order).toBe(false);
+  expect(order.totalMinor).toBe(1210);
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso', 'Gift wrap']);
+  expect(order.fees?.map(fee => fee.name)).toEqual(['Service']);
+});
+
+test('85 row 22: a v9 cart migrates to v10 unchanged and restores taxed', async () => {
+  const v9Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v9Schema.version = 9;
+  delete v9Schema.properties.taxExempt;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_tax_exempt_migration', multiInstance: false, storage };
+  const parked = parkCart(chargedSale(false));
+  const { 10: _, ...toV9 } = parkedCartMigrationStrategies;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({ parked_carts: { schema: v9Schema, migrationStrategies: toV9 } });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    expect(parked_carts.schema.version).toBe(10);
+    const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
+    expect(cart).toStrictEqual(parked);
+    const { order, problems } = restore(cart, products, 14, undefined, undefined, exemptStore);
+    expect(problems).toEqual([]);
+    expect('taxExempt' in order).toBe(false);
+    expect(order.totalMinor).toBe(1210);
+  } finally {
+    await db.remove();
+  }
+});
+
+const STILL_EXEMPT = 'This sale is still tax exempt. Add a product, then turn it off in Order details if tax is due.';
+type Charge = Parameters<ReturnType<typeof useSale>['addFee']>[0];
+/** One Espresso at 3.00, a fee and a shipping line of 13.20 on a 10 % store: the cart parked taxed, then made exempt and parked again. */
+function parkedCharges(fee: Partial<Charge>, courier: Partial<Charge>) {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 1320, ...fee }); });
+  act(() => { result.current.addShipping({ name: 'Courier', amountMinor: 1320, ...courier }); });
+  const taxed = parkCart(result.current.order);
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  return { taxed, exempt: parkCart(result.current.order), totalMinor: result.current.order.totalMinor, result };
+}
+const withTax = { amountIncludesTax: true };
+
+test('85 row 31: an exempt sale parks its charges as they were entered, at the exempt total', () => {
+  const { exempt, totalMinor } = parkedCharges(withTax, withTax);
+  expect(exempt.fees).toStrictEqual([{ name: 'Service', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  expect(exempt.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  expect(totalMinor).toBe(2700);
+  expect(exempt.totalMinor).toBe(2700);
+});
+
+test('85 row 32: charges of a parked exempt sale cost what was entered when the rate has changed and the exemption goes off', async () => {
+  const cart = await stored(parkedCharges(withTax, withTax).exempt);
+  const { result, problems } = restore(cart, products, 14, undefined, undefined, { rate: 200000, taxExempt: true });
+  expect(problems).toEqual([]);
+  expect(result.current.order.taxExempt).toBe(true);
+  act(() => { expect(result.current.setTaxExempt(false)).toBe(true); });
+  const { fees, shipping: lines, totalMinor } = result.current.order;
+  // 13.20 with 2.20 tax in it: 11.00 net.
+  const figures = [...fees!, ...lines!].map(({ amountMinor, amountIncludesTax, taxMicros }) => [amountMinor, amountIncludesTax, Number(taxMicros) / 1e6]);
+  expect(figures).toEqual([[1320, true, 220], [1320, true, 220]]);
+  // Espresso 3.60 and twice 13.20.
+  expect(totalMinor).toBe(3000);
+});
+
+// A known fault in @tallyui/pos, not what we want. When this fails after a @tallyui upgrade the fault is cured: expect the fee at 1320
+// with tax and a total of 3000, as in row 32, and take the limit out of the release notes.
+test('85 row 40, a known limit (TallyUI#3538): a fee undone on an exempt sale comes back at its net amount', async () => {
+  const { result: before } = parkedCharges(withTax, withTax);
+  expect(before.current.order.totalMinor).toBe(2700);
+  const { id } = before.current.order.fees![0];
+  const removal = before.current.removal('fee', id)!;
+  act(() => { expect(before.current.removeFee(id)).toBeNull(); });
+  expect(before.current.order.fees ?? []).toEqual([]);
+  act(() => { expect(before.current.restore(removal)).toBeNull(); });
+  expect(before.current.order.totalMinor).toBe(2700);
+  const cart = await stored(parkCart(before.current.order));
+  expect(cart.fees).toStrictEqual([{ name: 'Service', amountMinor: 1200, taxStatus: 'taxable' }]);
+  expect(cart.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  const { result, problems } = restore(cart, products, 14, undefined, undefined, { rate: 200000, taxExempt: true });
+  expect(problems).toEqual([]);
+  act(() => { expect(result.current.setTaxExempt(false)).toBe(true); });
+  // Espresso 3.60, the fee 12.00 and 2.40 tax, shipping 13.20.
+  expect(result.current.order.totalMinor).toBe(3120);
+});
+
+test.each<[string, Partial<Charge>, Partial<Charge>, object]>([
+  ['33: charges entered without tax', {}, {}, { amountMinor: 1320 }],
+  ['34: a percent fee', { percent: 10 }, {}, { amountMinor: 30, percent: 10 }],
+  ['34: a percent fee that includes tax', { percent: 10, ...withTax }, withTax, { amountMinor: 30, percent: 10, ...withTax }],
+])('85 row %s parks from an exempt sale as from the taxed one', (_, fee, courier, asParked) => {
+  const { taxed, exempt, totalMinor } = parkedCharges(fee, courier);
+  expect(exempt.fees).toStrictEqual([{ name: 'Service', taxStatus: 'taxable', ...asParked }]);
+  expect(exempt.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...courier }]);
+  expect(exempt).toStrictEqual({ ...taxed, id: exempt.id, parkedAt: exempt.parkedAt, taxExempt: true, totalMinor });
+});
+
+test('85 row 35: an exempt cart whose only product is gone says that the sale is still exempt', () => {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  const { order, problems } = restore(parkCart(result.current.order), [], 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual(['Espresso is no longer in the catalogue.', STILL_EXEMPT]);
+  expect(order.lineItems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+});
+
+test('85 row 39: an exempt cart whose product is gone and whose fee is back gets the same sentence', () => {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 500 }); });
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  const { order, problems } = restore(parkCart(result.current.order), [], 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual(['Espresso is no longer in the catalogue.', STILL_EXEMPT]);
+  expect(order.fees).toMatchObject([{ name: 'Service', amountMinor: 500 }]);
+  expect(order.lineItems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+});
+
+test.each<[string, 'setAddresses' | 'setTaxIds' | null, string[]]>([
+  ['36: the exemption comes back once, after the customer, the tax ids and the address', null, []],
+  ['37: a refused address leaves the sale exempt', 'setAddresses', ['The address on this sale could not be brought back. Enter it again with the address pin beside the customer.']],
+  ['37b: refused tax IDs leave the sale exempt', 'setTaxIds', ['The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.']],
+])('85 row %s', (_, refused, expected) => {
+  const store = { ...copies, taxExempt: true };
+  const open = () => restore(undefined, products, 14, undefined, byBilling, store).result;
+  const before = open();
+  act(() => before.current.setCustomer(gee));
+  act(() => before.current.add(espressoEntry, traits));
+  act(() => { expect(before.current.setTaxIds(typedId)).toBe(true); });
+  act(() => { expect(before.current.setAddresses(bonn, bonn)).toBe(true); });
+  act(() => { expect(before.current.setTaxExempt(true)).toBe(true); });
+  const after = open();
+  const calls: string[] = [];
+  const recording = () => {
+    const sale = after.current;
+    const noted = <A extends unknown[], R>(name: string, call: (...args: A) => R) => (...args: A) => { calls.push(name); return call(...args); };
+    return { ...sale, setCustomer: noted('setCustomer', sale.setCustomer), setTaxIds: noted('setTaxIds', refused === 'setTaxIds' ? () => false : sale.setTaxIds),
+      setAddresses: noted('setAddresses', refused === 'setAddresses' ? () => false : sale.setAddresses), setTaxExempt: noted('setTaxExempt', sale.setTaxExempt) };
+  };
+  const steps = restoreCart(recording(), parkCart(before.current.order), products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(recording()); }); while (!step!.done);
+  expect(step!.value).toEqual(expected);
+  expect(new Set(calls)).toEqual(new Set(['setCustomer', 'setTaxIds', 'setAddresses', 'setTaxExempt']));
+  // Its first call is the last call of all: once, and after the others.
+  expect(calls.indexOf('setTaxExempt')).toBe(calls.length - 1);
+  expect(after.current.order.taxExempt).toBe(true);
+  expect(after.current.order.totalMinor).toBe(300);
 });
