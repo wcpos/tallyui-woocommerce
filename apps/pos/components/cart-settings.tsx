@@ -13,7 +13,7 @@ import { CartAddMenu } from './cart-add-menu';
 import { CATALOGUE_VIEW_DEFAULTS } from '../lib/catalogue/catalogue-view-state';
 import { RestoreDefaultsButton, SHEET_TITLE, SheetCloseButton } from './sheet';
 import type { PanelPosition } from '../lib/catalogue/catalogue-view-state';
-import { CART_SETTINGS_DEFAULTS, isQuickDiscount, LINE_SORTS, normalizeCartColumns, normalizeLineSort, QUICK_DISCOUNT_SLOTS, sortCartLines, useCartSettings } from '../lib/sale/cart-settings';
+import { CART_SETTINGS_DEFAULTS, isQuickDiscount, LINE_SORTS, normalizeCartColumns, normalizeLineSort, QUICK_DISCOUNT_SLOTS, sortCartOrder, useCartSettings } from '../lib/sale/cart-settings';
 import type { CartSettings } from '../lib/sale/cart-settings';
 import { AutoPrintReceiptSetting } from './auto-print-setting';
 import { RECEIPT_SETTINGS_DEFAULTS, saveReceiptSettings } from '../lib/receipts/receipt-settings';
@@ -259,7 +259,7 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
       {/* Sort a copy for display only: the order builder's lineItems keep the add order (receipts, parking, the order). */}
       <Cart {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
         // The library cannot hide a line's Discount action, so without the permission its form shows the refusal.
-        sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED }), order: { ...sale.order, lineItems: sortCartLines(sale.order.lineItems, settings.sortLines) } }} />
+        sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED }), order: sortCartOrder(sale.order, settings.sortLines) }} />
       {note}
     </View>
     {!top && openOrdersStrip}

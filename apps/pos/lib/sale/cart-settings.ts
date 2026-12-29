@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { CartColumnId } from '@tallyui/components';
-import type { LineItem } from '@tallyui/pos';
+import type { LineItem, Order } from '@tallyui/pos';
 
 // v2's pos-cart.sortLines (pos/cart/sort-lines.ts). Fees and shipping are not sorted: Cart always renders them
 // after the line items.
@@ -121,4 +121,11 @@ export function sortCartLines<T extends Pick<LineItem, 'name' | 'unitPriceMinor'
     return a.index - b.index;
   });
   return indexed.map(({ line }) => line);
+}
+
+// The library matches lineItems and display.lines by position, so both take the shown order (#895).
+export function sortCartOrder(order: Order, sort: LineSort): Order {
+  const lineItems = sortCartLines(order.lineItems, sort);
+  const lines = lineItems.map(line => order.display.lines.find(row => row.lineId === line.id)!);
+  return { ...order, lineItems, display: { ...order.display, lines } };
 }
