@@ -80,28 +80,37 @@ export type ScanEnds = { current: ((result: WedgeResult) => void) | null };
 
 /**
  * The till's one scan detector. It lives above the panes and counts every key at every stage, also one typed in a field,
- * so a scan that starts before its pane is still known as one. A key typed by hand in a field is no part of a scan
- * outside it. Without `listens` it does nothing.
+ * so a scan that starts before its pane is still known as one. A key typed by hand in a field is no part of the scan
+ * before it. Without `listens` it does nothing.
  */
 export function useScanEnds(listens = true): ScanEnds {
   const pane: ScanEnds = useRef<ScanEnds['current']>(null);
   useEffect(() => {
     if (!listens || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const detector = createWedgeDetector(() => {}, { getSettings: readScanSettings, onAttempt: ({ result }) => pane.current?.(result) });
-    /** The last printable key: when it was typed, and whether in a field. */
-    let last = { at: 0, field: false };
+    /** When the last printable key was typed. */
+    let last = 0;
+    /** Whether a printable key of the running burst was typed outside a field. */
+    let outside = false;
+    const detector = createWedgeDetector(() => {}, { getSettings: readScanSettings, onAttempt: ({ result }) => {
+      outside = false;
+      pane.current?.(result);
+    } });
     function onKeyDown(event: KeyboardEvent) {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const field = inField(event.target);
       if (event.key.length === 1) {
         const at = Date.now();
-        // Too late for the scanner's next key: the burst outside the field is over (Tab ends one, and does nothing without one).
-        if (field && !last.field && at - last.at >= readScanSettings().threshold) detector.key('Tab');
-        last = { at, field };
+        // Too late for the scanner's next key: the burst is over (Tab ends one, and does nothing without one). Outside a
+        // field a late key ends nothing: drawing the pane can delay a scanner's.
+        if (field && at - last >= readScanSettings().threshold) detector.key('Tab');
+        last = at;
+        if (!field) outside = true;
       }
+      // Read first: the key that ends the burst takes its mark away.
+      const touched = outside;
       if (!detector.key(event.key) || !pane.current) return;
-      // A scan typed in a field leaves its Enter or Tab alone, also when the focus has moved on since.
-      if (field || last.field) return;
+      // A scan typed wholly in a field leaves its Enter or Tab alone, also when the focus has moved on since.
+      if (field || !touched) return;
       // The scan's Enter presses no tile, no button and no answer. The scanner's own listener on the window still gets it.
       event.preventDefault();
       event.stopPropagation();

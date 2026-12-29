@@ -1891,6 +1891,86 @@ describe.each([{ multi: false }, { multi: true }])('split: $multi', ({ multi }) 
     advance(WEDGE_END_OF_SCAN_MS);
     expect(shown(multi)).toEqual(cleared);
   }, 20_000);
+
+  const inPane = () => { screen.getByTestId(multi ? 'split-tender' : 'checkout-tender').focus(); };
+  const onCashTile = () => {
+    const tile = screen.getByTestId(multi ? 'tender-method-pos_cash' : CASH_TILE);
+    tile.focus();
+    expect(document.activeElement).toBe(tile);
+    return tile;
+  };
+  // Card gives no change, so the button is off; and the single pane takes no part payment.
+  const fifteenByCard = { ...plain, amount: '$15.00', off: true };
+  const fiveCents = { ...plain, amount: '$0.05', off: !multi };
+
+  test('#876 row 24 the Enter of a scan that touched the pane presses no tile, also when its last digit was in Terminal reference', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('00001200', 5);
+    inReference();
+    typeKeys('7', 5);
+    expect(shown(multi)).toEqual(untouched);
+    expect(fireEvent.keyDown(onCashTile(), { key: 'Enter' })).toBe(false);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
+
+  test('#876 row 25 a letter typed in Terminal reference after a scan that ended there does not keep its amount', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('00001500', 5);
+    inReference();
+    typeKeys('7', 5);
+    advance(95);
+    expect(shown(multi)).toEqual(fifteenByCard);
+    typeKeys('A', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
+
+  test('#876 row 28 Tab after a scan in Terminal reference is not swallowed for the scan before it, which touched the pane', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('5', 5);
+    inReference();
+    typeKeys('0001500', 5);
+    expect(shown(multi)).toEqual(fiveCents);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+    typeKeys('00001500', 5);
+    expect(shown(multi)).toEqual(cleared);
+    expect(fireEvent.keyDown(onCashTile(), { key: 'Tab' })).toBe(true);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
+
+  test('#876 limit 1 a scan with a slow digit in Terminal reference in its middle leaves its amount', async () => {
+    // A limit: the slow digit looks typed by hand, so the scan falls into two bursts, each too short for a scan.
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('0000', 5);
+    advance(19);
+    inReference();
+    typeKeys('7', 5);
+    inPane();
+    typeKeys('1500', 5);
+    expect(shown(multi)).toEqual(fifteenByCard);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(fifteenByCard);
+  }, 20_000);
+
+  test('#876 limit 2 a digit typed on the pane just after a scan in Terminal reference is cleared with it', async () => {
+    // A limit: a late key on the pane never ends a scan, so a digit typed by hand this soon counts as the scan's.
+    await dueTwelve(multi);
+    pickCard();
+    inReference();
+    typeKeys('00001500', 5);
+    advance(30);
+    expect(shown(multi)).toEqual(untouched);
+    inPane();
+    typeKeys('5', 5);
+    expect(shown(multi)).toEqual(fiveCents);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
 });
 
 test.each([
