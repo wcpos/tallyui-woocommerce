@@ -110,6 +110,8 @@ test.each<[string, Run, CustomerPatch]>([
     { taxIds: [fr], seenTaxIds: [de] }],
   ['row 27: a number that is another one with letters in front', { stored: { taxIds: [n123, n999] }, taxIds: { seen: [n123, n999], sale: [n123, ab123] } },
     { taxIds: [n123, ab123], seenTaxIds: [n123, n999] }],
+  ['row 43: an unlisted ID removed alone', { stored: { taxIds: [de], unlistedTaxIds: [ref] }, taxIds: { seen: [de, ref], sale: [de] } },
+    { taxIds: [de], seenTaxIds: [de, ref] }],
 ])('81u %s', async (_, options, patch) => {
   const { result, update } = await run(options);
   expect(update.mock.calls).toStrictEqual([['7', patch]]);
@@ -124,6 +126,8 @@ test.each<[string, Run, string]>([
   ['row 12: an unseen ID keeps the address back too', { stored: { ...reno, taxIds: [de, ref] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } }, 'taxIds'],
   ['row 25: a seen number under another type', { stored: { taxIds: [digits, de] }, taxIds: { seen: [digits], sale: [] } }, 'taxIds'],
   ['row 26: the same without a country', { stored: { taxIds: [digits, { type: 'eu_vat', value: '123456789' }] }, taxIds: { seen: [digits], sale: [] } }, 'taxIds'],
+  ['row 44: seen digits without a country are not a British number', { stored: { taxIds: [{ type: 'eu_vat', value: 'GB123456789' }] },
+    taxIds: { seen: [{ type: 'eu_vat', value: '123456789' }], sale: [] } }, 'taxIds'],
   ['row 15: the cashier left during the read', { stored: { taxIds: [de] }, taxIds: { seen: [de], sale: [fr] }, live: () => false }, 'left'],
 ])('81u %s: nothing is written', async (_, options, status) => {
   const { result, update } = await run(options);
@@ -177,6 +181,7 @@ test.each<[string, CustomerTaxId[], CustomerTaxId[], string]>([
   ['row 39: the same IDs in another order, as the store writes them', [vat('123 456 789', 'DE'), { type: 'other', value: 'ref-77' }],
     [{ type: 'other', value: 'REF-77' }, de], 'saved'],
   ['row 40: the same digits under another type', [digits], [de], 'kept'],
+  ['row 40b: the same number under another type', [{ type: 'other', value: de.value }], [de], 'kept'],
 ])('81u the answer is compared one ID to one. %s', async (_, sale, taxIds, status) => {
   const { result, held, update } = await run({ stored: {}, taxIds: { seen: [], sale }, answer: { taxIds } });
   expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [] }]]);

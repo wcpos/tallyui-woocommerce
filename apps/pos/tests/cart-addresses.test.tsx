@@ -979,6 +979,38 @@ test.each<[string, string, string, string, CustomerTaxId, Partial<ToastItem>, un
   expect((await store.get('7'))?.taxIds).toStrictEqual([writes.length ? ref : later]);
 });
 
+test("81u row 45: a changed tax ID alone is saved when the store holds another address than the customer's on the sale", async () => {
+  const store = storeWith({ ...oslo, ...vera });
+  mount({ customer: { ...local, ...vera }, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update.mock.calls).toStrictEqual([['7', { taxIds: [ref], seenTaxIds: [de, ref] }]]);
+});
+
+test('81u row 46: a tax ID the sale does not show does not hold back a typed address', async () => {
+  const store = storeWith({ ...vera, taxIds: [de, ref, fr] });
+  mount({ customer: vera, customers: store });
+  expect(await saveCity('Leeds')).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update.mock.calls).toStrictEqual([['7', { billing: { city: 'Leeds' }, shipping: { city: 'Leeds' } }]]);
+});
+
+test('81u row 47: a refusal names a customer without a name by the email', async () => {
+  const nameless = { ...vera, name: '', email: 'ann@example.invalid' };
+  const store = storeWith({ ...nameless, taxIds: [de, ref, fr] });
+  mount({ customer: nameless, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject({ type: 'warning', title: 'ann@example.invalid not updated' });
+  expect(store.update).not.toHaveBeenCalled();
+});
+
+test('81u row 48: a tax ID added and saved on this sale can be removed by the next save', async () => {
+  const store = storeWith(vera);
+  mount({ customer: vera, customers: store });
+  expect(await saveChange(addNew)).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(await saveChange(() => press('cart-tax-ids-2-remove'))).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update).toHaveBeenCalledTimes(2);
+  expect(store.update.mock.calls[1]).toStrictEqual(['7', { taxIds: [de, ref], seenTaxIds: [de, ref, expect.objectContaining({ value: 'NEW-1' })] }]);
+  expect((await store.get('7'))?.taxIds).toStrictEqual([de, ref]);
+});
+
 test("81h: a new sale's own shipping address is kept when it arrives together with the new sale", () => {
   // `freshRates`: as above, the addresses come in the same render as the new sale.
   const till = mount({ freshRates: true });
