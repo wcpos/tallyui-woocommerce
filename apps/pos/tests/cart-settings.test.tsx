@@ -62,7 +62,7 @@ function addAll() {
   }
 }
 
-const shown = () => screen.getAllByRole('button', { name: /^Remove / }).map(b => b.getAttribute('aria-label'));
+const shown = () => screen.getAllByRole('button', { name: /^Remove (?!discount )/ }).map(b => b.getAttribute('aria-label'));
 const kept = () => latest.order.lineItems.map(l => l.name);
 
 test.each([
