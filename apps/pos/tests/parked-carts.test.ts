@@ -1420,7 +1420,7 @@ function parkedCharges(fee: Partial<Charge>, courier: Partial<Charge>) {
   act(() => { result.current.addShipping({ name: 'Courier', amountMinor: 1320, ...courier }); });
   const taxed = parkCart(result.current.order);
   act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
-  return { taxed, exempt: parkCart(result.current.order), totalMinor: result.current.order.totalMinor };
+  return { taxed, exempt: parkCart(result.current.order), totalMinor: result.current.order.totalMinor, result };
 }
 const withTax = { amountIncludesTax: true };
 
@@ -1444,6 +1444,27 @@ test('85 row 32: charges of a parked exempt sale cost what was entered when the 
   expect(figures).toEqual([[1320, true, 220], [1320, true, 220]]);
   // Espresso 3.60 and twice 13.20.
   expect(totalMinor).toBe(3000);
+});
+
+// A known fault in @tallyui/pos, not what we want. When this fails after a @tallyui upgrade the fault is cured: expect the fee at 1320
+// with tax and a total of 3000, as in row 32, and take the limit out of the release notes.
+test('85 row 40, a known limit (TallyUI#3538): a fee undone on an exempt sale comes back at its net amount', async () => {
+  const { result: before } = parkedCharges(withTax, withTax);
+  expect(before.current.order.totalMinor).toBe(2700);
+  const { id } = before.current.order.fees![0];
+  const removal = before.current.removal('fee', id)!;
+  act(() => { expect(before.current.removeFee(id)).toBeNull(); });
+  expect(before.current.order.fees ?? []).toEqual([]);
+  act(() => { expect(before.current.restore(removal)).toBeNull(); });
+  expect(before.current.order.totalMinor).toBe(2700);
+  const cart = await stored(parkCart(before.current.order));
+  expect(cart.fees).toStrictEqual([{ name: 'Service', amountMinor: 1200, taxStatus: 'taxable' }]);
+  expect(cart.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  const { result, problems } = restore(cart, products, 14, undefined, undefined, { rate: 200000, taxExempt: true });
+  expect(problems).toEqual([]);
+  act(() => { expect(result.current.setTaxExempt(false)).toBe(true); });
+  // Espresso 3.60, the fee 12.00 and 2.40 tax, shipping 13.20.
+  expect(result.current.order.totalMinor).toBe(3120);
 });
 
 test.each<[string, Partial<Charge>, Partial<Charge>, object]>([
