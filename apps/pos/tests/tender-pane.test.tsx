@@ -1971,6 +1971,25 @@ describe.each([{ multi: false }, { multi: true }])('split: $multi', ({ multi }) 
     advance(WEDGE_END_OF_SCAN_MS);
     expect(shown(multi)).toEqual(cleared);
   }, 20_000);
+
+  test.each([33, 32])('#884 limit 3 a scan that paused 24 ms in Terminal reference, its last key after %i ms', async last => {
+    // #884, a known limit and not a wish: a pause in the field ends the scan's first part, and what is left is judged alone.
+    await dueTwelve(multi);
+    pickCard();
+    inReference();
+    typeKeys('0', 4);
+    typeKeys('0', 24);
+    typeKeys('0', 20);
+    inPane();
+    typeKeys('0', 10);
+    typeKeys('00015', 15);
+    typeKeys('0', last);
+    typeKeys('0', 5);
+    expect(shown(multi)).toEqual(fifteenByCard);
+    advance(WEDGE_END_OF_SCAN_MS);
+    // 33 brings its average to 24 ms, which counts as typed by hand; 32 brings it to 23.5 ms, still a scan.
+    expect(shown(multi)).toEqual(last === 33 ? fifteenByCard : cleared);
+  }, 20_000);
 });
 
 test.each([
