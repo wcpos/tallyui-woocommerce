@@ -79,6 +79,30 @@ test('active quick filters appear at their place in bar order; inactive and unkn
   expect(activeConditionLabels(args)).toEqual(['On Sale', 'In Stock']);
 });
 
+test.each([['On Sale', ['On Sale']], ['Sale picks', ['On Sale', 'Sale picks']]])('an active quick filter called %s beside the lit On Sale pill reads %j', (label, labels) => {
+  const qf = { id: 'sale', type: 'quick' as const, label, conditions: [{ field: 'on_sale' as const, value: true }] };
+  expect(activeConditionLabels({ ...labelArgs, filters: { on_sale: true }, order: ['on_sale', qf.id], quickFilters: [qf], isActive: () => true })).toEqual(labels);
+});
+
+test('active condition labels count a selected category that has no name', () => {
+  expect(activeConditionLabels({ ...labelArgs, filters: { categories: [999, 27] } })).toEqual(['Merch +1']);
+});
+
+test.each<[number[], string, string]>([
+  [[999, 27], 'Merch+1', 'Remove filter: Merch +1'], [[999], '#999', 'Remove filter: #999'],
+])('the pill for categories %j reads %s, and its × is called %s', (categories, text, name) => {
+  render(<CatalogueFilterChips products={catalogue} filters={{ categories }} onChange={() => {}} />);
+  expect(screen.getByTestId('filter-pill-categories').textContent).toBe(text);
+  expect(screen.getByTestId('filter-pill-remove-categories').getAttribute('aria-label')).toBe(name);
+});
+
+test('the × of the stock pill names its filter and takes it off', () => {
+  const onChange = vi.fn();
+  render(<CatalogueFilterChips products={catalogue} filters={{ stock_status: 'instock', on_sale: true }} onChange={onChange} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove filter: In Stock' }));
+  expect(onChange.mock.calls).toStrictEqual([[{ on_sale: true }]]);
+});
+
 const props: CatalogueViewProps = {
   connector: createWooCommerceConnector(), currency: stores[0].currency, products: catalogue,
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
