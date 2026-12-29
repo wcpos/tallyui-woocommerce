@@ -72,7 +72,7 @@ export function useScanClearsAmount({ active, busy, payment, dispatch, scanEnds 
   };
 }
 
-const inField = (target: EventTarget | null) =>
+export const inField = (target: EventTarget | null) =>
   target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 
 /** Holds the one pane that listens: it hears how each burst of keys ended. */

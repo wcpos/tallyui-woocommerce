@@ -721,6 +721,58 @@ test.each(CLOSES)('at 390 the keyboard works again once the list was closed by %
   expect(enter('keyboard', key)).toBe(amount);
 }, 20_000);
 
+/** The sale with one card payment of `amountMinor` that nobody has settled yet. */
+const layPending = (amountMinor: number) => lay({ order: { ...till.real!.order, payments: [{ id: crypto.randomUUID(), method: 'external',
+  methodId: 'pos_card', amountMinor, status: 'pending', takenAt: new Date().toISOString() }] } });
+/** The keypad is the library's rule and the keyboard is our copy of it: each state, the amount shown before the key, and the one after it. */
+const EDITS: [string, () => void, string | undefined, string][] = [
+  ['cash, nothing touched', () => {}, '$10.00', '$1.00'],
+  ['cash with a pick', () => { openPicks(); pickOne(); }, '$3.00', '$0.30'],
+  ['card with a pick', () => { byCard(); openPicks(); pickOne(); }, undefined, '$1.00'],
+  ['a plan', () => { press('tender-split-chip'); press('tender-split-even-2'); }, '$5.00', '$0.50'],
+  ['a returned item', () => {
+    openPicks();
+    pickOne();
+    const { order } = till.real!;
+    lay({ order: { ...order, lineItems: order.lineItems.map(line => line.name === 'Cold Brew' ? { ...line, unitPriceMinor: -400 } : line) } });
+  }, undefined, '$1.00'],
+  ['money in motion', () => layPending(300), '$7.00', '$0.70'],
+];
+test.each(EDITS.flatMap(([state, steps, before, after]) => WAYS.map(way => [state, way, after, steps, before] as const)))(
+  '#903: %s, Backspace by %s leaves %s', async (_state, way, after, steps, before) => {
+    await checkout();
+    steps();
+    if (before) expect(text('tender-entry-amount')).toBe(before);
+    expect(enter(way, 'backspace')).toBe(after);
+  }, 20_000);
+
+test.each(WAYS)('#903: a percent takes its own digits, also when less money than the number is left, by %s', async way => {
+  await checkout();
+  layPending(970);
+  press('tender-split-chip');
+  press('tender-percent');
+  press('tender-percent-50');
+  enter(way, 'backspace');
+  // 50 less its last digit. The $0.30 that can still be paid is a smaller number than 50.
+  expect(text('tender-entry-hint')).toBe('5 % of $0.30 · type another share');
+}, 20_000);
+
+test('a scan that begins with a digit right after a pick clears the amount and says so', async () => {
+  await checkout();
+  // Row 21's state: a digit goes on from the picked amount, so the first key of the scan sets the amount before it types.
+  byCard();
+  press('tender-quick-balance');
+  press('tender-method-pos_cash');
+  openPicks();
+  pickOne();
+  expect(text('tender-entry-amount')).toBe('$3.00');
+  holdClock();
+  scan('split-tender', '5ABCDEFGH');
+  await scanEnter('split-tender');
+  expect(text('tender-entry-amount')).toBe('$0.00');
+  expect(text('checkout-scan-cleared')).toBe(SCAN_CLEARED);
+}, 20_000);
+
 test('pickableUnits: a whole, positive quantity less its paid units, on a line that is not a return', () => {
   const picker: TenderPicker = { picked: {}, paid: { paid: 1, over: 5 }, unitMinor: () => 0, onPick: () => {} };
   const of = (id: string, quantity: number, amountMinor = 600) => pickableUnits(picker, { id, quantity }, amountMinor);
