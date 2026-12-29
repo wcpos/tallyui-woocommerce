@@ -60,29 +60,48 @@ export function useScanClearsAmount({ active, busy, payment, dispatch, scanEnds 
   return {
     scanned,
     typed: useCallback(() => { reached.current = latest.current.payment; }, []),
-    dispatch: useCallback((action: TenderAction) => { owed.current = null; setScanned(false); latest.current.dispatch(action); }, []),
+    dispatch: useCallback((action: TenderAction) => {
+      owed.current = null;
+      // Another amount took the place of the scan's digits. A method picked keeps them, so it changes nothing here.
+      if (action.type === 'set-entry' || action.type === 'set-entry-mode') reached.current = null;
+      setScanned(false);
+      latest.current.dispatch(action);
+    }, []),
     /** The amount was taken: a scan that ended meanwhile clears nothing. */
     forget: useCallback(() => { owed.current = null; }, []),
   };
 }
+
+const inField = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 
 /** Holds the one pane that listens: it hears how each burst of keys ended. */
 export type ScanEnds = { current: ((result: WedgeResult) => void) | null };
 
 /**
  * The till's one scan detector. It lives above the panes and counts every key at every stage, also one typed in a field,
- * so a scan that starts before its pane is still known as one. Without `listens` it does nothing.
+ * so a scan that starts before its pane is still known as one. A key typed by hand in a field is no part of a scan
+ * outside it. Without `listens` it does nothing.
  */
 export function useScanEnds(listens = true): ScanEnds {
   const pane: ScanEnds = useRef<ScanEnds['current']>(null);
   useEffect(() => {
     if (!listens || Platform.OS !== 'web' || typeof document === 'undefined') return;
     const detector = createWedgeDetector(() => {}, { getSettings: readScanSettings, onAttempt: ({ result }) => pane.current?.(result) });
+    /** The last printable key: when it was typed, and whether in a field. */
+    let last = { at: 0, field: false };
     function onKeyDown(event: KeyboardEvent) {
-      const { target } = event;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const field = inField(event.target);
+      if (event.key.length === 1) {
+        const at = Date.now();
+        // Too late for the scanner's next key: the burst outside the field is over (Tab ends one, and does nothing without one).
+        if (field && !last.field && at - last.at >= readScanSettings().threshold) detector.key('Tab');
+        last = { at, field };
+      }
       if (!detector.key(event.key) || !pane.current) return;
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      // A scan typed in a field leaves its Enter or Tab alone, also when the focus has moved on since.
+      if (field || last.field) return;
       // The scan's Enter presses no tile, no button and no answer. The scanner's own listener on the window still gets it.
       event.preventDefault();
       event.stopPropagation();

@@ -419,3 +419,17 @@ test('#876 row 16 the plan and the typed amount of a completed sale do not reach
   expect(text('tender-take')).toBe('Take $4.00 in Cash');
   expect(shown()).toEqual({ amount: '$4.00', change: undefined, notice: undefined, off: false });
 }, 20_000);
+
+test('#876 row 23 a scan that ends after its pane has gone with the offline question leaves the whole due', async () => {
+  const { resize } = await openCart(undefined, 'offline');
+  await openCheckout();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  scan('00001500');
+  expect(shown()).toEqual(FIFTEEN_OF_TEN);
+  press('tender-take');
+  await act(async () => {});
+  await questionGoesWithPane(resize);
+  scanEnds();
+  expect(shown()).toEqual({ amount: '$10.00', change: undefined, notice: undefined, off: false });
+  expect(text('tender-take')).toBe('Take $10.00 in Cash');
+}, 20_000);

@@ -1803,6 +1803,94 @@ describe.each([{ multi: false }, { multi: true }])('split: $multi', ({ multi }) 
     fireEvent.click(screen.getByTestId('pos-tab-cart'));
     expect(shown(multi)).toEqual(untouched);
   }, 20_000);
+
+  /** Moves the focus into Terminal reference, which only Card has. */
+  const inReference = () => {
+    const reference = screen.getByLabelText('Terminal reference');
+    reference.focus();
+    expect(document.activeElement).toBe(reference);
+    return reference;
+  };
+  const pickCard = () => { fireEvent.click(screen.getByTestId(multi ? 'tender-method-pos_card' : CARD_TILE)); };
+  const pickExact = () => { fireEvent.click(screen.getByTestId(multi ? 'tender-quick-exact' : 'checkout-quick-exact')); };
+
+  test('#876 row 17 a letter typed in Terminal reference after a scan on the pane does not keep its amount', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('00001500', 5);
+    // Card gives no change, so the button is off.
+    expect(shown(multi)).toEqual({ ...plain, amount: '$15.00', off: true });
+    advance(95);
+    const reference = inReference();
+    typeKeys('A', 5);
+    fireEvent.change(reference, { target: { value: 'A' } });
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+    fireEvent.click(screen.getByTestId(multi ? 'tender-method-pos_cash' : CASH_TILE));
+    expect(shown(multi)).toEqual({ ...cleared, line: undefined });
+  }, 20_000);
+
+  test('#876 row 18 a scan in Terminal reference leaves the $12.00 typed by hand before it', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('120', 100);
+    expect(text(multi ? 'tender-entry-amount' : 'checkout-entry')).toBe('$1.20');
+    typeKeys('0', 100);
+    expect(shown(multi)).toEqual(untouched);
+    inReference();
+    typeKeys('00001500', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  test('#876 row 19 Exact pressed before the scan has ended stays', async () => {
+    await dueTwelve(multi, '00001500');
+    expect(shown(multi)).toEqual(fifteen);
+    pickExact();
+    expect(shown(multi)).toEqual(untouched);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  test('#876 row 20 Exact pressed after a scan stays when the scan ends behind the question and Cancel follows', async () => {
+    await dueTwelve(multi, '00001500', 'offline');
+    expect(shown(multi)).toEqual(fifteen);
+    pickExact();
+    expect(shown(multi)).toEqual(untouched);
+    await pressTake(multi);
+    expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual({ ...untouched, off: multi });
+    await answerQuestion(cancelQuestion);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  test('#876 row 21 Tab on a tile just after a scan in Terminal reference is not swallowed', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    inReference();
+    typeKeys('00001500', 5);
+    expect(shown(multi)).toEqual(untouched);
+    const tile = screen.getByTestId(multi ? 'tender-method-pos_cash' : CASH_TILE);
+    tile.focus();
+    expect(document.activeElement).toBe(tile);
+    expect(fireEvent.keyDown(tile, { key: 'Tab' })).toBe(true);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  test('#876 row 22 a scan that goes on in Terminal reference without a pause is cleared', async () => {
+    await dueTwelve(multi);
+    pickCard();
+    typeKeys('0015', 5);
+    // The single pane takes no part payment.
+    const fifteenCents = { ...plain, amount: '$0.15', off: !multi };
+    expect(shown(multi)).toEqual(fifteenCents);
+    inReference();
+    typeKeys('0000', 5);
+    expect(shown(multi)).toEqual(fifteenCents);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
 });
 
 test.each([
