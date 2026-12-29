@@ -16,8 +16,11 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
   const online = useIsOnline();
   const [saving, setSaving] = useState(false);
   const running = useRef(false);
-  // What the last save sent, for its sale only: another sale shows the address its customer was picked with.
-  const sent = useRef<{ orderId: string; customerId: string; seen: Addresses } | null>(null);
+  // What the last save sent: the typed address started from it only while it has stayed on that sale without a break (`run`).
+  // Without a typed address the sale shows its customer's own copy again, which can be older than the save.
+  const sent = useRef<{ run: object; orderId: string; customerId: string; seen: Addresses } | null>(null);
+  const run = useRef<object>({});
+  useLayoutEffect(() => { if (!order.addresses) run.current = {}; });
   const onScreen = useRef<string | null>(null);
   useLayoutEffect(() => {
     onScreen.current = who;
@@ -33,10 +36,10 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
     setSaving(true);
     const live = () => onScreen.current === who;
     try {
-      const last = sent.current, sale = shownAddresses(order);
-      const seen = last?.orderId === order.id && last.customerId === customer.id ? last.seen : customer;
+      const last = sent.current, pressed = run.current, sale = shownAddresses(order);
+      const seen = last?.run === pressed && last.orderId === order.id && last.customerId === customer.id ? last.seen : customer;
       const result = await saveSaleAddress({ source: { get, update }, customerId: customer.id, seen, sale, live });
-      if (result.status === 'saved') sent.current = { orderId: order.id, customerId: customer.id, seen: sale };
+      if (result.status === 'saved') sent.current = { run: pressed, orderId: order.id, customerId: customer.id, seen: sale };
       if (result.status === 'left' || !live()) return;
       if (result.status === 'saved') toast({ type: 'success', title: `${result.customer.name || result.customer.email} saved` });
       else toast({ type: 'warning', title: 'Customer not updated', description: result.status === 'gone' ? "This customer isn't in the store any more."

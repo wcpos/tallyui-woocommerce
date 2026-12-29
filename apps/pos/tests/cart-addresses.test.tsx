@@ -672,6 +672,74 @@ test('81e row 23: after a failed save the button works again, and a second press
   expect(store.update).toHaveBeenCalledTimes(1);
 });
 
+const STREET = '12 Main St';
+/** The whole call that writes this address to Ann Lee, on both sides, with her email kept on billing. */
+const written = (address: CustomerAddress) => ['7', { billing: { ...address, email: 'ann@example.invalid' }, shipping: address }];
+const withStreet = written({ country: 'US', city: 'Reno', address1: STREET });
+const withBoth = written({ country: 'US', city: 'Reno', address1: STREET, postcode: '89501' });
+/** The till's list still holds the customer as they were before the save. */
+const pickOldCopy = (till: ReturnType<typeof mount>) => act(() => till.sale.setCustomer(local));
+
+test.each<[string, (till: ReturnType<typeof mount>, store: ReturnType<typeof storeWith>) => void | Promise<void>, [string, string], string, unknown[]]>([
+  ['row 2: a second part typed after a save', () => {}, ['89501', 'postcode'], 'Ann Lee saved', [withStreet, withBoth]],
+  ['row 3: the old copy picked again after a save', pickOldCopy, ['89501', 'postcode'], 'Customer not updated', [withStreet]],
+  ['row 5: a fresh copy picked again after a save', async (till, store) => {
+    const fresh = (await store.get('7'))!;
+    expect(fresh.billing?.address1).toBe(STREET);
+    act(() => till.sale.setCustomer(fresh));
+  }, ['89501', 'postcode'], 'Ann Lee saved', [withStreet, withBoth]],
+  ['row 6: another customer, then the old copy, picked after a save', till => {
+    act(() => till.sale.setCustomer(german));
+    pickOldCopy(till);
+  }, ['89501', 'postcode'], 'Customer not updated', [withStreet]],
+  ['row 9: the saved street cleared by hand', () => {}, ['', 'address1'], 'Ann Lee saved', [withStreet, written({ country: 'US', city: 'Reno' })]],
+  ['row 11: the checkout and back after a save', checkoutAndBack, ['89501', 'postcode'], 'Ann Lee saved', [withStreet, withBoth]],
+])('81g %s', async (_, change, [value, part], title, writes) => {
+  const store = storeWith(local);
+  const till = mount({ customer: local, customers: store });
+  expect((await saveCity(STREET, 'address1')).title).toBe('Ann Lee saved');
+  await change(till, store);
+  expect((await saveCity(value, part)).title).toBe(title);
+  expect(store.update.mock.calls).toEqual(writes);
+});
+
+test('81g row 10: every part cleared by hand after a save, then a city: the city alone is saved', async () => {
+  const store = storeWith(local);
+  const till = mount({ customer: local, customers: store });
+  expect((await saveCity(STREET, 'address1')).title).toBe('Ann Lee saved');
+  openDialog();
+  type('cart-billing-address1', '');
+  type('cart-billing-city', '');
+  pick('cart-billing-country', '');
+  expect(till.sale.order.addresses).toEqual({ billing: { email: 'ann@example.invalid' } });
+  expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls).toEqual([withStreet, written({ city: 'Leeds' })]);
+});
+
+test.each<[string, (till: ReturnType<typeof mount>) => void]>([
+  ['row 4: the old copy picked again', pickOldCopy],
+  ['row 8: a new sale with the old copy', till => { act(() => till.sale.newSale()); pickOldCopy(till); }],
+])('81g %s while the customer is read: the first save arrives, and the next one is refused', async (_, change) => {
+  const { store, answer } = lateStore('get');
+  const till = mount({ customer: local, customers: store });
+  openDialog();
+  type('cart-billing-address1', STREET);
+  await act(async () => { press(SAVE); });
+  change(till);
+  type('cart-billing-postcode', '89501');
+  expect(store.update).not.toHaveBeenCalled();
+  await answer();
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Ann Lee saved' }]);
+  expect(store.update.mock.calls).toEqual([withStreet]);
+  expect(saveDisabled()).toBe(false);
+  act(() => dismissToast());
+  press(SAVE);
+  expect(await toastShown()).toMatchObject(different);
+  await waitFor(() => expect(saveDisabled()).toBe(false));
+  expect(till.sale.order.addresses?.billing).toEqual({ country: 'US', city: 'Reno', postcode: '89501', email: 'ann@example.invalid' });
+  expect(store.update.mock.calls).toEqual([withStreet]);
+});
+
 test('the till has the pin in its cart head, and not at the checkout', async () => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
