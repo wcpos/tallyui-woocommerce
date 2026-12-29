@@ -248,3 +248,12 @@ test('the empty state names the filters in a level whose category no product car
   rerender(catalogue.filter(doc => doc.id !== 93 && doc.id !== 102));
   expect(screen.getByTestId('no-data-message-title').textContent).toBe('Nothing here matches In Stock, On Sale');
 });
+
+test('the empty state names the category of a switched-off pill that came back', () => {
+  open({ hidden: ['categories'] });
+  press('quick-filter-sale');
+  press('filter-pill-featured');
+  expect(pill('categories')!.textContent).toBe('Coffee');
+  expect(tiles()).toEqual([]);
+  expect(screen.getByTestId('no-data-message-title').textContent).toBe('None of the 5 products match In Stock, Featured, On Sale, Coffee');
+});

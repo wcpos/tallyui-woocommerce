@@ -833,6 +833,17 @@ test.each([[1280, ['min-h-11', 'pt-4', 'pr-2'], 'px-1'], [390, ['min-h-9'], 'px-
   expect(screen.getByTestId(width > 768 ? 'catalogue-window-head' : 'catalogue-phone-head').contains(screen.getByTestId('products-breadcrumb'))).toBe(true);
 });
 
+test("in a window a level's crumb row over the table keeps the 36 px row, without the tiles' space above it", () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 844, scale: 1, fontScale: 1 });
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, view: 'table' }));
+  render(<CatalogueView {...props} />);
+  fireEvent.click(screen.getByTestId('browse-all-products'));
+  expect(screen.getAllByTestId(/^product-row-\d+$/)).toHaveLength(3);
+  expect(screen.queryAllByTestId(/^product-tile-\d+$/)).toEqual([]);
+  // The whole list: neither `pt-4` nor `min-h-11`.
+  expect(classesOf('products-breadcrumb')).toEqual(['flex-row', 'flex-wrap', 'items-center', 'gap-1', 'min-h-9']);
+});
+
 test.each([[390, 'px-3 py-1'], [1280, 'px-2']])('at %ipx the category tiles sit on %s', (width, tiles) => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 844, scale: 1, fontScale: 1 });
   localStorage.removeItem(CATALOGUE_VIEW_KEY);
