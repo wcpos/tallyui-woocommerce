@@ -10,7 +10,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import { noRounding, type SplitTender } from '../lib/sale/use-split-tender';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { SCAN_CLEARED } from '../lib/scan/use-scan-clears-amount';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
@@ -81,7 +81,7 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
 /** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
-export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch: send }, onRecordedOffline, voiding }: {
+export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, onRecordedOffline, voiding }: {
   sale: ReturnType<typeof useSale>;
   /** Held by the till (`useSplitTender`), so it outlives this pane. */
   tender: SplitTender;
@@ -101,8 +101,6 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   const offered = useMemo(() => boundWriteOff(base, balance, entries)
     .map(method => finished ? { ...method, unavailable: { message: finished } } : method), [base, balance, entries, finished]);
   const [asking, setAsking] = useState<Asking | null>(null);
-  const { scanned, typed, dispatch } = useScanClearsAmount({ active: sale.stage.kind === 'tender', busy: sale.saving || asking !== null,
-    payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
   const autoComplete = useAutoComplete(sale, voiding);
   const onTaken = useCallback((paymentId: string) => {
@@ -122,7 +120,10 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
         if (done) return;
         done = true;
         clearTimeout(timer);
-        if (pendingAsk.current === ask) pendingAsk.current = null;
+        if (pendingAsk.current === ask) {
+          pendingAsk.current = null;
+          onAsking(false);
+        }
         setAsking(current => current === ask ? null : current);
         resolve(ok && !barred());
       };
@@ -130,8 +131,9 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
       const timer = setTimeout(() => settle(false), TAKE_CONFIRM_TIMEOUT_MS);
       pendingAsk.current = ask;
       setAsking(ask);
+      onAsking(true);
     });
-  }, []);
+  }, [onAsking]);
   useEffect(() => () => pendingAsk.current?.settle(false), []);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';

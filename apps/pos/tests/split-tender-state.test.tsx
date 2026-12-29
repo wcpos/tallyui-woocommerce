@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -10,9 +10,11 @@ import { SaleScreen } from '../components/sale-screen';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
-import { OnlineStatusContext } from '../lib/online/online-status';
+import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
+import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { setLineQuantity } from './cart-line-helpers';
 import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -44,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   forgetPaymentMethods();
   vi.restoreAllMocks();
@@ -67,7 +70,7 @@ async function openCheckout() {
 }
 
 /** Two Espresso ($6.00) and a Cold Brew ($4.00) in the cart, 1024 × 800. `held` keeps the store's methods back. */
-async function openCart(held?: Promise<void>) {
+async function openCart(held?: Promise<void>, status: OnlineStatus = 'online-website-available') {
   windowOf(1024, 800);
   const connector = { ...createWooCommerceConnector(), paymentMethods: async () => { await held; return [...APP_PAYMENT_METHODS]; } };
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
@@ -75,7 +78,7 @@ async function openCart(held?: Promise<void>) {
   const transport = { send };
   const storage = getRxStorageMemory();
   const tree = () => (
-    <OnlineStatusContext.Provider value={{ status: 'online-website-available' }}>
+    <OnlineStatusContext.Provider value={{ status }}>
       <SessionProvider>
         <OutboxProvider transportFor={() => transport} storage={storage}>
           <OrderStoreReady />
@@ -104,11 +107,12 @@ async function takesTenInCash() {
   expect(stored.map(({ payments }) => payments)).toEqual([[expect.objectContaining({ method: 'cash', methodId: 'pos_cash', amountMinor: 1000 })]]);
 }
 
-/** Cancel payment, then Keep taking payment: the question takes the pane's place in between. */
-function cancelThenKeep() {
+/** Cancel payment, then Keep taking payment: the question takes the pane's place in between, while `meanwhile` runs. */
+function cancelThenKeep(meanwhile = () => {}) {
   press('checkout-cancel-payment');
   expect(screen.queryByTestId('cancel-payment')).not.toBeNull();
   expect(screen.queryByTestId('split-tender')).toBeNull();
+  meanwhile();
   press('checkout-cancel-keep-going');
   expect(screen.queryByTestId('cancel-payment')).toBeNull();
 }
@@ -187,4 +191,111 @@ test('S7. a typed amount and the payment go when the payments are cancelled', as
   expect(text('tender-take')).toBe('Take $10.00 in Cash');
   expect(text('checkout-ledger-paid')).toBe('$0.00');
   expect(screen.queryAllByTestId(/^checkout-status-leg-/).map(status => status.textContent)).not.toContain('Paid');
+}, 20_000);
+
+// A scan's digits reach the amount, and the pane they were typed on goes before the scan has ended.
+const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+const scanEnds = () => advance(WEDGE_END_OF_SCAN_MS);
+/** Presses each key on the pane that is drawn now, 5 ms apart as a scanner does. */
+function scan(keys: string) {
+  for (const key of keys) {
+    fireEvent.keyDown(screen.getByTestId('split-tender'), { key });
+    advance(5);
+  }
+}
+/** The amount, the change offered, the scan's notice and whether Take is off. */
+const shown = () => ({
+  amount: text('tender-entry-amount'), change: within(screen.getByTestId('split-tender')).queryByText(/^Change/)?.textContent,
+  notice: screen.queryByTestId('checkout-scan-cleared')?.textContent, off: screen.getByTestId('tender-take').getAttribute('aria-disabled') === 'true',
+});
+const fifteen = { amount: '$15.00', change: 'Change $7.00', notice: undefined, off: false };
+const cleared = { amount: '$0.00', change: undefined, notice: SCAN_CLEARED, off: true };
+/** $2.00 of the $10.00 is taken in cash, so $8.00 is due, on a clock the test moves: the detector reads the time between two keys. */
+async function dueEight() {
+  const cart = await openCart();
+  await openCheckout();
+  await takeLeg(200);
+  expect(text('tender-take')).toBe('Take $8.00 in Cash');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  return cart;
+}
+
+test('S8. a scan that ends while Cancel payment is open is cleared, and Keep shows the notice', async () => {
+  await dueEight();
+  scan('00001500');
+  expect(shown()).toEqual(fifteen);
+  cancelThenKeep(scanEnds);
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
+test('S9. a scan that ends after the change to the phone layout is cleared with the notice', async () => {
+  const { resize } = await dueEight();
+  scan('00001500');
+  expect(shown()).toEqual(fifteen);
+  resize(390, 800);
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
+test('S10. a scan typed half before and half after the change to the phone layout is cleared with the notice', async () => {
+  const { resize } = await dueEight();
+  scan('0000');
+  resize(390, 800);
+  scan('1500');
+  expect(shown()).toEqual(fifteen);
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
+test('S11. the notice of a scan does not come back with the next tender', async () => {
+  await dueEight();
+  scan('00001500');
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+  vi.useRealTimers();
+  press('checkout-cancel-payment');
+  press('checkout-cancel-confirm');
+  await openCheckout();
+  expect(text('tender-take')).toBe('Take $10.00 in Cash');
+  expect(shown()).toEqual({ amount: '$10.00', change: undefined, notice: undefined, off: false });
+}, 20_000);
+
+test('S12. the picked method is still there after Cancel payment and Keep', async () => {
+  await openCart();
+  await openCheckout();
+  await takeLeg(200);
+  press('tender-method-pos_card');
+  cancelThenKeep();
+  expect(screen.getByTestId('tender-method-pos_card').getAttribute('aria-selected')).toBe('true');
+  expect(text('tender-take')).toBe('Take $8.00 in Card');
+}, 20_000);
+
+// The library pane's first pre-type takes the notice away as well, so only the hook alone shows that it ends with its tender.
+test('S13. the notice ends as the tender does', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const dispatch = vi.fn();
+  const { result, rerender } = renderHook(({ active }) => useScanClearsAmount({ active, busy: false, payment: 'sale:1', dispatch }), { initialProps: { active: true } });
+  for (const key of '00001500') { fireEvent.keyDown(document.body, { key }); advance(5); }
+  result.current.typed();
+  scanEnds();
+  expect(dispatch).toHaveBeenCalledWith({ type: 'key', key: 'clear' });
+  expect(result.current.scanned).toBe(true);
+  rerender({ active: false });
+  expect(result.current.scanned).toBe(false);
+});
+
+test('S14. an offline question that goes with its pane does not keep the next scan from being cleared', async () => {
+  const { resize } = await openCart(undefined, 'offline');
+  await openCheckout();
+  press('tender-take');
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  resize(390, 800);
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  scan('00001500');
+  expect(shown()).toEqual({ ...fifteen, change: 'Change $5.00' });
+  scanEnds();
+  expect(shown()).toEqual(cleared);
 }, 20_000);
