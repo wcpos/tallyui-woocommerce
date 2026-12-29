@@ -1505,6 +1505,20 @@ test('134: opening the registers asks the store again, and a new one is offered'
   expect(list).toHaveBeenCalledTimes(2);
 });
 
+test('134: opening the registers a second time asks the store a third time, and its answer is shown', async () => {
+  const list = lists(...THREE).mockResolvedValueOnce([FRONT, BACK]).mockResolvedValueOnce([FRONT, GONE]);
+  await atFront(list);
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(shownRegisters()).toEqual(rowsOf(FRONT, GONE)));
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('user-sheet')).toBeNull());
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(shownRegisters()).toEqual(rowsOf(...THREE)));
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 test.each([
   ['and one other is left', [BACK]],
   ['and two others are left', [BACK, GONE]],

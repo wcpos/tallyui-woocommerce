@@ -10,8 +10,8 @@ import { useOutbox } from '../lib/sale/outbox-context';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
-import { useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
+import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { refreshBuyer } from '../lib/orders/store-buyer';
@@ -61,7 +61,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 }) {
   const outbox = useOutbox();
   const zone = useStoreZone(), timezone = zone ?? 'device';
-  const register = useRegister();
+  const registerFacts = useRegisterFacts();
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
@@ -121,8 +121,6 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const data = useMemo(() => opened?.posOrder && buyer.customer !== undefined
     ? buildReceiptDataFromPosOrder({ ...opened.posOrder, customer: buyer.customer }, opened.config)
     : opened?.data, [opened, buyer.customer]);
-  // TallyUI's top Reprint line stays off: the app's copy line, in the footer, carries it after the totals as v2's does.
-  const receipt = data && { ...data, fiscal: { ...data.fiscal, is_reprint: false, reprint_count: 0 } };
   const liveOpened = opened?.posOrder && ((outbox.enabled && outbox.recent.find(o => o.id === opened.posOrder!.id)) || opened.posOrder);
   // The queue row's id for an opened store order: the local sale's when this till rang it, so the sale has one row.
   const [emailRow, setEmailRow] = useState<{ opened: typeof opened; id: string; sale?: PosOrder } | null>(null);
@@ -136,6 +134,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     })();
     return () => { active = false; };
   }, [opened, localOrders]);
+  // The register that made the sale, not the one the till is at now: this till's own sale says it, else the store's order.
+  const behind = emailRow && emailRow.opened === opened ? emailRow : null;
+  const ownSale = opened?.posOrder ?? behind?.sale, storeRegisterId = behind && opened?.storeOrder?.registerId;
+  const registerName = registerFacts && ((ownSale && saleRegister(registerFacts, ownSale)?.name)
+    || (storeRegisterId && namedRegister(registerFacts, storeRegisterId).name));
+  // TallyUI's top Reprint line stays off: the app's copy line, in the footer, carries it after the totals as v2's does.
+  const receipt = data && { ...data, fiscal: { ...data.fiscal, is_reprint: false, reprint_count: 0 },
+    ...(registerName ? { register: { id: REGISTER_ID, name: registerName }, header: { ...data.header, register: REGISTER_ID } } : {}) };
   const emailId = isNeverStored(liveOpened) ? null : liveOpened ? liveOpened.id : emailRow && emailRow.opened === opened ? emailRow.id : null;
 
   async function loadPage(nextPage: number, query: string) {
@@ -202,8 +208,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   }
 
   function open(row: PosOrder | OrderHistoryRow) {
-    const config: ReceiptConfig = { storeName, cashier: cashierName, register: REGISTER_ID,
-      registerName: register?.registerName ?? undefined };
+    const config: ReceiptConfig = { storeName, cashier: cashierName };
     if ('placedAt' in row) {
       const storeOrder = orders.find(order => order.id === row.id)!;
       setOpened({ data: buildReceiptDataFromStoreOrder(storeOrder, config), config, storeOrder });
