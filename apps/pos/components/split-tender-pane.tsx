@@ -2,14 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Platform, View } from 'react-native';
 import type { ViewProps } from 'react-native';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Text, TenderPane, useTender } from '@tallyui/components';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Text, TenderPane } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedDue } from '@tallyui/pos';
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
+import { noRounding, type SplitTender } from '../lib/sale/use-split-tender';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { SCAN_CLEARED, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
@@ -18,9 +19,6 @@ import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGua
  * out a `beforeTake`, so a promise that never settled would lock the order's takes until a reload (desk ruling of 28 Nov, D3).
  */
 export const TAKE_CONFIRM_TIMEOUT_MS = 120_000;
-
-const noRounding = (method: PaymentMethodDescriptor): PaymentMethodDescriptor =>
-  method.defaults.rounding ? { ...method, defaults: { ...method.defaults, rounding: null } } : method;
 
 /**
  * The till's bound on a zero-due write-off (desk condition (f)): the pane writes off whatever the picked cash rounding
@@ -83,10 +81,10 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
 /** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
-export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline, voiding }: {
-  sale: ReturnType<typeof useSale>; methods: readonly PaymentMethodDescriptor[];
-  /** D7: false strips every descriptor's rounding (the shipped `TILL_CASH_ROUNDING`). */
-  cashRounding: boolean;
+export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch: send }, onRecordedOffline, voiding }: {
+  sale: ReturnType<typeof useSale>;
+  /** Held by the till (`useSplitTender`), so it outlives this pane. */
+  tender: SplitTender;
   onRecordedOffline: (paymentId: string) => void; voiding: () => boolean;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
@@ -96,19 +94,15 @@ export function SplitTenderPane({ sale, methods, cashRounding, onRecordedOffline
   onlineNow.current = online;
   const saleNow = useRef(sale);
   saleNow.current = sale;
-  const base = useMemo(() => cashRounding ? methods : methods.map(noRounding), [methods, cashRounding]);
   const balance = sale.order.balanceDueMinor;
   const entries = remainderEntriesMinor(sale.order);
   const finished = sale.finishedElsewhere;
   // Finished as another order: no method can take. Never an empty list, which the pane's give-back of a refused payment reads.
   const offered = useMemo(() => boundWriteOff(base, balance, entries)
     .map(method => finished ? { ...method, unavailable: { message: finished } } : method), [base, balance, entries, finished]);
-  const tenderMethods = useMemo(() => [...base], [base]);
-  const { state, dispatch: send } = useTender(sale, tenderMethods);
   const [asking, setAsking] = useState<Asking | null>(null);
   const { scanned, typed, dispatch } = useScanClearsAmount({ active: sale.stage.kind === 'tender', busy: sale.saving || asking !== null,
     payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
-  useDueAgainClearsAmount(balance, state.entryDirty && state.entryMinor !== 0, dispatch);
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
   const autoComplete = useAutoComplete(sale, voiding);
   const onTaken = useCallback((paymentId: string) => {

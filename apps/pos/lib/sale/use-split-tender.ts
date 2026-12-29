@@ -1,0 +1,33 @@
+import { useMemo } from 'react';
+import { useTender } from '@tallyui/components';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
+import type { TenderAction, TenderState, useSale } from '@tallyui/pos';
+import { useDueAgainClearsAmount } from '../scan/use-scan-clears-amount';
+
+export const noRounding = (method: PaymentMethodDescriptor): PaymentMethodDescriptor =>
+  method.defaults.rounding ? { ...method, defaults: { ...method.defaults, rounding: null } } : method;
+
+/** The split payment as the till holds it: the methods it offers, and the picked method, typed amount and split plan. */
+export type SplitTender = {
+  methods: readonly PaymentMethodDescriptor[]; state: TenderState; dispatch: (action: TenderAction) => void;
+};
+
+/** The stage `useTender` reads until the methods have arrived. */
+const NOT_STARTED: ReturnType<typeof useSale>['stage'] = { kind: 'cart' };
+
+/** The split payment's state. The till holds it, so it outlives the pane, which goes for the cancel question and on a rotation. */
+export function useSplitTender({ sale, methods, ready, cashRounding }: {
+  sale: ReturnType<typeof useSale>; methods: readonly PaymentMethodDescriptor[];
+  /** The split path is on and its methods have arrived. */
+  ready: boolean;
+  /** D7: false strips every descriptor's rounding (the shipped `TILL_CASH_ROUNDING`). */
+  cashRounding: boolean;
+}): SplitTender {
+  const base = useMemo(() => cashRounding ? methods : methods.map(noRounding), [methods, cashRounding]);
+  const tenderMethods = useMemo(() => [...base], [base]);
+  // `useTender` picks its method once, as the stage becomes `tender`, so the tender starts when the methods arrive.
+  const { state, dispatch } = useTender(ready ? sale : { ...sale, stage: NOT_STARTED }, tenderMethods);
+  // It compares the balance with the one before, so it lives as long as the amount does.
+  useDueAgainClearsAmount(sale.order.balanceDueMinor, state.entryDirty && state.entryMinor !== 0, dispatch);
+  return { methods: base, state, dispatch };
+}

@@ -4,7 +4,8 @@ import { Button, Text } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
-import { APP_PAYMENT_METHODS, TILL_CASH_ROUNDING } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
+import type { SplitTender } from '../lib/sale/use-split-tender';
 import { finishedOrderMarks, type useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
@@ -36,14 +37,14 @@ function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, singleMethods, methods, methodsReady, problem, reading, retry }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, singleMethods, tender, methodsReady, problem, reading, retry }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
   cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
   singleSave: ReturnType<typeof useSingleSave>;
   /** The single path's descriptors (`useSinglePaymentMethods`): empty when the store has none switched on that it can take. */
   singleMethods: readonly PaymentMethodDescriptor[];
-  /** The split path's descriptors, and whether a connector has answered for them (ADR-094 D5). */
-  methods: readonly PaymentMethodDescriptor[]; methodsReady: boolean;
+  /** The split path's tender, held by the till, and whether a connector has answered for its methods (ADR-094 D5). */
+  tender: SplitTender; methodsReady: boolean;
   problem: 'unread' | 'none' | undefined; reading: boolean; retry: () => void;
 }): JSX.Element {
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
@@ -78,8 +79,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
           {live.length > 0 ? <Button variant="outline" className="border-destructive bg-card" size={wide ? 'sm' : undefined} disabled={sale.saving} testID="checkout-cancel-payment" onPress={requestCancel}><Text>Cancel payment</Text></Button> : null}
         </CheckoutTitleBar>
         {voidLine}
-        {/* The pane picks its method when it opens, so it opens again when the store's list arrives. */}
-        {splitReady ? <SplitTenderPane key={methodsReady ? 'store' : 'free'} sale={sale} methods={methods} cashRounding={TILL_CASH_ROUNDING} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+        {/* A free sale's pane needs no started tender: it takes no money, only Complete sale. */}
+        {splitReady ? <SplitTenderPane sale={sale} tender={tender} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}

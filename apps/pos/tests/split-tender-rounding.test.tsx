@@ -17,6 +17,7 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
+import { useSplitTender } from '../lib/sale/use-split-tender';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -45,7 +46,8 @@ function Harness({ methods, rounds, voiding }: { methods: readonly PaymentMethod
     complete: () => { run.completes++; return real.complete(); } };
   run.sale = real;
   run.cancel = useTenderCancel(sale, { collection: () => voids, sessionId: undefined, cashierRef: '2' });
-  return <SplitTenderPane sale={sale} methods={methods} cashRounding onRecordedOffline={id => run.offline.push(id)} voiding={voiding} />;
+  const tender = useSplitTender({ sale, methods, ready: true, cashRounding: true });
+  return <SplitTenderPane sale={sale} tender={tender} onRecordedOffline={id => run.offline.push(id)} voiding={voiding} />;
 }
 
 /** One line at `priceMinor` in tender on the split pane: rounding store unless `rounds` is false, cash 5 nearest by default. */
