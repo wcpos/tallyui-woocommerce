@@ -1,5 +1,7 @@
 import { expect, test, vi } from 'vitest';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { Customer, CustomerPatch, CustomerTaxId } from '@tallyui/core';
+import { customerSource, type CustomerSource } from '../lib/customers/customer-source';
 import { saveSaleAddress, type Addresses } from '../lib/customers/save-sale-address';
 
 const email = 'ann@example.invalid';
@@ -179,4 +181,27 @@ test.each<[string, CustomerTaxId[], CustomerTaxId[], string]>([
   const { result, held, update } = await run({ stored: {}, taxIds: { seen: [], sale }, answer: { taxIds } });
   expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [] }]]);
   expect(result).toEqual({ status, customer: { ...held, taxIds } });
+});
+
+// The limit of TallyUI#3542, over the real connector: it does not report a tax field that another plugin cut down to the digits of a listed ID,
+// so the store writes the whole number back and nobody is told. When #3542 is fixed, row 41 must read like row 42.
+test.each<[string, string, string, CustomerTaxId[][]]>([
+  ['row 41: a field without its country letters is written over (the limit)', '123456789', 'saved', [[de, fr]]],
+  ['row 42: a field with another number keeps the IDs back', '987654321', 'taxIdsHidden', []],
+])('81u %s', async (_, field, status, sent) => {
+  const row = (taxIds: CustomerTaxId[], number: string) => ({ id: 7, first_name: 'Ann', last_name: 'Lee', tax_ids: taxIds, meta_data: [
+    { key: '_woocommerce_pos_uuid', value: '0b9f3c52-6d1e-4a87-9c34-5e2f7a18d063' }, { key: 'billing_vat_number', value: number }] });
+  const posted: CustomerTaxId[][] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const call = `${init?.method} ${input}`;
+    if (call === 'GET https://shop.example/customers?include=7&per_page=1&role=all') return Response.json([row([de], field)]);
+    if (call !== 'POST https://shop.example/push/customers') throw new Error(`Not scripted: ${call}`);
+    const taxIds: CustomerTaxId[] = JSON.parse(String(init?.body)).payload.tax_ids;
+    posted.push(taxIds);
+    return Response.json({ document: row(taxIds, de.value) });
+  };
+  const source = customerSource(createWooCommerceConnector(), () => ({ connectorId: 'woocommerce', baseUrl: 'https://shop.example', headers: {}, fetch }));
+  const result = await saveSaleAddress({ source: source as Required<CustomerSource>, customerId: '7', seen: {}, taxIds: { seen: [de], sale: [de, fr] }, live: () => true });
+  expect(result.status).toBe(status);
+  expect(posted).toEqual(sent);
 });
