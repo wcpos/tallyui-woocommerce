@@ -126,6 +126,8 @@ test.each<[string, Partial<OpenOrderTabsCurrent>, number]>([
   ['a typed address emptied again', { customer: { name: 'Gee Four' }, addresses: {}, addressSource: 'entered' }, 0],
   ['an entered address with only an empty country', { addresses: { billing: { country: '' } }, addressSource: 'entered' }, 0],
   ['a customer', { customer: { name: 'Gee Four' } }, 0],
+  ['tax ids typed for the sale', { customer: { name: 'Gee Four', taxIdSource: 'sale' } }, 1],
+  ["a customer's own tax ids", { customer: { name: 'Gee Four', taxIdSource: 'customer' } }, 0],
   ["a customer's own address", { customer: { name: 'Gee Four' }, addresses: { billing: { country: 'DE' } }, addressSource: 'customer' }, 0],
 ])('on a blank cart with %s, + calls onNew as often as there is a typed address', async (_, extra, calls) => {
   const { onSelect, onNew, onError } = handlers();
@@ -495,6 +497,64 @@ test.each([['+', plus], ['Alt+N', altN]])('#873 row 21: %s clears an address tha
   expect(screen.queryByTestId('warning-toast')).toBeNull();
   expect(parkedTabs()).toEqual([]);
   expect(countryShown()).not.toBe('Germany');
+}, 20_000);
+
+const TAX_IDS_ONLY = 'This sale has changed tax IDs but no products yet. Add a product, or press + to clear them.';
+const TAX_IDS_AND_MORE = 'This sale has changed tax IDs and more on it, but no products yet. Add a product to park it.';
+/** A till whose sales start with a customer without tax ids. */
+function customerTill() {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  render(<><SaleScreen {...props} {...taxed} defaultCustomer={{ id: '7', name: 'Gee Four' }}
+    capabilities={{ orderCreate: 14, customerTaxIdsCopied: true }} /><Toaster /></>);
+}
+function typeTaxId() {
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  fireEvent.click(screen.getByTestId('cart-tax-ids-add'));
+  fireEvent.change(screen.getByTestId('cart-tax-ids-0-value'), { target: { value: '12-3456789' } });
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+}
+/** The first tax id the address dialog shows, read and closed again. */
+function taxIdShown() {
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  const shown = (screen.queryByTestId('cart-tax-ids-0-value') as HTMLInputElement | null)?.value;
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+  return shown;
+}
+
+test.each([['+', plus], ['Alt+N', altN]])('81t row 24: %s clears typed tax ids that are all there is', async (_, press) => {
+  customerTill();
+  typeTaxId();
+  expect(taxIdShown()).toBe('12-3456789');
+  act(() => dismissToast());
+  await press();
+  expect(screen.queryByTestId('warning-toast')).toBeNull();
+  expect(parkedTabs()).toEqual([]);
+  expect(taxIdShown()).toBeUndefined();
+}, 20_000);
+
+test('81t row 24: a parked sale does not take the place of typed tax ids; both stay', async () => {
+  customerTill();
+  addTile(80);
+  await plus();
+  typeTaxId();
+  act(() => dismissToast());
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await warned(TAX_IDS_ONLY);
+  expect(parkedTabs()).toHaveLength(1);
+  expect(taxIdShown()).toBe('12-3456789');
+  expectBlankCart();
+}, 20_000);
+
+test('81t row 24: + with a fee beside typed tax ids clears nothing and says so', async () => {
+  customerTill();
+  typeTaxId();
+  addFee();
+  act(() => dismissToast());
+  await plus();
+  await warned(TAX_IDS_AND_MORE);
+  expect(screen.getByTestId('cart-fee-0')).toBeTruthy();
+  expect(taxIdShown()).toBe('12-3456789');
+  expect(parkedTabs()).toEqual([]);
 }, 20_000);
 
 test('#873: a discount, a coupon and a note count as more than the address; a blank note does not', () => {

@@ -4,7 +4,7 @@ import { filter, firstValueFrom, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
-import { moreThanAddress, typedAddress } from './typed-address';
+import { moreThanAddress, typedAddress, typedOnSale } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
@@ -14,6 +14,8 @@ const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
 const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it.';
+const TAX_IDS_ONLY = 'This sale has changed tax IDs but no products yet. Add a product, or press + to clear them.';
+const TAX_IDS_AND_MORE = 'This sale has changed tax IDs and more on it, but no products yet. Add a product to park it.';
 export const FINISHED_CLEARED = 'This sale was already finished as another order, so it was cleared.';
 
 /** The sale holds money: a captured, pending or authorized payment, with or without `takenAt`. */
@@ -150,12 +152,14 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return left;
   }
 
-  // A parked cart needs lines, so a typed address on a blank cart cannot be parked: another sale may not take its place.
-  // Nor may + clear it when more than the address would go. `alone` is the answer when the address is all there is.
+  // A parked cart needs lines, so a typed address or tax id on a blank cart cannot be parked: another sale may not take its place.
+  // Nor may + clear it when more than that would go. `alone` is the answer when it is all there is: null for +, which clears it.
   const addressHeld = (alone: string | null) => {
     const open = currentOrder.current;
-    if (!open || open.lineItems.length || !typedAddress(open)) return null;
-    return moreThanAddress(open) ? ADDRESS_AND_MORE : alone;
+    if (!open || open.lineItems.length || !typedOnSale(open)) return null;
+    const address = typedAddress(open);
+    if (moreThanAddress(open)) return address ? ADDRESS_AND_MORE : TAX_IDS_AND_MORE;
+    return address ? alone : alone && TAX_IDS_ONLY;
   };
 
   async function park() {
