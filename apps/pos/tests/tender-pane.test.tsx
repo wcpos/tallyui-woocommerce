@@ -9,7 +9,7 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import { catalogueEntries, initTenderState, TAX_IDS_INVALID, TaxProvider, useSale, type CommandTransport, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
-import { SplitTenderPane } from '../components/split-tender-pane';
+import { SplitTenderPane, TAKE_CONFIRM_TIMEOUT_MS } from '../components/split-tender-pane';
 import { TenderPane, useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -1138,6 +1138,9 @@ test.each([
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
 }, 20_000);
 
+const realTimeout = setTimeout;
+/** The time the store's answer takes, also on a clock the test moves. */
+const answerTime = () => new Promise(resolve => { realTimeout(resolve, 50); });
 /** Checkout before the store has answered; `answer` lets these rows (null: a 404) in. `cardShown` is true once a Card tile was ever on the page. */
 async function checkoutBeforeAnswer(rows: object[] | null, status?: OnlineStatus) {
   let letIn!: () => void;
@@ -1145,7 +1148,7 @@ async function checkoutBeforeAnswer(rows: object[] | null, status?: OnlineStatus
   new MutationObserver(() => { cardShown ||= document.querySelector(`[data-testid="${CARD_TILE}"]`) !== null; })
     .observe(document.body, { childList: true, subtree: true });
   const till = await checkoutWith(rows, status, false, new Promise<void>(resolve => { letIn = resolve; }));
-  return { ...till, answer: () => act(async () => { letIn(); await new Promise(resolve => setTimeout(resolve, 50)); }), cardShown: () => cardShown };
+  return { ...till, answer: () => act(async () => { letIn(); await answerTime(); }), cardShown: () => cardShown };
 }
 const reader = { ...cardRow, capture: { mode: 'reader' } };
 
@@ -1690,4 +1693,188 @@ test('#802 on a phone a scan of the Espresso adds it once and clears the amount'
   typeKeys([...'2000000000015', 'Enter'], 5);
   expect(text('checkout-balance')).toBe('$6.00');
   expect(shown()).toEqual(cleared);
+}, 20_000);
+
+// #876: a scan that starts before the pane listens, or ends behind a question or a save, leaves no amount either.
+const NOTICE = '[data-testid="checkout-scan-cleared"]';
+/** Tells whether the scan's notice was drawn at any moment since, if only for one frame. */
+function watchNotice(): () => boolean {
+  let seen = false;
+  const drawn = (node: Node) => node instanceof Element && (node.matches(NOTICE) || node.querySelector(NOTICE) !== null);
+  new MutationObserver(records => { seen ||= records.some(({ addedNodes }) => Array.from(addedNodes).some(drawn)); })
+    .observe(document.body, { childList: true, subtree: true });
+  return () => seen;
+}
+/** Offline, Take is pressed on the amount and its question is open. */
+async function askAbout(multi: boolean, typed: string, gap: number) {
+  const send = await dueTwelve(multi, '', 'offline');
+  typeKeys(typed, gap);
+  expect(shown(multi)).toEqual(fifteen);
+  await pressTake(multi);
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  return send;
+}
+async function answerQuestion(answer: () => unknown) {
+  answer();
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+}
+const cancelQuestion = () => fireEvent.click(screen.getByTestId('checkout-offline-cancel'));
+
+describe.each([{ multi: false }, { multi: true }])('split: $multi', ({ multi }) => {
+  test.each([
+    { row: '5 Cancel', answer: cancelQuestion },
+    { row: '6 Escape', answer: () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) },
+    // Only the split pane's question has a time limit.
+    ...(multi ? [{ row: '7 the time limit', answer: () => advance(TAKE_CONFIRM_TIMEOUT_MS) }] : []),
+  ])('#876 row $row gives back no amount of a scan that ended behind the question', async ({ answer }) => {
+    await askAbout(multi, '00001500', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    // The split pane's Take is off while its question is open.
+    expect(shown(multi)).toEqual({ ...fifteen, off: multi });
+    await answerQuestion(answer);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
+
+  test('#876 row 9 a yes after the scan has ended takes $15.00, and the notice never shows', async () => {
+    const noticed = watchNotice();
+    const send = await askAbout(multi, '00001500', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    const release = holdSave();
+    vi.useRealTimers();
+    await answerQuestion(() => fireEvent.click(screen.getByTestId('checkout-offline-confirm')));
+    await waitFor(() => expect(orders!.insert).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('receipt-order')).toBeNull();
+    expect([scanLine(), noticed()]).toEqual([undefined, false]);
+    release();
+    expect(await sentPayments(send)).toEqual(paidFifteen);
+    expect(noticed()).toBe(false);
+  }, 20_000);
+
+  test('#876 row 10 a scan that ends after Cancel is cleared then', async () => {
+    await askAbout(multi, '00001500', 5);
+    await answerQuestion(cancelQuestion);
+    expect(shown(multi)).toEqual(fifteen);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(cleared);
+  }, 20_000);
+
+  test('#876 row 13 an amount typed by hand stays after a scan on the question and Cancel', async () => {
+    await askAbout(multi, '1500', 300);
+    screen.getByTestId('checkout-offline-confirm').focus();
+    expect(typeKeys(SCAN, 5)).toBe(false);
+    await answerQuestion(cancelQuestion);
+    expect(shown(multi)).toEqual(fifteen);
+  }, 20_000);
+
+  test('#876 row 14 a whole scan on the cart just before Checkout leaves the whole due', async () => {
+    storeSends([cashRow, cardRow]);
+    await openCart(undefined, multi, '12.00');
+    await listRead();
+    fakeClock();
+    typeKeys('00001500', 5);
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    await act(async () => {});
+    expect(shown(multi)).toEqual(untouched);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  test('#876 row 15 the tail of a scan in Terminal reference leaves the amount', async () => {
+    await dueTwelve(multi);
+    fireEvent.click(screen.getByTestId(multi ? 'tender-method-pos_card' : CARD_TILE));
+    // The head misses the pane, so no digit of the scan reaches the amount.
+    (document.activeElement as HTMLElement).blur();
+    typeKeys('000', 5);
+    screen.getByLabelText('Terminal reference').focus();
+    typeKeys('01500', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+
+  // Only a phone has the search field during a payment, on its Products tab: wide, the payment takes that column.
+  test('#876 row 15 a whole scan in the search field during the payment leaves the amount', async () => {
+    vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
+    await dueTwelve(multi);
+    fireEvent.click(screen.getByTestId('pos-tab-products'));
+    screen.getByTestId('catalogue-search').focus();
+    typeKeys('00001500', 5);
+    advance(WEDGE_END_OF_SCAN_MS);
+    fireEvent.click(screen.getByTestId('pos-tab-cart'));
+    expect(shown(multi)).toEqual(untouched);
+  }, 20_000);
+});
+
+test.each([
+  { how: "the store's answer takes the picked Card away", rows: [cashRow, off(cardRow)], tile: CARD_TILE, again: false },
+  { how: 'Try again brings the pane back', rows: [off(cashRow), off(cardRow)], tile: CASH_TILE, again: true },
+])('#876 row 4 a scan is cleared when, half way, $how', async ({ rows, tile, again }) => {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const { answer, change } = await checkoutBeforeAnswer(rows);
+  fireEvent.click(screen.getByTestId(tile));
+  fakeClock();
+  typeKeys('000', 5);
+  await answer();
+  if (again) {
+    expect(text('tender-methods-problem')).toBe(NO_METHOD);
+    change([cashRow]);
+    fireEvent.click(screen.getByTestId('tender-methods-retry'));
+    await act(answerTime);
+  }
+  expect(tiles()).toEqual([CASH_TILE]);
+  typeKeys('01500', 5);
+  // $3.00 is due here.
+  expect(shown()).toEqual({ ...fifteen, change: 'Change $12.00' });
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
+/** A scan's $15.00 stands for the $12.00 of the single pane; `sale` lets a test add to it as the till does. */
+async function scannedFifteen(status?: OnlineStatus) {
+  const till = await checkoutWith([cashRow, cardRow], status, false, undefined, '12.00');
+  fakeClock();
+  typeKeys('00001500', 5);
+  expect(shown()).toEqual(fifteen);
+  return till;
+}
+
+test('#876 row 8 a yes to a cart that changed behind the question gives back no amount of a scan', async () => {
+  const { send, sale } = await scannedFifteen('offline');
+  await pressTake(false);
+  advance(WEDGE_END_OF_SCAN_MS);
+  act(() => addTwelve(sale()));
+  await answerQuestion(() => fireEvent.click(screen.getByTestId('checkout-offline-confirm')));
+  expect(text('checkout-cart-changed')).toBe(CHANGED);
+  expect(shown()).toEqual(cleared);
+  emptyLedger('$24.00');
+  expect(send).not.toHaveBeenCalled();
+}, 20_000);
+
+test('#876 row 11 a scan that ends while the save runs is cleared once the save is refused, and the error stays', async () => {
+  const { send, sale } = await scannedFifteen();
+  const commit = screen.getByTestId('checkout-commit');
+  // One act: the press runs on the $12.00 frame, so $15.00 is too little for the $24.00 the library then finds.
+  act(() => { addTwelve(sale()); fireEvent.click(commit); });
+  // The library has refused by now, but its answer has not reached the pane: to the pane the save still runs.
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(scanLine()).toBeUndefined();
+  await act(async () => {});
+  expect(sale().saving).toBe(false);
+  expect(screen.queryAllByText(/underpaid/)).not.toEqual([]);
+  expect(shown()).toEqual(cleared);
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+}, 20_000);
+
+test('#876 row 12 a scan that ends while the save runs leaves $15.00 paid, and the notice never shows', async () => {
+  const noticed = watchNotice();
+  const send = await dueTwelve(false, '00001500');
+  const release = holdSave();
+  await pressTake(false);
+  advance(WEDGE_END_OF_SCAN_MS);
+  expect(shown()).toEqual({ ...fifteen, off: true });
+  vi.useRealTimers();
+  release();
+  expect(await sentPayments(send)).toEqual(paidFifteen);
+  expect(noticed()).toBe(false);
 }, 20_000);

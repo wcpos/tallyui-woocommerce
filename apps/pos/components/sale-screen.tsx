@@ -50,6 +50,7 @@ import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
 import { typedAddress } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
+import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { unmetStock } from '../lib/stock/conditions';
@@ -237,6 +238,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     sessionId: register?.saleSession?.id, cashierRef: props.cashierRef,
   }));
   const singleSave = useSingleSave(sale);
+  // Here for the life of the screen: a scan can start before the payment pane and end on it.
+  const scanEnds = useScanEnds();
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
   const shippingMethods = useShippingMethods(methodsConnector, requestContext);
@@ -245,7 +248,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
   const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && tillMethods.ready;
   // Held here, above both layouts: the typed amount and the split plan outlive the pane that shows them.
-  const splitTender = useSplitTender({ sale, methods: tillMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING });
+  const splitTender = useSplitTender({ sale, methods: tillMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
   // Only a payment being entered keeps the tiles. A restored sale can hold a payment even without a time.
   const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => legStatus(p) !== 'voided' && !sale.tenderHeld(p.id)));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
@@ -488,7 +491,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     viewState={viewState} onViewStateChange={setViewState} cashierControl={cashierControl} />;
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
-    wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} singleMethods={singleMethods} tender={splitTender}
+    wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
     methodsReady={splitMethodsReady} problem={tillMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and

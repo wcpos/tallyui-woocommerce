@@ -8,7 +8,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
-import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount } from '../lib/scan/use-scan-clears-amount';
+import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount, useScanEnds, type ScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
 
@@ -89,10 +89,12 @@ export function useSingleSave(sale: ReturnType<typeof useSale>) {
  * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods, voiding, singleSave }: {
+export function TenderPane({ sale, methods, voiding, singleSave, scanEnds }: {
   sale: ReturnType<typeof useSale>;
   /** The caller's, which outlives this pane; without one the pane keeps its own. */
   singleSave?: ReturnType<typeof useSingleSave>;
+  /** The till's scan detector, on the same terms. */
+  scanEnds?: ScanEnds;
   voiding?: () => boolean;
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full or free; never empty. */
   methods: readonly PaymentMethodDescriptor[];
@@ -101,19 +103,21 @@ export function TenderPane({ sale, methods, voiding, singleSave }: {
   const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
   const [chosen, setChosen] = useState(opening.id);
   const own = useSingleSave(sale);
+  // Here, not in the entry: it is drawn anew when its tile goes, and a scan can be half way then.
+  const ownEnds = useScanEnds(!scanEnds);
   const [count, setCount] = useState(0);
   if (!tiles.some(m => m.id === chosen)) {
     setChosen(opening.id);
     setCount(count + 1);
     return null;
   }
-  return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} tiles={tiles} opening={opening} onPick={setChosen} />;
+  return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} scanEnds={scanEnds ?? ownEnds} tiles={tiles} opening={opening} onPick={setChosen} />;
 }
 
 type Tile = (typeof METHODS)[number] & { title: string };
-function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, tiles, opening, onPick }: {
+function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick }: {
   sale: ReturnType<typeof useSale>; voiding?: () => boolean;
-  singleSave: ReturnType<typeof useSingleSave>; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
+  singleSave: ReturnType<typeof useSingleSave>; scanEnds: ScanEnds; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
@@ -154,8 +158,9 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
   }, [tender]);
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
-  const { scanned, typed, dispatch } = useScanClearsAmount({ active: tender, busy: sale.saving || asking !== false,
-    payment: `${sale.order.id}:${sale.order.payments.length}`, dispatch: send });
+  // The take adds its payment before the save, and every payment taken here ends the sale: the order alone names the payment.
+  const { scanned, typed, dispatch } = useScanClearsAmount({ active: tender, busy: sale.saving || completing || asking !== false,
+    payment: sale.order.id, dispatch: send, scanEnds });
   // This pane does not follow the balance, so an amount nobody typed stands too.
   useDueAgainClearsAmount(balance, state.entryMinor !== 0, dispatch);
   const { stage } = sale;

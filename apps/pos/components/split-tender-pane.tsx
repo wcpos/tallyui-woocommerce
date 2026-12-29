@@ -114,18 +114,21 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
     const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere;
     if (barred()) return false;
     if (onlineNow.current) return true;
+    const due = saleNow.current.order.balanceDueMinor;
     return new Promise<boolean>(resolve => {
       let done = false;
       const settle = (ok: boolean) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        const taken = ok && !barred();
         if (pendingAsk.current === ask) {
           pendingAsk.current = null;
-          onAsking(false);
+          // The library refuses a take whose balance changed meanwhile and leaves the amount: that one was not taken.
+          onAsking(false, taken && saleNow.current.order.balanceDueMinor === due);
         }
         setAsking(current => current === ask ? null : current);
-        resolve(ok && !barred());
+        resolve(taken);
       };
       const ask: Asking = { methodId, amountMinor, settle };
       const timer = setTimeout(() => settle(false), TAKE_CONFIRM_TIMEOUT_MS);
