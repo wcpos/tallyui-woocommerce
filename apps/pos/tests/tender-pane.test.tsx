@@ -15,6 +15,7 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { useSplitTender } from '../lib/sale/use-split-tender';
 import * as TenderStart from '../lib/sale/use-tender-start';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import forkList from './fixtures/fork-payment-methods.json';
@@ -995,12 +996,26 @@ test('#809 row 5: a free sale completes in the split pane before the store has a
   await completesFree(send, true);
 }, 20_000);
 
-// Without its key the pane keeps the method it opened with, which no tile of the store has, so there is no Take.
+// The store's answer starts the tender. Started before it, the tender keeps a method no tile of the store has, so there is no Take.
 test("#809 the split pane opened before the store has answered takes the store's Cash once the sale has a price", async () => {
   const { send, sale, answer } = await freeSplitBeforeAnswer();
   await screen.findByTestId('tender-complete');
   await answer();
   act(() => addTwelve(sale()));
+  expect((await screen.findByTestId('tender-method-pos_cash')).getAttribute('aria-selected')).toBe('true');
+  expect(text('tender-take')).toBe('Take $12.00 in Cash');
+  await pressTake(true);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 1200, tenderedMinor: 1200, changeMinor: 0 })]);
+  expect((await stored()).map(({ payments }) => payments)).toEqual([[expect.objectContaining({ method: 'cash', methodId: 'pos_cash' })]]);
+}, 20_000);
+
+test('a free sale given a price before the store has answered waits for its list, then takes its Cash', async () => {
+  const { send, sale, answer } = await freeSplitBeforeAnswer();
+  await screen.findByTestId('tender-complete');
+  act(() => addTwelve(sale()));
+  expect(screen.queryByTestId('tender-methods-loading')).not.toBeNull();
+  expect(screen.queryByTestId('split-tender')).toBeNull();
+  await answer();
   expect((await screen.findByTestId('tender-method-pos_cash')).getAttribute('aria-selected')).toBe('true');
   expect(text('tender-take')).toBe('Take $12.00 in Cash');
   await pressTake(true);
@@ -1636,8 +1651,9 @@ const IN_CASH = { kind: 'tender', method: 'cash' } as const;
 function PaneDue({ multi, due }: { multi: boolean; due: number }) {
   const real = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 5 } });
   const sale = { ...real, stage: IN_CASH, order: { ...real.order, totalMinor: due, balanceDueMinor: due } };
-  const props = { sale, methods: APP_PAYMENT_METHODS, voiding: () => false };
-  return multi ? <SplitTenderPane {...props} cashRounding={false} onRecordedOffline={() => {}} /> : <TenderPane {...props} />;
+  const tender = useSplitTender({ sale, methods: APP_PAYMENT_METHODS, ready: true, cashRounding: false });
+  const props = { sale, voiding: () => false };
+  return multi ? <SplitTenderPane {...props} tender={tender} onRecordedOffline={() => {}} /> : <TenderPane {...props} methods={APP_PAYMENT_METHODS} />;
 }
 
 test.each([

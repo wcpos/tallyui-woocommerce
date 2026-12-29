@@ -47,6 +47,8 @@ export function useScanClearsAmount({ active, busy, payment, dispatch }: {
       window.removeEventListener('keydown', onKeyDown, true);
       detector.reset();
       reached.current = null;
+      // The notice ends with its tender: the till's hook lives on into the next one.
+      setScanned(false);
     };
   }, [active]);
   return {
