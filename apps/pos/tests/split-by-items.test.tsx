@@ -847,12 +847,12 @@ test('85 S3: the rest of an exempt sale in cash gives change on the exempt balan
   press('tender-method-pos_cash');
   pickRest();
   for (const key of '1000') press(`tender-keypad-key-${key}`);
-  expect(text('tender-change')).toBe('Change $3.00');
+  expect(text('tender-entry-hint')).toBe('Change $3.00');
   expect(text('tender-take')).toBe('Take $7.00 in Cash');
   await take();
   expect((await savedOrder()).payments).toEqual([expect.objectContaining({ amountMinor: 300 }),
     expect.objectContaining({ method: 'cash', amountMinor: 700, tenderedMinor: 1000, changeMinor: 300 })]);
-  expect(text('receipt-change-due')).toBe('Change $3.00');
+  expect((await screen.findByTestId('receipt-change-due')).textContent).toBe('Change $3.00');
 }, 20_000);
 
 test('85 S4: on the same store a sale that is not exempt is paid by items with their tax', async () => {
