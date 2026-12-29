@@ -1259,6 +1259,33 @@ test('81t row 22: typed ids the sale will not take are reported, and the rest of
   expect(result.current.order.customer).toStrictEqual(gee);
 });
 
+test.each<[string, 'none' | 'empty' | 'all', typeof bonn | undefined, number]>([
+  ['1: the placeholder is not taken off', 'empty', undefined, 2],
+  ['2: the same with a typed address', 'empty', bonn, 2],
+  ['3: the placeholder is not put on', 'all', undefined, 1],
+  ['3: nothing is refused', 'none', undefined, 1],
+])('906 row %s: removed ids leave no placeholder on the customer', (_, refused, address, customerCalls) => {
+  const before = restore(parkedWithIds({ ...gee, taxIds }, []), products, 14, undefined, byBilling, copies).result;
+  if (address) act(() => { expect(before.current.setAddresses(address, address)).toBe(true); });
+  const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
+  let calls = 0;
+  const refusing = (): typeof result.current => {
+    const sale = result.current;
+    return { ...sale, setCustomer: customer => { calls++; sale.setCustomer(customer); },
+      setTaxIds: ids => refused !== 'all' && (refused === 'none' || ids.length > 0) && sale.setTaxIds(ids) };
+  };
+  const steps = restoreCart(refusing(), parkCart(before.current.order), products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(refusing()); }); while (!step!.done);
+  expect(step!.value).toEqual(refused === 'none' ? [] : ['The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.']);
+  const { order } = result.current;
+  expect(order.customer).toStrictEqual(refused === 'none' ? REMOVED : gee);
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(order.addressSource === 'entered').toBe(address !== undefined);
+  if (address) expect(order.addresses).toEqual({ billing: address, shipping: address });
+  expect(calls).toBe(customerCalls);
+});
+
 test('81tb row 11: a customer refused at resume takes the typed ids along, and only the refusal is reported', () => {
   const parked = parkedWithIds(gee, typedId);
   const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
