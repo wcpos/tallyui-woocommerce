@@ -67,7 +67,8 @@ let redraw: () => void;
 
 /** One Espresso ($3.00, or `price`) in the cart of a store that takes one payment per order. */
 async function openCart(status: OnlineStatus = 'online-website-available', multi = false, price?: string,
-  defaultCustomer?: ComponentProps<typeof SaleScreen>['defaultCustomer']) {
+  defaultCustomer?: ComponentProps<typeof SaleScreen>['defaultCustomer'],
+  capabilities?: ComponentProps<typeof SaleScreen>['capabilities']) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
@@ -83,7 +84,7 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
           <OrderStoreReady />
           <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={catalogue}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-            multiplePayments={multi} defaultCustomer={defaultCustomer} />
+            multiplePayments={multi} defaultCustomer={defaultCustomer} capabilities={capabilities} />
           <PortalHost />
         </OutboxProvider>
       </SessionProvider>
@@ -1363,12 +1364,22 @@ test.each(['is saving', 'could not be saved'])('an answer without Cash while the
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
 }, 20_000);
 
+/** A tax ID twice: a list no sale can carry. */
+const TWICE = [{ type: 'eu_vat', value: 'DE123' }, { type: 'eu_vat', value: 'DE123' }];
+
 test('a Checkout the sale refuses says why on the cart', async () => {
-  const taxId = { type: 'eu_vat', value: 'DE123' };
-  await openCart(undefined, false, undefined, { id: '7', name: 'Ann Lee', taxIds: [taxId, taxId] });
+  // A store that does not copy the customer's tax IDs: the sale would have to carry the list.
+  await openCart(undefined, false, undefined, { id: '7', name: 'Ann Lee', taxIds: TWICE }, { orderCreate: 3 });
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect((await screen.findByText(TAX_IDS_INVALID)).getAttribute('role')).toBe('alert');
   expect(screen.queryByTestId('checkout-title-bar')).toBeNull();
+}, 20_000);
+
+test("a store that was not read copies the customer's own tax IDs, so a broken list does not stop the Checkout", async () => {
+  await openCart(undefined, false, undefined, { id: '7', name: 'Ann Lee', taxIds: TWICE });
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  expect(screen.queryByText(TAX_IDS_INVALID)).toBeNull();
 }, 20_000);
 
 /** A scan of the Espresso ($3.00). On a phone the products pane stays mounted beside the payment and rings it up. */

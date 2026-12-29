@@ -611,13 +611,13 @@ test.each([
 });
 
 /** The till with the library's drafts beside the stored carts. The default customer is Guest until `setDefault`. */
-async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true) {
+async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const { result } = renderHook(() => {
     const [defaultCustomer, setDefaultCustomer] = useState<CustomerSummary | null>(null);
     const lateDefault = useLateDefault(defaultCustomer);
-    const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts,
+    const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2, customerTaxIdsCopied }, drafts,
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
@@ -667,6 +667,20 @@ test('D3: the refusal of a draft is the answer, and both sales are kept', async 
   expect(await press(() => result.current.resume('draft'))()).toBe('That parked sale is in another currency');
   await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
   expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
+});
+
+test('81t row 23: a new default customer waits while the blank sale has typed tax ids', async () => {
+  const typedId = [{ type: 'eu_vat', value: 'DE123456789', country: 'DE' }];
+  const { result, setDefault } = await setupDrafts([], true, true);
+  setDefault({ id: '7', name: 'Bob' });
+  const { id } = result.current.sale.order;
+  act(() => { expect(result.current.sale.setTaxIds(typedId)).toBe(true); });
+  setDefault({ id: '9', name: 'Cy' });
+  expect(result.current.sale.order.customer).toStrictEqual({ id: '7', name: 'Bob', taxIds: typedId, taxIdSource: 'sale' });
+  expect(result.current.sale.order.id).toBe(id);
+  // The next sale has the new default, and none of the ids.
+  act(() => result.current.sale.newSale());
+  expect(result.current.sale.order.customer).toStrictEqual({ id: '9', name: 'Cy' });
 });
 
 test('#873 row 24: a draft that cannot be deleted leaves a fresh sale with the default customer of now, and of later', async () => {
