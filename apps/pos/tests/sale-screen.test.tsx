@@ -786,6 +786,19 @@ test.each(['New sale', 'a product'])("#873 row 15: Anna's sale is paid, the defa
   expect(checkout()).toBe('Checkout $11.00');
 }, 20_000);
 
+test('#873: the default picked by hand for a sale that is parked does not hold the next default back', async () => {
+  const till = lateTill();
+  till(bob);
+  tapEspresso();
+  await pick(american);
+  await plus();
+  expect(parkedTabs()).toHaveLength(1);
+  expect(queryCartItem('Espresso')).toBeNull();
+  chipSays('Gee Four');
+  till({ defaultCustomer: cy });
+  chipSays('Cy Young');
+}, 20_000);
+
 test('#873 row 16: the sale parked for Anna keeps Anna, and the fresh one has the default', async () => {
   const till = lateTill();
   await pick(anna);

@@ -368,13 +368,18 @@ test("pressing a quick filter with the settings' own sort clears a search back t
   expect(productTiles()).toEqual([]);
 });
 
-test('a quick filter with another sort shows the products at the root, and pressed again the tiles', () => {
-  saveQuick([], { field: 'price', dir: 'desc' });
+// The settings sort by name, asc. Prices: Espresso (80) 3, Cold Brew (84) 4, T-Shirt (102) 25.
+test.each([
+  ['field and direction', { field: 'price', dir: 'desc' }, ['product-tile-102', 'product-tile-84', 'product-tile-80']],
+  ['only the field', { field: 'price', dir: 'asc' }, ['product-tile-80', 'product-tile-84', 'product-tile-102']],
+  ['only the direction', { field: 'name', dir: 'desc' }, ['product-tile-102', 'product-tile-80', 'product-tile-84']],
+])('a quick filter with another sort (%s) shows the products at the root, and pressed again the tiles', (_name, sort, tiles) => {
+  saveQuick([], sort);
   render(<CatalogueView {...props} />);
   expect(termIds()).toEqual(ROOT);
   fireEvent.click(screen.getByTestId('quick-filter-one'));
   expect(screen.queryByTestId('browse-all-products')).toBeNull();
-  expect(productTiles()).toEqual(['product-tile-102', 'product-tile-84', 'product-tile-80']);
+  expect(productTiles()).toEqual(tiles);
   fireEvent.click(screen.getByTestId('quick-filter-one'));
   expect(termIds()).toEqual(ROOT);
   expect(productTiles()).toEqual([]);
