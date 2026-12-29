@@ -7,7 +7,7 @@ import { searchProducts, sortProducts } from '@tallyui/pos';
 import type { ProductSort } from '@tallyui/pos';
 import { termsOf } from '../lib/catalogue/browse-terms';
 import { catalogueSortValue, createQuickFilterId, isQuickFilterValid, matchesCatalogueFilters, QUICK_FILTER_CONDITION_FIELDS, QUICK_FILTER_SORT_FIELDS, quickFilterToQueryPatch, SORT_LABELS } from '../lib/catalogue/quick-filters';
-import type { QuickFilter, QuickFilterCondition, QuickFilterConditionField, QuickFilterSort } from '../lib/catalogue/quick-filters';
+import type { CatalogueFilters, QuickFilter, QuickFilterCondition, QuickFilterConditionField, QuickFilterSort } from '../lib/catalogue/quick-filters';
 import { QUICK_FILTER_STARTERS } from '../lib/catalogue/quick-filter-starters';
 import { ArrowDownIcon, CategoryIcon, ChevronRightIcon, CurrencyIcon, PlusIcon, TagIcon, WarehouseIcon } from './icons';
 
@@ -33,11 +33,13 @@ function createCondition(field: QuickFilterConditionField): QuickFilterCondition
 // Zero, empty or unparsable means no bound.
 function priceBound(n: number): number | undefined { return Number.isFinite(n) && n !== 0 ? n : undefined; }
 
-export function QuickFilterEditor({ initial, products, connector, currency, baselineSort, onSave, onCancel }: {
+export function QuickFilterEditor({ initial, products, connector, currency, baseline, baselineSort, onSave, onCancel }: {
   initial: QuickFilter | null;
   products: any[];
   connector: TallyConnector;
   currency: string;
+  /** What the till shows with no filter on; the preview counts over it, as a press of the button does. */
+  baseline: CatalogueFilters;
   baselineSort: ProductSort | null;
   onSave(quickFilter: QuickFilter): void;
   onCancel(): void;
@@ -54,14 +56,13 @@ export function QuickFilterEditor({ initial, products, connector, currency, base
     // Typing should not recount on every keystroke, as in v2.
     const timer = setTimeout(() => {
       const patch = quickFilterToQueryPatch(draft);
-      // The baseline is every synced product, because the app's catalogue has no status or stock baseline.
-      const matches = products.filter(doc => matchesCatalogueFilters(doc, patch.filters));
+      const matches = products.filter(doc => matchesCatalogueFilters(doc, { ...baseline, ...patch.filters }));
       const searched = patch.search.trim() ? searchProducts(matches, patch.search, connector.traits.product) : matches;
       setPreview(sortProducts([...searched], draft.sort ?? baselineSort,
         (doc, field) => catalogueSortValue(doc, field, connector.traits.product, { currency })));
     }, 250);
     return () => clearTimeout(timer);
-  }, [draft.conditions, draft.sort, products, connector.traits.product, currency, baselineSort]);
+  }, [draft.conditions, draft.sort, products, connector.traits.product, currency, baseline, baselineSort]);
 
   // v2 opens a new quick filter on its starter list (quick-filter-editor.tsx:583, quick-filter-starters.ts).
   // A starter's still-empty kind shows as its open, empty row in the form below.

@@ -26,7 +26,7 @@ function renderEditor(initial: QuickFilter | null = null, { starters = false, do
   const onSave = vi.fn();
   const onCancel = vi.fn();
   render(<><QuickFilterEditor initial={initial} products={docs} connector={createWooCommerceConnector()}
-    currency={stores[0].currency} baselineSort={{ field: 'name', dir: 'asc' }} onSave={onSave} onCancel={onCancel} /><PortalHost /></>);
+    currency={stores[0].currency} baseline={{}} baselineSort={{ field: 'name', dir: 'asc' }} onSave={onSave} onCancel={onCancel} /><PortalHost /></>);
   // A new quick filter opens on the starter list; the form tests start from scratch.
   if (initial === null && !starters) fireEvent.click(screen.getByTestId('quick-filter-start-scratch'));
   return { onSave, onCancel };
@@ -409,7 +409,7 @@ test('Order by, Type changes the first product in the preview', () => {
   const mixed = [products[2], products[0], { ...products[1], type: 'variable' }];
   render(<><QuickFilterEditor initial={{ id: 'in', type: 'quick', label: 'In stock', conditions: [{ field: 'stock_status', value: 'instock' }] }}
     products={mixed} connector={createWooCommerceConnector()} currency={stores[0].currency}
-    baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
+    baseline={{}} baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
   act(() => vi.advanceTimersByTime(250));
   expect(screen.getByTestId('quick-filter-preview-item-0').textContent).toBe('Cold Brew');
   fireEvent.click(screen.getByTestId('quick-filter-sort-field'));
@@ -423,7 +423,7 @@ test('the preview of Best sellers lists the most sold product first', () => {
   const sold = [0, 40, 5];
   render(<><QuickFilterEditor initial={null} products={products.map((doc, index) => ({ ...doc, total_sales: sold[index] }))}
     connector={createWooCommerceConnector()} currency={stores[0].currency}
-    baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
+    baseline={{}} baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
   fireEvent.click(screen.getByTestId('quick-filter-starter-best_sellers'));
   act(() => vi.advanceTimersByTime(250));
   expect([0, 1, 2].map(i => screen.getByTestId(`quick-filter-preview-item-${i}`).textContent)).toEqual(['Cold Brew', 'T-Shirt', 'Espresso']);
@@ -462,7 +462,7 @@ test('the preview lists at most five names', () => {
   const manyProducts = Array.from({ length: 7 }, (_, i) => ({ ...products[0], id: 9000 + i, name: `Product ${i + 1}` }));
   render(<><QuickFilterEditor initial={{ id: 'many', type: 'quick', label: 'Many', conditions: [{ field: 'search', value: 'Product' }] }}
     products={manyProducts} connector={createWooCommerceConnector()} currency={stores[0].currency}
-    baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
+    baseline={{}} baselineSort={{ field: 'name', dir: 'asc' }} onSave={vi.fn()} onCancel={vi.fn()} /><PortalHost /></>);
   act(() => vi.advanceTimersByTime(250));
   expect(screen.getByTestId('quick-filter-preview-count').textContent).toBe('7 products match on this device');
   expect(screen.getByTestId('quick-filter-preview-item-4').textContent).toBe('Product 5');

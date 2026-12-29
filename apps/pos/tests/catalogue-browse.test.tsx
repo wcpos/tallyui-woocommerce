@@ -341,3 +341,41 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   expect(screen.queryByTestId('product-tile-80')).toBeNull();
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
 });
+
+const saveQuick = (conditions: object[], sort?: object) => localStorage.setItem(QUICK_FILTERS_KEY,
+  JSON.stringify([{ id: 'one', type: 'quick', label: 'One', conditions, ...(sort ? { sort } : {}) }]));
+const ROOT = ['browse-all-products', 'browse-term-25', 'browse-term-27'];
+
+test.each([
+  ["the settings' own sort", [], { field: 'name', dir: 'asc' }],
+  ['In Stock, the baseline itself', [{ field: 'stock_status', value: 'instock' }], undefined],
+] as const)('a saved quick filter with only %s leaves the root its tiles', (_name, conditions, sort) => {
+  saveQuick([...conditions], sort);
+  render(<CatalogueView {...props} />);
+  expect(screen.getByTestId('quick-filter-one').getAttribute('aria-pressed')).toBe('true');
+  expect(termIds()).toEqual(ROOT);
+  expect(productTiles()).toEqual([]);
+});
+
+test("pressing a quick filter with the settings' own sort clears a search back to the root's tiles", async () => {
+  saveQuick([], { field: 'name', dir: 'asc' });
+  render(<CatalogueView {...props} />);
+  search('Cold');
+  await waitFor(() => expect(productTiles()).toEqual(['product-tile-84']));
+  fireEvent.click(screen.getByTestId('quick-filter-one'));
+  expect((screen.getByPlaceholderText('Search products') as HTMLInputElement).value).toBe('');
+  expect(termIds()).toEqual(ROOT);
+  expect(productTiles()).toEqual([]);
+});
+
+test('a quick filter with another sort shows the products at the root, and pressed again the tiles', () => {
+  saveQuick([], { field: 'price', dir: 'desc' });
+  render(<CatalogueView {...props} />);
+  expect(termIds()).toEqual(ROOT);
+  fireEvent.click(screen.getByTestId('quick-filter-one'));
+  expect(screen.queryByTestId('browse-all-products')).toBeNull();
+  expect(productTiles()).toEqual(['product-tile-102', 'product-tile-84', 'product-tile-80']);
+  fireEvent.click(screen.getByTestId('quick-filter-one'));
+  expect(termIds()).toEqual(ROOT);
+  expect(productTiles()).toEqual([]);
+});

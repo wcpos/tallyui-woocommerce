@@ -360,3 +360,65 @@ test('in the table a product opened inside a shortcut comes back to its level', 
   expect(crumb()).toBe('ShortcutsShirts');
   expect(rows()).toEqual(['product-row-102']);
 });
+
+test.each([
+  ['leaves the hidden out-of-stock products out', false, breakfast, ['Cold Brew', 'Espresso', 'Iced Espresso']],
+  ['counts out-of-stock products the till shows', true, breakfast, ['Cold Brew', 'Decaf', 'Espresso', 'Iced Espresso']],
+  ["lets the filter's own stock condition win", false, out, ['Decaf', 'Old Mug']],
+] as const)("the editor's preview %s", (_name, showOutOfStock, quickFilter, names) => {
+  open([quickFilter], 'grid', { viewState: { ...CATALOGUE_VIEW_DEFAULTS, showOutOfStock }, onViewStateChange: () => {} });
+  openFilterBar();
+  vi.useFakeTimers();
+  press(`filter-bar-edit-${quickFilter.id}`);
+  act(() => { vi.advanceTimersByTime(250); });
+  expect(screen.getByTestId('quick-filter-preview-count').textContent).toBe(`${names.length} products match on this device`);
+  expect(screen.getAllByTestId(/^quick-filter-preview-item-\d+$/).map(node => node.textContent)).toEqual(names);
+});
+
+// Two quick filters that mean the same, bee saved first; the cashier presses cee.
+const bee = quick('bee', 'Bee', [{ field: 'on_sale', value: true }]);
+const cee = quick('cee', 'Cee', bee.conditions);
+
+test.each(['deleting', 'editing'])('%s the pressed quick filter resets the list though its twin still matches', change => {
+  open([bee, cee]);
+  press('quick-filter-cee');
+  expect(tiles()).toEqual([84]);
+  openFilterBar();
+  if (change === 'deleting') {
+    press('filter-bar-delete-cee');
+    press('filter-bar-delete-confirm');
+  } else {
+    press('filter-bar-edit-cee');
+    press('quick-filter-toggle-on_sale-no');
+    press('quick-filter-save');
+  }
+  expect(tiles()).toEqual([]);
+  expect(root()).toEqual(['browse-all-products', 'browse-shortcut-bee', ...(change === 'editing' ? ['browse-shortcut-cee'] : [])]);
+  expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('false');
+});
+
+test('deleting the twin of the pressed quick filter keeps the list limited and its chip lit', () => {
+  open([bee, cee]);
+  press('quick-filter-cee');
+  openFilterBar();
+  press('filter-bar-delete-bee');
+  press('filter-bar-delete-confirm');
+  expect(screen.queryByTestId('quick-filter-bee')).toBeNull();
+  expect(tiles()).toEqual([84]);
+  expect(lit('cee')).toBe('true');
+});
+
+test("giving the pressed quick filter the settings' own sort gives the open shortcut its order back", () => {
+  open([dear, bee]);
+  press('browse-shortcut-dear');
+  press('quick-filter-bee');
+  expect(tiles()).toEqual([84]);
+  openFilterBar();
+  press('filter-bar-edit-bee');
+  press('quick-filter-sort-field');
+  press('quick-filter-sort-option-name');
+  press('quick-filter-save');
+  expect(JSON.parse(localStorage.getItem(QUICK_FILTERS_KEY)!)[1]).toEqual({ ...bee, sort: { field: 'name', dir: 'asc' } });
+  expect(crumb()).toBe('ShortcutsDearest first');
+  expect(tiles()).toEqual([102, 92, 84, 80]);
+});

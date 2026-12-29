@@ -408,9 +408,10 @@ export function CatalogueView({
     <LockedNotice lock={locked} />
   </View>;
   // v2's conditionsBeyond (browse/level-place.ts:53): what Clear filters can clear. The open level is the place, not a condition.
-  // Nor is an open shortcut's search; and among the shortcuts, one that changes nothing here (In Stock alone) is not on.
+  // Nor is an open shortcut's search, nor a quick filter that changes nothing here (In Stock alone, or the settings' own sort).
+  const sortDiffers = sort?.field !== viewState.sort?.field || sort?.dir !== viewState.sort?.dir;
   const conditionsOn = !filtersAtBaseline(beyond, baseline) || (!shortcut && (searching
-    || ((viewState.browseBy !== 'shortcuts' || sortOverride !== null) && quickFilters.some(isActive))));
+    || (sortDiffers && quickFilters.some(isActive))));
   // v2's clearConditions: the search, the filters and a quick filter's sort go back to the baseline; the level stays.
   const clearFilters = () => dispatch({ type: 'appliedQuickFilterGone', baseline });
   // v2 counts no products: nothing narrows the baseline (pos/products/index.tsx:361, `!browsePlace && !conditionsOn`).
@@ -520,7 +521,7 @@ export function CatalogueView({
         {/* Outside searchSlot, which remounts when a level opens or closes: a remounted dialog would read `start` again and reopen. */}
         <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
           quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
-          baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
+          baseline={baseline} baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
         {message ? <Text>{message}</Text> : null}
         {/* TallyUI's slot spacing (`py-2` over the search, `pb-2` under the crumb) at v2's phone gutter. */}
         {wide ? ownHead ? windowHead : null : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}
