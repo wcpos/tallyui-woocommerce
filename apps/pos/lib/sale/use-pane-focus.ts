@@ -9,12 +9,13 @@ const within = (target: EventTarget | null, selector: string) => target instance
 
 /**
  * Web: the pane hears the keyboard only while the focus is inside it. It takes the focus when the tender opens, and again
- * when the checkout button that had it is gone or disabled, which leaves the focus on nothing.
+ * when the checkout button that had it is gone or disabled, which leaves the focus on nothing. Under an open modal it
+ * waits, and takes the focus once the modal has gone if nothing has it then.
  */
 export function usePaneFocus(pane: RefObject<View | null>, tender: boolean): void {
   // WCPOS v2: tender-pane.tsx:207-213.
   useEffect(() => {
-    if (Platform.OS !== 'web' || !tender) return;
+    if (Platform.OS !== 'web' || !tender || document.querySelector(MODAL)) return;
     const node = pane.current as unknown as HTMLElement | null;
     const active = document.activeElement;
     if (node && !(node.contains(active) && inField(active))) node.focus({ preventScroll: true });
@@ -23,8 +24,8 @@ export function usePaneFocus(pane: RefObject<View | null>, tender: boolean): voi
     if (Platform.OS !== 'web' || !tender) return;
     /** The checkout element that has the focus. Never a field: the rest of a typed reference must not become an amount. */
     let last: Element | null = null;
-    /** `last` was gone or disabled, also if it is enabled again by now: the focus does not come back with it. */
-    let stranded = false;
+    /** `last` was gone or disabled, also if it is enabled again by now: the focus does not come back with it. Also a start under a modal. */
+    let stranded = document.querySelector(MODAL) !== null;
     const onFocusIn = ({ target }: FocusEvent) => {
       // Not only inside the question: its backdrop takes the focus from a press, and stands outside the marked modal.
       if (document.querySelector(MODAL)) return;
