@@ -4,7 +4,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { TenderPicker } from '@tallyui/components';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { OrderCreateEnvelope, ServerCapabilities } from '@tallyui/core';
+import type { OrderCreateEnvelope, ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CommandTransport, PosOrder, useSale } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { pickableUnits } from '../components/checkout-order-lines';
@@ -51,6 +51,16 @@ const lay = (over: Partial<Sale>) => act(() => { till.over = over; till.listener
 
 const CHARGES: ServerCapabilities = { orderCreate: 5, lineTax: { none: true, classes: true },
   taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
+/** The US shop of cart-tax-exempt.test.tsx: 10 % tax is added to its prices, and it takes a tax exempt sale. */
+const TAXED: StoreSettings = {
+  ...noTaxSettings, taxBasedOn: 'billing', taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false },
+  baseTaxAddress: { country: 'US', state: '', city: '', postcode: '' },
+  taxRatesPpm: { default: 100000 },
+  taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }] },
+  taxRateTable: [{ id: 1, country: 'US', state: '', postcode: '', city: '', postcodes: [], cities: [], rate: '10.0000', name: 'Tax', class: 'standard',
+    priority: 1, compound: false, shipping: true, order: 0 }],
+};
+const EXEMPTS: ServerCapabilities = { orderCreate: 14, taxExempt: true };
 const WIDE = 1024;
 const PHONE = 390;
 const innerHeight = window.innerHeight;
@@ -133,19 +143,21 @@ function openPicks(width = WIDE) {
   press('tender-split-chip');
   if (width === PHONE) press('tender-pick-items');
 }
-/** The amounts of the one saved order's payments. */
-async function savedAmounts() {
+/** The one saved order. */
+async function savedOrder() {
   let saved: PosOrder[] = [];
   await waitFor(async () => {
     saved = (await orders!.find().exec()).map(found => found.toJSON() as PosOrder);
     expect(saved).toHaveLength(1);
   });
-  return saved[0].payments.map(({ amountMinor }) => amountMinor);
+  return saved[0];
 }
+/** The amounts of its payments. */
+const savedAmounts = async () => (await savedOrder()).payments.map(({ amountMinor }) => amountMinor);
 
 /** Sale A, unless told otherwise: Espresso at $3.00 and one Cold Brew at $4.00, on the wide till. */
-async function openCart({ espresso = 2, coldBrew = true, status = 'online-website-available', capabilities }: {
-  espresso?: number; coldBrew?: boolean; status?: OnlineStatus; capabilities?: ServerCapabilities;
+async function openCart({ espresso = 2, coldBrew = true, status = 'online-website-available', capabilities, storeSettings = noTaxSettings }: {
+  espresso?: number; coldBrew?: boolean; status?: OnlineStatus; capabilities?: ServerCapabilities; storeSettings?: StoreSettings;
 } = {}) {
   windowOf(WIDE);
   const connector = { ...createWooCommerceConnector(), paymentMethods: async () => [...APP_PAYMENT_METHODS] };
@@ -158,7 +170,7 @@ async function openCart({ espresso = 2, coldBrew = true, status = 'online-websit
       <SessionProvider>
         <OutboxProvider transportFor={() => transport} storage={storage}>
           <OrderStoreReady />
-          <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products} capabilities={capabilities}
+          <SaleScreen storeSettings={storeSettings} connector={connector} currency={stores[0].currency} products={products} capabilities={capabilities}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments />
           <PortalHost />
         </OutboxProvider>
@@ -170,7 +182,7 @@ async function openCart({ espresso = 2, coldBrew = true, status = 'online-websit
   fireEvent.click(screen.getByText('Espresso'));
   if (coldBrew) fireEvent.click(screen.getByText('Cold Brew'));
   setLineQuantity('Espresso', espresso);
-  return (width: number) => { windowOf(width); rerender(tree()); };
+  return Object.assign((width: number) => { windowOf(width); rerender(tree()); }, { send });
 }
 async function openCheckout() {
   fireEvent.click(await screen.findByTestId('cart-checkout'));
@@ -771,6 +783,86 @@ test('a scan that begins with a digit right after a pick clears the amount and s
   await scanEnter('split-tender');
   expect(text('tender-entry-amount')).toBe('$0.00');
   expect(text('checkout-scan-cleared')).toBe(SCAN_CLEARED);
+}, 20_000);
+
+/** Sale A on the store with tax, made tax exempt in Order details when `exempt` is set, at its checkout with Card chosen. */
+async function taxedCheckout(exempt: boolean) {
+  const { send } = await openCart({ storeSettings: TAXED, capabilities: EXEMPTS });
+  expect(text('cart-checkout')).toBe('Checkout $11.00');
+  if (exempt) {
+    press('cart-foot-more');
+    fireEvent.click(screen.getByText('Order details'));
+    press('order-details-tax-exempt-switch');
+    press('order-details-close');
+    expect(text('cart-checkout')).toBe('Checkout $10.00');
+  }
+  await openCheckout();
+  byCard();
+  return send;
+}
+/** S1's first payment: one Espresso by card. */
+async function payOneEspresso() {
+  openPicks();
+  plus('Espresso');
+  expect(text('tender-take')).toBe('Take $3.00 in Card');
+  await take();
+  expect(legs()).toEqual([{ methodId: 'pos_card', amountMinor: 300, units: { [idOf('Espresso')]: 1 } }]);
+  expect(due()).toBe('$7.00');
+}
+function pickRest() {
+  openPicks();
+  pickAll('Espresso');
+  pickAll('Cold Brew');
+}
+// S5, the cart of an exempt sale that is partly paid, has no test: Close asks to cancel the payments first.
+
+test('85 S1: an exempt sale is paid by items without their tax, and is stored and sent as exempt', async () => {
+  const send = await taxedCheckout(true);
+  await payOneEspresso();
+  pickRest();
+  expect(text('tender-take')).toBe('Take $7.00 in Card');
+  await take();
+  const { payments, totalMinor, taxExempt } = await savedOrder();
+  expect({ amounts: payments.map(({ amountMinor }) => amountMinor), totalMinor, taxExempt }).toEqual({ amounts: [300, 700], totalMinor: 1000, taxExempt: true });
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  expect(send.mock.calls[0][0].map(({ payload }) => payload.taxExempt)).toEqual([true]);
+}, 20_000);
+
+test('85 S2: an exempt sale is split into two equal parts without tax', async () => {
+  await taxedCheckout(true);
+  press('tender-method-pos_cash');
+  press('tender-split-chip');
+  press('tender-split-even-2');
+  for (const part of ['1 of 2', '2 of 2']) {
+    expect(text('tender-plan')).toBe(part);
+    expect(text('tender-take')).toBe('Take $5.00 in Cash');
+    await take();
+  }
+  expect((await savedOrder()).payments.map(({ method, amountMinor }) => [method, amountMinor])).toEqual([['cash', 500], ['cash', 500]]);
+}, 20_000);
+
+test('85 S3: the rest of an exempt sale in cash gives change on the exempt balance', async () => {
+  await taxedCheckout(true);
+  await payOneEspresso();
+  press('tender-method-pos_cash');
+  pickRest();
+  for (const key of '1000') press(`tender-keypad-key-${key}`);
+  expect(text('tender-entry-hint')).toBe('Change $3.00');
+  expect(text('tender-take')).toBe('Take $7.00 in Cash');
+  await take();
+  expect((await savedOrder()).payments).toEqual([expect.objectContaining({ amountMinor: 300 }),
+    expect.objectContaining({ method: 'cash', amountMinor: 700, tenderedMinor: 1000, changeMinor: 300 })]);
+  expect((await screen.findByTestId('receipt-change-due')).textContent).toBe('Change $3.00');
+}, 20_000);
+
+test('85 S4: on the same store a sale that is not exempt is paid by items with their tax', async () => {
+  await taxedCheckout(false);
+  openPicks();
+  plus('Espresso');
+  expect(text('tender-take')).toBe('Take $3.30 in Card');
+  await take();
+  expect(legs()).toEqual([{ methodId: 'pos_card', amountMinor: 330, units: { [idOf('Espresso')]: 1 } }]);
+  expect(due()).toBe('$7.70');
 }, 20_000);
 
 test('pickableUnits: a whole, positive quantity less its paid units, on a line that is not a return', () => {
