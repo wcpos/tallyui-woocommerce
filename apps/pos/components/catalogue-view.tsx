@@ -193,8 +193,8 @@ export function CatalogueView({
   const searching = Boolean(term.trim());
   // Browse by the selected source, flat. v2 keeps a path of levels projected into the query (use-browse-path.ts,
   // browse-stage.tsx); with no hierarchy here one open place is enough: null is the root. The place
-  // drops when Browse by changes (React's "previous render" pattern, so a change from anywhere drops it)
-  // and when the active quick filter is pressed; a search, a chip or Clear filters stay inside it.
+  // drops when Browse by changes (React's "previous render" pattern, so a change from anywhere drops it), and on a
+  // search or a quick filter that is not about it (catalogueQuery); a pill or Clear filters stay inside it.
   const [browsedBy, setBrowsedBy] = useState(viewState.browseBy);
   if (browsedBy !== viewState.browseBy) { setBrowsedBy(viewState.browseBy); dispatch({ type: 'browseByChanged' }); }
   // The term field of the source; Browse by Shortcuts has none, so no chip folds under it.
@@ -347,7 +347,7 @@ export function CatalogueView({
     if (isActive(qf)) {
       dispatch({ type: 'clearQuickFilter', baseline });
     } else {
-      dispatch({ type: 'applyQuickFilter', quickFilter: qf, baseline });
+      dispatch({ type: 'applyQuickFilter', quickFilter: qf, baseline, placeField });
     }
   }
   // Reconcile the query only when a saved quick filter disappears or its conditions or sort change.
@@ -373,7 +373,7 @@ export function CatalogueView({
   // v2's PageBar: the search fills the row, the view toggle and Product settings sit beside it, the chips below.
   // In a window v2's bar row sits the page gutter under the column's top (page-bar/index.tsx:86 `ground.pt`) and
   // its ChipRow pads the gutter all round (chip-row/index.tsx:29 `useGround().p`, ground.ts:46-58): 12 px over the
-  // search, between it and the chips, and under the chips. TallyUI's slot pads 8 above and below (`py-2`), so this
+  // search, between it and the chips, and under the chips. The window head pads 8 above and below, so this
   // adds 4 to each. A phone keeps its own spacing (the phone head below).
   const wide = useIsWide();
   const online = useOnlineStatus().status;
@@ -477,20 +477,20 @@ export function CatalogueView({
   };
   // v2's phone ground (packages/components/src/lib/ground.ts:60-72, `PHONE`): 16 from the screen's edge for the bar,
   // the chip row and the crumb (page-bar/index.tsx:86 `pl-4`, chip-row/index.tsx:29) and the tiles (data-table/
-  // surface.tsx:49-55 `TileGround`). TallyUI's slots inset the search 12 and its ProductGrid the tiles 8 (FlatList
+  // surface.tsx:49-55 `TileGround`). A window's head insets the search 12 and TallyUI's ProductGrid the tiles 8 (FlatList
   // `p-1` plus the cell's `p-1`), 4 apart, so on a phone the search and the crumb stand above the grid in the app's
   // own `px-4` head and the grid takes `px-2` (8 + 8). A window's tiles stand a gutter in, under the search's left
-  // edge (lib/ground.ts:46-58 WINDOW `tiles: 'px-gutter'`), so over tiles the window head is the app's too, at TallyUI's
-  // `px-3`, and the grid takes `px-1` (4 + 8). The table keeps TallyUI's slots.
+  // edge (lib/ground.ts:46-58 WINDOW `tiles: 'px-gutter'`), so the window head is `px-3` and the grid takes `px-1` (4 + 8).
   const tileGrid = Boolean(drilled) || (!atRoot && viewState.view === 'grid');
-  // The window head sits over the body for tiles, and while counting so the dim covers only the products (v2 index.tsx:619).
-  const ownHead = tileGrid || locked === 'counting';
-  const slots = (filterSlot?: ReactNode) => wide && !ownHead ? { searchSlot, filterSlot } : {};
   const gridGutter = wide ? 'px-1' : 'px-2';
   // v2's crumb row (breadcrumb/index.tsx:49 `min-h-ctl ... pr-2`, term-grid.tsx:300-306): 44 px under the chip row's
   // 12, the tiles right under it. The grid's own 8 over its tiles is the last 8 of v2's 12, so the row starts 8 sooner
   // and `pt-4` keeps its words at v2's height.
-  const windowHead = <View testID="catalogue-window-head" className="px-3 pt-2">{searchSlot}{crumbOf('min-h-11 pt-4 pr-2')}</View>;
+  // One head for every view, the search always its first child: React keeps the input, and with it the keyboard, when the
+  // view under it changes. Only the spacing follows the view: over the root and the table, 8 round the search and the crumb.
+  const windowHead = <View testID="catalogue-window-head" className={tileGrid ? 'px-3 pt-2' : 'gap-2 px-3 py-2'}>
+    {searchSlot}{crumbOf(tileGrid ? 'min-h-11 pt-4 pr-2' : undefined)}
+  </View>;
   const productTile = (doc: any) => {
     const inCart = inCartCounts?.get(traits.getId(doc)) ?? 0;
     const entries = inlineEntries(doc);
@@ -527,13 +527,13 @@ export function CatalogueView({
         <View testID="pos-products-column" className="flex-1">
         <CatalogueDisplayOptions state={viewState} onChange={changeViewState} products={products} quickFilterCount={quickFilters.length}
           open={settingsOpen} onOpenChange={setSettingsOpen} onCustomiseFilterBar={() => setFilterBarOpen(true)} />
-        {/* Outside searchSlot, which remounts when a level opens or closes: a remounted dialog would read `start` again and reopen. */}
+        {/* The dialog does not belong to the search row, so it stands on its own here. */}
         <FilterBarDialog open={filterBarOpen || captured !== null} onOpenChange={open => { setFilterBarOpen(open); if (!open) { setCaptured(null); setBarStart(null); } }}
           quickFilters={quickFilters} onChange={changeQuickFilters} hiddenPills={hiddenPills} onShowPill={showPill} products={products} connector={connector} currency={currency}
           baseline={baseline} baselineSort={viewState.sort} captured={captured} start={barStart} order={barOrder} onOrderChange={setBarOrder} />
         {message ? <Text>{message}</Text> : null}
-        {/* TallyUI's slot spacing (`py-2` over the search, `pb-2` under the crumb) at v2's phone gutter. */}
-        {wide ? ownHead ? windowHead : null : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}
+        {/* Outside the dimmed products (v2 index.tsx:619). The phone head: 8 round the search and the crumb, at v2's phone gutter. */}
+        {wide ? windowHead : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}
         {/* v2 index.tsx:619-620: the products' own View, dimmed while counting. */}
         <View testID="register-products" className={`flex-1${locked === 'counting' ? ' opacity-40' : ''}`}>
         {/* v2's drill-in.tsx in the table: the variations as rows under the crumb. */}
@@ -550,8 +550,8 @@ export function CatalogueView({
             : <VariationTile entry={item.entry} fields={viewState.tileFields} inCart={inCartCounts?.get(item.entry.variant.id) ?? 0} onPress={() => onAddEntry?.(item.entry)} />}
         />
         : atRoot ? viewState.view === 'grid'
-          ? <BrowseRootGrid {...rootEntries} numColumns={numColumns} {...slots()} />
-          : <BrowseRootTable {...rootEntries} {...slots()} />
+          ? <BrowseRootGrid {...rootEntries} numColumns={numColumns} />
+          : <BrowseRootTable {...rootEntries} />
         : viewState.view === 'grid' ? level === null ? <ProductGrid
           testID="catalogue-grid"
           className={gridGutter}
@@ -582,7 +582,6 @@ export function CatalogueView({
           sort={sort}
           onSortChange={next => { dispatch({ type: 'sortSettingChanged' }); setViewState({ ...viewState, sort: next }); }}
           onSelect={onSelect || onAddEntry ? item => isVariationRow(item) ? onAddEntry?.(item.entry) : tap(item) : undefined}
-          {...slots(crumb)}
           emptyState={emptyState}
         />)}
         </View>
