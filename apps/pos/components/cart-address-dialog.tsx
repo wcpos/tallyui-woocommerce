@@ -4,6 +4,7 @@ import { ScrollView, View } from 'react-native';
 import type { CustomerAddress } from '@tallyui/core';
 import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
 import { AddressFields, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ShippingAddressFields, Text } from '@tallyui/components';
+import { PARTS } from '../lib/customers/save-sale-address';
 import { hasPayment } from '../lib/sale/use-park-and-resume';
 import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
 
@@ -18,7 +19,6 @@ export const shownAddresses = (order: Order): { billing?: CustomerAddress; shipp
 const COUNTRIES = [{ value: '', label: 'No country' }, ...WOO_COUNTRY_OPTIONS];
 
 // ShippingAddressFields' own rule for "Same as billing"; email is not compared.
-const PARTS = ['firstName', 'lastName', 'company', 'phone', 'address1', 'address2', 'city', 'postcode', 'country', 'state'] as const;
 const sameAsBilling = ({ billing, shipping }: ReturnType<typeof shownAddresses>) =>
   !PARTS.some(part => shipping?.[part]) || PARTS.every(part => (shipping?.[part] ?? '') === (billing?.[part] ?? ''));
 
@@ -83,15 +83,18 @@ function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number })
   );
 }
 
-// v2 pos/cart/edit-cart-customer.tsx, the addresses only: "Also save to customer" and the tax ids are not here yet.
-export function CartAddressDialog({ sale, orderCreate, onClose }: { sale: Sale; orderCreate: number; onClose(): void }): JSX.Element {
+// v2 pos/cart/edit-cart-customer.tsx, the addresses only: the tax ids and the billing email are not here yet.
+export function CartAddressDialog({ sale, orderCreate, onClose, save }: {
+  sale: Sale; orderCreate: number; onClose(): void; save?: { disabled: boolean; onPress(): void };
+}): JSX.Element {
   return (
     <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent side="right" testID="customer-address-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>Edit Customer Address</DialogTitle></DialogHeader>
         <AddressForm key={sale.order.id} sale={sale} orderCreate={orderCreate} />
-        <DialogFooter className="gap-2 sm:items-center sm:justify-between">
-          <Text testID="cart-address-autosaves" className="text-sm text-muted-foreground">Changes save to this order</Text>
+        <DialogFooter className="gap-2 sm:flex-wrap sm:items-center">
+          <Text testID="cart-address-autosaves" className="text-sm text-muted-foreground sm:mr-auto">Changes save to this order</Text>
+          {save ? <Button testID="cart-address-update-customer" variant="outline" {...save}><Text>Also save to customer</Text></Button> : null}
           <Button testID="customer-address-close" variant="outline" onPress={onClose}><Text>Close</Text></Button>
         </DialogFooter>
       </DialogContent>

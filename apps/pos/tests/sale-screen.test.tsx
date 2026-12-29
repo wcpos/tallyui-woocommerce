@@ -700,6 +700,16 @@ async function resumeAndEmpty() {
   removeLine('Espresso');
 }
 
+test.each([['with', 'edit_users', true], ['without', 'read', false]])('81b row 14: a cashier %s the right to edit customers (%s) has "Also save to customer": %s', async (_, right, offered) => {
+  const till = lateTill();
+  till({ customers: { ...picking, get: vi.fn(), update: vi.fn() }, cashier: { known: true, granted: [right] } });
+  await pick(anna);
+  chipSays('Anna Bell');
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  expect(screen.getByTestId('customer-address-dialog')).toBeTruthy();
+  expect(screen.queryByTestId('cart-address-update-customer') !== null).toBe(offered);
+}, 20_000);
+
 test.each<[string, (till: Till) => Promise<void>, string, string, string]>([
   ['1: Anna picked, then the default arrives', async till => { await pick(anna); till(bob); }, 'Anna Bell', '$10.00', 'Gee Four'],
   ['2: Guest picked, then the default arrives', async till => { await pick(null); till(bob); }, 'Guest', '$11.00', 'Gee Four'],
