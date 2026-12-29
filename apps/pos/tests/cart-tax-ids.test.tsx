@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { CustomerTaxId, ServerCapabilities, StoreSettings } from '@tallyui/core';
-import { catalogueEntries, saleTaxContexts, TaxProvider, taxProviderProps, useSale, woocommerceDiscountCodes } from '@tallyui/pos';
+import { catalogueEntries, finalizeOrder, saleTaxContexts, TaxProvider, taxProviderProps, toOrderCreateEnvelope, useSale, woocommerceDiscountCodes } from '@tallyui/pos';
 import type { CustomerSummary } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CartCustomer } from '../components/cart-customer';
+import { CartTaxIds } from '../components/cart-tax-ids';
 import { matchesTaxIdFormat, suggestedTaxIdTypes, TAX_ID_TYPES, taxIdType } from '../lib/customers/tax-id-types';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
@@ -27,7 +28,6 @@ const settings: StoreSettings = {
   taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }] },
   taxRateTable: [{ ...rate, id: 1, country: 'US', rate: '10.0000', name: 'Tax' }, { ...rate, id: 2, country: 'DE', rate: '20.0000', name: 'MwSt' }],
 };
-const taxContextFor = saleTaxContexts(settings, { orderCreateVersion: 14 });
 const discountCodes = woocommerceDiscountCodes.createDiscountCodes({
   find: async code => code === 'save10' ? { id: 1, code, discount_type: 'percent', amount: '10' } : null,
   productCategories: async () => new Map(),
@@ -46,9 +46,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 /** The cart's chip over a real sale with the $10.00 line, on a store that copies a customer's tax ids to the order. */
-function mount(customer?: CustomerSummary, storeCountry?: string) {
+function mount(customer?: CustomerSummary, storeCountry?: string, { orderCreate = 14 } = {}) {
+  const capabilities: ServerCapabilities = { orderCreate, coupons: true, taxRounding, customerTaxIdsCopied: true };
+  const taxContextFor = saleTaxContexts(settings, { orderCreateVersion: orderCreate });
   const till = {
     sale: undefined as unknown as Sale,
+    capabilities,
+    /** How often the dialog called setTaxIds. */
+    writes: 0,
     /** Set: the next setTaxIds is refused with this as the sale's error. */
     refuseWith: undefined as string | undefined,
     /** What the sale holds: its tax ids and their mark. */
@@ -56,17 +61,17 @@ function mount(customer?: CustomerSummary, storeCountry?: string) {
   };
   function Till() {
     const [error, setError] = useState<string | null>(null);
-    const capabilities = useMemo<ServerCapabilities>(() => ({ orderCreate: 14, coupons: true, taxRounding, customerTaxIdsCopied: true }), []);
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities, taxContextFor, discountCodes });
     till.sale = sale;
     const setTaxIds: Sale['setTaxIds'] = taxIds => {
+      till.writes++;
       if (till.refuseWith === undefined) return sale.setTaxIds(taxIds);
       setError(till.refuseWith);
       till.refuseWith = undefined;
       return false;
     };
     return <CartCustomer sale={{ ...sale, setTaxIds, error: error ?? sale.error }} source={source} onChange={sale.setCustomer}
-      orderCreate={14} storeCountry={storeCountry} />;
+      orderCreate={orderCreate} storeCountry={storeCountry} />;
   }
   render(<TaxProvider {...taxProviderProps(settings)}><Till /><PortalHost /></TaxProvider>);
   act(() => {
@@ -99,7 +104,9 @@ test('81t row 1: Add offers the type and country of the customer, and the ID typ
   add();
   expect(shown(0)).toEqual(['EU VAT', 'DE', '']);
   expect(till.holds()).toEqual([undefined, undefined]);
+  expect(till.writes).toBe(0);
   type(row(0, 'value'), 'DE123456789');
+  expect(till.writes).toBe(1);
   expect(till.holds()).toStrictEqual([[{ type: 'eu_vat', value: 'DE123456789', country: 'DE' }], 'sale']);
   expect(till.sale.order.totalMinor).toBe(1200);
   absent('cart-tax-ids-error');
@@ -122,6 +129,7 @@ test("81t row 3: the customer's own ids are shown, and opening and closing leave
   openDialog();
   expect(shown(0)).toEqual(['EU VAT', 'DE', 'DE123456789']);
   closeDialog();
+  expect(till.writes).toBe(0);
   expect(till.sale.order).toBe(before);
   expect(till.holds()).toStrictEqual([[own], 'customer']);
 });
@@ -301,6 +309,122 @@ test('ids that come onto the sale under the open dialog show in it, and stay wit
   add();
   type(row(1, 'value'), 'DE123456789');
   expect(till.holds()[0]).toStrictEqual([french, { type: 'eu_vat', value: 'DE123456789', country: 'DE' }]);
+});
+
+const TOO_OLD = 'Tax IDs on a sale need WCPOS 2.0.7 or newer on this store.';
+
+test.each([8, 11])('81tb row 1: at order.create %i the tax IDs are locked on their own, and the address is not', orderCreate => {
+  const till = mount({ ...german, taxIds: [own] }, undefined, { orderCreate });
+  openDialog();
+  expect(screen.getByTestId('cart-tax-ids-locked').textContent).toBe(TOO_OLD);
+  absent('cart-address-locked');
+  absent('cart-tax-ids-note');
+  expect(shown(0)).toEqual(['EU VAT', 'DE', 'DE123456789']);
+  expect(field(row(0, 'value')).readOnly).toBe(true);
+  expect(field(row(0, 'country')).readOnly).toBe(true);
+  press(row(0, 'type'));
+  absent(row(0, 'type-gb_vat'));
+  for (const button of [row(0, 'remove'), 'cart-tax-ids-add']) {
+    expect(screen.getByTestId(button).getAttribute('aria-disabled')).toBe('true');
+    press(button);
+  }
+  expect(shown(0)).toEqual(['EU VAT', 'DE', 'DE123456789']);
+  absent(row(1, 'value'));
+  type('cart-billing-city', 'Berlin');
+  expect(till.sale.order.addresses?.billing).toMatchObject({ country: 'DE', city: 'Berlin' });
+  expect(till.writes).toBe(0);
+  expect(till.holds()).toStrictEqual([[own], 'customer']);
+});
+
+test('81tb row 1: at order.create 12 the tax IDs are open', () => {
+  const till = mount(german, undefined, { orderCreate: 12 });
+  openDialog();
+  absent('cart-tax-ids-locked');
+  expect(screen.getByTestId('cart-tax-ids-note').textContent).toBe('Tax IDs change on this sale only, not on the customer.');
+  add();
+  type(row(0, 'value'), 'DE123456789');
+  expect(till.holds()).toStrictEqual([[{ type: 'eu_vat', value: 'DE123456789', country: 'DE' }], 'sale']);
+});
+
+test("81tb row 2: where the whole form is locked only the form says so, and a guest sale has the guest's sentence alone", () => {
+  mount(german, undefined, { orderCreate: 7 });
+  openDialog();
+  expect(screen.getByTestId('cart-address-locked').textContent).toBe('An address or tax ID on a sale needs WCPOS 2.0.7 or newer on this store.');
+  absent('cart-tax-ids-locked');
+  cleanup();
+  mount(undefined, undefined, { orderCreate: 8 });
+  openDialog();
+  expect(screen.getByTestId('cart-tax-ids-guest').textContent).toBe('A tax ID needs a customer on this sale.');
+  absent('cart-tax-ids-locked');
+});
+
+test('81tb row 3: a type list that was open when the payment came changes nothing', () => {
+  const till = mount({ ...german, taxIds: [own] });
+  openDialog();
+  press(row(0, 'type'));
+  act(() => till.sale.startTender('cash'));
+  act(() => { till.sale.addTender({ method: 'cash', amountMinor: 500 }); });
+  press(row(0, 'type-gb_vat'));
+  // The sale refuses the change too: the count shows that the dialog did not ask.
+  expect(till.writes).toBe(0);
+  absent('cart-tax-ids-error');
+  expect(till.holds()).toStrictEqual([[own], 'customer']);
+});
+
+/** The tax IDs alone, over a sale that takes every list and shows the one it is given: the test decides when a write arrives. */
+function rowsOver(first: CustomerTaxId[]) {
+  const setTaxIds = vi.fn<Sale['setTaxIds']>(() => true);
+  const over = (taxIds: CustomerTaxId[]) => <><CartTaxIds
+    sale={{ order: { customer: { ...german, taxIds } }, setTaxIds } as unknown as Sale} country="DE" locked={false} /><PortalHost /></>;
+  const { rerender } = render(over(first));
+  return { show: (taxIds: CustomerTaxId[]) => rerender(over(taxIds)), written: () => setTaxIds.mock.lastCall![0] };
+}
+
+test('81tb row 5: half a country stays when the sale of before the change is drawn once more, and when the change arrives', () => {
+  const { show, written } = rowsOver([own]);
+  type(row(0, 'country'), 'D');
+  expect(field(row(0, 'country')).value).toBe('D');
+  show([own]);
+  expect(field(row(0, 'country')).value).toBe('D');
+  show(written());
+  expect(field(row(0, 'country')).value).toBe('D');
+});
+
+test('81tb row 5: an added row without an ID stays through both as well', () => {
+  const { show, written } = rowsOver([own]);
+  add();
+  type(row(0, 'country'), 'D');
+  for (const taxIds of [[own], written()]) {
+    show(taxIds);
+    expect([shown(0), shown(1)]).toEqual([['EU VAT', 'D', 'DE123456789'], ['EU VAT', 'DE', '']]);
+  }
+});
+
+test('81tb row 5: a list from elsewhere is drawn, and so is the written one when it comes back after that', () => {
+  const { show, written } = rowsOver([own]);
+  type(row(0, 'value'), 'DE999999999');
+  const changed = written();
+  show(changed);
+  show([french]);
+  expect(shown(0)).toEqual(['EU VAT', 'FR', 'FR12345678901']);
+  show(changed);
+  expect(shown(0)).toEqual(['EU VAT', 'DE', 'DE999999999']);
+});
+
+test.each<[string, () => void, object | undefined]>([
+  ['untouched IDs are not sent', () => {}, undefined],
+  ['changed IDs are sent', () => type(row(0, 'value'), 'DE999999999'), [{ type: 'eu_vat', value: 'DE999999999', country: 'DE' }]],
+  ['removed IDs are sent as an empty list', () => press(row(0, 'remove')), []],
+])('81tb row 6: in the order for the store %s', (_, change, sent) => {
+  const till = mount({ ...german, taxIds: [own] });
+  openDialog();
+  change();
+  closeDialog();
+  act(() => till.sale.startTender('cash'));
+  act(() => { till.sale.addTender({ method: 'cash', amountMinor: 1200 }); });
+  const { payload } = toOrderCreateEnvelope(finalizeOrder(till.sale.order, { capabilities: till.capabilities }), 'test-device');
+  expect(payload.customer?.customerId).toBe('8');
+  expect(payload.customer?.taxIds).toStrictEqual(sent);
 });
 
 test('the types: label, country of a new row, and an example that matches its own pattern', () => {

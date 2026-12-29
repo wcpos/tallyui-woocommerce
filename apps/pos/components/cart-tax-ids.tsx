@@ -56,21 +56,30 @@ function TypeSelect({ testID, type, country, disabled, onPick }: {
  * The customer's tax ids on this sale. The rows are a draft, unlike the addresses beside them: a row without a number, or a
  * repeat of another, cannot be on a sale and must stay on the screen. Every complete row is written to the sale at once.
  */
-export function CartTaxIds({ sale, country, locked }: {
+export function CartTaxIds({ sale, country, locked: formLocked, tooOld = false }: {
   sale: ReturnType<typeof useSale>;
   /** Decides the types offered first, and the country of a new row. */
   country: string;
+  /** The whole form is locked, and says why itself. */
   locked: boolean;
+  /** The form is open, but the store's orders take no tax ids. */
+  tooOld?: boolean;
 }): JSX.Element {
+  const locked = formLocked || tooOld;
   const { customer, coupons } = sale.order;
   const held = textOf(customer?.taxIds);
   const [rows, setRows] = useState(() => rowsOf(customer?.taxIds));
-  // The sale's list as the rows last knew it. A sale that comes back under the open dialog gets its ids after its customer;
-  // without this they would be on the sale, not on the screen, and gone with the next change.
-  const [known, setKnown] = useState(held);
-  if (held !== known) {
-    setKnown(held);
-    setRows(rowsOf(customer?.taxIds));
+  // The sale's list as last drawn, and the list last written here. A sale that comes back under the open dialog gets its ids
+  // after its customer: they are drawn, or the next change would drop them. The dialog can render once more with the sale of
+  // before a write, and then with the write: neither may take a row that is on the screen only.
+  const [seen, setSeen] = useState(held);
+  const [written, setWritten] = useState<string>();
+  if (held !== seen) {
+    setSeen(held);
+    if (held !== written) {
+      setRows(rowsOf(customer?.taxIds));
+      setWritten(undefined);
+    }
   }
   // The sentence is read at render: `sale.error` changes one render after the refused call.
   const [refused, setRefused] = useState(false);
@@ -82,7 +91,7 @@ export function CartTaxIds({ sale, country, locked }: {
     const accepted = sale.setTaxIds(list);
     setRefused(!accepted);
     setRows(accepted ? next : rowsOf(customer?.taxIds));
-    if (accepted) setKnown(textOf(list));
+    if (accepted) setWritten(textOf(list));
   }
   const change = (index: number, part: Partial<Row>) => write(rows.map((row, at) => at === index ? { ...row, ...part } : row));
   const countryFor = (type: string) => taxIdType(type)?.country ?? country;
@@ -97,6 +106,7 @@ export function CartTaxIds({ sale, country, locked }: {
     <View testID="cart-tax-ids" className="gap-3">
       <Text className="text-sm font-medium text-foreground">Tax IDs</Text>
       {customer ? <>
+        {tooOld ? note('cart-tax-ids-locked', 'Tax IDs on a sale need WCPOS 2.0.7 or newer on this store.') : null}
         {customer.taxIdSource === 'sale' && coupons?.some(coupon => !coupon.carried && !coupon.lines)
           ? note('cart-tax-ids-coupon', "This sale has a coupon, so the store's order won't carry the tax IDs changed here.") : null}
         {refused ? <Text testID="cart-tax-ids-error" accessibilityRole="alert" className="text-destructive">
@@ -128,7 +138,7 @@ export function CartTaxIds({ sale, country, locked }: {
         })}
         {rows.length < ORDER_TAX_IDS_MAX ? <Button testID="cart-tax-ids-add" variant="outline" className="self-start" disabled={locked}
           onPress={add}><Text>Add tax ID</Text></Button> : null}
-        {note('cart-tax-ids-note', 'Tax IDs change on this sale only, not on the customer.')}
+        {locked ? null : note('cart-tax-ids-note', 'Tax IDs change on this sale only, not on the customer.')}
       </> : note('cart-tax-ids-guest', 'A tax ID needs a customer on this sale.')}
     </View>
   );

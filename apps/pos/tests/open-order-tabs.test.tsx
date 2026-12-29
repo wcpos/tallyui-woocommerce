@@ -3,6 +3,10 @@ import { noTaxSettings } from './fixtures/store-settings';
 import { useState } from 'react';
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { addRxPlugin, createRxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
@@ -17,9 +21,12 @@ import { openParkedList, parkedRow, parkedTabs, rowContents, stripLayout } from 
 import { Toaster } from '../components/toaster';
 import { dismissToast } from '../lib/toast/toast';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { moreThanAddress } from '../lib/sale/typed-address';
 import { openAddMenuItem } from './cart-head-helpers';
 import { classesOf } from './classes-of';
+
+addRxPlugin(RxDBMigrationSchemaPlugin);
 
 function SaleScreen(props: SaleScreenProps) {
   return <><SaleScreenWithoutHost {...props} /><PortalHost /></>;
@@ -555,6 +562,65 @@ test('81t row 24: + with a fee beside typed tax ids clears nothing and says so',
   expect(screen.getByTestId('cart-fee-0')).toBeTruthy();
   expect(taxIdShown()).toBe('12-3456789');
   expect(parkedTabs()).toEqual([]);
+}, 20_000);
+
+const ADDRESS_AND_TAX_IDS = 'This sale has an address and changed tax IDs but no products yet. Add a product, or press + to clear them.';
+
+test('81tb row 8: a parked sale pressed beside a typed address and typed tax ids names both; + clears both', async () => {
+  customerTill();
+  addTile(80);
+  await plus();
+  typeGermany();
+  typeTaxId();
+  act(() => dismissToast());
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await warned(ADDRESS_AND_TAX_IDS);
+  expect(parkedTabs()).toHaveLength(1);
+  expect(countryShown()).toBe('Germany');
+  expect(taxIdShown()).toBe('12-3456789');
+  expectBlankCart();
+  act(() => dismissToast());
+  await plus();
+  expect(screen.queryByTestId('warning-toast')).toBeNull();
+  expect(countryShown()).not.toBe('Germany');
+  expect(taxIdShown()).toBeUndefined();
+  expect(parkedTabs()).toHaveLength(1);
+}, 20_000);
+
+test('81tb row 9: tax ids removed from a sale stay removed when it is resumed and parked while the store is unread', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const db = await createRxDatabase({
+    name: `order_tabs_${crypto.randomUUID()}`, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts: parkedCarts } = await db.addCollections<{ parked_carts: ParkedCartCollection }>({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    const customer = { id: '7', name: 'Gee Four', taxIds: [{ type: 'us_ein', value: '12-3456789', country: 'US' }] };
+    const till = (capabilities: SaleScreenProps['capabilities']) => <><SaleScreen {...props} {...taxed} parkedCarts={parkedCarts}
+      defaultCustomer={customer} capabilities={capabilities} /><Toaster /></>;
+    const parked = async () => (await parkedCarts.find().exec()).map(cart => cart.toJSON().customer);
+    const removed = [{ id: '7', name: 'Gee Four', taxIdSource: 'sale' }];
+    const { rerender } = render(till({ orderCreate: 14, customerTaxIdsCopied: true }));
+    addTile(80);
+    fireEvent.click(screen.getByTestId('cart-customer-address'));
+    fireEvent.click(screen.getByTestId('cart-tax-ids-0-remove'));
+    fireEvent.click(screen.getByTestId('customer-address-close'));
+    await plus();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    expect(await parked()).toStrictEqual(removed);
+    // The status read failed: the till has no capabilities.
+    rerender(till(undefined));
+    await act(async () => { fireEvent.click(parkedTabs()[0]); });
+    await waitFor(() => expect(screen.getByLabelText('Edit quantity of Espresso')).toBeTruthy());
+    await waitFor(async () => expect(await parked()).toEqual([]));
+    await plus();
+    await waitFor(async () => expect(await parked()).toHaveLength(1));
+    expect(await parked()).toStrictEqual(removed);
+  } finally {
+    cleanup();
+    await db.remove();
+  }
 }, 20_000);
 
 test('#873: a discount, a coupon and a note count as more than the address; a blank note does not', () => {

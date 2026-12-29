@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { CustomerAddress } from '@tallyui/core';
-import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
+import { INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION, UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
 import { AddressFields, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ShippingAddressFields, Text } from '@tallyui/components';
 import { PARTS } from '../lib/customers/save-sale-address';
 import { hasPayment } from '../lib/sale/use-park-and-resume';
@@ -77,7 +77,8 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
         <AddressFields testID="cart-billing" value={shown.billing ?? {}} {...regions}
           onChange={billing => write(billing, shown.shipping, linked)} />
       </View>
-      <CartTaxIds sale={sale} country={shown.billing?.country || storeCountry} locked={locked !== null} />
+      <CartTaxIds sale={sale} country={shown.billing?.country || storeCountry} locked={locked !== null}
+        tooOld={!locked && orderCreate < INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION} />
       {/* Draws its own "Shipping Address" heading. */}
       <ShippingAddressFields key={mounts} testID="cart-shipping" billing={shown.billing} value={shown.shipping} {...regions}
         onChange={shipping => write(shown.billing, shipping, shipping === undefined)} />

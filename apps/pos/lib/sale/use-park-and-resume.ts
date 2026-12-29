@@ -14,6 +14,7 @@ const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
 const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it.';
+const ADDRESS_AND_TAX_IDS = 'This sale has an address and changed tax IDs but no products yet. Add a product, or press + to clear them.';
 const TAX_IDS_ONLY = 'This sale has changed tax IDs but no products yet. Add a product, or press + to clear them.';
 const TAX_IDS_AND_MORE = 'This sale has changed tax IDs and more on it, but no products yet. Add a product to park it.';
 export const FINISHED_CLEARED = 'This sale was already finished as another order, so it was cleared.';
@@ -159,7 +160,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     if (!open || open.lineItems.length || !typedOnSale(open)) return null;
     const address = typedAddress(open);
     if (moreThanAddress(open)) return address ? ADDRESS_AND_MORE : TAX_IDS_AND_MORE;
-    return address ? alone : alone && TAX_IDS_ONLY;
+    if (!address) return alone && TAX_IDS_ONLY;
+    return alone && open.customer?.taxIdSource === 'sale' ? ADDRESS_AND_TAX_IDS : alone;
   };
 
   async function park() {

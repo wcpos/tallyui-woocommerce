@@ -102,7 +102,8 @@ import { LedgerPane } from './ledger-pane';
 import { PosPhoneTabBar } from './pos-phone-tab-bar';
 
 // Stores without a capabilities read stay on order.create v3 (no fees, shipping or custom lines).
-const DEFAULT_CAPABILITIES = { orderCreate: 3 } as const;
+// The connector gives customerTaxIdsCopied for every store, read or not; without it removed tax IDs lose their mark.
+const DEFAULT_CAPABILITIES = { orderCreate: 3, customerTaxIdsCopied: true } as const;
 
 export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
   storeTax?: StoreReceiptTax;

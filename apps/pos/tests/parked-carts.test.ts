@@ -353,9 +353,11 @@ test("parkCart keeps the order's coupon codes in order", () => {
 });
 
 test('a v2 parked cart migrates to v3 unchanged', async () => {
-  const v2Properties: Record<string, unknown> = { ...parkedCartSchema.properties };
+  const v2Properties = JSON.parse(JSON.stringify(parkedCartSchema.properties));
   delete v2Properties.coupons;
   delete v2Properties.currency;
+  delete v2Properties.customer.properties.taxIds;
+  delete v2Properties.customer.properties.taxIdSource;
   const v2Schema = { ...parkedCartSchema, version: 2, properties: v2Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_coupons_migration', multiInstance: false, storage };
@@ -434,6 +436,8 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
   delete fields.fees.items.properties.percent;
   delete fields.fees.items.properties.amountIncludesTax;
   delete fields.shipping.items.properties.amountIncludesTax;
+  delete fields.customer.properties.taxIds;
+  delete fields.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_prices_migration', multiInstance: false, storage };
   const parked = parkCart(orderFixture());
@@ -964,6 +968,8 @@ test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
   delete v5Schema.properties.addresses;
+  delete v5Schema.properties.customer.properties.taxIds;
+  delete v5Schema.properties.customer.properties.taxIdSource;
   delete v5Schema.properties.lines.items.properties.custom.properties.virtual;
   delete v5Schema.properties.lines.items.properties.custom.properties.downloadable;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
@@ -994,6 +1000,7 @@ test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and 
   v6Schema.version = 6;
   delete v6Schema.properties.addresses;
   delete v6Schema.properties.customer.properties.taxIds;
+  delete v6Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_tax_ids_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, billing, shipping } });
@@ -1240,6 +1247,20 @@ test('81t row 22: typed ids the sale will not take are reported, and the rest of
   expect(result.current.order.customer).toStrictEqual(gee);
 });
 
+test('81tb row 11: a customer refused at resume takes the typed ids along, and only the refusal is reported', () => {
+  const parked = parkedWithIds(gee, typedId);
+  const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
+  let writes = 0;
+  const counting = () => ({ ...result.current, setTaxIds: () => { writes++; return false; } });
+  const steps = restoreCart(counting(), { ...parked, customer: { ...parked.customer!, email: gee.email.padStart(255, 'g') } }, products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(counting()); }); while (!step!.done);
+  expect(step!.value).toEqual(["Gee Four was refused: This customer's email can't be sent to the store, so they weren't added to the sale."]);
+  expect(result.current.order.customer).toBeNull();
+  expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(writes).toBe(0);
+});
+
 test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async () => {
   const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v8Schema.version = 8;
@@ -1267,6 +1288,7 @@ test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async 
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
   delete v7Schema.properties.addresses;
+  delete v7Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_addresses_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, billing, shipping, taxIds } });
