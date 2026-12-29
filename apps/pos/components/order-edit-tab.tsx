@@ -13,7 +13,8 @@ import { toast } from '../lib/toast/toast';
 import { CustomerPicker } from './customer-picker';
 
 // The store recalculates these on address changes (WooCommerce is_editable plus the plugin's pos-partial).
-// This till never makes a pos-open order.
+// pos-open is handled apart: this till never makes one, so an open order without a sale here is another till's and stays
+// editable. Only a sale still waiting here locks it.
 const UNPAID_STATUSES = ['pending', 'on-hold', 'pos-partial'];
 const rowNames = {
   customer: 'customer', status: 'status', note: 'note', billingAddress: 'billing address', shippingAddress: 'shipping address',
@@ -93,7 +94,8 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
 
   if (edit.kind === 'open') {
     const { status, billingAddress, shippingAddress, customer: row } = edit.form;
-    const addressReason = status && !UNPAID_STATUSES.includes(status.value) ? null
+    const openWithSale = status?.value === 'pos-open' && sale !== null && sale !== 'absent' && sale !== 'unknown';
+    const addressReason = status && !openWithSale && !UNPAID_STATUSES.includes(status.value) ? null
       : sale === 'unsent' ? 'This till has not finished sending this sale. Its addresses can be changed after that.'
       : saleReason;
     const customer = addressReason === null ? counted('customer', row) : row && {
