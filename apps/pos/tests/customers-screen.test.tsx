@@ -1476,6 +1476,27 @@ test('a create that answers after Cancel and a cleared search loads the empty se
   expect(rowIds()).toEqual(['11']);
 });
 
+test('897: a create that answers late leaves the form opened since open, and loads the list', async () => {
+  let created!: (customer: Customer) => void;
+  const create = vi.fn<CustomerSource['create']>(() => new Promise(resolve => { created = resolve; }));
+  const { search } = await findRows(undefined, { create });
+  const email = () => screen.getByPlaceholderText('email@example.com') as HTMLInputElement;
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.change(email(), { target: { value: 'gee@example.invalid' } });
+  fireEvent.click(screen.getByTestId('customer-form-add'));
+  expect(create).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('customer-form-close'));
+  expect(screen.queryByTestId('customer-form')).toBeNull();
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.change(email(), { target: { value: 'second@example.invalid' } });
+  const before = search.mock.calls.length;
+  await act(async () => { created(gee); });
+  expect(screen.getByText('Gee Four saved')).toBeTruthy();
+  expect(screen.getByTestId('customer-form')).toBeTruthy();
+  expect(email().value).toBe('second@example.invalid');
+  expect(search).toHaveBeenCalledTimes(before + 1);
+});
+
 test('a save whose reload fails over an empty list says so, and Try again reads page 1', async () => {
   stubMatchMedia({ ...FINE });
   const again = deferred();
