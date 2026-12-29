@@ -341,6 +341,10 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   fireEvent.click(clear!);
   expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
+  // With the level closed, only the filter can limit the products.
+  fireEvent.click(screen.getByTestId('products-breadcrumb-back'));
+  expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Hot');
+  expect(productTiles()).toEqual(['product-tile-80']);
 });
 
 const saveQuick = (conditions: object[], sort?: object) => localStorage.setItem(QUICK_FILTERS_KEY,
