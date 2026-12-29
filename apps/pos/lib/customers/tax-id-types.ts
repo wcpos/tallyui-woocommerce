@@ -7,14 +7,14 @@ interface TaxIdType {
   pattern?: RegExp;
 }
 
-// WCPOS v2's tax id types: its order, examples and patterns.
+// WCPOS v2's tax id types: its order, examples and patterns, except India's: a GSTIN has 15 characters, v2's pattern asks for 16.
 export const TAX_ID_TYPES: readonly TaxIdType[] = [
   { type: 'eu_vat', label: 'EU VAT', example: 'DE123456789', pattern: /^[A-Z]{2}[A-Z0-9]{8,12}$/ },
   { type: 'gb_vat', label: 'UK VAT', example: 'GB123456789', country: 'GB', pattern: /^GB(\d{9}|\d{12}|GD\d{3}|HA\d{3})$/ },
   { type: 'au_abn', label: 'Australia ABN', example: '12345678901', country: 'AU', pattern: /^\d{11}$/ },
   { type: 'br_cpf', label: 'Brazil CPF', example: '123.456.789-00', country: 'BR', pattern: /^\d{3}\.?\d{3}\.?\d{3}-?\d{2}$/ },
   { type: 'br_cnpj', label: 'Brazil CNPJ', example: '12.345.678/0001-99', country: 'BR', pattern: /^\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}$/ },
-  { type: 'in_gst', label: 'India GSTIN', example: '22AAAAA0000A1Z5', country: 'IN', pattern: /^\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z\d]Z[A-Z\d]$/ },
+  { type: 'in_gst', label: 'India GSTIN', example: '22AAAAA0000A1Z5', country: 'IN', pattern: /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/ },
   { type: 'it_cf', label: 'Italy Codice Fiscale', example: 'RSSMRA80A01H501U', country: 'IT', pattern: /^[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]$/ },
   { type: 'it_piva', label: 'Italy P. IVA', example: '12345678901', country: 'IT', pattern: /^\d{11}$/ },
   { type: 'es_nif', label: 'Spain NIF/CIF', example: 'A12345678', country: 'ES', pattern: /^[A-Z0-9]\d{7}[A-Z0-9]$/ },
