@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { APP_PAYMENT_METHODS, forgetPaymentMethods, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods, recordedMethods, sendsMethodIds, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import forkList from './fixtures/fork-payment-methods.json';
 import { memoryStorage } from './memory-storage';
 
@@ -619,6 +619,34 @@ test('P9: a store address that cannot be read leaves the single pane Cash', asyn
 });
 
 type List = Parameters<typeof useSinglePaymentMethods>[0];
+type SplitList = Parameters<typeof recordedMethods>[0];
+const splitList = (...methods: PaymentMethodDescriptor[]): SplitList => ({ methods, ready: true, problem: undefined });
+const noList: SplitList = { methods: [], ready: false, problem: undefined };
+test.each([
+  { row: 'Cash and cod', list: splitList(appCash, appCod), left: splitList(appCash) },
+  { row: 'a reader beside Cash and cod', list: splitList(appCash, readerCard, appCod), left: splitList(appCash, readerCard) },
+  { row: 'only cod', list: splitList(appCod), left: { ...noList, problem: 'none' } },
+  { row: 'a reader and cod', list: splitList(readerCard, appCod), left: { ...noList, problem: 'none' } },
+  { row: 'a list not read', list: { ...noList, problem: 'unread' } as SplitList, left: { ...noList, problem: 'unread' } },
+  { row: 'loading', list: noList, left: noList },
+])('the split pane with $row: unchanged when the store gets the method ids, else without cod', ({ list, left }) => {
+  expect(recordedMethods(list, true)).toBe(list);
+  expect(recordedMethods(list, false)).toEqual(left);
+});
+
+const coupon = { code: 'save10', couponId: '1', discountMinor: 100, discountTaxMinor: 0 };
+test.each([
+  { row: 'order.create 9', orderCreate: 9, coupons: undefined, sent: false },
+  { row: 'order.create 10', orderCreate: 10, coupons: undefined, sent: true },
+  { row: 'a code-only coupon', orderCreate: 14, coupons: [coupon], sent: false },
+  { row: 'a coupon with its lines', orderCreate: 14, coupons: [{ ...coupon, lines: [] }], sent: true },
+  { row: 'a coupon with its lines beside a code-only one', orderCreate: 14, coupons: [{ ...coupon, lines: [] }, coupon], sent: false },
+  { row: 'a carried coupon', orderCreate: 14, coupons: [{ ...coupon, carried: true as const }], sent: true },
+])('the store gets the method ids with $row: $sent, and the split pane offers cod only then', ({ orderCreate, coupons, sent }) => {
+  expect(sendsMethodIds(orderCreate, { coupons })).toBe(sent);
+  expect(recordedMethods(splitList(appCash, appCod), sendsMethodIds(orderCreate, { coupons })).methods).toEqual(sent ? [appCash, appCod] : [appCash]);
+});
+
 const answered = (...methods: PaymentMethodDescriptor[]): List => ({ methods, ready: true, problem: undefined, stored: null });
 const loadingList: List = { methods: [], ready: false, problem: undefined, stored: null };
 const nothing: List = { ...loadingList, problem: 'none' };

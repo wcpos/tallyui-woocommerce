@@ -73,7 +73,7 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
-  const fakeTransport = { send };
+  const fakeTransport = { send, ...(capabilities ? { readCapabilities: async () => capabilities } : {}) };
   const storage = getRxStorageMemory();
   const connector = createWooCommerceConnector();
   const catalogue = price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products;
@@ -887,7 +887,8 @@ function storeSends(rows: object[] | null, hold?: Promise<unknown>) {
 const listRead = () => waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
 
 /** Checkout on a till that has the store's list. `started` has the method of each checkout press, `stage` the sale's stage. */
-async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>, price?: string) {
+async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>, price?: string,
+  capabilities?: ComponentProps<typeof SaleScreen>['capabilities']) {
   const started: string[] = [];
   let sale!: Parameters<typeof TenderStart.useTenderStart>[0];
   const { useTenderStart } = TenderStart;
@@ -897,7 +898,7 @@ async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi 
     return method => { started.push(method); return start(method); };
   });
   const change = storeSends(rows, hold);
-  const send = await openCart(status, multi, price);
+  const send = await openCart(status, multi, price, undefined, capabilities);
   if (!hold) await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
@@ -1085,6 +1086,36 @@ test('multi: with only pos_card switched on, Checkout starts on cash and no tile
   expect(started).toEqual(['cash']);
   expect(tile.getAttribute('aria-selected')).toBe('false');
   emptyLedger();
+}, 20_000);
+
+const splitTiles = () => screen.queryAllByTestId(/^tender-method-(pos_cash|pos_card|cod)$/).map(tile => tile.dataset.testid);
+const splitWith = (rows: object[], orderCreate: number) => checkoutWith(rows, undefined, true, undefined, undefined, { orderCreate });
+
+test('split, order.create 6: cod is not offered, since the store would record it as Card', async () => {
+  await splitWith([cashRow, cardRow, cod], 6);
+  await screen.findByTestId('tender-method-pos_cash');
+  expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card']);
+}, 20_000);
+
+test('split, order.create 14: cod is offered, and the store is told that it was cod', async () => {
+  const { send } = await splitWith([cashRow, cardRow, cod], 14);
+  await screen.findByTestId('tender-method-cod');
+  expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card', 'tender-method-cod']);
+  fireEvent.click(screen.getByTestId('tender-method-cod'));
+  await pressTake(true);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', methodId: 'cod', amountMinor: 300 })]);
+}, 20_000);
+
+test('split, order.create 6 with only cod on: a message in place of the pane, until Try again brings Card', async () => {
+  const { change } = await splitWith([off(cashRow), off(cardRow), cod], 6);
+  await screen.findByTestId('tender-methods-problem');
+  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+  expect(screen.queryByTestId('tender-take')).toBeNull();
+  change([off(cashRow), cardRow, cod]);
+  fireEvent.click(screen.getByTestId('tender-methods-retry'));
+  await screen.findByTestId('tender-method-pos_card');
+  expect(splitTiles()).toEqual(['tender-method-pos_card']);
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
 }, 20_000);
 
 test('only pos_cash switched on: Cash is the one tile, and cash with change is recorded as before', async () => {

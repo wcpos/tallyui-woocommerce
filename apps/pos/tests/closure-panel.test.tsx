@@ -188,14 +188,14 @@ test('the description ends in the closer in bold', () => {
 const [cashAt, cardAt] = ['2026-11-10T08:30:00.000Z', '2026-11-10T08:45:00.000Z'];
 const outside = { ...c4, breakdowns: { ...c4.breakdowns, taken_outside_session: [
   { payment_id: 'p1', sale_id: 'sale-1', method: 'cash', taken_at: cashAt, amount_minor: 1200, counted: true, discarded: false },
-  { payment_id: 'p2', sale_id: 'sale-2', method: 'card', taken_at: cardAt, amount_minor: 550, counted: false, discarded: true },
+  { payment_id: 'p2', sale_id: 'sale-2', method: 'external', taken_at: cardAt, amount_minor: 550, counted: false, discarded: true },
 ] } };
 function expectOutsideLines() {
   const at = (iso: string) => formatClosureDate(iso, { timezone: 'device', locale: 'en-US' }).datetime;
   expect(screen.getByTestId('closure-outside-session-p1').textContent)
     .toBe(`Cash taken outside a session sale-1 Cash · ${at(cashAt)} · Counted in this session`);
   expect(screen.getByTestId('closure-outside-session-p2').textContent)
-    .toBe(`Payment taken outside a session sale-2 Card · ${at(cardAt)} · Not counted in this session; The sale was discarded`);
+    .toBe(`Payment taken outside a session sale-2 External · ${at(cardAt)} · Not counted in this session; The sale was discarded`);
 }
 /** Every figure the panel has a test id for, by that id. */
 const figures = () => Object.fromEntries(screen.getAllByTestId(/^closure-(figure|result|term|tender)-/).map(node => [node.dataset.testid, node.textContent]));

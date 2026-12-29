@@ -201,14 +201,14 @@ test('a closure prints the payments taken outside a session between its tenders 
   const without = printedLines({ ...store, closure: plainClosure });
   const lines = printedLines({ ...store, closure: { ...plainClosure, breakdowns: { ...plainClosure.breakdowns, taken_outside_session: [
     { payment_id: 'p1', sale_id: 'sale-1', method: 'cash', taken_at: cashAt, amount_minor: 1200, counted: true, discarded: false },
-    { payment_id: 'p2', sale_id: 'sale-2', method: 'card', taken_at: cardAt, amount_minor: 550, counted: false, discarded: true },
+    { payment_id: 'p2', sale_id: 'sale-2', method: 'external', taken_at: cardAt, amount_minor: 550, counted: false, discarded: true },
   ] } } });
   const sales = without.indexOf('Sales');
   expect(without.slice(without.indexOf('Tenders'), sales)).toEqual(['Tenders',
     'Cash', 'Expected: $125.00', 'Counted: $124.00', 'Variance: -$1.00', 'Card', 'Expected: $25.00', 'Counted: $25.00', 'Variance: $0.00']);
   expect(lines).toEqual([...without.slice(0, sales),
     'Cash taken outside a session sale-1: $12.00', `Cash — ${at(cashAt)} — Counted in this session`,
-    'Payment taken outside a session sale-2: $5.50', `Card — ${at(cardAt)} — Not counted in this session; The sale was discarded`,
+    'Payment taken outside a session sale-2: $5.50', `External — ${at(cardAt)} — Not counted in this session; The sale was discarded`,
     ...without.slice(sales)]);
 });
 

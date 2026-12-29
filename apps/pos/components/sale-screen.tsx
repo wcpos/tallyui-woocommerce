@@ -39,7 +39,7 @@ import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { TILL_CASH_ROUNDING, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { recordedMethods, sendsMethodIds, TILL_CASH_ROUNDING, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { useSplitTender } from '../lib/sale/use-split-tender';
 import { useShippingMethods } from '../lib/sale/use-shipping-methods';
 import { useVoidsInMotion } from './split-tender-pane';
@@ -239,11 +239,18 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
   const shippingMethods = useShippingMethods(methodsConnector, requestContext);
   // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
-  const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
+  // The split path holds only a list its pane can take a payment with, for the same reason.
+  const [splitUsable, setSplitUsable] = useState(false);
+  const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && splitUsable && sale.stage.kind === 'tender',
     sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && tillMethods.ready;
+  const { methods, ready, problem } = tillMethods;
+  const methodIdsSent = sendsMethodIds(orderCreate, sale.order);
+  const splitMethods = useMemo(() => recordedMethods({ methods, ready, problem }, props.multiplePayments !== true || methodIdsSent),
+    [methods, ready, problem, props.multiplePayments, methodIdsSent]);
+  if (splitUsable !== splitMethods.ready) setSplitUsable(splitMethods.ready);
+  const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && splitMethods.ready;
   // Held here, above both layouts: the typed amount and the split plan outlive the pane that shows them.
-  const splitTender = useSplitTender({ sale, methods: tillMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
+  const splitTender = useSplitTender({ sale, methods: splitMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
   // Only a payment being entered keeps the tiles. A restored sale can hold a payment even without a time.
   const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => legStatus(p) !== 'voided' && !sale.tenderHeld(p.id)));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
@@ -489,7 +496,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
-    methodsReady={splitMethodsReady} problem={tillMethods.problem}
+    methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
