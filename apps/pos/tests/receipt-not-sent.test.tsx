@@ -11,6 +11,7 @@ import { notSentLines } from '../components/receipt-not-sent';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import { storeBuyer } from '../lib/orders/store-buyer';
 import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -56,6 +57,40 @@ test('no omissions at version 14, before sending or while awaiting the store', (
   expect(notSentLines({ ...sale, sentVersion: undefined, syncStatus: 'pending' })).toEqual([]);
   expect(notSentLines({ ...sale, syncStatus: 'pending', localWarnings: [{ code: 'customer_omitted', field: 'id' }] })).toEqual([]);
   expect(notSentLines(undefined)).toEqual([]);
+});
+
+const address = { country: 'DE', city: 'Bonn' };
+const addressCouponLine = "The address on this sale couldn't be sent to the store, because the sale has a coupon.";
+const codeOnly = { code: 'save', couponId: '301', discountMinor: 50, discountTaxMinor: 0 };
+const addressed: PosOrder = { ...sale, sentVersion: 14, customer: { billing: address, shipping: address }, meta: [],
+  lines: [{ ...line, id: 'a', name: 'Tea', sku: '' }] };
+const registered = { customerId: '7', id: '7', ...addressed.customer };
+
+test.each<[string, Partial<PosOrder>, string[]]>([
+  ['a guest at version 7', { sentVersion: 7 }, []],
+  ['a guest at version 14', {}, []],
+  ['a guest with a coupon', { coupons: [codeOnly] }, [addressCouponLine]],
+  ['a registered customer with a coupon', { coupons: [codeOnly], customer: registered }, [addressCouponLine]],
+  ['a coupon and the address that taxed the sale', { coupons: [codeOnly], taxAddress: 'billing' }, []],
+  ['a coupon that is carried whole', { coupons: [{ ...codeOnly, carried: true } as NonNullable<PosOrder['coupons']>[number]] }, []],
+  ['a registered customer at version 7', { sentVersion: 7, customer: registered }, []],
+  ['an order the store has not applied', { sentVersion: 7, syncStatus: 'pending' }, []],
+  ['an address with only empty parts', { sentVersion: 7, customer: { billing: { city: '' }, shipping: {} } }, []],
+])('the address of the sale: %s', (_, order, lines) => {
+  expect(notSentLines({ ...addressed, ...order })).toEqual(lines);
+});
+
+test("the line about a guest's address stays after the store's order is read without one", () => {
+  const held: PosOrder = { ...addressed, coupons: [codeOnly] };
+  const customer = storeBuyer(held, { customer: { id: null, label: 'Guest' }, billingAddress: {}, shippingAddress: {} });
+  expect(notSentLines({ ...held, customer })).toEqual([addressCouponLine]);
+});
+
+test.each([4, 10] as const)("no line for an address the store gives a guest's sale that was sent without one at version %i", sentVersion => {
+  const held: PosOrder = { ...addressed, sentVersion, customer: null };
+  const customer = storeBuyer(held, { customer: { id: null, label: 'Guest' }, billingAddress: address, shippingAddress: {} });
+  expect(customer).toEqual({ billing: address });
+  expect(notSentLines({ ...held, customer })).toEqual([]);
 });
 
 test('each omitted customer field comes before the payment reference and extras', () => {

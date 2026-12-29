@@ -67,7 +67,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function renderSale(props: Pick<SaleScreenProps, 'storeSettings' | 'capabilities' | 'defaultCustomer' | 'onOpenTaxSettings'>) {
+function renderSale(props: Pick<SaleScreenProps, 'storeSettings' | 'capabilities' | 'defaultCustomer' | 'onOpenTaxSettings' | 'customers'>) {
   render(<><SaleScreen {...saleProps} onOpenTaxSettings={onOpenTaxSettings} {...props} /><PortalHost /></>);
 }
 
@@ -99,6 +99,19 @@ test.each([
   fireEvent.click(screen.getByText('Espresso'));
   // Without useSale's taxContextFor the order.create 8 total is 3.00 + 0.30 = $3.30, despite the customer's GB address.
   expect(screen.getByTestId('cart-checkout').textContent).toBe(`Checkout ${total}`);
+});
+
+test('an address typed for a guest is the address on the order in the panel', () => {
+  renderSale({ storeSettings: taxed, capabilities: { orderCreate: 14 }, customers: { search: vi.fn(async () => []), create: vi.fn() } });
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  fireEvent.click(screen.getByTestId('cart-billing-country'));
+  fireEvent.click(screen.getByTestId('cart-billing-country-GB'));
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+  fireEvent.click(screen.getByTestId('tax-based-on-trigger'));
+  const panel = screen.getByTestId('tax-based-on-content').textContent;
+  expect(panel).toContain('Address on the order');
+  expect(panel).toContain('VAT');
+  expect(panel).not.toContain('Shop address');
 });
 
 test("the cart's tax row is named after the store's rate", () => {

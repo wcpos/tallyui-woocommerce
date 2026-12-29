@@ -48,6 +48,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
+import { typedAddress } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
@@ -62,7 +63,7 @@ import { VariantChooser } from './variant-chooser';
 import { CatalogueView, PosBar } from './catalogue-view';
 import type { CatalogueViewProps } from './catalogue-view';
 import type { CustomerSource } from '../lib/customers/customer-source';
-import { CustomerPicker } from './customer-picker';
+import { CartCustomer } from './cart-customer';
 import { TaxBasedOnCaption } from './tax-based-on-caption';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
@@ -183,6 +184,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const draftCollection = outboxOrders?.database.collections.drafts;
   // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
   const [filling, setFilling] = useState(false);
+  const [defaultCustomer, setDefaultCustomer] = useState(props.defaultCustomer);
+  const [heldFor, setHeldFor] = useState<string>();
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -194,8 +197,18 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     orders: outboxOrders,
     drafts: filling ? undefined : draftCollection,
     discountCodes,
-    defaultCustomer: props.defaultCustomer,
+    defaultCustomer,
   });
+  // A new default customer restarts a blank sale. That would drop an address typed on it, or the customer picked after it
+  // (picking one clears the address), so the new default waits while that sale is open and blank. A sale that is not blank
+  // is not restarted: the default is taken there and counts from the next sale, also one a product starts beside the receipt.
+  // Set during render, so no frame shows the old one.
+  if (defaultCustomer !== props.defaultCustomer) {
+    const { id, lineItems, fees, shipping } = sale.order;
+    const blank = sale.stage.kind === 'cart' && !lineItems.length && !fees?.length && !shipping?.length;
+    if (!blank || (heldFor !== id && !typedAddress(sale.order))) setDefaultCustomer(props.defaultCustomer);
+    else if (heldFor !== id) setHeldFor(id);
+  }
   const saleRef = useRef(sale);
   saleRef.current = sale;
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
@@ -306,6 +319,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const phoneLayout = !split;
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
+  const canStartNew = cartChords && (hasLines || typedAddress(sale.order));
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
   const chordBusy = useRef(false);
@@ -322,7 +336,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     const target = stripIds[at < 0 ? (step > 0 ? 0 : stripIds.length - 1) : (at + step + stripIds.length) % stripIds.length];
     if (target !== sale.order.id) runChord(() => resume(target));
   };
-  useChord('KeyN', () => runChord(park), cartChords && hasLines);
+  useChord('KeyN', () => runChord(park), canStartNew);
   useChord('ArrowLeft', () => stepCart(-1), cartChords && stripIds.length > 1);
   useChord('ArrowRight', () => stepCart(1), cartChords && stripIds.length > 1);
   useChord('KeyP', checkout.onCheckout, cartChords && hasLines);
@@ -332,7 +346,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useChord('Slash', () => setShortcutsOpen(true), props.searchChord !== false);
   const onCart = cartChords && hasLines, canStep = cartChords && stripIds.length > 1;
-  const shortcuts = { 'pos.search.focus': chords, 'pos.checkout.open': onCart, 'pos.cart.new': onCart, 'pos.cart.previous': canStep,
+  const shortcuts = { 'pos.search.focus': chords, 'pos.checkout.open': onCart, 'pos.cart.new': canStartNew, 'pos.cart.previous': canStep,
     'pos.cart.next': canStep, 'pos.cart.discount': onCart && (selling.canApplyDiscounts || couponsAllowed),
     'pos.cart.void': cartChords && voidOffered, 'pos.help.open': true };
 
@@ -465,9 +479,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     tax={tax} locked={lock} inCartCounts={inCart} hideBar
     // v2 pos/products/footer.tsx:53, gated on calcTaxes: the connector sets taxBasedOn only when calc_taxes is yes. Below
     // order.create 8 the sale is taxed on the shop base whoever the customer is, so the panel shows the shop address.
+    // An address typed for a guest is on the order too.
     captionStart={sale.taxLocation && props.onOpenTaxSettings ? <TaxBasedOnCaption settings={props.storeSettings}
       calcTaxes={props.storeSettings.taxBasedOn !== undefined} onChangeSetting={props.onOpenTaxSettings}
-      location={readsAddress ? sale.taxLocation : { ...sale.taxLocation, hasCustomer: false }} /> : undefined}
+      location={readsAddress && !sale.order.addresses ? sale.taxLocation : { ...sale.taxLocation, hasCustomer: readsAddress }} /> : undefined}
     // v2's `onTill`: Alt+F only on the till's own route, never at checkout; the phone till brings Products forward.
     searchChord={chords} onRevealSearch={phoneLayout ? () => setCartOpen(false) : undefined}
     viewState={viewState} onViewStateChange={setViewState} cashierControl={cashierControl} />;
@@ -497,7 +512,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
-            customer={props.customers ? <CustomerPicker source={props.customers} customer={sale.order.customer ?? null} onChange={assignCustomer} /> : null}
+            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={assignCustomer} orderCreate={orderCreate} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
             checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}
