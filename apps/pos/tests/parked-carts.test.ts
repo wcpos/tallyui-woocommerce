@@ -175,14 +175,14 @@ type Customer = ParkedCart['customer'];
 
 /**
  * Restores the fixture sale parked for `parkedFor`, with `late` as the till's default customer between the first step and the next.
- * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all.
+ * Only the first `accepted` calls of setCustomer reach the sale; `calls` counts them all. `taxExempt` parks it exempt, for a store that takes it.
  */
-function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxContextFor }: {
-  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
+function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxExempt, taxContextFor }: {
+  orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxExempt?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
 } = {}) {
   const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied && !customer.taxIdSource ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
   const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: Customer }) => useSale({ currency: 'USD' }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied }, defaultCustomer, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied, taxExempt }, defaultCustomer, taxContextFor,
   }), {
     initialProps: {},
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }),
@@ -191,7 +191,7 @@ function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreat
   const given = (sale: ReturnType<typeof useSale>) => ({ ...sale, error: calls > accepted ? 'Not now' : sale.error,
     setCustomer: (customer: Parameters<typeof sale.setCustomer>[0]) => { if (++calls <= accepted) sale.setCustomer(customer); } });
   const { customer: _, ...cart } = parkCart(orderFixture());
-  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}) }, products, traits, 'USD');
+  const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}), ...(taxExempt ? { taxExempt } : {}) }, products, traits, 'USD');
   act(() => { steps.next(given(result.current)); });
   const before = result.current;
   // Ids typed on the sale are not the customer's: the customer comes without them first.
@@ -256,6 +256,13 @@ test.each<[string, Customer, Customer, string]>([
   const { problems, calls } = resumeWithLateDefault(parkedFor, late, { accepted: 1 });
   expect(calls).toBe(2);
   expect(problems).toEqual([problem]);
+});
+
+test('85 row 37c: a refused customer leaves the sale exempt', () => {
+  const { order, problems, calls } = resumeWithLateDefault({ ...gee, taxIds }, gee, { accepted: 1, taxExempt: true });
+  expect(calls).toBe(2);
+  expect(problems).toEqual(['Gee Four was refused: Not now.']);
+  expect(order.taxExempt).toBe(true);
 });
 
 test('#626: without the capability useSale refuses a customer with eleven tax ids, and takes them through saleTaxIds', () => {
@@ -1446,6 +1453,7 @@ test.each<[string, Partial<Charge>, Partial<Charge>, object]>([
 ])('85 row %s parks from an exempt sale as from the taxed one', (_, fee, courier, asParked) => {
   const { taxed, exempt, totalMinor } = parkedCharges(fee, courier);
   expect(exempt.fees).toStrictEqual([{ name: 'Service', taxStatus: 'taxable', ...asParked }]);
+  expect(exempt.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...courier }]);
   expect(exempt).toStrictEqual({ ...taxed, id: exempt.id, parkedAt: exempt.parkedAt, taxExempt: true, totalMinor });
 });
 
@@ -1471,10 +1479,11 @@ test('85 row 39: an exempt cart whose product is gone and whose fee is back gets
   expect(order.taxExempt).toBe(true);
 });
 
-test.each([
-  ['36: the exemption comes back once, after the customer, the tax ids and the address', true, []],
-  ['37: a refused address leaves the sale exempt', false, ['The address on this sale could not be brought back. Enter it again with the address pin beside the customer.']],
-])('85 row %s', (_, addressTaken, expected) => {
+test.each<[string, 'setAddresses' | 'setTaxIds' | null, string[]]>([
+  ['36: the exemption comes back once, after the customer, the tax ids and the address', null, []],
+  ['37: a refused address leaves the sale exempt', 'setAddresses', ['The address on this sale could not be brought back. Enter it again with the address pin beside the customer.']],
+  ['37b: refused tax IDs leave the sale exempt', 'setTaxIds', ['The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.']],
+])('85 row %s', (_, refused, expected) => {
   const store = { ...copies, taxExempt: true };
   const open = () => restore(undefined, products, 14, undefined, byBilling, store).result;
   const before = open();
@@ -1488,8 +1497,8 @@ test.each([
   const recording = () => {
     const sale = after.current;
     const noted = <A extends unknown[], R>(name: string, call: (...args: A) => R) => (...args: A) => { calls.push(name); return call(...args); };
-    return { ...sale, setCustomer: noted('setCustomer', sale.setCustomer), setTaxIds: noted('setTaxIds', sale.setTaxIds),
-      setAddresses: noted('setAddresses', addressTaken ? sale.setAddresses : () => false), setTaxExempt: noted('setTaxExempt', sale.setTaxExempt) };
+    return { ...sale, setCustomer: noted('setCustomer', sale.setCustomer), setTaxIds: noted('setTaxIds', refused === 'setTaxIds' ? () => false : sale.setTaxIds),
+      setAddresses: noted('setAddresses', refused === 'setAddresses' ? () => false : sale.setAddresses), setTaxExempt: noted('setTaxExempt', sale.setTaxExempt) };
   };
   const steps = restoreCart(recording(), parkCart(before.current.order), products, traits, 'USD');
   let step: IteratorResult<void, string[]>;

@@ -28,7 +28,8 @@ is not there yet.
    and edit; coupon add and edit.
 5. **Orders and customers are fetched online, page by page** (v2 is local-first). Reports cover this device only,
    count rejected and pending sales, and ignore refunds.
-6. **Tax fidelity:** the cart ignores `tax_display_cart`, always itemises, labels a rate by its store name
+6. **Tax fidelity:** the cart ignores `tax_display_cart`, itemises the tax by rate (an exempt sale shows one
+   "Tax exempt" row instead), labels a rate by its store name
    ("Tax n%" when it has none, or shares its percentage with another name); the till's tax and number-format overrides are locked.
 7. **Cart depth:** no line edit dialog, decimal quantities, stock guard, customer address edit, order meta or
    remove-undo; thin fee, shipping and custom-item forms.
