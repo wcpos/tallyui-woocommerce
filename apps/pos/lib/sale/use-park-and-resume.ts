@@ -4,7 +4,7 @@ import { filter, firstValueFrom, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
-import { heldWithoutProducts, moreThanAddress, typedAddress, typedOnSale } from './typed-address';
+import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, typedAddress, typedOnSale } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
@@ -170,9 +170,11 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try {
       if (clearFinished()) return null;
       const open = latestOrder.current;
+      let cleared: string | undefined;
       if (!open.lineItems.length) {
         const held = heldOpen(null);
         if (held) return held;
+        cleared = clearedWithoutProducts(open);
         latestSale.current.newSale();
         if (latestSale.current.registerView().saleId === open.id) return NOT_LEFT;
       } else {
@@ -180,7 +182,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         if (!copy) return CHANGED;
         if (!await leave(open, copy, context.store)) return NOT_LEFT;
       }
-      context.say(undefined);
+      context.say(cleared);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);

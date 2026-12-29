@@ -428,19 +428,19 @@ test('85 row 28: the switch follows the permission of a cashier on a 2.1 store',
   }
 }, 20_000);
 
-test.each<[string, (builder: OrderBuilder) => void]>([
-  ['a tax exempt mark alone', () => {}],
-  ['a fee', builder => builder.addFee({ name: 'Service', amountMinor: 500 })],
-  ['a shipping line', builder => builder.addShipping({ name: 'Courier', amountMinor: 300 })],
-  ['a discount', builder => builder.applyOrderDiscount({ type: 'percentage', value: 10 })],
-  ['a coupon', () => {}],
-  ['a note', builder => builder.setNote('Ring the bell')],
-  ['nothing, taxed: it has not', builder => builder.setTaxExempt(false)],
-])('85 row 38: + has something to do on a sale without products that holds %s', (holds, change) => {
+test.each<[string, boolean, (builder: OrderBuilder) => void]>([
+  ['nothing else', false, () => {}],
+  ['a fee', true, builder => builder.addFee({ name: 'Service', amountMinor: 500 })],
+  ['a shipping line', true, builder => builder.addShipping({ name: 'Courier', amountMinor: 300 })],
+  ['a discount', true, builder => builder.applyOrderDiscount({ type: 'percentage', value: 10 })],
+  ['a coupon', true, () => {}],
+  ['a note', true, builder => builder.setNote('Ring the bell')],
+])('85 row 38: + has something to do on a sale without products that holds %s: always when exempt, %s when taxed', (holds, whenTaxed, change) => {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 100000, pricesIncludeTax: false } });
-  builder.setTaxExempt(true);
   change(builder);
   // By hand: the builder prices a coupon only on lines.
   const coupons = holds === 'a coupon' ? { coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] } : {};
-  expect(holdsSomething({ ...builder.getSnapshot(), ...coupons })).toBe(!holds.startsWith('nothing'));
+  expect(holdsSomething({ ...builder.getSnapshot(), ...coupons })).toBe(whenTaxed);
+  builder.setTaxExempt(true);
+  expect(holdsSomething({ ...builder.getSnapshot(), ...coupons })).toBe(true);
 });

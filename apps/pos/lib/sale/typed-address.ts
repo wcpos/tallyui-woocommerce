@@ -12,14 +12,22 @@ export const typedOnSale = (order: Pick<Order, 'addresses' | 'addressSource'> & 
 export const moreThanAddress = ({ fees, shipping, discounts, coupons, note }: Pick<Order, 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note'>): boolean =>
   [fees, shipping, discounts, coupons].some(entries => !!entries?.length) || !!note.trim();
 
+const named = (name: string, entries: readonly unknown[] = []) => entries.length > 1 ? `${name}s` : entries.length && `a ${name}`;
+const listed = (names: unknown[]) => names.filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+type Unshown = Pick<Order, 'discounts' | 'coupons'>;
+const unshown = ({ discounts, coupons }: Unshown) => [named('discount', discounts), named('coupon', coupons)];
+
+/** What + says once it cleared a sale without products: no control shows a discount or a coupon there. Undefined when it held neither. */
+export const clearedWithoutProducts = (order: Unshown): string | undefined =>
+  unshown(order).some(Boolean) ? `Cleared from the empty sale: ${listed(unshown(order))}.` : undefined;
+
 /** Why a sale without products, nothing typed, stays open; null when it need not. No control shows a discount or a coupon there, so + (`clearing`) may take them. */
 export function heldWithoutProducts({ fees, shipping, discounts, coupons, note }: Parameters<typeof moreThanAddress>[0], clearing: boolean): string | null {
-  const named = (name: string, entries: readonly unknown[] = []) => entries.length > 1 ? `${name}s` : entries.length && `a ${name}`;
-  const names = [named('fee', fees), shipping?.length && 'shipping', named('discount', discounts), named('coupon', coupons), note.trim() && 'a note'].filter(Boolean);
+  const names = listed([named('fee', fees), shipping?.length && 'shipping', ...unshown({ discounts, coupons }), note.trim() && 'a note']);
   const shown = !!(fees?.length || shipping?.length || note.trim());
-  if (!names.length || (clearing && !shown)) return null;
+  if (!names || (clearing && !shown)) return null;
   const way = shown ? ' to park it' : `, or press + to clear ${discounts.length + (coupons?.length ?? 0) > 1 ? 'them' : 'it'}`;
-  return `This sale has ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')} but no products yet. Add a product${way}.`;
+  return `This sale has ${names} but no products yet. Add a product${way}.`;
 }
 
 /**
