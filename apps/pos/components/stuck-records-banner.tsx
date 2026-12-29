@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useReducer, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Button, Text, orderReference } from '@tallyui/components';
@@ -6,27 +6,29 @@ import type { OutboxState } from '@tallyui/pos';
 import { IDLE_OUTBOX_STATE, outboxSyncStats, waitsForStore } from '../lib/logs/log-view';
 import { storeStuckText, useOutbox } from '../lib/sale/outbox-context';
 
-const STORE_ERROR_TAIL = 'The till tries again by itself. If this stays, open Plugins in WordPress and check that WCPOS is active and up to date. '
+const STORE_ERROR_TAIL = 'If this stays, open Plugins in WordPress and check that WCPOS is active and up to date. '
   + 'If a security plugin runs there, let it allow addresses that contain /wcpos/v2/.';
 
 // Plain words for the two codes a cashier meets while the store fails; Logs and the debug info keep the code.
-function uploadProblem(reason: string): string {
+// Once the store refuses the whole batch the outbox plans no retry, so the cashier has to press Retry.
+function uploadProblem(reason: string, { sending, nextAttemptAt }: OutboxState): string {
+  const next = sending || nextAttemptAt !== undefined ? 'The till tries again by itself.' : 'Press Retry to send it again.';
   const status = /^status_(5\d\d)$/.exec(reason)?.[1];
-  if (status) return `the store answered with an error (${status}). ${STORE_ERROR_TAIL}`;
-  return reason === 'store_status_unknown' ? `the till could not read the store's status. ${STORE_ERROR_TAIL}` : reason;
+  if (status) return `the store answered with an error (${status}). ${next} ${STORE_ERROR_TAIL}`;
+  return reason === 'store_status_unknown' ? `the till could not read the store's status. ${next} ${STORE_ERROR_TAIL}` : reason;
 }
 
 // The sending or retrying line of the library's SyncStatus, in its words, for the next read of the store.
+// The clock is read at every draw and never kept: it can be corrected, or a read can be slow, between two pauses.
 function NextRead({ state: { sending, nextAttemptAt } }: { state: OutboxState }): JSX.Element {
-  const [now, setNow] = useState(Date.now);
-  const seconds = Math.max(0, Math.ceil(((nextAttemptAt ?? now) - now) / 1000));
-  const counting = !sending && seconds > 0;
+  const [, draw] = useReducer((draws: number) => draws + 1, 0);
   useEffect(() => {
-    if (!counting) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (sending) return;
+    const timer = setInterval(draw, 1000);
     return () => clearInterval(timer);
-  }, [counting, nextAttemptAt]);
+  }, [sending, nextAttemptAt]);
+  const now = Date.now();
+  const seconds = Math.max(0, Math.ceil(((nextAttemptAt ?? now) - now) / 1000));
   return <Text testID="db-attention-next" className="text-xs text-muted-foreground">
     {sending ? 'Sending…' : `Retrying in ${seconds} s.`}</Text>;
 }
@@ -63,7 +65,7 @@ export function StuckRecordsBanner(): JSX.Element | null {
         {unread && <Text testID="db-attention-reason">{outbox.storeStuck ? storeStuckText('its sales')
           : "This till could not read the store's settings, so its sales wait here."}</Text>}
         {unread && <NextRead state={outbox.state} />}
-        {first && <Text testID="db-attention-reason">{`"${name ?? 'A sale'}" can't upload — ${uploadProblem(first.reason)}`}</Text>}
+        {outbox.enabled && first && <Text testID="db-attention-reason">{`"${name ?? 'A sale'}" can't upload — ${uploadProblem(first.reason, outbox.state)}`}</Text>}
       </View>
       <View className="flex-row items-center gap-1">
         {/* A refused sale is sent again from the refused panel below. */}
