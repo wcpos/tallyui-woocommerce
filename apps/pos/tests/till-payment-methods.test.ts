@@ -797,10 +797,11 @@ function stubPage(replies: Reply[], stores: Reply = () => Response.json([{ curre
 /** A till or an Orders screen of its own, with its tiles in both panes. */
 function mountReader(url = baseUrl) {
   const from = () => ({ ...context(), baseUrl: url });
-  let props = { connector: createWooCommerceConnector(), hold: false };
-  const hook = renderHook(({ connector, hold }) => useTillPaymentMethods(connector, from, hold), { initialProps: props });
+  let props = { connector: createWooCommerceConnector(), hold: false, idsSent: true };
+  const hook = renderHook(({ connector, hold, idsSent }) => useTillPaymentMethods(connector, from, hold, undefined, idsSent), { initialProps: props });
   return {
     unmount: hook.unmount,
+    list: () => ({ ready: hook.result.current.ready, ids: hook.result.current.methods.map(method => method.id) }),
     tiles: () => paneTiles(hook.result.current),
     show: (next: Partial<typeof props>) => { props = { ...props, ...next }; hook.rerender(props); },
     retry: () => { act(() => { hook.result.current.retry(); }); return advance(); },
@@ -923,6 +924,44 @@ test('R7: an open split payment keeps its tiles until it closes', async () => {
   expect(till.tiles()).toEqual([BOTH, BOTH]);
   till.show({ hold: false });
   expect(till.tiles()).toEqual([CASH, CASH]);
+});
+
+const COD = { ready: true, ids: ['cod'] };
+const COD_CARD = { ready: true, ids: ['cod', 'pos_card'] };
+/** An open payment on a till whose store has only cod on. `readAgain`: another reader gets the store's next answer. */
+async function openOnCod(idsSent: boolean) {
+  stubPage([rows([cod]), rows([cod, cardRow]), rows([cod, cardRow, cashRow])]);
+  const till = mountReader();
+  till.show({ hold: true, idsSent });
+  await advance();
+  expect(till.list()).toEqual(COD);
+  return { ...till, readAgain: () => { mountReader(); return advance(); } };
+}
+
+test('held list: when the store can no longer record it, the newest list takes its place and is held', async () => {
+  const till = await openOnCod(true);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD);
+  till.show({ idsSent: false });
+  expect(till.list()).toEqual(COD_CARD);
+  await till.readAgain();
+  expect(storedIds()).toEqual(['pos_cash', 'cod', 'pos_card']);
+  expect(till.list()).toEqual(COD_CARD);
+});
+
+test('held list: a list the store cannot record is never held', async () => {
+  const till = await openOnCod(false);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD_CARD);
+});
+
+test('held list: a list the store can record stays while the payment is open', async () => {
+  const till = await openOnCod(true);
+  await till.readAgain();
+  expect(storedIds()).toEqual(['cod', 'pos_card']);
+  expect(till.list()).toEqual(COD);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD);
 });
 
 test('R8: the answer of one store never shows for another', async () => {

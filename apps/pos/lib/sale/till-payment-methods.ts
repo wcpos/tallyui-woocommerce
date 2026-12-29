@@ -56,6 +56,8 @@ export function useTillPaymentMethods(
   hold = false,
   /** The sale that has something in it. A new one reads the list again (#739). */
   saleId?: string,
+  /** Whether the store gets each payment's own method id: without them an open payment never holds a list the store cannot record. */
+  methodIdsSent = true,
 ) {
   // undefined while loading, null after a failure with no list to fall back on.
   const [answer, setAnswer] = useState<{ connector: typeof connector; methods: readonly PaymentMethodDescriptor[] | null }>();
@@ -158,12 +160,11 @@ export function useTillPaymentMethods(
   // After the effect above: on mount its first read is already running, so this adds none.
   useEffect(() => { if (saleId) retry.current(); }, [saleId]);
 
-  // Keep the first usable tiles in an open payment, never its loading or problem message.
+  // Keep the first usable tiles in an open payment, never its loading or problem message. Tiles no longer usable make way for the next.
   useEffect(() => {
-    if (!hold) setHeld(undefined);
-    else if (result?.length) setHeld(previous => previous ?? result);
-  }, [hold, result]);
-  const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && held && result !== undefined ? held : result;
+    setHeld(previous => hold ? [previous, result].find(list => usable(list, methodIdsSent)) ?? undefined : undefined);
+  }, [hold, result, methodIdsSent]);
+  const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && usable(held, methodIdsSent) && result !== undefined ? held : result;
   const problem = shown === null ? 'unread' as const : shown?.length === 0 ? 'none' as const : undefined;
   return {
     methods: shown ?? [], ready: !!shown?.length, problem, reading, stored,
@@ -186,6 +187,10 @@ export function recordedMethods(list: SplitList, methodIdsSent: boolean): SplitL
   const methods = tillPaymentMethods(list.methods.filter(({ id, capture }) => capture.mode !== 'manual' || APP_PAYMENT_METHODS.some(own => own.id === id)));
   return methods.length > 0 ? { ...list, methods } : { ...list, methods, ready: false, problem: 'none' };
 }
+
+/** Whether the split pane can take a payment with this list. */
+const usable = (methods: readonly PaymentMethodDescriptor[] | null | undefined, methodIdsSent: boolean): boolean =>
+  !!methods && recordedMethods({ methods, ready: true, problem: undefined }, methodIdsSent).methods.length > 0;
 
 /** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, its kept list; with none, Cash alone. */
 export function useSinglePaymentMethods(

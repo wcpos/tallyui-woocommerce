@@ -62,8 +62,8 @@ function OrderStoreReady() {
   return <span>Order store ready</span>;
 }
 
-/** Draws `openCart`'s tree again: a changed window width takes effect only then. */
-let redraw: () => void;
+/** Draws `openCart`'s tree again, with `next` as the store's capabilities: a changed window width takes effect only then. */
+let redraw: (next?: ComponentProps<typeof SaleScreen>['capabilities']) => void;
 
 /** One Espresso ($3.00, or `price`) in the cart of a store that takes one payment per order. */
 async function openCart(status: OnlineStatus = 'online-website-available', multi = false, price?: string,
@@ -91,7 +91,7 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     </OnlineStatusContext.Provider>
   );
   const { rerender } = render(tree());
-  redraw = () => rerender(tree());
+  redraw = (next = capabilities) => { capabilities = next; rerender(tree()); };
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   return send;
@@ -1113,6 +1113,21 @@ test('split, order.create 6 with only cod on: a message in place of the pane, un
   expect(screen.queryByTestId('tender-take')).toBeNull();
   change([off(cashRow), cardRow, cod]);
   fireEvent.click(screen.getByTestId('tender-methods-retry'));
+  await screen.findByTestId('tender-method-pos_card');
+  expect(splitTiles()).toEqual(['tender-method-pos_card']);
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
+}, 20_000);
+
+test('held list: with only cod held, order.create 14 becomes 6: the open split pane offers the Card switched on since', async () => {
+  const { change } = await splitWith([off(cashRow), off(cardRow), cod], 14);
+  await screen.findByTestId('tender-method-cod');
+  change([off(cashRow), cardRow, cod]);
+  const connector = createWooCommerceConnector();
+  const context = () => ({ connectorId: 'woo', baseUrl: `${home}/wp-json/wcpos/v2`, headers: {} });
+  const orders = renderHook(() => useTillPaymentMethods(connector, context));
+  await waitFor(() => expect(orders.result.current.methods.map(method => method.id)).toEqual(['pos_card', 'cod']));
+  expect(splitTiles()).toEqual(['tender-method-cod']);
+  redraw({ orderCreate: 6 });
   await screen.findByTestId('tender-method-pos_card');
   expect(splitTiles()).toEqual(['tender-method-pos_card']);
   expect(screen.queryByTestId('tender-methods-problem')).toBeNull();

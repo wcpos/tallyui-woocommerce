@@ -238,16 +238,13 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
   const shippingMethods = useShippingMethods(methodsConnector, requestContext);
-  // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
-  // The split path holds only a list its pane can take a payment with, for the same reason.
-  const [splitUsable, setSplitUsable] = useState(false);
-  const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && splitUsable && sale.stage.kind === 'tender',
-    sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const { methods, ready, problem } = tillMethods;
   const methodIdsSent = sendsMethodIds(orderCreate, sale.order);
+  // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
+  const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
+    sale.order.lineItems.length > 0 ? sale.order.id : undefined, props.multiplePayments !== true || methodIdsSent);
+  const { methods, ready, problem } = tillMethods;
   const splitMethods = useMemo(() => recordedMethods({ methods, ready, problem }, props.multiplePayments !== true || methodIdsSent),
     [methods, ready, problem, props.multiplePayments, methodIdsSent]);
-  if (splitUsable !== splitMethods.ready) setSplitUsable(splitMethods.ready);
   const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && splitMethods.ready;
   // Held here, above both layouts: the typed amount and the split plan outlive the pane that shows them.
   const splitTender = useSplitTender({ sale, methods: splitMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
