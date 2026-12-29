@@ -438,11 +438,16 @@ function addCharge(item: 'fee' | 'shipping', label: string) {
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
 }
 const addFee = () => addCharge('fee', 'Fee Name');
+// An empty cart has no foot, so a product goes in for the note and out again.
 function addNote() {
+  addTile(80);
   fireEvent.click(screen.getByTestId('cart-foot-more'));
   fireEvent.click(screen.getByText('Order details'));
   fireEvent.change(screen.getByTestId('order-details-note'), { target: { value: 'Extra' } });
   fireEvent.click(screen.getByTestId('order-details-close'));
+  removeLine('Espresso');
+  expectBlankCart();
+  expect(screen.getByTestId('cart-note-row').textContent).toBe('Extra');
 }
 
 test.each<[string, () => void, string, () => Promise<void>]>([
