@@ -2,11 +2,12 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { CustomerAddress } from '@tallyui/core';
-import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
+import { INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION, UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
 import { AddressFields, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ShippingAddressFields, Text } from '@tallyui/components';
 import { PARTS } from '../lib/customers/save-sale-address';
 import { hasPayment } from '../lib/sale/use-park-and-resume';
 import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
+import { CartTaxIds } from './cart-tax-ids';
 
 type Sale = ReturnType<typeof useSale>;
 
@@ -29,15 +30,15 @@ const limited = (address: CustomerAddress | undefined): CustomerAddress | undefi
   Object.entries(address).map(([part, value]) => [part, value?.replaceAll('\0', '').slice(0, 255).replace(/[\uD800-\uDBFF]$/, '')]));
 
 function lockReason(sale: Sale, orderCreate: number): string | null {
-  if (hasPayment(sale.order)) return "This sale has a payment on it, so its address can't change.";
+  if (hasPayment(sale.order)) return "This sale has a payment on it, so its address and tax IDs can't change.";
   // 3 is also what an unread store status gives.
   if (orderCreate <= 3) return "The till could not read whether this store takes an address with a sale. Check the connection, then reload the till. If this stays, update the store's WCPOS plugin.";
-  if (orderCreate <= 7) return 'An address on a sale needs WCPOS 2.0.7 or newer on this store.';
+  if (orderCreate <= 7) return 'An address or tax ID on a sale needs WCPOS 2.0.7 or newer on this store.';
   return null;
 }
 
-/** Holds no draft: the fields show the sale, and each change is written to it at once. */
-function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number }): JSX.Element {
+/** Holds no draft of the addresses: the fields show the sale, and each change is written to it at once. */
+function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; orderCreate: number; storeCountry?: string }): JSX.Element {
   const shown = shownAddresses(sale.order);
   const [linked, setLinked] = useState(() => sameAsBilling(shown));
   // The sentence is read at render: `sale.error` changes one render after the refused call.
@@ -76,6 +77,8 @@ function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number })
         <AddressFields testID="cart-billing" value={shown.billing ?? {}} {...regions}
           onChange={billing => write(billing, shown.shipping, linked)} />
       </View>
+      <CartTaxIds sale={sale} country={shown.billing?.country || storeCountry} locked={locked !== null}
+        tooOld={!locked && orderCreate < INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION} />
       {/* Draws its own "Shipping Address" heading. */}
       <ShippingAddressFields key={mounts} testID="cart-shipping" billing={shown.billing} value={shown.shipping} {...regions}
         onChange={shipping => write(shown.billing, shipping, shipping === undefined)} />
@@ -83,16 +86,16 @@ function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number })
   );
 }
 
-// v2 pos/cart/edit-cart-customer.tsx, the addresses only: the tax ids and the billing email are not here yet.
-export function CartAddressDialog({ sale, orderCreate, onClose, save }: {
-  sale: Sale; orderCreate: number; onClose(): void; save?: { disabled: boolean; onPress(): void };
+// v2 pos/cart/edit-cart-customer.tsx, the addresses and the tax ids: the billing email is not here yet.
+export function CartAddressDialog({ sale, orderCreate, storeCountry, onClose, save }: {
+  sale: Sale; orderCreate: number; storeCountry?: string; onClose(): void; save?: { disabled: boolean; onPress(): void };
 }): JSX.Element {
   return (
     <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent side="right" testID="customer-address-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>Edit Customer Address</DialogTitle></DialogHeader>
         {/* Per sale and customer: both "Same as billing" links are read only when the form mounts. */}
-        <AddressForm key={`${sale.order.id}|${sale.order.customer?.id ?? ''}`} sale={sale} orderCreate={orderCreate} />
+        <AddressForm key={`${sale.order.id}|${sale.order.customer?.id ?? ''}`} sale={sale} orderCreate={orderCreate} storeCountry={storeCountry} />
         <DialogFooter className="gap-2 sm:flex-wrap sm:items-center">
           <Text testID="cart-address-autosaves" className="text-sm text-muted-foreground sm:mr-auto">Changes save to this order</Text>
           {save ? <Button testID="cart-address-update-customer" variant="outline" {...save}><Text>Also save to customer</Text></Button> : null}

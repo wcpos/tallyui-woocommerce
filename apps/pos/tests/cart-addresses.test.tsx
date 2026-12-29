@@ -234,7 +234,7 @@ function expectLocked(till: ReturnType<typeof mount>, sentence: string, total: n
 }
 
 test.each([
-  ['row 10', 7, 'An address on a sale needs WCPOS 2.0.7 or newer on this store.'],
+  ['row 10', 7, 'An address or tax ID on a sale needs WCPOS 2.0.7 or newer on this store.'],
   ['row 11', 3, UNREAD],
 ] as const)('%s: at order.create %i the address is locked and the sale has the shop tax', (_, orderCreate, sentence) => {
   const till = mount({ orderCreate, customer: german });
@@ -247,7 +247,7 @@ test('row 12: a payment on the sale locks the address', () => {
   act(() => till.sale.startTender('cash'));
   act(() => { till.sale.addTender({ method: 'cash', amountMinor: 500 }); });
   openDialog();
-  expectLocked(till, "This sale has a payment on it, so its address can't change.", 1200);
+  expectLocked(till, "This sale has a payment on it, so its address and tax IDs can't change.", 1200);
 });
 
 test('81d: a locked dialog on a sale with a coupon shows the reason for the lock and no coupon notice', async () => {
@@ -257,7 +257,7 @@ test('81d: a locked dialog on a sale with a coupon shows the reason for the lock
   expect(screen.getByTestId('cart-address-coupon').textContent).toBe(COUPON);
   act(() => till.sale.startTender('cash'));
   act(() => { till.sale.addTender({ method: 'cash', amountMinor: 500 }); });
-  expectLocked(till, "This sale has a payment on it, so its address can't change.", 990);
+  expectLocked(till, "This sale has a payment on it, so its address and tax IDs can't change.", 990);
 });
 
 test('the pin is there for a guest, muted until the billing address has a street, a city or a postcode', () => {
