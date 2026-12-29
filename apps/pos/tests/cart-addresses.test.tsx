@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
-import type { Customer, CustomerAddress, CustomerPatch, ServerCapabilities, StoreSettings } from '@tallyui/core';
+import type { Customer, CustomerAddress, CustomerPatch, CustomerTaxId, ServerCapabilities, StoreSettings } from '@tallyui/core';
 import { catalogueEntries, saleTaxContexts, TaxProvider, taxProviderProps, useSale, woocommerceDiscountCodes } from '@tallyui/pos';
 import type { CustomerSummary } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
@@ -93,7 +93,7 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
       const contexts = () => saleTaxContexts(settings, { orderCreateVersion: version });
       return freshRates ? input => contexts()(input) : contexts();
     }, [version]);
-    const capabilities = useMemo<ServerCapabilities>(() => ({ orderCreate: version, coupons: true, taxRounding }), [version]);
+    const capabilities = useMemo<ServerCapabilities>(() => ({ orderCreate: version, coupons: true, taxRounding, customerTaxIdsCopied: true }), [version]);
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities, taxContextFor, discountCodes });
     till.sale = sale;
     const save = useSaveToCustomer({ source: customers, order: sale.order, canEdit, who });
@@ -444,7 +444,7 @@ test('81c row 14: there is no notice when the store takes version 14', () => {
 function storeWith(stored: Customer | null, kept = (patch: CustomerPatch) => patch) {
   let held = stored;
   return { ...source, get: vi.fn(async (_id: string) => held),
-    update: vi.fn(async (_id: string, patch: CustomerPatch): Promise<Customer> => held = { ...held!, ...kept(patch) }) };
+    update: vi.fn(async (_id: string, { seenTaxIds: _seen, ...patch }: CustomerPatch): Promise<Customer> => held = { ...held!, ...kept(patch) }) };
 }
 const SAVE = 'cart-address-update-customer';
 const saveDisabled = () => screen.getByTestId(SAVE).getAttribute('aria-disabled') === 'true';
@@ -495,10 +495,11 @@ test('81b row 11: two quick presses read the customer once, and the button works
 });
 
 /** Types a city, or another part of the billing address, and saves it to the customer, then closes the dialog. */
-async function saveCity(value: string, part = 'city') {
+const saveCity = (value: string, part = 'city') => saveChange(() => type(`cart-billing-${part}`, value));
+async function saveChange(change: () => void) {
   act(() => dismissToast());
   if (!screen.queryByTestId('customer-address-dialog')) openDialog();
-  type(`cart-billing-${part}`, value);
+  change();
   press(SAVE);
   const shown = await toastShown();
   await waitFor(() => expect(saveDisabled()).toBe(false));
@@ -572,8 +573,8 @@ test.each<[string, () => ReturnType<typeof storeWith>, 'paid' | 'closed' | '', P
 });
 
 /** A store that holds Ann Lee and answers one call of `method` only when told to, with every answer let through to the till. */
-function lateStore(method: 'get' | 'update') {
-  const store = storeWith(local);
+function lateStore(method: 'get' | 'update', stored: Customer = local) {
+  const store = storeWith(stored);
   let answer!: () => void, fail!: (cause: Error) => void;
   const told = new Promise<void>((resolve, reject) => { answer = resolve; fail = reject; });
   const call = store[method].getMockImplementation() as (id: string, patch?: CustomerPatch) => Promise<Customer>;
@@ -814,6 +815,100 @@ test("81h: a save on one sale says nothing about the next sale's address, also w
   expect(await toastShown()).toMatchObject(different);
   await waitFor(() => expect(saveDisabled()).toBe(false));
   expect(store.update).toHaveBeenCalledTimes(1);
+});
+
+const de: CustomerTaxId = { type: 'eu_vat', value: 'DE123456789', country: 'DE' };
+const fr: CustomerTaxId = { type: 'eu_vat', value: 'FR12345678901', country: 'FR' };
+const ref: CustomerTaxId = { type: 'other', value: 'REF-77', label: 'Member' };
+const vera = { id: '7', name: 'Ann Lee', taxIds: [de, ref] };
+const removeFirst = () => press('cart-tax-ids-0-remove');
+const notOnSale: Partial<ToastItem> = { type: 'warning', title: 'Customer not updated',
+  description: "The store holds a tax ID for this customer that isn't on this sale. Pick the customer again to see it, then make your changes and save." };
+
+test('81u row 16: a tax ID changed on the sale is enough for the button', () => {
+  mount({ customer: vera, customers: storeWith(vera) });
+  openDialog();
+  expect(saveDisabled()).toBe(true);
+  removeFirst();
+  expect(saveDisabled()).toBe(false);
+});
+
+test('81u rows 17 and 18: a removed tax ID is removed from the customer, and then the next one, without an address', async () => {
+  const store = storeWith(vera);
+  mount({ customer: vera, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update.mock.calls).toStrictEqual([['7', { taxIds: [ref], seenTaxIds: [de, ref] }]]);
+  expect(await saveChange(removeFirst)).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update.mock.calls.slice(1)).toStrictEqual([['7', { taxIds: [], seenTaxIds: [ref] }]]);
+});
+
+test('81u row 19: a tax ID the sale does not show is not lost, and picking the customer again shows it', async () => {
+  const all = { ...vera, taxIds: [de, ref, fr] };
+  const store = storeWith(all);
+  const till = mount({ customer: vera, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject(notOnSale);
+  expect(store.update).not.toHaveBeenCalled();
+  act(() => till.sale.setCustomer(all));
+  expect((await saveChange(removeFirst)).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls).toStrictEqual([['7', { taxIds: [ref, fr], seenTaxIds: [de, ref, fr] }]]);
+});
+
+test('81u row 20: the tax IDs seen on the last sale do not count on this one', async () => {
+  const store = storeWith(vera);
+  const till = mount({ customer: vera, customers: store });
+  act(() => till.sale.newSale());
+  act(() => till.sale.setCustomer({ id: '7', name: 'Ann Lee' }));
+  expect(await saveChange(() => {
+    press('cart-tax-ids-add');
+    type('cart-tax-ids-0-value', 'NEW-1');
+  })).toMatchObject(notOnSale);
+  expect(till.sale.order.customer?.taxIds).toMatchObject([{ value: 'NEW-1' }]);
+  expect(store.update).not.toHaveBeenCalled();
+});
+
+test('81u row 21: a typed address alone sends no tax IDs', async () => {
+  const store = storeWith(vera);
+  mount({ customer: vera, customers: store });
+  expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls).toStrictEqual([['7', { billing: { city: 'Leeds' }, shipping: { city: 'Leeds' } }]]);
+});
+
+test('81u row 22: after a failed save the sale keeps its tax IDs, and a second press saves them', async () => {
+  const store = storeWith(vera);
+  store.update.mockRejectedValueOnce(new CustomerServiceError('network', 'timed out'));
+  const till = mount({ customer: vera, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject({ type: 'error', title: 'Failed to save customer',
+    description: "Could not reach the store's customers: timed out" });
+  expect(till.sale.order.customer).toMatchObject({ taxIds: [ref], taxIdSource: 'sale' });
+  expect((await saveChange(() => {})).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls[1]).toStrictEqual(['7', { taxIds: [ref], seenTaxIds: [de, ref] }]);
+});
+
+test('81u row 23: a tax ID the store keeps is told, and the address sent with it counts as seen', async () => {
+  const store = storeWith(vera, ({ taxIds: _taxIds, ...rest }) => rest);
+  mount({ customer: vera, customers: store });
+  expect(await saveChange(() => { removeFirst(); type('cart-billing-city', 'Leeds'); })).toMatchObject({ type: 'warning', title: 'Ann Lee saved',
+    description: "The store still holds a tax ID that isn't on this sale. Check it in the store's admin and remove it there." });
+  // The address passes, so the refusal is for the tax ID the store kept.
+  expect(await saveCity('York')).toMatchObject(notOnSale);
+  expect(store.update).toHaveBeenCalledTimes(1);
+});
+
+test.each(['after', 'before'])("81u row 24: a late answer does not replace what was seen of the next customer, whose tax ID is removed %s it", async when => {
+  const { store, answer } = lateStore('update', vera);
+  const till = mount({ customer: vera, customers: store });
+  openDialog();
+  removeFirst();
+  await act(async () => { press(SAVE); });
+  expect(store.update).toHaveBeenCalledTimes(1);
+  const bo = { id: '8', name: 'Bo Kern', taxIds: [fr, ref] };
+  act(() => till.sale.setCustomer(bo));
+  if (when === 'before') removeFirst();
+  await answer();
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Ann Lee saved' }]);
+  store.get.mockResolvedValue(bo);
+  expect((await saveChange(when === 'after' ? removeFirst : () => {})).type).toBe('success');
+  expect(store.update.mock.calls[1]).toStrictEqual(['8', { taxIds: [ref], seenTaxIds: [fr, ref] }]);
 });
 
 test('the till has the pin in its cart head, and not at the checkout', async () => {

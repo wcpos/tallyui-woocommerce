@@ -1,17 +1,19 @@
 import { expect, test, vi } from 'vitest';
-import type { Customer, CustomerPatch } from '@tallyui/core';
+import type { Customer, CustomerPatch, CustomerTaxId } from '@tallyui/core';
 import { saveSaleAddress, type Addresses } from '../lib/customers/save-sale-address';
 
 const email = 'ann@example.invalid';
 const reno: Addresses = { billing: { city: 'Reno', country: 'US', email } };
 const leeds: Addresses = { billing: { city: 'Leeds', country: 'GB', email }, shipping: { city: 'Leeds', country: 'GB' } };
 
-/** Runs the save against a store that holds `stored` for customer 7 (null: it has none). */
-async function run({ stored, seen, sale, live = () => true }: { stored: Addresses | null; seen: Addresses; sale: Addresses; live?: () => boolean }) {
+type TaxIdLists = Pick<Customer, 'taxIds' | 'unlistedTaxIds'>;
+/** Runs the save against a store that holds `stored` for customer 7 (null: it has none). `answer`: what its update answers other than it was sent. */
+async function run({ stored, seen = {}, sale, taxIds, answer, live = () => true }: { stored: (Addresses & TaxIdLists) | null; seen?: Addresses; sale?: Addresses;
+  taxIds?: { seen: CustomerTaxId[]; sale: CustomerTaxId[] }; answer?: TaxIdLists; live?: () => boolean }) {
   const held: Customer | null = stored && { id: '7', name: 'Ann Lee', email: 'account@example.invalid', ...stored };
   const get = vi.fn(async (_id: string) => held);
-  const update = vi.fn(async (_id: string, patch: CustomerPatch): Promise<Customer> => ({ ...held!, ...patch }));
-  const result = await saveSaleAddress({ source: { get, update }, customerId: '7', seen, sale, live });
+  const update = vi.fn(async (_id: string, { seenTaxIds: _seen, ...patch }: CustomerPatch): Promise<Customer> => ({ ...held!, ...patch, ...answer }));
+  const result = await saveSaleAddress({ source: { get, update }, customerId: '7', seen, sale, taxIds, live });
   expect(get.mock.calls).toEqual([['7']]);
   return { result, held, update };
 }
@@ -76,4 +78,59 @@ test('81e: a cashier who left while the customer was read writes nothing', async
   const { result, update } = await reading;
   expect(result).toEqual({ status: 'left' });
   expect(update).not.toHaveBeenCalled();
+});
+
+const de: CustomerTaxId = { type: 'eu_vat', value: 'DE123456789', country: 'DE' };
+const fr: CustomerTaxId = { type: 'eu_vat', value: 'FR12345678901', country: 'FR' };
+const ref: CustomerTaxId = { type: 'other', value: 'REF-77', label: 'Member' };
+const oslo: Addresses = { billing: { city: 'Oslo', country: 'NO', email } };
+type Run = Parameters<typeof run>[0];
+
+test.each<[string, Run, CustomerPatch]>([
+  ['row 1: an ID added, and no address is sent', { stored: { ...reno, taxIds: [de, ref] }, taxIds: { seen: [de, ref], sale: [de, ref, fr] } },
+    { taxIds: [de, ref, fr], seenTaxIds: [de, ref] }],
+  ['row 2: every ID removed', { stored: { taxIds: [de, ref] }, taxIds: { seen: [de, ref], sale: [] } }, { taxIds: [], seenTaxIds: [de, ref] }],
+  ['row 6: an unlisted ID that is on the sale', { stored: { taxIds: [de], unlistedTaxIds: [ref] }, taxIds: { seen: [de], sale: [de, ref] } },
+    { taxIds: [de, ref], seenTaxIds: [de, ref] }],
+  ['row 8: a type changed alone', { stored: { taxIds: [de] }, taxIds: { seen: [de], sale: [{ type: 'other', value: de.value }] } },
+    { taxIds: [{ type: 'other', value: de.value }], seenTaxIds: [de] }],
+  ['row 9: a label removed alone', { stored: { taxIds: [ref] }, taxIds: { seen: [ref], sale: [{ type: 'other', value: 'REF-77' }] } },
+    { taxIds: [{ type: 'other', value: 'REF-77' }], seenTaxIds: [ref] }],
+  ['row 10: the address and the IDs go in one update', { stored: { ...reno, taxIds: [de] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } },
+    { ...leeds, taxIds: [fr], seenTaxIds: [de] }],
+  ['row 13: an address the store already holds is not sent with the IDs', { stored: { ...leeds, taxIds: [de] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } },
+    { taxIds: [fr], seenTaxIds: [de] }],
+])('81u %s', async (_, options, patch) => {
+  const { result, update } = await run(options);
+  expect(update.mock.calls).toStrictEqual([['7', patch]]);
+  expect(result).toMatchObject({ status: 'saved', customer: { id: '7', taxIds: patch.taxIds } });
+});
+
+test.each<[string, Run, string]>([
+  ['row 3: a listed ID the sale never had', { stored: { taxIds: [de, ref] }, taxIds: { seen: [de], sale: [de, fr] } }, 'taxIds'],
+  ['row 4: an unlisted ID', { stored: { taxIds: [de], unlistedTaxIds: [ref] }, taxIds: { seen: [de], sale: [de, fr] } }, 'taxIdsHidden'],
+  ['row 5: a list the till refuses to show', { stored: { taxIds: [ref, ref] }, taxIds: { seen: [], sale: [de] } }, 'taxIdsHidden'],
+  ['row 11: another address keeps the IDs back too', { stored: { ...reno, taxIds: [de] }, seen: oslo, sale: leeds, taxIds: { seen: [de], sale: [fr] } }, 'different'],
+  ['row 12: an unseen ID keeps the address back too', { stored: { ...reno, taxIds: [de, ref] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } }, 'taxIds'],
+  ['row 15: the cashier left during the read', { stored: { taxIds: [de] }, taxIds: { seen: [de], sale: [fr] }, live: () => false }, 'left'],
+])('81u %s: nothing is written', async (_, options, status) => {
+  const { result, update } = await run(options);
+  expect(result).toEqual({ status });
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('81u row 7: the same number with spaces, a prefix and small letters needs no write', async () => {
+  const { result, held, update } = await run({ stored: { taxIds: [{ ...de, value: '123456789' }] },
+    taxIds: { seen: [], sale: [{ type: 'eu_vat', value: 'de 123 456 789', country: 'de' }] } });
+  expect(result).toEqual({ status: 'saved', customer: held });
+  expect(update).not.toHaveBeenCalled();
+});
+
+test.each<[string, CustomerTaxId[], TaxIdLists]>([
+  ['row 14: in its list', [], { taxIds: [de] }],
+  ['row 14b: in another field', [fr], { taxIds: [fr], unlistedTaxIds: [de] }],
+])('81u %s: an ID the store still holds after the update is told', async (_, sale, answer) => {
+  const { result, held, update } = await run({ stored: { taxIds: [de] }, taxIds: { seen: [de], sale }, answer });
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [de] }]]);
+  expect(result).toEqual({ status: 'kept', customer: { ...held, ...answer } });
 });
