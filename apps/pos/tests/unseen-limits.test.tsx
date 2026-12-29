@@ -62,7 +62,7 @@ test('a price left behind by a quick filter gets a chip with an ×, once the qui
   press('filter-pill-remove-categories');
   expect(lit('deal')).toBe('false');
   expect(limits()).toEqual(['Price up to $4.00']);
-  expect(screen.getByTestId('filter-limit-remove-price').getAttribute('aria-label')).toBe('Remove');
+  expect(screen.getByTestId('filter-limit-remove-price').getAttribute('aria-label')).toBe('Remove filter: Price up to $4.00');
   // Its text does nothing; only the × takes it off.
   press('filter-limit-price');
   expect(tiles()).toEqual([84]);

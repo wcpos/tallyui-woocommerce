@@ -1255,6 +1255,83 @@ test('an answer without Card during an open payment takes the Card tile away, an
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
 }, 20_000);
 
+/** The amount, and what the pane says of a method that went (undefined: nothing). */
+const afterGone = () => [text('checkout-entry'), screen.queryByTestId('checkout-method-gone')?.textContent];
+const goneText = (from: string, to: string) =>
+  `${from} was removed from the payment methods, so this payment was changed to ${to}. Press a payment method before typing an amount.`;
+/** A key of the keyboard, typed on the pane that has the focus; false when the pane used it or swallowed it. */
+const typeOnPane = (key: string) => {
+  expect(document.activeElement).toBe(screen.getByTestId('checkout-tender'));
+  return fireEvent.keyDown(document.activeElement!, { key });
+};
+/** Card is picked, then the store's answer takes it away: the pane changed to Cash by itself. */
+async function cardGone() {
+  localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
+  const till = await checkoutBeforeAnswer([cashRow, off(cardRow)]);
+  fireEvent.click(screen.getByTestId(CARD_TILE));
+  await till.answer();
+  expect(tiles()).toEqual([CASH_TILE]);
+  return till;
+}
+
+test('#908 row 1 keys typed after Card went leave the amount, and the pane says why', async () => {
+  await cardGone();
+  expect([typeOnPane('5'), typeOnPane('Backspace')]).toEqual([false, false]);
+  expect(afterGone()).toEqual(['$3.00', goneText('Card', 'Cash')]);
+  expect(screen.getByTestId('checkout-method-gone').getAttribute('role')).toBe('alert');
+}, 20_000);
+
+test.each([
+  { row: '2 the selected Cash tile', button: CASH_TILE, pressed: '$3.00', key: '5', amount: '$0.05' },
+  { row: '3 the drawn 5', button: 'checkout-keypad-key-5', pressed: '$0.05', key: '0', amount: '$0.50' },
+  { row: '4 Exact', button: 'checkout-quick-exact', pressed: '$3.00', key: '0', amount: '$30.00' },
+])('#908 row $row lets the keyboard type again', async ({ button, pressed, key, amount }) => {
+  await cardGone();
+  typeOnPane('5');
+  expect(afterGone()).toEqual(['$3.00', goneText('Card', 'Cash')]);
+  fireEvent.click(screen.getByTestId(button));
+  expect(afterGone()).toEqual([pressed, undefined]);
+  typeOnPane(key);
+  expect(afterGone()).toEqual([amount, undefined]);
+}, 20_000);
+
+test('#908 row 5 Take needs no other press first', async () => {
+  const { send } = await cardGone();
+  expect(afterGone()).toEqual(['$3.00', goneText('Card', 'Cash')]);
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  expect(screen.queryByTestId('checkout-method-gone')).toBeNull();
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'cash', amountMinor: 300 })]);
+}, 20_000);
+
+test('#908 rows 6 and 7 Cash went: digits do nothing, and the Terminal reference field still takes them', async () => {
+  const { answer } = await checkoutBeforeAnswer([off(cashRow), cardRow]);
+  await answer();
+  typeOnPane('5');
+  expect(afterGone()).toEqual(['$3.00', goneText('Cash', 'Card')]);
+  const field = screen.getByLabelText('Terminal reference') as HTMLInputElement;
+  expect(fireEvent.keyDown(field, { key: '7' })).toBe(true);
+  fireEvent.change(field, { target: { value: '7' } });
+  expect(field.value).toBe('7');
+  expect(afterGone()).toEqual(['$3.00', goneText('Cash', 'Card')]);
+}, 20_000);
+
+test('#908 row 8 an answer that keeps the chosen method stops no key', async () => {
+  const { answer } = await checkoutBeforeAnswer([cashRow, cardRow]);
+  await answer();
+  typeOnPane('5');
+  expect(afterGone()).toEqual(['$0.05', undefined]);
+}, 20_000);
+
+test('#908 row 9 the notice ends with its checkout', async () => {
+  await cardGone();
+  expect(afterGone()).toEqual(['$3.00', goneText('Card', 'Cash')]);
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  fireEvent.click(await screen.findByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
+  typeOnPane('5');
+  expect(afterGone()).toEqual(['$0.05', undefined]);
+}, 20_000);
+
 test.each([
   { name: '1 Cash keeps $10 when Card goes', addCard: false },
   { name: '2 Cash keeps $10 when Card appears', addCard: true },
@@ -2049,10 +2126,13 @@ describe.each([{ multi: false }, { multi: true }])('split: $multi', ({ multi }) 
   }, 20_000);
 });
 
+// $3.00 is due here. After the pane itself changed the method the rest of the scan does nothing (#908).
 test.each([
-  { how: "the store's answer takes the picked Card away", rows: [cashRow, off(cardRow)], tile: CARD_TILE, again: false },
-  { how: 'Try again brings the pane back', rows: [off(cashRow), off(cardRow)], tile: CASH_TILE, again: true },
-])('#876 row 4 a scan is cleared when, half way, $how', async ({ rows, tile, again }) => {
+  { how: "the store's answer takes the picked Card away", rows: [cashRow, off(cardRow)], tile: CARD_TILE, again: false,
+    does: 'leaves the amount', typed: { ...plain, amount: '$3.00' }, ended: { ...plain, amount: '$3.00' }, notice: goneText('Card', 'Cash') },
+  { how: 'Try again brings the pane back', rows: [off(cashRow), off(cardRow)], tile: CASH_TILE, again: true,
+    does: 'is cleared', typed: { ...fifteen, change: 'Change $12.00' }, ended: cleared, notice: undefined },
+])('#876 row 4 a scan $does when, half way, $how', async ({ rows, tile, again, typed, ended, notice }) => {
   localStorage.setItem('tallywoo.payment_methods.v1', JSON.stringify({ [`${home}/wp-json/wcpos/v2`]: APP_PAYMENT_METHODS }));
   const { answer, change } = await checkoutBeforeAnswer(rows);
   fireEvent.click(screen.getByTestId(tile));
@@ -2067,10 +2147,11 @@ test.each([
   }
   expect(tiles()).toEqual([CASH_TILE]);
   typeKeys('01500', 5);
-  // $3.00 is due here.
-  expect(shown()).toEqual({ ...fifteen, change: 'Change $12.00' });
+  expect(shown()).toEqual(typed);
+  expect(afterGone()[1]).toBe(notice);
   advance(WEDGE_END_OF_SCAN_MS);
-  expect(shown()).toEqual(cleared);
+  expect(shown()).toEqual(ended);
+  expect(afterGone()[1]).toBe(notice);
 }, 20_000);
 
 /** A scan's $15.00 stands for the $12.00 of the single pane; `sale` lets a test add to it as the till does. */

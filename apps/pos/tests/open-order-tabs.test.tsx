@@ -22,7 +22,7 @@ import { Toaster } from '../components/toaster';
 import { dismissToast } from '../lib/toast/toast';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
-import { moreThanAddress } from '../lib/sale/typed-address';
+import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress } from '../lib/sale/typed-address';
 import { openAddMenuItem } from './cart-head-helpers';
 import { classesOf } from './classes-of';
 
@@ -368,9 +368,9 @@ function expectBlankCart() {
 }
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
 
-function taxedTill() {
+function taxedTill(more: Partial<SaleScreenProps> = {}) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
-  render(<><SaleScreen {...props} {...taxed} /><Toaster /></>);
+  render(<><SaleScreen {...props} {...taxed} {...more} /><Toaster /></>);
 }
 
 test('81c row 1: + on a blank cart with a typed address starts a clean sale and parks nothing', async () => {
@@ -630,6 +630,169 @@ test('#873: a discount, a coupon and a note count as more than the address; a bl
   expect(moreThanAddress({ ...none, discounts: [{ id: 'd', type: 'fixed', value: 100, amountMinor: 100 }] })).toBe(true);
   expect(moreThanAddress({ ...none, coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] })).toBe(true);
   expect(moreThanAddress({ ...none, note: 'Ring' })).toBe(true);
+});
+
+const toPark = (what: string) => `This sale has ${what} but no products yet. Add a product to park it.`;
+const DISCOUNT_ONLY = 'This sale has a discount but no products yet. Add a product, or press + to clear it.';
+const pressParked = () => act(async () => { fireEvent.click(parkedTabs()[0]); });
+/** A till with one sale parked and a blank cart. */
+async function parkedTill() {
+  taxedTill();
+  addTile(80);
+  await plus();
+  expect(parkedTabs()).toHaveLength(1);
+}
+/** A 10 % order discount left on the sale by a product that went in for it and out again. */
+function leaveDiscount() {
+  addTile(80);
+  openAddMenuItem('discount');
+  const form = within(screen.getByRole('group', { name: 'Order discount' }));
+  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
+  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  expect(checkout()).toBe('Checkout $9.90');
+  removeLine('Espresso');
+  expectBlankCart();
+}
+
+function removeFee() {
+  fireEvent.click(screen.getByRole('button', { name: /^Extra, .*actions$/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Extra' }));
+  expect(screen.queryByTestId('cart-fee-0')).toBeNull();
+}
+
+test.each<[string, () => void, string, string, () => Promise<void>]>([
+  ['1: a parked sale does not take the place of a fee', addFee, 'cart-fee-0', 'a fee', pressParked],
+  ['2: + does not clear a fee', addFee, 'cart-fee-0', 'a fee', plus],
+  ['3: Alt+N does not clear a fee', addFee, 'cart-fee-0', 'a fee', altN],
+  ['2: + does not clear a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', plus],
+  ['2: + does not clear a note', addNote, 'cart-note-row', 'a note', plus],
+  ['4: a parked sale does not take the place of a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', pressParked],
+  ['5: a parked sale does not take the place of a note', addNote, 'cart-note-row', 'a note', pressParked],
+])('885 row %s, and says so', async (_, add, entry, what, press) => {
+  await parkedTill();
+  add();
+  act(() => dismissToast());
+  const expectKept = () => {
+    expect(within(screen.getByTestId(entry)).getByText('Extra')).toBeTruthy();
+    expectBlankCart();
+    expect(parkedTabs()).toHaveLength(1);
+  };
+  expectKept();
+  await press();
+  await warned(toPark(what));
+  expectKept();
+  // With a product it parks, as the sentence says.
+  addTile(80);
+  await plus();
+  expect(parkedTabs()).toHaveLength(2);
+  expect(screen.queryByTestId(entry)).toBeNull();
+}, 20_000);
+
+test('885 row 6: a parked sale does not take the place of a discount whose product was removed', async () => {
+  await parkedTill();
+  leaveDiscount();
+  act(() => dismissToast());
+  await pressParked();
+  await warned(DISCOUNT_ONLY);
+  expect(parkedTabs()).toHaveLength(1);
+  expectBlankCart();
+  addTile(80);
+  expect(checkout()).toBe('Checkout $9.90');
+}, 20_000);
+
+test.each([['7: +', plus], ['7a: Alt+N', altN]])('885 row %s clears a discount whose product was removed, and says so', async (_, press) => {
+  await parkedTill();
+  leaveDiscount();
+  act(() => dismissToast());
+  await press();
+  await warned('Cleared from the empty sale: a discount.');
+  expect(parkedTabs()).toHaveLength(1);
+  addTile(80);
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+test('885 row 7c: + clears a tax exempt mark that is all there is, without a word', async () => {
+  taxedTill({ capabilities: { orderCreate: 14, taxExempt: true } });
+  addTile(80);
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.click(screen.getByTestId('order-details-tax-exempt-switch'));
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  expect(checkout()).toBe('Checkout $10.00');
+  removeLine('Espresso');
+  expectBlankCart();
+  act(() => dismissToast());
+  await plus();
+  expect(screen.queryByTestId('warning-toast')).toBeNull();
+  expect(parkedTabs()).toEqual([]);
+  addTile(80);
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+test('885 row 8: a discount beside a fee and a note is named with them, and neither a parked sale nor + clears it', async () => {
+  await parkedTill();
+  leaveDiscount();
+  addFee();
+  addNote();
+  for (const press of [pressParked, plus]) {
+    act(() => dismissToast());
+    await press();
+    await warned(toPark('a fee, a discount and a note'));
+    expect(screen.getByTestId('cart-fee-0')).toBeTruthy();
+    expect(screen.getByTestId('cart-note-row').textContent).toBe('Extra');
+    expect(parkedTabs()).toHaveLength(1);
+    expectBlankCart();
+  }
+  // $10.00 less 10 %, the $2.00 fee, and 10 % tax on the $11.00.
+  addTile(80);
+  expect(checkout()).toBe('Checkout $12.10');
+}, 20_000);
+
+test('885 row 9: Undo of a void does not take the place of a fee; the voided sale is parked', async () => {
+  taxedTill();
+  addTile(80);
+  act(() => dismissToast());
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.click(screen.getByTestId('order-details-void'));
+  addFee();
+  expect(parkedTabs()).toEqual([]);
+  await act(async () => { fireEvent.click(within(screen.getByTestId('success-toast')).getByTestId('toast-action')); });
+  await warned(toPark('a fee'));
+  expect(screen.getByTestId('cart-fee-0')).toBeTruthy();
+  expectBlankCart();
+  expect(parkedTabs()).toHaveLength(1);
+  removeFee();
+  await pressParked();
+  await waitFor(() => expect(screen.getByLabelText('Edit quantity of Espresso')).toBeTruthy());
+  expect(parkedTabs()).toEqual([]);
+}, 20_000);
+
+test('885 row 10: a parked sale opens once the fee is taken off again', async () => {
+  await parkedTill();
+  addFee();
+  removeFee();
+  act(() => dismissToast());
+  await pressParked();
+  await waitFor(() => expect(screen.getByLabelText('Edit quantity of Espresso')).toBeTruthy());
+  expect(parkedTabs()).toEqual([]);
+  expect(screen.queryByTestId('warning-toast')).toBeNull();
+}, 20_000);
+
+test('885 row 11: the sentences name what is there, in one order', () => {
+  const none = { discounts: [], note: ' \n' };
+  const fee = {} as NonNullable<Parameters<typeof heldWithoutProducts>[0]['fees']>[number];
+  const shipping = [{}] as Parameters<typeof heldWithoutProducts>[0]['shipping'];
+  const discount = { id: 'd', type: 'fixed' as const, value: 100, amountMinor: 100 };
+  const coupon = { code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 };
+  const toClear = (what: string) => `This sale has ${what} but no products yet. Add a product, or press + to clear them.`;
+  expect(heldWithoutProducts(none, false)).toBeNull();
+  expect(heldWithoutProducts({ ...none, fees: [fee, fee] }, false)).toBe(toPark('fees'));
+  expect(heldWithoutProducts({ ...none, fees: [fee], shipping }, false)).toBe(toPark('a fee and shipping'));
+  expect(heldWithoutProducts({ ...none, discounts: [discount], coupons: [coupon] }, false)).toBe(toClear('a discount and a coupon'));
+  expect(heldWithoutProducts({ ...none, coupons: [coupon, coupon] }, false)).toBe(toClear('coupons'));
+  expect(clearedWithoutProducts(none)).toBeUndefined();
+  expect(clearedWithoutProducts({ discounts: [discount, discount], coupons: [coupon] })).toBe('Cleared from the empty sale: discounts and a coupon.');
 });
 
 // v2 cart/tabs.tsx:156-161 closeList: the list closing hands focus back to the strip's active tab.

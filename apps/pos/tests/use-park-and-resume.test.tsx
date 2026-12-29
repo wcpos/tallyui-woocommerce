@@ -65,16 +65,21 @@ afterEach(async () => {
   await db.remove();
 });
 
-async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey }: {
+async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons }: {
   productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>; newSale?: () => string | null; heldCartKey?: string;
+  /** On the first sale, by hand: the builder prices a coupon only on lines. */
+  coupons?: ReturnType<typeof useSale>['order']['coupons'];
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
   const parkedRenders: ParkedCart[][] = [];
   const say = vi.fn(sayAtTill);
+  let firstId: string | undefined;
   const { result, unmount } = renderHook(() => {
     const { sale: real, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } }));
     const sale = { ...real, ...(applyCoupon ? { applyCoupon } : {}), ...(newSale ? { newSale } : {}) };
+    firstId ??= real.order.id;
+    if (coupons && real.order.id === firstId) sale.order = { ...real.order, coupons };
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
@@ -153,6 +158,22 @@ test('a failed park returns the failure without closing the till message', async
   vi.spyOn(collection, 'insert').mockRejectedValue(new Error('disk full'));
   expect(await press(() => result.current.park())()).toBe('disk full');
   expect(say).not.toHaveBeenCalledWith(undefined);
+});
+
+const COUPON = { coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] };
+
+test('885 row 7b: park clears a sale with only a coupon, and the till says so', async () => {
+  const { result } = await setup([], COUPON);
+  const { id } = result.current.sale.order;
+  expect(await press(() => result.current.park())()).toBeNull();
+  expect(result.current.sale.order.id).not.toBe(id);
+  expect([said(), await stored()]).toEqual([['Cleared from the empty sale: a coupon.'], []]);
+});
+
+test('885: a sale with only a coupon that could not be left is not said to be cleared', async () => {
+  const { result } = await setup([], { ...COUPON, newSale: () => SALE_SAVING });
+  expect(await press(() => result.current.park())()).toBe('The open sale could not be left. Try again in a moment.');
+  expect(said()).toEqual([]);
 });
 
 test('P1: a resume that breaks leaves the parked sale stored beside the open one', async () => {
@@ -667,6 +688,20 @@ test('D3: the refusal of a draft is the answer, and both sales are kept', async 
   expect(await press(() => result.current.resume('draft'))()).toBe('That parked sale is in another currency');
   await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
   expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
+});
+
+test('885 row 12: opening a stored draft is refused while the open sale holds only a fee', async () => {
+  const { result, lines, addColdBrew, draftIds } = await setupDrafts([draftOf('draft')]);
+  act(() => { result.current.sale.addFee({ name: 'Service', amountMinor: 500 }); });
+  const { id } = result.current.sale.order;
+  expect(await press(() => result.current.resume('draft'))()).toBe('This sale has a fee but no products yet. Add a product to park it.');
+  expect(result.current.sale.order).toMatchObject({ id, fees: [{ name: 'Service', amountMinor: 500 }] });
+  expect(await draftIds()).toEqual(['draft']);
+  await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['draft']));
+  // The sentence's way forward works: with a product the open sale is parked and the draft opens.
+  addColdBrew();
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
 });
 
 test('81t row 23: a new default customer waits while the blank sale has typed tax ids', async () => {

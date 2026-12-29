@@ -315,9 +315,12 @@ export function* restoreCart(
   if (typedIds && customerMeant && !customerDiffers()) {
     // Removed ids: an empty list changes nothing on a customer without ids, and the store would copy the profile's. So one is put
     // on and taken off, in one step: no render shows it.
-    const back = typedIds.length ? sale.setTaxIds(typedIds) : sale.setTaxIds([{ type: 'other', value: '-' }]) && sale.setTaxIds([]);
-    if (back) sale = yield;
-    else problems.push('The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.');
+    const placed = !typedIds.length && sale.setTaxIds([{ type: 'other', value: '-' }]);
+    const back = (placed || typedIds.length > 0) && sale.setTaxIds(typedIds);
+    if (!back) problems.push('The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.');
+    // Put on but not taken off: the customer is set again, so the placeholder never reaches the store as their tax ID.
+    if (placed && !back) sale.setCustomer(customerMeant);
+    if (placed || back) sale = yield;
   }
   // Typed on the sale, not the customer's: they come back after the last setCustomer, which drops them, and without a refused customer.
   const typed = parked.addresses;
