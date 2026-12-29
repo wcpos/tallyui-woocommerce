@@ -15,9 +15,10 @@ export function notSentLines(order: PosOrder | undefined): string[] {
   if (order.localWarnings?.some(warning => warning.code === 'payment_reference_dropped')) {
     lines.push("The terminal's payment reference couldn't be kept; the payment is recorded without it.");
   }
-  const { taxIds, meta, skuLineIds, virtualLineIds, downloadableLineIds } = extrasNotSent(order);
+  const { taxIds, taxIdsRemoval, meta, skuLineIds, virtualLineIds, downloadableLineIds } = extrasNotSent(order);
   const names = (ids: string[]) => order.lines.filter(line => ids.includes(line.id)).map(line => line.name).join(', ');
   if (taxIds) lines.push("The customer's tax IDs couldn't be sent to the store.");
+  if (taxIdsRemoval) lines.push("The tax IDs removed from this sale couldn't be removed from the store's order.");
   const { customer } = order;
   const hasAddress = [customer?.billing, customer?.shipping].some(address => address && Object.values(address).some(Boolean));
   // Without a code-only coupon nothing was left out: a sale without an address goes in an older form too.

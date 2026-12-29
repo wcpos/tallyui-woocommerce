@@ -216,6 +216,65 @@ test('before Split the lines are as they were: a quantity, a total and nothing t
   expect(screen.getByTestId(`checkout-order-line-${idOf('Cold Brew')}`).textContent).toBe('Cold Brew$4.00');
 }, 20_000);
 
+/** Takes `percent` off a line, or off the order when `on` is null, in the cart. */
+function takeOffPercent(on: string | null, percent: number) {
+  let refused: string | null = 'not applied';
+  act(() => { refused = till.real!.applyDiscount(on === null ? null : idOf(on), { type: 'percentage', value: percent }); });
+  expect(refused).toBeNull();
+}
+/** What the cart prints as the line's total: the struck amount, where there is one, then the total. */
+const cartTotal = (name: string) => within(screen.getAllByTestId('cart-line-block').find(block => within(block).queryByText(name))!)
+  .getByTestId('cart-line-total').textContent;
+const lineText = (name: string) => text(`checkout-order-line-${idOf(name)}`);
+const struck = (name: string) => screen.queryByTestId(`checkout-order-line-${idOf(name)}-original`);
+
+// The money table of #896. A line is its struck amount, or none, and its total.
+test.each([
+  ['1: nothing off', undefined, 0, [undefined, '$6.00'], [undefined, '$4.00'], '$10.00'],
+  ['2: 10% off the Cold Brew', 'Cold Brew', 10, [undefined, '$6.00'], ['$4.00', '$3.60'], '$9.60'],
+  ['3: 10% off the order', null, 10, ['$6.00', '$5.40'], ['$4.00', '$3.60'], '$9.00'],
+  ['4: 100% off the Cold Brew', 'Cold Brew', 100, [undefined, '$6.00'], ['$4.00', '$0.00'], '$6.00'],
+] as const)('line totals %s: the checkout prints what the cart printed', async (_row, on, percent, espresso, coldBrew, sale) => {
+  await openCart({ capabilities: CHARGES });
+  if (on !== undefined) takeOffPercent(on, percent);
+  const lines = [['Espresso', '× 2', espresso], ['Cold Brew', '', coldBrew]] as const;
+  for (const [name, , [before = '', total]] of lines) expect(cartTotal(name)).toBe(before + total);
+  await openCheckout();
+  for (const [name, quantity, [before, total]] of lines) {
+    expect(lineText(name)).toBe(`${name}${quantity}${before ?? ''}${total}`);
+    expect(struck(name)?.textContent).toBe(before);
+    if (before === undefined) continue;
+    expect(struck(name)!.getAttribute('aria-label')).toBe(`Before discount ${before}`);
+    expect(classesOf(`checkout-order-line-${idOf(name)}-original`)).toContain('line-through');
+  }
+  expect(due()).toBe(sale);
+}, 20_000);
+
+test('at 390 a paid line shows its total after the discount, and the amount before it struck', async () => {
+  const resize = await openCart({ capabilities: CHARGES });
+  takeOffPercent('Cold Brew', 10);
+  await openCheckout();
+  toPhone(resize);
+  byCard();
+  openPicks(PHONE);
+  expect(row('Cold Brew').queryByText('$3.60 each')).not.toBeNull();
+  expect(struck('Cold Brew')).toBeNull();
+  pickAll('Cold Brew');
+  await take();
+  expect(legs()).toEqual([{ methodId: 'pos_card', amountMinor: 360, units: { [idOf('Cold Brew')]: 1 } }]);
+  openPicks(PHONE);
+  expect(lineText('Cold Brew')).toBe('Cold Brew1 of 1 paid · Card× 1$4.00$3.60');
+  expect(struck('Cold Brew')?.textContent).toBe('$4.00');
+}, 20_000);
+
+test('a line at 100% off can be picked', async () => {
+  await openCart({ capabilities: CHARGES });
+  takeOffPercent('Cold Brew', 100);
+  await openCheckout();
+  openPicks();
+  expect(units('Cold Brew')).toBe('0 of 1');
+}, 20_000);
+
 test('at 1024 the lines beside the tender pick, and the pane has no list of its own', async () => {
   await checkout();
   openPicks();
@@ -660,6 +719,58 @@ test.each(CLOSES)('at 390 the keyboard works again once the list was closed by %
   await close();
   expect(screen.queryByTestId('tender-pick-list')).toBeNull();
   expect(enter('keyboard', key)).toBe(amount);
+}, 20_000);
+
+/** The sale with one card payment of `amountMinor` that nobody has settled yet. */
+const layPending = (amountMinor: number) => lay({ order: { ...till.real!.order, payments: [{ id: crypto.randomUUID(), method: 'external',
+  methodId: 'pos_card', amountMinor, status: 'pending', takenAt: new Date().toISOString() }] } });
+/** The keypad is the library's rule and the keyboard is our copy of it: each state, the amount shown before the key, and the one after it. */
+const EDITS: [string, () => void, string | undefined, string][] = [
+  ['cash, nothing touched', () => {}, '$10.00', '$1.00'],
+  ['cash with a pick', () => { openPicks(); pickOne(); }, '$3.00', '$0.30'],
+  ['card with a pick', () => { byCard(); openPicks(); pickOne(); }, undefined, '$1.00'],
+  ['a plan', () => { press('tender-split-chip'); press('tender-split-even-2'); }, '$5.00', '$0.50'],
+  ['a returned item', () => {
+    openPicks();
+    pickOne();
+    const { order } = till.real!;
+    lay({ order: { ...order, lineItems: order.lineItems.map(line => line.name === 'Cold Brew' ? { ...line, unitPriceMinor: -400 } : line) } });
+  }, undefined, '$1.00'],
+  ['money in motion', () => layPending(300), '$7.00', '$0.70'],
+];
+test.each(EDITS.flatMap(([state, steps, before, after]) => WAYS.map(way => [state, way, after, steps, before] as const)))(
+  '#903: %s, Backspace by %s leaves %s', async (_state, way, after, steps, before) => {
+    await checkout();
+    steps();
+    if (before) expect(text('tender-entry-amount')).toBe(before);
+    expect(enter(way, 'backspace')).toBe(after);
+  }, 20_000);
+
+test.each(WAYS)('#903: a percent takes its own digits, also when less money than the number is left, by %s', async way => {
+  await checkout();
+  layPending(970);
+  press('tender-split-chip');
+  press('tender-percent');
+  press('tender-percent-50');
+  enter(way, 'backspace');
+  // 50 less its last digit. The $0.30 that can still be paid is a smaller number than 50.
+  expect(text('tender-entry-hint')).toBe('5 % of $0.30 · type another share');
+}, 20_000);
+
+test('a scan that begins with a digit right after a pick clears the amount and says so', async () => {
+  await checkout();
+  // Row 21's state: a digit goes on from the picked amount, so the first key of the scan sets the amount before it types.
+  byCard();
+  press('tender-quick-balance');
+  press('tender-method-pos_cash');
+  openPicks();
+  pickOne();
+  expect(text('tender-entry-amount')).toBe('$3.00');
+  holdClock();
+  scan('split-tender', '5ABCDEFGH');
+  await scanEnter('split-tender');
+  expect(text('tender-entry-amount')).toBe('$0.00');
+  expect(text('checkout-scan-cleared')).toBe(SCAN_CLEARED);
 }, 20_000);
 
 test('pickableUnits: a whole, positive quantity less its paid units, on a line that is not a return', () => {

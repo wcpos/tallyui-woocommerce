@@ -15,6 +15,7 @@ import { drawerFigureText, drawerVerbs, sheetMoney } from '../lib/cashier/sheet-
 import { signOutQuestion, startCountThen } from '../lib/cashier/sign-out-question';
 import { inCartCounts } from '../lib/catalogue/tile-words';
 import { needsAnyPick } from '../lib/catalogue/variation-match';
+import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import { useIsSaleSplit } from '../lib/layout/wide';
 import { closeBeforeSwitching, useRegister } from '../lib/register/register-context';
@@ -49,7 +50,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { typedAddress } from '../lib/sale/typed-address';
+import { typedOnSale } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -101,7 +102,8 @@ import { LedgerPane } from './ledger-pane';
 import { PosPhoneTabBar } from './pos-phone-tab-bar';
 
 // Stores without a capabilities read stay on order.create v3 (no fees, shipping or custom lines).
-const DEFAULT_CAPABILITIES = { orderCreate: 3 } as const;
+// The connector gives customerTaxIdsCopied for every store, read or not; without it removed tax IDs lose their mark.
+const DEFAULT_CAPABILITIES = { orderCreate: 3, customerTaxIdsCopied: true } as const;
 
 export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
   storeTax?: StoreReceiptTax;
@@ -316,7 +318,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const phoneLayout = !split;
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
-  const canStartNew = cartChords && (hasLines || typedAddress(sale.order));
+  const canStartNew = cartChords && (hasLines || typedOnSale(sale.order));
+  const storeCountry = useCatalogue().catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
   const chordBusy = useRef(false);
@@ -509,7 +512,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
-            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} save={saveToCustomer} /> : null}
+            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} storeCountry={storeCountry} save={saveToCustomer} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
             checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}

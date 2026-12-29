@@ -180,7 +180,7 @@ type Customer = ParkedCart['customer'];
 function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreate = 2, accepted = Infinity, customerTaxIdsCopied, taxContextFor }: {
   orderCreate?: number; accepted?: number; customerTaxIdsCopied?: true; taxContextFor?: ReturnType<typeof saleTaxContexts>;
 } = {}) {
-  const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
+  const onSale = (customer: Customer) => customer?.taxIds?.length && customerTaxIdsCopied && !customer.taxIdSource ? { ...customer, taxIdSource: 'customer' } : customer ?? null;
   const { result, rerender } = renderHook(({ defaultCustomer }: { defaultCustomer?: Customer }) => useSale({ currency: 'USD' }, {
     registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customerTaxIdsCopied }, defaultCustomer, taxContextFor,
   }), {
@@ -194,7 +194,8 @@ function resumeWithLateDefault(parkedFor: Customer, late: Customer, { orderCreat
   const steps = restoreCart(given(result.current), { ...cart, ...(parkedFor ? { customer: parkedFor } : {}) }, products, traits, 'USD');
   act(() => { steps.next(given(result.current)); });
   const before = result.current;
-  expect(before.order.customer).toStrictEqual(onSale(parkedFor));
+  // Ids typed on the sale are not the customer's: the customer comes without them first.
+  expect(before.order.customer).toStrictEqual(onSale(parkedFor?.taxIdSource ? gee : parkedFor));
   if (late) {
     // A guest sale has its first line by now, which keeps the default customer out: there the customer is put on by hand.
     if (parkedFor) rerender({ defaultCustomer: late });
@@ -283,13 +284,13 @@ test.each<[string, NonNullable<Customer>, string | null]>([
   }
 });
 
-test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v8 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v9 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(8);
+    expect(parkedCartSchema.version).toBe(9);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -352,9 +353,11 @@ test("parkCart keeps the order's coupon codes in order", () => {
 });
 
 test('a v2 parked cart migrates to v3 unchanged', async () => {
-  const v2Properties: Record<string, unknown> = { ...parkedCartSchema.properties };
+  const v2Properties = JSON.parse(JSON.stringify(parkedCartSchema.properties));
   delete v2Properties.coupons;
   delete v2Properties.currency;
+  delete v2Properties.customer.properties.taxIds;
+  delete v2Properties.customer.properties.taxIdSource;
   const v2Schema = { ...parkedCartSchema, version: 2, properties: v2Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_coupons_migration', multiInstance: false, storage };
@@ -433,6 +436,8 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
   delete fields.fees.items.properties.percent;
   delete fields.fees.items.properties.amountIncludesTax;
   delete fields.shipping.items.properties.amountIncludesTax;
+  delete fields.customer.properties.taxIds;
+  delete fields.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_prices_migration', multiInstance: false, storage };
   const parked = parkCart(orderFixture());
@@ -959,10 +964,12 @@ test('a flagged item the sale will not put back is reported, and the next line f
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
 });
 
-test('a v5 cart with a custom line migrates to v8 unchanged', async () => {
+test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
   delete v5Schema.properties.addresses;
+  delete v5Schema.properties.customer.properties.taxIds;
+  delete v5Schema.properties.customer.properties.taxIdSource;
   delete v5Schema.properties.lines.items.properties.custom.properties.virtual;
   delete v5Schema.properties.lines.items.properties.custom.properties.downloadable;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
@@ -980,7 +987,7 @@ test('a v5 cart with a custom line migrates to v8 unchanged', async () => {
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(8);
+    expect(parked_carts.schema.version).toBe(9);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
   } finally {
@@ -988,11 +995,12 @@ test('a v5 cart with a custom line migrates to v8 unchanged', async () => {
   }
 });
 
-test('#626: a v6 cart whose customer has addresses migrates to v8 unchanged and restores', async () => {
+test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and restores', async () => {
   const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v6Schema.version = 6;
   delete v6Schema.properties.addresses;
   delete v6Schema.properties.customer.properties.taxIds;
+  delete v6Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_tax_ids_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, billing, shipping } });
@@ -1008,7 +1016,7 @@ test('#626: a v6 cart whose customer has addresses migrates to v8 unchanged and 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(8);
+    expect(parked_carts.schema.version).toBe(9);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     const { order, problems } = restore(carts[0].toJSON() as ParkedCart);
@@ -1170,10 +1178,117 @@ test('an address the sale will not take is reported, and the rest of the cart is
   expect(result.current.order.totalMinor).toBe(330);
 });
 
-test('a v7 cart migrates to v8 unchanged, and v8 stores typed addresses', async () => {
+const typedId = [{ type: 'eu_vat', value: 'DE999999999', country: 'DE' }];
+const REMOVED = { ...gee, taxIdSource: 'sale' as const };
+const TYPED = { ...REMOVED, taxIds: typedId };
+const copies = { customerTaxIdsCopied: true as const };
+
+/** One Espresso for this customer, parked: with their own tax ids, or with `changed` in their place. */
+function parkedWithIds(customer: ParkedCart['customer'], changed?: typeof typedId) {
+  const { result } = restore(undefined, products, 14, customer, byBilling, copies);
+  act(() => result.current.add(espressoEntry, traits));
+  if (changed) act(() => { expect(result.current.setTaxIds(changed)).toBe(true); });
+  return parkCart(result.current.order);
+}
+
+/** The cart as the till's database gives it back. */
+async function stored(parked: ParkedCart) {
+  const db = await createRxDatabase({
+    name: `parked_typed_ids_${crypto.randomUUID()}`, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    await parked_carts.insert(parked);
+    return (await parked_carts.findOne(parked.id).exec())!.toJSON() as ParkedCart;
+  } finally {
+    await db.remove();
+  }
+}
+
+test.each<[string, ParkedCart['customer'], typeof typedId | undefined, ParkedCart['customer'], object]>([
+  ['18: typed ids', { ...gee, taxIds }, typedId, TYPED, TYPED],
+  ['18: typed ids for a customer without any', gee, typedId, TYPED, TYPED],
+  ['19: removed ids', { ...gee, taxIds }, [], REMOVED, REMOVED],
+  ["20: the customer's own ids", { ...gee, taxIds }, undefined, { ...gee, taxIds }, { ...gee, taxIds, taxIdSource: 'customer' }],
+])('81t row %s come back from the database as they were parked', async (_, customer, changed, inCart, onSale) => {
+  const cart = await stored(parkedWithIds(customer, changed));
+  // Strict: a cart with the customer's own ids has no taxIdSource.
+  expect(cart.customer).toStrictEqual(inCart);
+  const { order, problems } = restore(cart, products, 14, undefined, byBilling, copies);
+  expect(problems).toEqual([]);
+  // Strict: nothing is left of the id that is put on and off again for removed ids.
+  expect(order.customer).toStrictEqual(onSale);
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(order.totalMinor).toBe(330);
+});
+
+test.each<[string, Customer, Customer]>([
+  ['another customer, typed ids', TYPED, walkIn],
+  ['the same customer with own ids, typed ids', TYPED, { ...gee, taxIds: otherIds }],
+  ['the same customer with own ids, removed ids', REMOVED, { ...gee, taxIds: otherIds }],
+])('81t row 21: a late default customer leaves the ids of the parked sale: %s', (_, parkedFor, late) => {
+  const { order, problems, expected } = resumeWithLateDefault(parkedFor, late, copies);
+  expect(problems).toEqual([]);
+  expect(order.customer).toStrictEqual(parkedFor);
+  expect(expected).toStrictEqual(parkedFor);
+});
+
+test('81t row 22: typed ids the sale will not take are reported, and the rest of the cart is back', () => {
+  const parked = parkedWithIds(gee, typedId);
+  const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
+  const refusing = () => ({ ...result.current, setTaxIds: () => false });
+  const steps = restoreCart(refusing(), parked, products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(refusing()); }); while (!step!.done);
+  expect(step!.value).toEqual(['The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.']);
+  expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(result.current.order.customer).toStrictEqual(gee);
+});
+
+test('81tb row 11: a customer refused at resume takes the typed ids along, and only the refusal is reported', () => {
+  const parked = parkedWithIds(gee, typedId);
+  const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
+  let writes = 0;
+  const counting = () => ({ ...result.current, setTaxIds: () => { writes++; return false; } });
+  const steps = restoreCart(counting(), { ...parked, customer: { ...parked.customer!, email: gee.email.padStart(255, 'g') } }, products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(counting()); }); while (!step!.done);
+  expect(step!.value).toEqual(["Gee Four was refused: This customer's email can't be sent to the store, so they weren't added to the sale."]);
+  expect(result.current.order.customer).toBeNull();
+  expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(writes).toBe(0);
+});
+
+test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async () => {
+  const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v8Schema.version = 8;
+  delete v8Schema.properties.customer.properties.taxIdSource;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_typed_ids_migration', multiInstance: false, storage };
+  const parked = parkCart({ ...orderFixture(), customer: { ...gee, taxIds } });
+  const { 9: _, ...toV8 } = parkedCartMigrationStrategies;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({ parked_carts: { schema: v8Schema, migrationStrategies: toV8 } });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    expect((await parked_carts.find().exec()).map(cart => cart.toJSON())).toStrictEqual([parked]);
+  } finally {
+    await db.remove();
+  }
+});
+
+test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async () => {
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
   delete v7Schema.properties.addresses;
+  delete v7Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_addresses_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, billing, shipping, taxIds } });
@@ -1189,7 +1304,7 @@ test('a v7 cart migrates to v8 unchanged, and v8 stores typed addresses', async 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(8);
+    expect(parked_carts.schema.version).toBe(9);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     for (const typed of [parkCart(typedSale(undefined, bonn)), parkCart(typedSale({ ...gee, billing }))]) {
