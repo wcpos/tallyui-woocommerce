@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import type { CommandTransport } from '@tallyui/pos';
+import { formatClosureDate, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { ClosurePrint } from '../components/closure-print';
 import { SaleScreen } from '../components/sale-screen';
@@ -176,3 +176,50 @@ test('a closure without sales prints no Sales section', async () => {
   expect(report.queryByText(/^Cashiers:/)).toBeNull();
   expect(report.queryAllByText(/:\s*$/)).toHaveLength(0);
 }, 20_000);
+
+const plainClosure: Closure = {
+  id: 'c4', number: 4, session_id: 's4', register_id: 'r1', business_day: '2026-11-10',
+  opened_at: '2026-11-10T09:00:00.000Z', closed_at: '2026-11-10T12:30:00.000Z', closed_by: 'u1',
+  expected: { cash: 12500, card: 2500 }, counted: { cash: 12400, card: 2500 }, variance: { cash: -100, card: 0 }, till_expected: {},
+  period_sales_total_minor: 6500, period_refunds_total_minor: 0, perpetual_sales_total_minor: 6500, perpetual_refunds_total_minor: 0,
+  unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test',
+  breakdowns: { register_name: 'Front till', transaction_count: 3 }, order_ids: [], movement_ids: [], print_count: 0,
+};
+/** The printed lines in order, without the time of printing. */
+function printedLines(props: Parameters<typeof ClosurePrint>[0]) {
+  const { unmount } = render(<ClosurePrint {...props} />);
+  const lines = Array.from(screen.getByTestId('closure-print-document').querySelectorAll('*')).filter(node => node.childElementCount === 0)
+    .map(node => node.textContent!).filter(line => !line.startsWith('Printed:'));
+  unmount();
+  return lines;
+}
+
+test('a closure prints the payments taken outside a session between its tenders and its sales, and no other line changes', () => {
+  const store = { storeName: 'Main Street', currency: 'USD' };
+  const [cashAt, cardAt] = ['2026-11-10T08:30:00.000Z', '2026-11-10T08:45:00.000Z'];
+  const at = (iso: string) => formatClosureDate(iso, { timezone: 'device', locale: 'en-US' }).datetime;
+  const without = printedLines({ ...store, closure: plainClosure });
+  const lines = printedLines({ ...store, closure: { ...plainClosure, breakdowns: { ...plainClosure.breakdowns, taken_outside_session: [
+    { payment_id: 'p1', sale_id: 'sale-1', method: 'cash', taken_at: cashAt, amount_minor: 1200, counted: true, discarded: false },
+    { payment_id: 'p2', sale_id: 'sale-2', method: 'card', taken_at: cardAt, amount_minor: 550, counted: false, discarded: true },
+  ] } } });
+  const sales = without.indexOf('Sales');
+  expect(without.slice(without.indexOf('Tenders'), sales)).toEqual(['Tenders',
+    'Cash', 'Expected: $125.00', 'Counted: $124.00', 'Variance: -$1.00', 'Card', 'Expected: $25.00', 'Counted: $25.00', 'Variance: $0.00']);
+  expect(lines).toEqual([...without.slice(0, sales),
+    'Cash taken outside a session sale-1: $12.00', `Cash — ${at(cashAt)} — Counted in this session`,
+    'Payment taken outside a session sale-2: $5.50', `Card — ${at(cardAt)} — Not counted in this session; The sale was discarded`,
+    ...without.slice(sales)]);
+});
+
+test('a closure without payments taken outside a session, and an X report, say nothing of them', () => {
+  const session: RegisterSession = {
+    id: 's4', register_id: 'r1', store_key: 'store', status: 'open', opened_at_gmt: plainClosure.opened_at, expected_float_minor: 10000, counted_float_minor: 10000,
+  } as RegisterSession;
+  const store = { storeName: 'Main Street', currency: 'USD' };
+  for (const props of [{ ...store, closure: plainClosure }, { ...store, kind: 'x' as const, closure: session, expected: { cash: 12500 } }]) {
+    const page = printedLines(props).join('\n');
+    expect(page).toContain('Expected: $125.00');
+    expect(page).not.toMatch(/outside a session|ounted in this session|The sale was discarded/);
+  }
+});

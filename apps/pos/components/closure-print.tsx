@@ -24,6 +24,11 @@ const labels: Record<keyof typeof labelKeys, string> = {
   discarded_unreadable: 'Recorded at park, payments unreadable',
   discarded_cash_given_back: 'Cash given back',
   discarded_cash_kept: 'Cash kept in the drawer',
+  outside_session_cash: 'Cash taken outside a session',
+  outside_session_payment: 'Payment taken outside a session',
+  outside_session_counted: 'Counted in this session',
+  outside_session_not_counted: 'Not counted in this session',
+  outside_session_discarded: 'The sale was discarded',
   cards_to_check: 'Card payments to check', terminal_refunds_owed: 'Refunds owed',
   late_card_payments: 'Card payments decided after their session closed',
   late_card_confirmed: 'Confirmed',
@@ -104,6 +109,13 @@ export function ClosurePrint({ kind, closure, expected, storeName, currency, loc
           {(['expected', 'counted', 'variance'] as const).filter(key => tender[`${key}_display`] != null && tender[`${key}_display`] !== '').map(key => (
             <Text key={key}>{`${i18n[key]}: ${tender[`${key}_display`]}`}</Text>
           ))}
+        </View>
+      ))}
+      {/* Information only: a counted payment is in the tenders above already. */}
+      {'taken_outside_session' in report && report.taken_outside_session?.map(row => (
+        <View key={row.payment_id}>
+          <Text>{`${row.name}: ${row.amount_display}`}</Text>
+          <Text>{`${row.method_name} — ${row.taken_at.datetime} — ${row.note}`}</Text>
         </View>
       ))}
       {report.has_sales && <View>
