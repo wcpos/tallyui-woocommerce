@@ -507,7 +507,7 @@ async function saveChange(change: () => void) {
   return shown;
 }
 
-const different: Partial<ToastItem> = { type: 'warning', title: 'Customer not updated',
+const different: Partial<ToastItem> = { type: 'warning', title: 'Ann Lee not updated',
   description: "The store holds an address for this customer that isn't the one shown here. Check it in Customers and change it there." };
 
 test('81e row 12: after a save the profile is compared with what the till sent, so a postcode the store rewrote is not replaced unseen', async () => {
@@ -533,7 +533,7 @@ test('81b: the next sale shows the customer without an address, so the one saved
   expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
   act(() => till.sale.newSale());
   act(() => till.sale.setCustomer({ id: '7', name: 'Ann Lee' }));
-  expect((await saveCity('York')).title).toBe('Customer not updated');
+  expect((await saveCity('York')).title).toBe('Ann Lee not updated');
   expect(store.update).toHaveBeenCalledTimes(1);
 });
 
@@ -546,7 +546,7 @@ const failing = (method: 'get' | 'update', cause: Error) => {
 test.each<[string, () => ReturnType<typeof storeWith>, 'paid' | 'closed' | '', Partial<ToastItem>]>([
   ['saved, with a payment on the sale', () => storeWith(local), 'paid', { type: 'success', title: 'Ann Lee saved' }],
   ['gone', () => storeWith(null), '',
-    { type: 'warning', title: 'Customer not updated', description: "This customer isn't in the store any more." }],
+    { type: 'warning', title: 'Ann Lee not updated', description: "This customer isn't in the store any more." }],
   ['different, with the dialog closed before the answer', () => storeWith(oslo), 'closed', different],
   ['no permission', () => failing('update', new ConnectorUnauthorizedError('Forbidden', 403)), '', { type: 'error', title: 'Failed to save customer',
     description: "You don't have permission to save customers. An administrator can grant it in WP Admin > POS > Settings > Access." }],
@@ -683,7 +683,7 @@ const pickOldCopy = (till: ReturnType<typeof mount>) => act(() => till.sale.setC
 
 test.each<[string, (till: ReturnType<typeof mount>, store: ReturnType<typeof storeWith>) => void | Promise<void>, [string, string], string, unknown[]]>([
   ['row 2: a second part typed after a save', () => {}, ['89501', 'postcode'], 'Ann Lee saved', [withStreet, withBoth]],
-  ['row 3: the old copy picked again after a save', pickOldCopy, ['89501', 'postcode'], 'Customer not updated', [withStreet]],
+  ['row 3: the old copy picked again after a save', pickOldCopy, ['89501', 'postcode'], 'Ann Lee not updated', [withStreet]],
   ['row 5: a fresh copy picked again after a save', async (till, store) => {
     const fresh = (await store.get('7'))!;
     expect(fresh.billing?.address1).toBe(STREET);
@@ -692,7 +692,7 @@ test.each<[string, (till: ReturnType<typeof mount>, store: ReturnType<typeof sto
   ['row 6: another customer, then the old copy, picked after a save', till => {
     act(() => till.sale.setCustomer(german));
     pickOldCopy(till);
-  }, ['89501', 'postcode'], 'Customer not updated', [withStreet]],
+  }, ['89501', 'postcode'], 'Ann Lee not updated', [withStreet]],
   ['row 9: the saved street cleared by hand', () => {}, ['', 'address1'], 'Ann Lee saved', [withStreet, written({ country: 'US', city: 'Reno' })]],
   ['row 11: the checkout and back after a save', checkoutAndBack, ['89501', 'postcode'], 'Ann Lee saved', [withStreet, withBoth]],
 ])('81g %s', async (_, change, [value, part], title, writes) => {
@@ -822,8 +822,11 @@ const fr: CustomerTaxId = { type: 'eu_vat', value: 'FR12345678901', country: 'FR
 const ref: CustomerTaxId = { type: 'other', value: 'REF-77', label: 'Member' };
 const vera = { id: '7', name: 'Ann Lee', taxIds: [de, ref] };
 const removeFirst = () => press('cart-tax-ids-0-remove');
-const notOnSale: Partial<ToastItem> = { type: 'warning', title: 'Customer not updated',
-  description: "The store holds a tax ID for this customer that isn't on this sale. Pick the customer again to see it, then make your changes and save." };
+const notOnSale: Partial<ToastItem> = { type: 'warning', title: 'Ann Lee not updated',
+  description: "The store holds a tax ID for this customer that wasn't on the sale. Pick the customer again to see it, then make your changes and save, or change it in the store's admin." };
+const notTaken: Partial<ToastItem> = { type: 'warning', title: 'Ann Lee saved',
+  description: "The tax IDs the store holds now are not the ones on the sale. Check them in the store's admin." };
+const addNew = () => { press('cart-tax-ids-add'); type('cart-tax-ids-2-value', 'NEW-1'); };
 
 test('81u row 16: a tax ID changed on the sale is enough for the button', () => {
   mount({ customer: vera, customers: storeWith(vera) });
@@ -887,11 +890,10 @@ test('81u row 22: after a failed save the sale keeps its tax IDs, and a second p
 test('81u row 23: a tax ID the store keeps is told, and the address sent with it counts as seen', async () => {
   const store = storeWith(vera, ({ taxIds: _taxIds, ...rest }) => rest);
   mount({ customer: vera, customers: store });
-  expect(await saveChange(() => { removeFirst(); type('cart-billing-city', 'Leeds'); })).toMatchObject({ type: 'warning', title: 'Ann Lee saved',
-    description: "The store still holds a tax ID that isn't on this sale. Check it in the store's admin and remove it there." });
-  // The address passes, so the refusal is for the tax ID the store kept.
-  expect(await saveCity('York')).toMatchObject(notOnSale);
-  expect(store.update).toHaveBeenCalledTimes(1);
+  expect(await saveChange(() => { removeFirst(); type('cart-billing-city', 'Leeds'); })).toMatchObject(notTaken);
+  expect(await saveCity('York')).toMatchObject(notTaken);
+  expect(store.update.mock.calls).toStrictEqual(['Leeds', 'York'].map(city =>
+    ['7', { billing: { city }, shipping: { city }, taxIds: [ref], seenTaxIds: [de, ref] }]));
 });
 
 test.each(['after', 'before'])("81u row 24: a late answer does not replace what was seen of the next customer, whose tax ID is removed %s it", async when => {
@@ -909,6 +911,54 @@ test.each(['after', 'before'])("81u row 24: a late answer does not replace what 
   store.get.mockResolvedValue(bo);
   expect((await saveChange(when === 'after' ? removeFirst : () => {})).type).toBe('success');
   expect(store.update.mock.calls[1]).toStrictEqual(['8', { taxIds: [ref], seenTaxIds: [fr, ref] }]);
+});
+
+test.each<[string, () => void, unknown[]]>([
+  ['row 30: a city typed after that is saved alone', () => type('cart-billing-city', 'Leeds'), [['7', { billing: { city: 'Leeds' }, shipping: { city: 'Leeds' } }]]],
+  ['row 31: a second press writes nothing', () => {}, []],
+])('81u a saved list is not sent again when another till changed it. %s', async (_, change, writes) => {
+  const store = storeWith(vera);
+  mount({ customer: vera, customers: store });
+  expect((await saveChange(removeFirst)).title).toBe('Ann Lee saved');
+  store.get.mockResolvedValue({ ...vera, taxIds: [] });
+  expect(await saveChange(change)).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.get).toHaveBeenCalledTimes(2);
+  expect(store.update.mock.calls.slice(1)).toStrictEqual(writes);
+});
+
+test('81u row 32: a late answer does not count as seen on the old copy of the same customer picked meanwhile', async () => {
+  const { store, answer } = lateStore('update', vera);
+  const till = mount({ customer: vera, customers: store });
+  openDialog();
+  addNew();
+  await act(async () => { press(SAVE); });
+  act(() => till.sale.setCustomer(vera));
+  removeFirst();
+  await answer();
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Ann Lee saved' }]);
+  expect((await store.get('7'))?.taxIds).toMatchObject([de, ref, { value: 'NEW-1' }]);
+  expect(await saveChange(() => {})).toMatchObject(notOnSale);
+  expect(store.update).toHaveBeenCalledTimes(1);
+});
+
+test('81u row 33: a refusal names the customer of the press, not the one picked since', async () => {
+  const { store, answer } = lateStore('get', { ...vera, taxIds: [de, ref, fr] });
+  const till = mount({ customer: vera, customers: store });
+  openDialog();
+  removeFirst();
+  await act(async () => { press(SAVE); });
+  act(() => till.sale.setCustomer(german));
+  await answer();
+  expect(getToasts()).toMatchObject([notOnSale]);
+  expect(store.update).not.toHaveBeenCalled();
+});
+
+test('81u row 34: an ID the store answered with beside the ones sent counts as seen for the next save', async () => {
+  const store = storeWith(vera, patch => ({ ...patch, taxIds: [...patch.taxIds ?? [], fr] }));
+  mount({ customer: vera, customers: store });
+  expect(await saveChange(removeFirst)).toMatchObject(notTaken);
+  await saveChange(removeFirst);
+  expect(store.update.mock.calls.slice(1)).toStrictEqual([['7', { taxIds: [], seenTaxIds: [ref, fr] }]]);
 });
 
 test('the till has the pin in its cart head, and not at the checkout', async () => {

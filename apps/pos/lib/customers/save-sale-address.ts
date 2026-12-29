@@ -12,14 +12,19 @@ const same = (a: Addresses, b: Addresses) => (['billing', 'shipping'] as const).
 const filledParts = (address: CustomerAddress | undefined): CustomerAddress =>
   Object.fromEntries(PARTS.flatMap(part => address?.[part] ? [[part, address[part]]] : []));
 
-const heldTaxIds = ({ taxIds = [], unlistedTaxIds = [] }: Customer) => [...taxIds, ...unlistedTaxIds];
-/** The list holds this number, whatever its type, country or label. */
-const covers = (list: CustomerTaxId[], id: CustomerTaxId) => list.some(other => sameOrderEditTaxIds([id], [other]));
-const details = ({ type, country = '', label = '' }: CustomerTaxId) => JSON.stringify([type, country.toUpperCase(), label]);
+export const heldTaxIds = ({ taxIds = [], unlistedTaxIds = [] }: Customer) => [...taxIds, ...unlistedTaxIds];
+/** The type and the number as the store writes it: it keeps one entry for each such pair. */
+const entryOf = ({ type, value, country = '' }: CustomerTaxId) => {
+  const number = value.replace(/\s/g, '').toUpperCase();
+  return JSON.stringify([type, (type === 'eu_vat' || type === 'gb_vat') && !/^[A-Z]{2}/.test(number) ? country.toUpperCase() + number : number]);
+};
+const entries = (list: CustomerTaxId[]) => JSON.stringify(list.map(id => JSON.stringify([entryOf(id), (id.country ?? '').toUpperCase(), id.label ?? ''])).sort());
+/** The same tax ids, with the same countries and labels, in any order. */
+export const sameTaxIds = (a: CustomerTaxId[], b: CustomerTaxId[]) => entries(a) === entries(b);
 
 /** Writes the address (`sale`) and the tax ids changed on a sale to the customer's profile, all of it or nothing. An address only when
  *  the store still holds the one this till showed (`seen`), tax ids only when each one the store holds was seen or is on the sale:
- *  the connector replaces either whole, so any other one would be lost unseen. `kept`: the store still holds a tax id that is not on the sale.
+ *  the connector replaces either whole, so any other one would be lost unseen. `kept`: the tax ids the store holds after the write are not the ones on the sale.
  *  `live` turns false when the cashier who pressed is gone: a call made after that would go out as the next one. */
 export async function saveSaleAddress({ source, customerId, seen, sale, taxIds, live }: {
   source: Required<Pick<CustomerSource, 'get' | 'update'>>; customerId: string; seen: Addresses; sale?: Addresses; live(): boolean;
@@ -32,15 +37,15 @@ export async function saveSaleAddress({ source, customerId, seen, sale, taxIds, 
   const typed = sale && !same(stored, sale) ? sale : undefined;
   if (typed && !same(stored, seen)) return { status: 'different' };
   const listed = stored.taxIds ?? [], held = heldTaxIds(stored);
-  const unseen = (id: CustomerTaxId) => !!taxIds && !covers([...taxIds.seen, ...taxIds.sale], id);
+  const unseen = (id: CustomerTaxId) => !!taxIds && ![...taxIds.seen, ...taxIds.sale].some(other => entryOf(other) === entryOf(id));
   // The till shows none of a list that `saleTaxIds` refuses.
   if (held.some(unseen)) return { status: stored.unlistedTaxIds?.some(unseen) || !saleTaxIds(listed).taxIds ? 'taxIdsHidden' : 'taxIds' };
-  const changed = taxIds && (held.length !== taxIds.sale.length || held.length !== listed.length
-    || !taxIds.sale.every(id => listed.some(other => covers([other], id) && details(other) === details(id)))) ? taxIds.sale : undefined;
+  const changed = taxIds && (held.length !== listed.length || !sameTaxIds(listed, taxIds.sale)) ? taxIds.sale : undefined;
   if (!typed && !changed) return { status: 'saved', customer: stored };
   const email = stored.billing?.email;
   const address = typed && { billing: { ...filledParts(typed.billing), ...(email ? { email } : {}) }, shipping: filledParts(typed.shipping) };
   // `update` reads the customer again and takes no expected address: a change another till makes between the two reads is overwritten.
   const customer = await source.update(customerId, { ...address, ...(changed && { taxIds: changed, seenTaxIds: held }) });
-  return { status: changed && heldTaxIds(customer).some(id => !covers(changed, id)) ? 'kept' : 'saved', customer };
+  const now = heldTaxIds(customer);
+  return { status: changed && (now.length !== changed.length || !sameOrderEditTaxIds(now, changed)) ? 'kept' : 'saved', customer };
 }

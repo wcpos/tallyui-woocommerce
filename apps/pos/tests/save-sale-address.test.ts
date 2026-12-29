@@ -83,6 +83,8 @@ test('81e: a cashier who left while the customer was read writes nothing', async
 const de: CustomerTaxId = { type: 'eu_vat', value: 'DE123456789', country: 'DE' };
 const fr: CustomerTaxId = { type: 'eu_vat', value: 'FR12345678901', country: 'FR' };
 const ref: CustomerTaxId = { type: 'other', value: 'REF-77', label: 'Member' };
+const digits: CustomerTaxId = { type: 'other', value: '123456789' };
+const [n123, n999, ab123] = ['123', '999', 'AB123'].map((value): CustomerTaxId => ({ type: 'other', value, label: 'Member' }));
 const oslo: Addresses = { billing: { city: 'Oslo', country: 'NO', email } };
 type Run = Parameters<typeof run>[0];
 
@@ -100,6 +102,8 @@ test.each<[string, Run, CustomerPatch]>([
     { ...leeds, taxIds: [fr], seenTaxIds: [de] }],
   ['row 13: an address the store already holds is not sent with the IDs', { stored: { ...leeds, taxIds: [de] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } },
     { taxIds: [fr], seenTaxIds: [de] }],
+  ['row 27: a number that is another one with letters in front', { stored: { taxIds: [n123, n999] }, taxIds: { seen: [n123, n999], sale: [n123, ab123] } },
+    { taxIds: [n123, ab123], seenTaxIds: [n123, n999] }],
 ])('81u %s', async (_, options, patch) => {
   const { result, update } = await run(options);
   expect(update.mock.calls).toStrictEqual([['7', patch]]);
@@ -112,6 +116,8 @@ test.each<[string, Run, string]>([
   ['row 5: a list the till refuses to show', { stored: { taxIds: [ref, ref] }, taxIds: { seen: [], sale: [de] } }, 'taxIdsHidden'],
   ['row 11: another address keeps the IDs back too', { stored: { ...reno, taxIds: [de] }, seen: oslo, sale: leeds, taxIds: { seen: [de], sale: [fr] } }, 'different'],
   ['row 12: an unseen ID keeps the address back too', { stored: { ...reno, taxIds: [de, ref] }, seen: reno, sale: leeds, taxIds: { seen: [de], sale: [fr] } }, 'taxIds'],
+  ['row 25: a seen number under another type', { stored: { taxIds: [digits, de] }, taxIds: { seen: [digits], sale: [] } }, 'taxIds'],
+  ['row 26: the same without a country', { stored: { taxIds: [digits, { type: 'eu_vat', value: '123456789' }] }, taxIds: { seen: [digits], sale: [] } }, 'taxIds'],
   ['row 15: the cashier left during the read', { stored: { taxIds: [de] }, taxIds: { seen: [de], sale: [fr] }, live: () => false }, 'left'],
 ])('81u %s: nothing is written', async (_, options, status) => {
   const { result, update } = await run(options);
@@ -119,9 +125,11 @@ test.each<[string, Run, string]>([
   expect(update).not.toHaveBeenCalled();
 });
 
-test('81u row 7: the same number with spaces, a prefix and small letters needs no write', async () => {
-  const { result, held, update } = await run({ stored: { taxIds: [{ ...de, value: '123456789' }] },
-    taxIds: { seen: [], sale: [{ type: 'eu_vat', value: 'de 123 456 789', country: 'de' }] } });
+test.each([
+  ['row 7: the same number with spaces, a prefix and small letters', '123456789', 'de 123 456 789'],
+  ['row 28: a number the store has put the country in front of', de.value, '123456789'],
+])('81u %s needs no write', async (_, value, typed) => {
+  const { result, held, update } = await run({ stored: { taxIds: [{ ...de, value }] }, taxIds: { seen: [], sale: [{ type: 'eu_vat', value: typed, country: 'de' }] } });
   expect(result).toEqual({ status: 'saved', customer: held });
   expect(update).not.toHaveBeenCalled();
 });
@@ -133,4 +141,11 @@ test.each<[string, CustomerTaxId[], TaxIdLists]>([
   const { result, held, update } = await run({ stored: { taxIds: [de] }, taxIds: { seen: [de], sale }, answer });
   expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [de] }]]);
   expect(result).toEqual({ status: 'kept', customer: { ...held, ...answer } });
+});
+
+test('81u row 29: one of two IDs with the same digits that the store did not take is told', async () => {
+  const sale: CustomerTaxId[] = [{ type: 'eu_vat', value: '12345678', country: 'DK' }, { type: 'eu_vat', value: '1234 5678', country: 'FI' }];
+  const { result, update } = await run({ stored: {}, taxIds: { seen: [], sale }, answer: { taxIds: [{ ...sale[0]!, value: 'DK12345678' }] } });
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [] }]]);
+  expect(result.status).toBe('kept');
 });

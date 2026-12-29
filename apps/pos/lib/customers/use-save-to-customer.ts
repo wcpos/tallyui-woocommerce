@@ -7,14 +7,14 @@ import { typedAddress, typedOnSale } from '../sale/typed-address';
 import { toast } from '../toast/toast';
 import { customerErrorMessage } from './customer-error';
 import type { CustomerSource } from './customer-source';
-import { saveSaleAddress, type Addresses } from './save-sale-address';
+import { heldTaxIds, sameTaxIds, saveSaleAddress, type Addresses } from './save-sale-address';
 
 const WARNINGS = {
   gone: "This customer isn't in the store any more.",
   different: "The store holds an address for this customer that isn't the one shown here. Check it in Customers and change it there.",
-  taxIds: "The store holds a tax ID for this customer that isn't on this sale. Pick the customer again to see it, then make your changes and save.",
+  taxIds: "The store holds a tax ID for this customer that wasn't on the sale. Pick the customer again to see it, then make your changes and save, or change it in the store's admin.",
   taxIdsHidden: "The store holds a tax ID for this customer that this till can't show. Check it in the store's admin and change it there.",
-  kept: "The store still holds a tax ID that isn't on this sale. Check it in the store's admin and remove it there.",
+  kept: "The tax IDs the store holds now are not the ones on the sale. Check them in the store's admin.",
 };
 
 /** "Also save to customer". Called by the till, which stays mounted through checkout and receipt; the cart's chip does not.
@@ -31,7 +31,8 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
   const run = useRef<object>({});
   useLayoutEffect(() => { if (!order.addresses) run.current = {}; });
   // The customer's own tax ids as this sale last showed them, before any was changed on it. A resumed sale with changed ones has none.
-  const own = useRef<{ orderId: string; customerId: string; taxIds: CustomerTaxId[] } | null>(null);
+  // After a save it has the ones the store answered with, and `sent`: the sale's list, when the store took it as it was.
+  const own = useRef<{ orderId: string; customerId: string; taxIds: CustomerTaxId[]; sent?: CustomerTaxId[] } | null>(null);
   useLayoutEffect(() => {
     const shown = order.customer;
     if (shown && shown.taxIdSource !== 'sale') own.current = { orderId: order.id, customerId: shown.id, taxIds: shown.taxIds ?? [] };
@@ -54,13 +55,17 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
       const names = { orderId: order.id, customerId: customer.id };
       const ofThis = <T extends typeof names>(ref: T | null) => ref?.orderId === order.id && ref.customerId === customer.id ? ref : null;
       const last = ofThis(sent.current), pressed = run.current, sale = typedAddress(order) ? shownAddresses(order) : undefined;
-      const changed = customer.taxIdSource === 'sale' ? customer.taxIds ?? [] : undefined;
-      const seen = last?.run === pressed ? last.seen : customer, taxIds = changed && { seen: ofThis(own.current)?.taxIds ?? [], sale: changed };
+      const before = own.current, shown = ofThis(before), list = customer.taxIds ?? [];
+      const changed = customer.taxIdSource === 'sale' && !(shown?.sent && sameTaxIds(shown.sent, list)) ? list : undefined;
+      const seen = last?.run === pressed ? last.seen : customer, taxIds = changed && { seen: shown?.taxIds ?? [], sale: changed };
       const result = await saveSaleAddress({ source: { get, update }, customerId: customer.id, seen, sale, taxIds, live });
       if ('customer' in result && sale) sent.current = { ...names, run: pressed, seen: sale };
-      if ('customer' in result && changed && ofThis(own.current)) own.current = { ...names, taxIds: changed };
+      // A customer picked again during the save has made a new `own`, and that one stays.
+      if ('customer' in result && changed && own.current === before) {
+        own.current = { ...names, taxIds: heldTaxIds(result.customer), ...(result.status === 'saved' && { sent: changed }) };
+      }
       if (result.status === 'left' || !live()) return;
-      const title = 'customer' in result ? `${result.customer.name || result.customer.email} saved` : 'Customer not updated';
+      const title = 'customer' in result ? `${result.customer.name || result.customer.email} saved` : `${customer.name || customer.email || 'Customer'} not updated`;
       toast(result.status === 'saved' ? { type: 'success', title } : { type: 'warning', title, description: WARNINGS[result.status] });
     } catch (cause) {
       if (live()) toast({ type: 'error', title: 'Failed to save customer', description: customerErrorMessage(cause, 'save') });
