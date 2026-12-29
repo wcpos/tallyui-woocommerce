@@ -34,7 +34,8 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
     let failed = 0;
     let signalled = false;
 
-    async function attempt() {
+    // woken: started by wake(), not by the timer. Its failure keeps the pause as it was, so Retry never makes the till wait longer.
+    async function attempt(woken = false) {
       signalled = false;
       timer = undefined;
       let catalogue = known();
@@ -57,10 +58,10 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
       }
       if (!delay) outboxLogger.warn('The store could not be read, so new sales wait');
       failed++;
-      delay = Math.min(delay * 2 || 5_000, 60_000);
-      if (signalled) void attempt();
+      if (!woken) delay = Math.min(delay * 2 || 5_000, 60_000);
+      if (signalled) void attempt(true);
       else {
-        timer = setTimeout(attempt, delay);
+        timer = setTimeout(() => { void attempt(); }, delay);
         setWaiting({ nextAt: Date.now() + delay, failed });
       }
     }
@@ -69,7 +70,7 @@ export function storeVersion(read: () => Promise<Capabilities>, known: () => Cap
       if (timer === undefined) signalled = true;
       else {
         clearTimeout(timer);
-        void attempt();
+        void attempt(true);
       }
     };
     void attempt();

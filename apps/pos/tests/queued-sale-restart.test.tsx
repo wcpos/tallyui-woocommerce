@@ -1,6 +1,6 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { woocommerceCoupons } from '@tallyui/core';
-import { createOrderBuilder, finalizeOrder, outboxLogger } from '@tallyui/pos';
+import { woocommerceCoupons, type OrderCreateEnvelope, type ServerCapabilities } from '@tallyui/core';
+import { createOrderBuilder, finalizeOrder, outboxLogger, type CommandTransport } from '@tallyui/pos';
 import { StrictMode, type ContextType } from 'react';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -471,6 +471,58 @@ test('an offline till is not stuck on the store until it is online again', async
   act(() => { window.dispatchEvent(new Event('online')); });
   expect(till.box().storeStuck).toBe(true);
   expect(till.pushes()).toHaveLength(0);
+});
+
+test('the outbox says offline only while the till is', async () => {
+  const till = await sellAt({ order: sale({}, { capabilities: { orderCreate: 14 } }), site: () => undefined, offline: true });
+  expect(till.box().offline).toBe(true);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(till.box()).not.toHaveProperty('offline');
+});
+
+test('an older refusal and missing plugin stay out of a wait for the store, and show again after it', async () => {
+  signIn();
+  const capabilities: ServerCapabilities = { orderCreate: 14 };
+  let answer: ServerCapabilities | undefined;
+  // The store refuses the first batch, then no longer has the route.
+  const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async () => ({ kind: 'retry', reason: 'status_404' }))
+    .mockResolvedValueOnce({ kind: 'refused', status: 403, reason: 'Forbidden' });
+  const transport = { send, readCapabilities: async () => answer };
+  const storage = getRxStorageMemory();
+  let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  function Probe() {
+    const outbox = useOutbox();
+    if (outbox.enabled) box = outbox;
+    return null;
+  }
+  const view = (value: ContextType<typeof CatalogueContext>) => (
+    <SessionProvider>
+      <CatalogueContext.Provider value={value}>
+        <OutboxProvider transportFor={() => transport} storage={storage}><Probe /></OutboxProvider>
+      </CatalogueContext.Provider>
+    </SessionProvider>
+  );
+  const { rerender } = render(view({ catalogue: { capabilities } as Catalogue, products: [], productsLoaded: true, status: 'ready' }));
+  await waitFor(() => expect(box.orders).not.toBeNull());
+  await act(async () => { await box.record(sale({}, { capabilities })); });
+  await waitFor(() => expect(box.state.refused).toEqual({ status: 403, reason: 'Forbidden' }));
+  for (let answered = 0; answered < 3; answered++) await act(async () => { await box.flush(); });
+  await waitFor(() => expect(box.state.backendMissing).toBeDefined());
+  expect(box.state.refused).toBeDefined();
+
+  // Without the catalogue the next new sale waits until the store is read.
+  rerender(view(NO_CATALOGUE));
+  await act(async () => { await box.record(sale({}, { capabilities })); });
+  await waitFor(() => expect(box.storeUnread).toBe(true));
+  expect(box.state).toMatchObject({ pending: 2, lastRetryReason: 'store_unread' });
+  expect(box.state.refused).toBeUndefined();
+  expect(box.state.backendMissing).toBeUndefined();
+
+  answer = capabilities;
+  await act(async () => { void box.flush(); });
+  await waitFor(() => expect(box.storeUnread).not.toBe(true));
+  expect(box.state.refused).toEqual({ status: 403, reason: 'Forbidden' });
+  expect(box.state.backendMissing).toBeDefined();
 });
 
 test('a split sale waits on a /status that rejects, and the cash sale behind it goes out', async () => {

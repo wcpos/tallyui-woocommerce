@@ -26,7 +26,9 @@ export const storeStuckText = (sales: 'new sales' | 'its sales') => `This till s
   + 'In WordPress, open Plugins and check that WCPOS is active and up to date. If a security plugin runs there, let it allow addresses '
   + 'that contain /wcpos/v2/. The sales go out by themselves once the store answers.';
 
-type Outbox = (ReturnType<typeof useOrderOutbox> & { enabled: true; openFailed: boolean; storeUnread?: boolean; storeStuck?: boolean })
+type Outbox = (ReturnType<typeof useOrderOutbox> & {
+  enabled: true; openFailed: boolean; offline?: boolean; storeUnread?: boolean; storeStuck?: boolean;
+})
   | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
 
@@ -84,12 +86,14 @@ export function OutboxProvider({ children, transportFor, storage }: {
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
-  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed } : { enabled: false };
+  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed, ...(!online && { offline: true }) } : { enabled: false };
   if (value.enabled && version && waiting) {
     const { nextAt, failed } = waiting;
     value.storeUnread = true;
     value.storeStuck = online && failed >= STORE_STUCK_READS;
-    value.state = { ...outbox.state, sending: nextAt === undefined, nextAttemptAt: nextAt, lastRetryReason: 'store_unread' };
+    // An older answer about another send does not say why these sales wait.
+    value.state = { ...outbox.state, refused: undefined, backendMissing: undefined,
+      sending: nextAt === undefined, nextAttemptAt: nextAt, lastRetryReason: 'store_unread' };
     value.flush = () => { version.wake(); return outbox.flush(); };
   }
   return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>;

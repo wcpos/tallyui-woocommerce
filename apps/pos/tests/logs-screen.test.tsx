@@ -11,7 +11,7 @@ import { BehaviorSubject } from 'rxjs';
 import { LogsScreen } from '../components/logs-screen';
 import { logRecordId, logRecordMigrationStrategies, logRecordSchema, type LogCollection, type LogRecord } from '../lib/logs/log-store';
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter, outboxSyncStats,
-  type OutboxSyncStats } from '../lib/logs/log-view';
+  waitsForStore, type OutboxSyncStats } from '../lib/logs/log-view';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { dismissToast, getToasts } from '../lib/toast/toast';
@@ -561,6 +561,29 @@ test('buildDebugInfo prints the outbox stats it is given, with the refused line,
     syncRecord: { collection: 'pos_orders', recordId: 'o3', outcome: 'failed' } };
   expect(buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [failedRow], verbose: false, sync: idle }))
     .toMatch(/\nStuck records: 0\nChanges waiting to send: 0\n[\s\S]*\nStuck records \(0\):\n  none$/);
+});
+
+const oneFails = [{ commandId: 'c1', since: now() - 2000, reason: 'status_500' }];
+const refusedLine = '  - 1 refused by the store: see Store health';
+test.each([
+  { name: 'one waits', state: { pending: 1, sending: false }, stuck: 1,
+    lines: ["  - 1 waiting: the store's settings could not be read"] },
+  { name: 'two wait, one of them failing, and one is refused', state: withStuck({ pending: 2, rejected: 1 }, oneFails), stuck: 3,
+    lines: ["  - 2 waiting: the store's settings could not be read",
+      `  - ${new Date(now() - 2000).toISOString()} | failing | c1 | status_500`, refusedLine] },
+  { name: 'one waits offline', offline: true, state: { pending: 1, sending: false }, stuck: 0, lines: ['  none'] },
+  { name: 'one waits offline and one is refused', offline: true, state: { pending: 1, rejected: 1, sending: false }, stuck: 1,
+    lines: [refusedLine] },
+  { name: 'nothing waits', state: IDLE_OUTBOX_STATE, stuck: 0, lines: ['  none'] },
+])("Logs and the debug info while the store's settings are unread: $name", ({ state, offline, stuck, lines }) => {
+  const sync = outboxSyncStats(state, undefined, waitsForStore({ enabled: true, storeUnread: true, ...(offline && { offline }) }));
+  expect(sync).toMatchObject({ waiting: state.pending, stuck });
+  // Without a wait that counts, exactly the object of a till that has read the store.
+  if (offline || !state.pending) expect(sync).toStrictEqual(outboxSyncStats(state));
+  else expect(sync.storeWaits).toBe(true);
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, rows: [], verbose: false, sync });
+  expect(text).toContain(`\nStuck records: ${stuck}\nChanges waiting to send: ${state.pending}\n`);
+  expect(text.endsWith(['', `Stuck records (${stuck}):`, ...lines].join('\n'))).toBe(true);
 });
 
 test('buildDebugInfo lists at most 10 failing orders under the full count', () => {
