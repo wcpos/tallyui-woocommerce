@@ -4,6 +4,7 @@ import { filter, firstValueFrom, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
+import { typedAddress } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
@@ -11,6 +12,7 @@ const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
+const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
 export const FINISHED_CLEARED = 'This sale was already finished as another order, so it was cleared.';
 
 /** The sale holds money: a captured, pending or authorized payment, with or without `takenAt`. */
@@ -37,7 +39,7 @@ export interface ParkAndResume {
   parked: ParkedCart[];
   /** The parked carts as the Parked sales list shows them. */
   summaries: ParkedOrderSummary[];
-  /** Parks the open cart and starts a new sale; resolves null, or the failure message. */
+  /** Parks the open cart, or clears one without lines, and starts a new sale; resolves null, or the failure message. */
   park(): Promise<string | null>;
   /** Resumes the parked cart with this id once the catalogue is ready, or the parked draft, which holds its own prices, at once;
    *  resolves null, or the message. */
@@ -144,14 +146,22 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return left;
   }
 
+  // A parked cart needs lines, so a typed address on a blank cart cannot be parked: another sale may not take its place.
+  const addressOnly = () => !!currentOrder.current && !currentOrder.current.lineItems.length && typedAddress(currentOrder.current);
+
   async function park() {
     if (paying.current) return PAYING;
     try {
       if (clearFinished()) return null;
       const open = latestOrder.current;
-      const copy = await storeCopy(open, context.store);
-      if (!copy) return CHANGED;
-      if (!await leave(open, copy, context.store)) return NOT_LEFT;
+      if (!open.lineItems.length) {
+        sale.newSale();
+        if (sale.registerView().saleId === open.id) return NOT_LEFT;
+      } else {
+        const copy = await storeCopy(open, context.store);
+        if (!copy) return CHANGED;
+        if (!await leave(open, copy, context.store)) return NOT_LEFT;
+      }
       context.say(undefined);
       return null;
     } catch (error) {
@@ -177,6 +187,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const failure = await alone(async () => {
       const { store } = latest.current;
       if (paying.current) return PAYING;
+      if (addressOnly()) return ADDRESS_ONLY;
       const cleared = finished.current;
       try {
         const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
@@ -226,6 +237,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try {
       if (!store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       if (paying.current) return PAYING;
+      if (addressOnly()) return ADDRESS_ONLY;
       const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
       const copy = open && await storeCopy(open, store);
       if (open && !copy) return CHANGED_RESUME;

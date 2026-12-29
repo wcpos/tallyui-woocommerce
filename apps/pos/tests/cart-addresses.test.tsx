@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { CustomerAddress, ServerCapabilities, StoreSettings } from '@tallyui/core';
@@ -29,7 +29,9 @@ const taxed: StoreSettings = {
   baseTaxAddress: { country: 'US', state: '', city: '', postcode: '' },
   taxRatesPpm: { default: 100000 },
   taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }] },
-  taxRateTable: [{ ...rate, id: 1, country: 'US', rate: '10.0000', name: 'Tax' }, { ...rate, id: 2, country: 'DE', rate: '20.0000', name: 'MwSt' }],
+  taxRateTable: [{ ...rate, id: 1, country: 'US', rate: '10.0000', name: 'Tax' }, { ...rate, id: 2, country: 'DE', rate: '20.0000', name: 'MwSt' },
+    // A city as long as the longest the library sends.
+    { ...rate, id: 3, country: 'DE', cities: ['X'.repeat(255)], rate: '5.0000', name: 'Stadt' }],
 };
 const discountCodes = woocommerceDiscountCodes.createDiscountCodes({
   find: async code => code === 'save10' ? { id: 1, code, discount_type: 'percent', amount: '10' } : null,
@@ -41,6 +43,7 @@ const source = { search: vi.fn(async () => []), create: vi.fn() };
 
 const UNREAD = "The till could not read whether this store takes an address with a sale. Check the connection, then reload the till. If this stays, update the store's WCPOS plugin.";
 const COUPON = "This sale has a coupon, so the store's order won't carry the address.";
+const VERSION = "This store's plugin only takes an address that sets the tax, so its order won't carry this one.";
 
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
@@ -52,18 +55,24 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
   orderCreate?: number; taxBasedOn?: StoreSettings['taxBasedOn']; customer?: CustomerSummary; freshRates?: boolean;
 } = {}) {
   const settings = { ...taxed, taxBasedOn };
-  const contexts = () => saleTaxContexts(settings, { orderCreateVersion: orderCreate });
-  const taxContextFor: ReturnType<typeof saleTaxContexts> = freshRates ? input => contexts()(input) : contexts();
-  const capabilities: ServerCapabilities = { orderCreate, coupons: true, taxRounding };
   const till = {
     sale: undefined as unknown as Sale,
     /** Set: the next setAddresses is refused with this as the sale's error. */
     refuseWith: undefined as string | null | undefined,
     writes: vi.fn<Sale['setAddresses']>(),
+    /** The store's status is read again and gives another version. */
+    setOrderCreate: undefined as unknown as (version: number) => void,
     total: () => till.sale.order.totalMinor,
   };
   function Till() {
     const [error, setError] = useState<string | null>(null);
+    const [version, setVersion] = useState(orderCreate);
+    till.setOrderCreate = setVersion;
+    const taxContextFor = useMemo<ReturnType<typeof saleTaxContexts>>(() => {
+      const contexts = () => saleTaxContexts(settings, { orderCreateVersion: version });
+      return freshRates ? input => contexts()(input) : contexts();
+    }, [version]);
+    const capabilities = useMemo<ServerCapabilities>(() => ({ orderCreate: version, coupons: true, taxRounding }), [version]);
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities, taxContextFor, discountCodes });
     till.sale = sale;
     const setAddresses: Sale['setAddresses'] = (billing, shipping) => {
@@ -73,7 +82,7 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
       till.refuseWith = undefined;
       return false;
     };
-    return <CartCustomer sale={{ ...sale, setAddresses, error: error ?? sale.error }} source={source} onChange={sale.setCustomer} orderCreate={orderCreate} />;
+    return <CartCustomer sale={{ ...sale, setAddresses, error: error ?? sale.error }} source={source} onChange={sale.setCustomer} orderCreate={version} />;
   }
   render(<TaxProvider {...taxProviderProps(settings)}><Till /><PortalHost /></TaxProvider>);
   act(() => {
@@ -297,13 +306,94 @@ test('the typed value stays in the field while each key stroke taxes the sale ag
   const till = mount({ customer: german, freshRates: true });
   openDialog();
   const city = field('cart-billing-city');
+  city.focus();
   for (const value of ['B', 'Be', 'Ber', 'Berlin']) {
     type('cart-billing-city', value);
     expect(field('cart-billing-city')).toBe(city);
+    expect(document.activeElement).toBe(city);
     expect(city.value).toBe(value);
     expect(till.sale.order.addresses?.billing).toEqual({ country: 'DE', city: value });
     expect(till.total()).toBe(1200);
   }
+});
+
+test('81c row 7: a part longer than 255 is cut as it is typed, so the sale is taxed by the city that is sent', () => {
+  const till = mount();
+  openDialog();
+  pick('cart-billing-country', 'DE');
+  expect(till.total()).toBe(1200);
+  type('cart-billing-city', 'x'.repeat(300));
+  const city = 'x'.repeat(255);
+  expect(till.total()).toBe(1050);
+  expect(till.sale.order.addresses).toEqual({ billing: { country: 'DE', city }, shipping: { country: 'DE', city } });
+  expect(field('cart-billing-city').value).toBe(city);
+  expect(till.writes).toHaveBeenLastCalledWith({ country: 'DE', city }, { country: 'DE', city });
+});
+
+test.each([
+  ['a NUL is left out', 'Bo\0nn', 'Bonn'],
+  ['the cut never leaves half a character', `${'x'.repeat(254)}\u{1F600}`, 'x'.repeat(254)],
+])('81c: %s', (_, typed, held) => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', typed);
+  expect(till.sale.order.addresses?.billing).toEqual({ city: held });
+  expect(field('cart-billing-city').value).toBe(held);
+});
+
+test.each<[string, (till: ReturnType<typeof mount>) => void]>([
+  ["row 8: the store's version drops to 7", till => act(() => till.setOrderCreate(7))],
+  ['row 9: a payment lands', till => {
+    act(() => till.sale.startTender('cash'));
+    act(() => { till.sale.addTender({ method: 'cash', amountMinor: 500 }); });
+  }],
+])('81c %s while the country list is open: a country picked from it writes nothing', (_, lock) => {
+  const till = mount();
+  openDialog();
+  press('cart-billing-country');
+  lock(till);
+  expect(screen.getByTestId('cart-address-locked')).toBeTruthy();
+  press('cart-billing-country-DE');
+  expect(till.writes).not.toHaveBeenCalled();
+  expect(till.total()).toBe(1100);
+  expect(till.sale.order.addresses).toBeUndefined();
+});
+
+const notices = () => ['cart-address-version', 'cart-address-coupon'].map(id => screen.queryByTestId(id)?.textContent ?? null);
+
+test("81c row 10: below version 11 an address that does not set the tax is not sent, and the dialog says so for a customer's own", () => {
+  const till = mount({ orderCreate: 8, taxBasedOn: 'base', customer: german });
+  openDialog();
+  expect(notices()).toEqual([VERSION, null]);
+  expect(till.total()).toBe(1100);
+});
+
+test('81c rows 10 to 12: no notice without an address, the version notice with one, the coupon notice alone with a coupon', async () => {
+  const till = mount({ orderCreate: 8, taxBasedOn: 'base' });
+  openDialog();
+  expect(notices()).toEqual([null, null]);
+  type('cart-billing-city', 'Bonn');
+  expect(notices()).toEqual([VERSION, null]);
+  await addCoupon(till);
+  expect(notices()).toEqual([null, COUPON]);
+  act(() => { till.sale.removeCoupon('save10'); });
+  type('cart-billing-city', '');
+  expect(notices()).toEqual([null, null]);
+});
+
+test('81c row 13: at version 8 an address that sets the tax is sent, so there is no notice', () => {
+  const till = mount({ orderCreate: 8 });
+  openDialog();
+  pick('cart-billing-country', 'DE');
+  expect(till.total()).toBe(1200);
+  expect(notices()).toEqual([null, null]);
+});
+
+test('81c row 14: from version 11 every address is sent, so there is no notice', () => {
+  mount({ taxBasedOn: 'base' });
+  openDialog();
+  type('cart-billing-city', 'Bonn');
+  expect(notices()).toEqual([null, null]);
 });
 
 test('the till has the pin in its cart head, and not at the checkout', async () => {

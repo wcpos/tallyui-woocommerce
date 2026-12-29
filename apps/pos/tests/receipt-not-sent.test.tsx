@@ -11,6 +11,7 @@ import { notSentLines } from '../components/receipt-not-sent';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import { storeBuyer } from '../lib/orders/store-buyer';
 import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -78,6 +79,12 @@ test.each<[string, Partial<PosOrder>, string[]]>([
   ['an address with only empty parts', { sentVersion: 7, customer: { billing: { city: '' }, shipping: {} } }, []],
 ])('the address of the sale: %s', (_, order, lines) => {
   expect(notSentLines({ ...addressed, ...order })).toEqual(lines);
+});
+
+test("the line about a guest's address stays after the store's order is read without one", () => {
+  const held: PosOrder = { ...addressed, coupons: [codeOnly] };
+  const customer = storeBuyer(held, { customer: { id: null, label: 'Guest' }, billingAddress: {}, shippingAddress: {} });
+  expect(notSentLines({ ...held, customer })).toEqual([addressCouponLine]);
 });
 
 test('each omitted customer field comes before the payment reference and extras', () => {

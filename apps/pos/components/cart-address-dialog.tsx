@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { CustomerAddress } from '@tallyui/core';
-import type { Order, useSale } from '@tallyui/pos';
+import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type Order, type useSale } from '@tallyui/pos';
 import { AddressFields, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ShippingAddressFields, Text } from '@tallyui/components';
 import { hasPayment } from '../lib/sale/use-park-and-resume';
 import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
@@ -24,6 +24,10 @@ const sameAsBilling = ({ billing, shipping }: ReturnType<typeof shownAddresses>)
 
 const filled = (address: CustomerAddress | undefined) => address && Object.values(address).some(Boolean) ? address : undefined;
 
+// The library cuts each part at 255 when the sale is finished, after the tax: cut here, the sale is taxed as it is sent.
+const limited = (address: CustomerAddress | undefined): CustomerAddress | undefined => address && Object.fromEntries(
+  Object.entries(address).map(([part, value]) => [part, value?.replaceAll('\0', '').slice(0, 255).replace(/[\uD800-\uDBFF]$/, '')]));
+
 function lockReason(sale: Sale, orderCreate: number): string | null {
   if (hasPayment(sale.order)) return "This sale has a payment on it, so its address can't change.";
   // 3 is also what an unread store status gives.
@@ -41,12 +45,16 @@ function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number })
   const [mounts, setMounts] = useState(0);
   const locked = lockReason(sale, orderCreate);
   const addressUsed = sale.taxLocation?.addressUsed;
-  const couponDropsIt = !locked && addressUsed !== 'billing' && addressUsed !== 'shipping'
-    && sale.order.coupons?.some(coupon => !coupon.carried && !coupon.lines);
+  const untaxed = !locked && addressUsed !== 'billing' && addressUsed !== 'shipping';
+  const couponDropsIt = untaxed && sale.order.coupons?.some(coupon => !coupon.carried && !coupon.lines);
+  const versionDropsIt = untaxed && !couponDropsIt && orderCreate < UNTAXED_ADDRESS_ORDER_CREATE_VERSION
+    && PARTS.some(part => shown.billing?.[part] || shown.shipping?.[part]);
 
   function write(billing: CustomerAddress | undefined, shipping: CustomerAddress | undefined, link: boolean) {
+    // A country list opened before the lock still picks.
+    if (locked) return;
     const { email: _email, ...copy } = billing ?? {};
-    const accepted = sale.setAddresses(filled(billing), filled(link ? copy : shipping));
+    const accepted = sale.setAddresses(filled(limited(billing)), filled(limited(link ? copy : shipping)));
     setRefused(!accepted);
     setLinked(accepted ? link : sameAsBilling(shown));
     // The shipping block reads its link only when it mounts.
@@ -59,6 +67,8 @@ function AddressForm({ sale, orderCreate }: { sale: Sale; orderCreate: number })
       {locked ? <Text testID="cart-address-locked" className="text-muted-foreground">{locked}</Text> : null}
       {couponDropsIt ? <Text testID="cart-address-coupon" className="text-muted-foreground">
         {"This sale has a coupon, so the store's order won't carry the address."}</Text> : null}
+      {versionDropsIt ? <Text testID="cart-address-version" className="text-muted-foreground">
+        {"This store's plugin only takes an address that sets the tax, so its order won't carry this one."}</Text> : null}
       {refused ? <Text testID="cart-address-error" accessibilityRole="alert" className="text-destructive">
         {sale.error || 'The address was not saved to this sale.'}</Text> : null}
       <View className="gap-3">

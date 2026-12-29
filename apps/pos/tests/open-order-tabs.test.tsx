@@ -117,6 +117,22 @@ test('on a blank cart + is the selected New tab and pressing it does nothing', (
   expect(onSelect).not.toHaveBeenCalled();
 });
 
+// PARITY 81: an address typed on the blank cart is something to clear; a picked customer's own is not.
+test.each<[string, Partial<OpenOrderTabsCurrent>, number]>([
+  ['a typed address', { addresses: { billing: { country: 'DE' } }, addressSource: 'entered' }, 1],
+  ['a typed shipping address', { addresses: { shipping: { city: 'Bonn' } }, addressSource: 'entered' }, 1],
+  ['a typed address emptied again', { customer: { name: 'Gee Four' }, addresses: {}, addressSource: 'entered' }, 0],
+  ['a customer', { customer: { name: 'Gee Four' } }, 0],
+  ["a customer's own address", { customer: { name: 'Gee Four' }, addresses: { billing: { country: 'DE' } }, addressSource: 'customer' }, 0],
+])('on a blank cart with %s, + calls onNew as often as there is a typed address', async (_, extra, calls) => {
+  const { onSelect, onNew, onError } = handlers();
+  render(<OpenOrderTabs currency={currency} onSelect={onSelect} onNew={onNew} onError={onError}
+    parked={[]} current={{ ...order([], 0), ...extra }} />);
+  expect(tabIds()).toEqual(['new-order-tab']);
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  expect(onNew).toHaveBeenCalledTimes(calls);
+});
+
 test('+ with a sale in the cart parks it through onNew', async () => {
   const { onSelect, onNew, onError } = handlers();
   render(<OpenOrderTabs currency={currency} onSelect={onSelect} onNew={onNew} onError={onError}
@@ -301,6 +317,92 @@ test('sale screen (e): nothing above the cart parks or lists; the strip\'s count
   expect(screen.getByRole('button', { name: '2 open' })).not.toBeNull();
   expect(rowContents(parkedRow()).items).toBe('Espresso');
   expect(within(parkedRow()).getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+// The shop is in the US (10 %); the table also holds DE at 20 %. Espresso is $10.00.
+const rate = { state: '', postcode: '', city: '', postcodes: [], cities: [], class: 'standard', priority: 1, compound: false, shipping: true, order: 0 };
+const taxed: Partial<SaleScreenProps> = {
+  storeSettings: { ...noTaxSettings, taxBasedOn: 'billing', baseTaxAddress: { country: 'US', state: '', city: '', postcode: '' },
+    taxRatesPpm: { default: 100000 },
+    taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }] },
+    taxRateTable: [{ ...rate, id: 1, country: 'US', rate: '10.0000', name: 'Tax' }, { ...rate, id: 2, country: 'DE', rate: '20.0000', name: 'MwSt' }] },
+  products: products.map(product => product.id === 80 ? { ...product, price: '10.00', regular_price: '10.00' } : product),
+  customers: { search: vi.fn(async () => []), create: vi.fn() },
+  capabilities: { orderCreate: 14 },
+};
+function typeGermany() {
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  fireEvent.click(screen.getByTestId('cart-billing-country'));
+  fireEvent.click(screen.getByTestId('cart-billing-country-DE'));
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+}
+const checkout = () => screen.getByTestId('cart-checkout').textContent;
+/** The billing country the address dialog shows, read and closed again. */
+function countryShown() {
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  const shown = screen.getByTestId('cart-billing-country').textContent;
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+  return shown;
+}
+const plus = () => act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
+
+function taxedTill() {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  render(<><SaleScreen {...props} {...taxed} /><Toaster /></>);
+}
+
+test('81c row 1: + on a blank cart with a typed address starts a clean sale and parks nothing', async () => {
+  taxedTill();
+  typeGermany();
+  expect(countryShown()).toBe('Germany');
+  await plus();
+  expect(parkedTabs()).toEqual([]);
+  expect(countryShown()).not.toBe('Germany');
+  addTile(80);
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+test('81c row 2: a typed address with a product parks with its sale, and the next sale has none', async () => {
+  taxedTill();
+  typeGermany();
+  addTile(80);
+  expect(checkout()).toBe('Checkout $12.00');
+  await plus();
+  expect(parkedTabs()).toHaveLength(1);
+  addTile(80);
+  expect(checkout()).toBe('Checkout $11.00');
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await waitFor(() => expect(checkout()).toBe('Checkout $12.00'));
+  expect(countryShown()).toBe('Germany');
+}, 20_000);
+
+test('81c row 3: a parked cart does not take the place of a typed address; both stay', async () => {
+  taxedTill();
+  addTile(80);
+  await plus();
+  typeGermany();
+  act(() => dismissToast());
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  expect(within(await screen.findByTestId('warning-toast')).getByText(ADDRESS_ONLY)).toBeTruthy();
+  expect(parkedTabs()).toHaveLength(1);
+  expect(countryShown()).toBe('Germany');
+  addTile(80);
+  expect(checkout()).toBe('Checkout $12.00');
+}, 20_000);
+
+test('81c row 3: Undo of a void does not take the place of a typed address either; the voided cart is parked', async () => {
+  taxedTill();
+  addTile(80);
+  act(() => dismissToast());
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.click(screen.getByTestId('order-details-void'));
+  typeGermany();
+  await act(async () => { fireEvent.click(within(screen.getByTestId('success-toast')).getByTestId('toast-action')); });
+  expect(within(await screen.findByTestId('warning-toast')).getByText(ADDRESS_ONLY)).toBeTruthy();
+  expect(parkedTabs()).toHaveLength(1);
+  expect(countryShown()).toBe('Germany');
 }, 20_000);
 
 // v2 cart/tabs.tsx:156-161 closeList: the list closing hands focus back to the strip's active tab.

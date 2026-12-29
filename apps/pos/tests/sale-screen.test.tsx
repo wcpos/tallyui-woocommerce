@@ -541,6 +541,62 @@ test('with a Guest default every new sale is Guest, and a default resolved later
   expect(chip()).toBe('Customer: Gee Four');
 }, 20_000);
 
+// The shop is in the US (10 %); the table also holds DE at 20 %. Espresso is $10.00.
+const rate = { state: '', postcode: '', city: '', postcodes: [], cities: [], class: 'standard', priority: 1, compound: false, shipping: true, order: 0 };
+const taxed: Partial<SaleScreenProps> = {
+  storeSettings: { ...noTaxSettings, taxBasedOn: 'billing', baseTaxAddress: { country: 'US', state: '', city: '', postcode: '' },
+    taxRatesPpm: { default: 100000 },
+    taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }] },
+    taxRateTable: [{ ...rate, id: 1, country: 'US', rate: '10.0000', name: 'Tax' }, { ...rate, id: 2, country: 'DE', rate: '20.0000', name: 'MwSt' }] },
+  products: products.map(product => product.id === 80 ? { ...product, price: '10.00', regular_price: '10.00' } : product),
+  customers: { search: vi.fn(async () => []), create: vi.fn() },
+  capabilities: { orderCreate: 14 },
+};
+function typeGermany() {
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  fireEvent.click(screen.getByTestId('cart-billing-country'));
+  fireEvent.click(screen.getByTestId('cart-billing-country-DE'));
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+}
+const checkout = () => screen.getByTestId('cart-checkout').textContent;
+const customerChip = () => screen.getByTestId('cart-customer-name').getAttribute('aria-label');
+const american = { id: '7', name: 'Gee Four', email: 'gee@example.invalid', billing: { country: 'US' } };
+
+test('81c row 4: a default customer that arrives after an address was typed waits for the next sale', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const view = render(<SaleScreen {...props} {...taxed} />);
+  typeGermany();
+  view.rerender(<SaleScreen {...props} {...taxed} defaultCustomer={american} />);
+  expect(customerChip()).toBe('Customer: Guest');
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $12.00');
+  expect(customerChip()).toBe('Customer: Guest');
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  expect(parkedTabs()).toHaveLength(1);
+  expect(customerChip()).toBe('Customer: Gee Four');
+}, 20_000);
+
+test('81c row 5: + clears that address, and the sale it starts has the default customer', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const view = render(<SaleScreen {...props} {...taxed} />);
+  typeGermany();
+  view.rerender(<SaleScreen {...props} {...taxed} defaultCustomer={american} />);
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  expect(parkedTabs()).toEqual([]);
+  expect(customerChip()).toBe('Customer: Gee Four');
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+test('81c row 6: without a typed address the blank sale takes the default customer at once', () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const view = render(<SaleScreen {...props} {...taxed} />);
+  view.rerender(<SaleScreen {...props} {...taxed} defaultCustomer={american} />);
+  expect(customerChip()).toBe('Customer: Gee Four');
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
 // B7: v2's cells/price.tsx and cells/quantity-keypad.tsx. The popovers' keypad keys are `<kind>-popover-keypad-key-<name>`.
 function typeOnKeypad(kind: 'price' | 'quantity', digits: string) {
   for (const key of digits) fireEvent.click(screen.getByTestId(`${kind}-popover-keypad-key-${key === '.' ? 'decimal' : key}`));

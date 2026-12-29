@@ -57,6 +57,8 @@ const veraBuyer = { billing: veraBilling, email: vera.email };
 const leftOut: PosOrder = { ...sale, sentVersion: 12, localWarnings: omitted.localWarnings, customer: null };
 const allEmpty = { ...empty, shippingAddress: {} };
 const veraTown = { name: vera.name, billing: town };
+// A guest with nothing but an address, which a sale with a code-only coupon does not send.
+const typed: PosOrder = { ...couponSale, customer: { billing: town } };
 const earlier: PosOrder = { ...walkIn, customer: { ...veraBuyer, name: vera.name } };
 
 const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
@@ -156,6 +158,10 @@ const cases: [string, PosOrder, OrderEditSnapshot, PosOrder['customer']][] = [
     { name: vera.name }],
   ['a left-out customer sent without the address stays whole', { ...leftOut, sentVersion: 3, customer: veraTown }, allEmpty,
     veraTown],
+  ["a guest's address that was not sent stays when the store has none", typed, allEmpty, typed.customer],
+  ["a guest's address that was not sent gives way to the store's", typed, { customer: guest, billingAddress: billing }, { billing }],
+  ["a guest's address that was sent is the store's to clear", { ...typed, coupons: [] }, allEmpty, null],
+  ["a guest's address that was not sent gives way to an email of the store's", typed, emailOnly, { email: vera.email }],
 ];
 
 test.each(cases)('storeBuyer: %s', (_, held, snapshot, expected) => {
@@ -190,6 +196,9 @@ const reads: [string, PosOrder, [OrderEditSnapshot, PosOrder['customer']][]][] =
   ['a left-out customer gets a company, then it is cleared', leftOut, [
     [{ customer: guest, billingAddress: town, shippingAddress: {}, taxIds: [] }, { billing: town }],
     [allEmpty, null]]],
+  ['known limit: an address the store had stays after clearing on a sale sent without its own', typed, [
+    [{ customer: guest, billingAddress: billing }, { billing }],
+    [allEmpty, { billing }]]],
 ];
 
 test.each(reads)('storeBuyer reads: %s', (_, held, steps) => {
