@@ -58,6 +58,8 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
       const before = own.current, shown = ofThis(before), list = customer.taxIds ?? [];
       const changed = customer.taxIdSource === 'sale' && !(shown?.sent && sameTaxIds(shown.sent, list)) ? list : undefined;
       const seen = last?.run === pressed ? last.seen : customer, taxIds = changed && { seen: shown?.taxIds ?? [], sale: changed };
+      // This list can reach the store without an answer, so the one sent before it may not be what the store holds any more.
+      if (changed && shown) delete shown.sent;
       const result = await saveSaleAddress({ source: { get, update }, customerId: customer.id, seen, sale, taxIds, live });
       if ('customer' in result && sale) sent.current = { ...names, run: pressed, seen: sale };
       // A customer picked again during the save has made a new `own`, and that one stays.

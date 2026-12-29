@@ -13,8 +13,9 @@ const filledParts = (address: CustomerAddress | undefined): CustomerAddress =>
   Object.fromEntries(PARTS.flatMap(part => address?.[part] ? [[part, address[part]]] : []));
 
 export const heldTaxIds = ({ taxIds = [], unlistedTaxIds = [] }: Customer) => [...taxIds, ...unlistedTaxIds];
-/** The type and the number as the store writes it: it keeps one entry for each such pair. */
-const entryOf = ({ type, value, country = '' }: CustomerTaxId) => {
+/** The type and the number as the store writes it: it keeps one entry for each such pair, and takes a `gb_vat` without a country as GB. */
+const entryOf = ({ type, value, country: own }: CustomerTaxId) => {
+  const country = own || (type === 'gb_vat' ? 'GB' : '');
   const number = value.replace(/\s/g, '').toUpperCase();
   return JSON.stringify([type, (type === 'eu_vat' || type === 'gb_vat') && !/^[A-Z]{2}/.test(number) ? country.toUpperCase() + number : number]);
 };

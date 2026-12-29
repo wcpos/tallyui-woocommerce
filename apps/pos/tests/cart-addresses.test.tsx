@@ -961,6 +961,22 @@ test('81u row 34: an ID the store answered with beside the ones sent counts as s
   expect(store.update.mock.calls.slice(1)).toStrictEqual([['7', { taxIds: [], seenTaxIds: [ref, fr] }]]);
 });
 
+test.each<[string, string, string, string, CustomerTaxId, Partial<ToastItem>, unknown[]]>([
+  ['a number the sale has no more is refused', 'value', 'REF-78', 'REF-77', { ...ref, value: 'REF-78' }, notOnSale, []],
+  ['a country the sale has no more is replaced', 'country', 'FR', '', { ...ref, country: 'FR' }, { type: 'success', title: 'Ann Lee saved' },
+    [['7', { taxIds: [ref], seenTaxIds: [{ ...ref, country: 'FR' }] }]]],
+])('81u row 35: the list saved first, back on the sale after a later one was kept without an answer: %s', async (_, part, to, back, later, told, writes) => {
+  const store = storeWith(vera), keep = store.update.getMockImplementation()!;
+  mount({ customer: vera, customers: store });
+  expect((await saveChange(removeFirst)).title).toBe('Ann Lee saved');
+  store.update.mockImplementationOnce(async (id, patch) => { await keep(id, patch); throw new CustomerServiceError('network', 'timed out'); });
+  expect((await saveChange(() => type(`cart-tax-ids-0-${part}`, to))).type).toBe('error');
+  expect((await store.get('7'))?.taxIds).toStrictEqual([later]);
+  expect(await saveChange(() => type(`cart-tax-ids-0-${part}`, back))).toMatchObject(told);
+  expect(store.update.mock.calls.slice(2)).toStrictEqual(writes);
+  expect((await store.get('7'))?.taxIds).toStrictEqual([writes.length ? ref : later]);
+});
+
 test("81h: a new sale's own shipping address is kept when it arrives together with the new sale", () => {
   // `freshRates`: as above, the addresses come in the same render as the new sale.
   const till = mount({ freshRates: true });

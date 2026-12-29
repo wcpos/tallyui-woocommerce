@@ -134,6 +134,20 @@ test.each([
   expect(update).not.toHaveBeenCalled();
 });
 
+const gb = (value: string, country?: string): CustomerTaxId => ({ type: 'gb_vat', value, ...(country && { country }) });
+test('81u row 36: a GB number typed without a country is the one the store has put GB in front of', async () => {
+  const taxIds = [gb('GB123456789', 'GB')], sale = [gb('123456789')];
+  const { result, held, update } = await run({ stored: { taxIds }, taxIds: { seen: [], sale }, answer: { taxIds } });
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: taxIds }]]);
+  expect(result).toEqual({ status: 'saved', customer: held });
+});
+
+test('81u row 37: another GB number is not, and nothing is written', async () => {
+  const { result, update } = await run({ stored: { taxIds: [gb('GB999999999', 'GB')] }, taxIds: { seen: [], sale: [gb('123456789')] } });
+  expect(result).toEqual({ status: 'taxIds' });
+  expect(update).not.toHaveBeenCalled();
+});
+
 test.each<[string, CustomerTaxId[], TaxIdLists]>([
   ['row 14: in its list', [], { taxIds: [de] }],
   ['row 14b: in another field', [fr], { taxIds: [fr], unlistedTaxIds: [de] }],
