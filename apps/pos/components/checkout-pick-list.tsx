@@ -4,7 +4,7 @@ import { PickStepper, Text, type TenderPicker } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
-import { PaidMark, paidUnitsText, pickableUnits, PickName } from './checkout-order-lines';
+import { LineAmounts, PaidMark, paidUnitsText, pickableUnits, PickName } from './checkout-order-lines';
 
 /** The phone's picker, in the keypad's place: v2's pick list (checkout/tender/tender-pane.tsx), by the rules of `CheckoutOrderLines`. */
 export function CheckoutPickList({ picker, order, methods, onShown }: {
@@ -20,8 +20,7 @@ export function CheckoutPickList({ picker, order, methods, onShown }: {
   }, [onShown]);
   return <View>
     {order.lineItems.map((line, index) => {
-      const totalMinor = order.display.lines.find(entry => entry.lineId === line.id)?.amountMinor ?? 0;
-      const units = pickableUnits(picker, line, totalMinor);
+      const units = pickableUnits(picker, line, order.display.lines.find(entry => entry.lineId === line.id)?.amountMinor ?? 0);
       const picked = units > 0 && (picker.picked[line.id] ?? 0) > 0;
       const paid = paidUnitsText(order, methods, line);
       return <View key={line.id} testID={`checkout-order-line-${line.id}`}
@@ -33,7 +32,7 @@ export function CheckoutPickList({ picker, order, methods, onShown }: {
         </View>
         {units > 0 ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={units} currency={order.currency} /> : <>
           <Text className="tabular-nums text-muted-foreground">{`× ${line.quantity}`}</Text>
-          <Text className="text-right font-semibold tabular-nums text-foreground">{money(totalMinor)}</Text>
+          <LineAmounts order={order} lineId={line.id} money={money} />
         </>}
       </View>;
     })}

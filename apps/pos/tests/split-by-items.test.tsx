@@ -216,6 +216,65 @@ test('before Split the lines are as they were: a quantity, a total and nothing t
   expect(screen.getByTestId(`checkout-order-line-${idOf('Cold Brew')}`).textContent).toBe('Cold Brew$4.00');
 }, 20_000);
 
+/** Takes `percent` off a line, or off the order when `on` is null, in the cart. */
+function takeOffPercent(on: string | null, percent: number) {
+  let refused: string | null = 'not applied';
+  act(() => { refused = till.real!.applyDiscount(on === null ? null : idOf(on), { type: 'percentage', value: percent }); });
+  expect(refused).toBeNull();
+}
+/** What the cart prints as the line's total: the struck amount, where there is one, then the total. */
+const cartTotal = (name: string) => within(screen.getAllByTestId('cart-line-block').find(block => within(block).queryByText(name))!)
+  .getByTestId('cart-line-total').textContent;
+const lineText = (name: string) => text(`checkout-order-line-${idOf(name)}`);
+const struck = (name: string) => screen.queryByTestId(`checkout-order-line-${idOf(name)}-original`);
+
+// The money table of #896. A line is its struck amount, or none, and its total.
+test.each([
+  ['1: nothing off', undefined, 0, [undefined, '$6.00'], [undefined, '$4.00'], '$10.00'],
+  ['2: 10% off the Cold Brew', 'Cold Brew', 10, [undefined, '$6.00'], ['$4.00', '$3.60'], '$9.60'],
+  ['3: 10% off the order', null, 10, ['$6.00', '$5.40'], ['$4.00', '$3.60'], '$9.00'],
+  ['4: 100% off the Cold Brew', 'Cold Brew', 100, [undefined, '$6.00'], ['$4.00', '$0.00'], '$6.00'],
+] as const)('line totals %s: the checkout prints what the cart printed', async (_row, on, percent, espresso, coldBrew, sale) => {
+  await openCart({ capabilities: CHARGES });
+  if (on !== undefined) takeOffPercent(on, percent);
+  const lines = [['Espresso', '× 2', espresso], ['Cold Brew', '', coldBrew]] as const;
+  for (const [name, , [before = '', total]] of lines) expect(cartTotal(name)).toBe(before + total);
+  await openCheckout();
+  for (const [name, quantity, [before, total]] of lines) {
+    expect(lineText(name)).toBe(`${name}${quantity}${before ?? ''}${total}`);
+    expect(struck(name)?.textContent).toBe(before);
+    if (before === undefined) continue;
+    expect(struck(name)!.getAttribute('aria-label')).toBe(`Before discount ${before}`);
+    expect(classesOf(`checkout-order-line-${idOf(name)}-original`)).toContain('line-through');
+  }
+  expect(due()).toBe(sale);
+}, 20_000);
+
+test('at 390 a paid line shows its total after the discount, and the amount before it struck', async () => {
+  const resize = await openCart({ capabilities: CHARGES });
+  takeOffPercent('Cold Brew', 10);
+  await openCheckout();
+  toPhone(resize);
+  byCard();
+  openPicks(PHONE);
+  expect(row('Cold Brew').queryByText('$3.60 each')).not.toBeNull();
+  expect(struck('Cold Brew')).toBeNull();
+  pickAll('Cold Brew');
+  await take();
+  expect(legs()).toEqual([{ methodId: 'pos_card', amountMinor: 360, units: { [idOf('Cold Brew')]: 1 } }]);
+  openPicks(PHONE);
+  expect(lineText('Cold Brew')).toBe('Cold Brew1 of 1 paid · Card× 1$4.00$3.60');
+  expect(struck('Cold Brew')?.textContent).toBe('$4.00');
+}, 20_000);
+
+test('a line at 100% off can be picked', async () => {
+  await openCart({ capabilities: CHARGES });
+  takeOffPercent('Cold Brew', 100);
+  await openCheckout();
+  openPicks();
+  expect(units('Cold Brew')).toBe('0 of 1');
+}, 20_000);
+
 test('at 1024 the lines beside the tender pick, and the pane has no list of its own', async () => {
   await checkout();
   openPicks();
