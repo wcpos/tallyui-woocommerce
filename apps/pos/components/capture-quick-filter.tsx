@@ -2,10 +2,9 @@
 import { useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
-import { moneyFromMajor } from '@tallyui/core';
-import { useFormatStoreMoney } from '../lib/money/store-money';
 import { Checkbox, FeaturedIcon, Input, SearchIcon, Text } from '@tallyui/components';
 import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
+import { useFilterPrice } from '../lib/catalogue/filter-price';
 import { createQuickFilterId, describeQuickFilter, QUICK_FILTER_CONDITION_FIELDS } from '../lib/catalogue/quick-filters';
 import type { CapturedQuickFilter, QuickFilter, QuickFilterConditionField } from '../lib/catalogue/quick-filters';
 import { ArrowDownIcon, CategoryIcon, CurrencyIcon, GridIcon, TagIcon, WarehouseIcon } from './icons';
@@ -20,12 +19,11 @@ export function CaptureQuickFilter({ captured, products, currency, onDraftChange
   currency: string;
   onDraftChange(draft: QuickFilter): void;
 }): JSX.Element {
-  const formatMoney = useFormatStoreMoney();
+  const formatPrice = useFilterPrice(currency);
   // As v2 (capture-quick-filter.tsx:32-37): the search and the sort start unticked.
   const [draft, setDraft] = useState<QuickFilter>(() => ({ id: createQuickFilterId(), type: 'quick', label: '',
     conditions: captured.conditions.filter(condition => condition.field !== 'search') }));
   const change = (next: QuickFilter) => { setDraft(next); onDraftChange(next); };
-  const formatPrice = (value: number) => { const money = moneyFromMajor(value, currency); return (money && formatMoney(money)) ?? String(value); };
   // Term names from the synced products, as the editor reads them, each id within its own field.
   const termNames = (field: BrowseField, ids: number[]) => {
     const names = new Map<number, string>(products.flatMap(doc => termsOf(doc, field)).map(term => [term.id, term.name]));
