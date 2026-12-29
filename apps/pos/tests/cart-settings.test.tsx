@@ -43,10 +43,10 @@ const bananaBread = { ...products[0], id: 90, name: 'Banana Bread', price: '3.50
 
 let latest: ReturnType<typeof useSale>;
 
-type HarnessProps = { position?: PanelPosition; onPositionChange?(next: PanelPosition): void; canEditPrice?: boolean };
+type HarnessProps = { position?: PanelPosition; onPositionChange?(next: PanelPosition): void; canEditPrice?: boolean; capabilities?: { orderCreate: number } };
 
-function Harness({ position = 'left', onPositionChange = () => {}, canEditPrice }: HarnessProps) {
-  const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2' });
+function Harness({ position = 'left', onPositionChange = () => {}, canEditPrice, capabilities }: HarnessProps) {
+  const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities });
   latest = sale;
   return <CartWithSettings sale={sale} position={position} onPositionChange={onPositionChange} canEditPrice={canEditPrice}
     openOrders={<span data-testid="open-orders-node" />} />;
@@ -138,6 +138,42 @@ test('a saved sort applies when the cart opens', () => {
   renderCart();
   addAll();
   expect(shown()).toEqual(['Remove Cold Brew', 'Remove Espresso', 'Remove Banana Bread']);
+});
+
+const crossedOut = () => screen.queryAllByTestId('cart-line-original-total').map(price => price.textContent);
+// The drawn order, and the prices an order discount crosses out in it (#895).
+const SORTED = [
+  ['newest_top', ['Remove Banana Bread', 'Remove Espresso', 'Remove Cold Brew'], ['$3.50', '$3.00', '$4.00']],
+  ['name', ['Remove Banana Bread', 'Remove Cold Brew', 'Remove Espresso'], ['$3.50', '$4.00', '$3.00']],
+  ['price', ['Remove Espresso', 'Remove Banana Bread', 'Remove Cold Brew'], ['$3.00', '$3.50', '$4.00']],
+  ['newest_bottom', ['Remove Cold Brew', 'Remove Espresso', 'Remove Banana Bread'], ['$4.00', '$3.00', '$3.50']],
+] as const;
+
+/** Adds the three lines under `sort`, takes 10 % off the Cold Brew line or the order, and checks the order kept the add order. */
+function discountSorted(sort: string, on: 'line' | 'order') {
+  localStorage.setItem(CART_SETTINGS_KEY, JSON.stringify({ sortLines: sort }));
+  renderCart({ capabilities: { orderCreate: 5 } });
+  addAll();
+  const ids = latest.order.lineItems.map(line => line.id);
+  let refused: string | null = 'not applied';
+  act(() => { refused = latest.applyDiscount(on === 'line' ? ids[0] : null, { type: 'percentage', value: 10 }); });
+  expect(refused).toBeNull();
+  expect(kept()).toEqual(['Cold Brew', 'Espresso', 'Banana Bread']);
+  expect(latest.order.display.lines.map(line => line.lineId)).toEqual(ids);
+}
+
+test.each(SORTED)('sorted by %s, a discount on one line crosses out that line\'s price alone', (sort, drawn) => {
+  discountSorted(sort, 'line');
+  expect(shown()).toEqual(drawn);
+  expect(crossedOut()).toEqual(['$4.00']);
+  expect(latest.order.totalMinor).toBe(1010);
+});
+
+test.each(SORTED)('sorted by %s, a discount on the order crosses out each line\'s own price', (sort, drawn, prices) => {
+  discountSorted(sort, 'order');
+  expect(shown()).toEqual(drawn);
+  expect(crossedOut()).toEqual(prices);
+  expect(latest.order.totalMinor).toBe(945);
 });
 
 test('Cart left and Cart right show the side and report the products side', () => {

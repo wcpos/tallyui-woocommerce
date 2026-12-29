@@ -369,11 +369,14 @@ test('a failed search keeps the attached customer and shows the message in the p
   expect(screen.getByRole('button', { name: 'Customer: Gee Four' })).not.toBeNull();
 });
 
-test('unauthorized search asks for sign-in without showing the underlying error', async () => {
-  search.mockResolvedValueOnce([anna]).mockRejectedValueOnce(new ConnectorUnauthorizedError('Private error detail', 401));
+test.each([
+  [401, 'Sign in again to search customers'],
+  [403, "You don't have permission to search customers. An administrator can grant it in WP Admin > POS > Settings > Access."],
+] as const)('a search refused with %i says why without showing the underlying error', async (status, message) => {
+  search.mockResolvedValueOnce([anna]).mockRejectedValueOnce(new ConnectorUnauthorizedError('Private error detail', status));
   openPicker(gee);
   typeQuery('gee');
-  expect(await screen.findByText('Sign in again to search customers')).not.toBeNull();
+  expect(await screen.findByText(message)).not.toBeNull();
   expect(screen.queryByText(/Private error detail/)).toBeNull();
   expect(onChange).not.toHaveBeenCalled();
 });
