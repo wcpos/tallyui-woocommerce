@@ -91,6 +91,24 @@ test('alt+n parks a cart with lines and starts a blank one; on a blank cart it d
   expect(tabs()).toEqual([false]);
 }, 20_000);
 
+test('alt+n on a blank cart with a typed address clears it and parks nothing', async () => {
+  till({ customers: { search: vi.fn(async () => []), create: vi.fn() }, capabilities: { orderCreate: 14 } });
+  const country = () => screen.getByTestId('cart-billing-country').textContent;
+  const open = () => fireEvent.click(screen.getByTestId('cart-customer-address'));
+  const close = () => fireEvent.click(screen.getByTestId('customer-address-close'));
+  open();
+  fireEvent.click(screen.getByTestId('cart-billing-country'));
+  fireEvent.click(screen.getByTestId('cart-billing-country-DE'));
+  expect(country()).toBe('Germany');
+  close();
+  expect(await press('n')).toBe(true);
+  expect(tabs()).toEqual([]);
+  open();
+  expect(country()).not.toBe('Germany');
+  close();
+  expect(await press('n')).toBe(false);
+}, 20_000);
+
 test('two fast alt+n presses park once', async () => {
   till();
   add('Espresso');

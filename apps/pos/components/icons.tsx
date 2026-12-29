@@ -74,3 +74,6 @@ export const ArrowDownIcon = createSvgIcon('ArrowDownIcon', () => <Path d="M12 5
 export const EditIcon = createSvgIcon('EditIcon', () => <><Path d="M7 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1" />
   <Path d="M20.385 6.585a2.1 2.1 0 0 0-2.97-2.97L9 12v3h3zM16 5l3 3" /></>);
 export const FiltersIcon = createSvgIcon('FiltersIcon', () => <Path d="M12 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 6h8m4 0h4M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-2 0h2m4 0h10m-5 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 18h11m4 0h1" />);
+// v2's `address` glyph, tabler `map-pin`.
+export const AddressIcon = createSvgIcon('AddressIcon', () => <><Path d="M9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0" />
+  <Path d="M17.657 16.657 13.414 20.9a2 2 0 0 1-2.827 0l-4.244-4.243a8 8 0 1 1 11.314 0" /></>);
