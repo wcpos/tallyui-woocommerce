@@ -140,6 +140,32 @@ test('split: a part payment taken online leaves the keyboard on the pane', async
   expect(amount()).toBe('$0.05');
 }, 20_000);
 
+test('split: a press on the Take that already has the focus leaves the keyboard on the pane', async () => {
+  await startTender(true);
+  for (const key of ['clear', '1', '0', '0']) fireEvent.click(screen.getByTestId(`tender-keypad-key-${key}`));
+  act(() => take().focus());
+  // The focus does not move, so the browser sends no `focusin` between the two.
+  fireEvent.pointerDown(take());
+  fireEvent.click(take());
+  await waitFor(() => expect(legs()).toHaveLength(1));
+  await waitFor(() => expect(amount()).toBe('$2.00'));
+  await paneHasFocus();
+  type('5');
+  expect(amount()).toBe('$0.05');
+}, 20_000);
+
+test('split: a press beside the open offline question, then Cancel, gives the keyboard back to the payment', async () => {
+  const cancel = await ask(true);
+  // The scrim has no handle: the full-screen wrapper around the dialog stands in for it.
+  const beside = screen.getByTestId('checkout-offline-dialog').parentElement!;
+  expect(beside.closest('[aria-modal]')).toBeNull();
+  fireEvent.pointerDown(beside);
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  await waitFor(() => expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull());
+  await paneHasFocus();
+}, 20_000);
+
 test('single: a digit that disables the focused Take leaves the keyboard on the pane', async () => {
   await startTender(false);
   act(() => take().focus());

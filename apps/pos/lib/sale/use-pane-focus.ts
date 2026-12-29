@@ -30,9 +30,11 @@ export function usePaneFocus(pane: RefObject<View | null>, tender: boolean): voi
       stranded = false;
       last = within(target, CHECKOUT) && !inField(target) ? target as Element : null;
     };
-    // A press on nothing takes the focus away because the cashier wants it so.
+    // A press on nothing takes the focus away because the cashier wants it so. A press on the button that has the focus
+    // already does not: no `focusin` follows it, so `last` must stay. Under a question a press beside it moves nothing.
     const onPointerDown = ({ target }: PointerEvent) => {
-      if (within(target, MODAL)) return;
+      if (document.querySelector(MODAL)) return;
+      if (last === document.activeElement && last?.contains(target as Node)) return;
       stranded = false;
       last = null;
     };
