@@ -356,6 +356,7 @@ test('a v2 parked cart migrates to v3 unchanged', async () => {
   const v2Properties = JSON.parse(JSON.stringify(parkedCartSchema.properties));
   delete v2Properties.coupons;
   delete v2Properties.currency;
+  delete v2Properties.taxExempt;
   delete v2Properties.customer.properties.taxIds;
   delete v2Properties.customer.properties.taxIdSource;
   const v2Schema = { ...parkedCartSchema, version: 2, properties: v2Properties } as RxJsonSchema<ParkedCart>;
@@ -390,6 +391,7 @@ test('a v3 parked cart with a customer and no addresses migrates to v5 unchanged
   const v3Customer = { ...parkedCartSchema.properties.customer, properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' } } };
   const v3Properties: Record<string, unknown> = { ...parkedCartSchema.properties, customer: v3Customer };
   delete v3Properties.currency;
+  delete v3Properties.taxExempt;
   const v3Schema = { ...parkedCartSchema, version: 3, properties: v3Properties } as RxJsonSchema<ParkedCart>;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_addresses_migration', multiInstance: false, storage };
@@ -430,6 +432,7 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
   fields.itemCount.type = 'integer';
   delete fields.note;
   delete fields.currency;
+  delete fields.taxExempt;
   delete fields.lines.items.properties.price;
   delete fields.lines.items.properties.sku;
   delete fields.lines.items.properties.picks;
@@ -1400,7 +1403,7 @@ test('85 row 22: a v9 cart migrates to v10 unchanged and restores taxed', async 
   }
 });
 
-const STILL_EXEMPT = 'This sale is still tax exempt. Press + to start one that is taxed.';
+const STILL_EXEMPT = 'This sale is still tax exempt. Add a product, then turn it off in Order details if tax is due.';
 type Charge = Parameters<ReturnType<typeof useSale>['addFee']>[0];
 /** One Espresso at 3.00, a fee and a shipping line of 13.20 on a 10 % store: the cart parked taxed, then made exempt and parked again. */
 function parkedCharges(fee: Partial<Charge>, courier: Partial<Charge>) {
@@ -1452,6 +1455,18 @@ test('85 row 35: an exempt cart whose only product is gone says that the sale is
   act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
   const { order, problems } = restore(parkCart(result.current.order), [], 14, undefined, undefined, exemptStore);
   expect(problems).toEqual(['Espresso is no longer in the catalogue.', STILL_EXEMPT]);
+  expect(order.lineItems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+});
+
+test('85 row 39: an exempt cart whose product is gone and whose fee is back gets the same sentence', () => {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 500 }); });
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  const { order, problems } = restore(parkCart(result.current.order), [], 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual(['Espresso is no longer in the catalogue.', STILL_EXEMPT]);
+  expect(order.fees).toMatchObject([{ name: 'Service', amountMinor: 500 }]);
   expect(order.lineItems).toEqual([]);
   expect(order.taxExempt).toBe(true);
 });

@@ -332,7 +332,7 @@ export function* restoreCart(
   if (parked.taxExempt) {
     if (sale.setTaxExempt(true)) sale = yield;
     else problems.push('This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.');
-    if (sale.order.taxExempt && !sale.order.lineItems.length) problems.push('This sale is still tax exempt. Press + to start one that is taxed.');
+    if (sale.order.taxExempt && !sale.order.lineItems.length) problems.push('This sale is still tax exempt. Add a product, then turn it off in Order details if tax is due.');
   }
   return problems;
 }
