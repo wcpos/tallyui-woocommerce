@@ -8,7 +8,7 @@ import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/sto
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CatalogueEntry, CustomerSummary, OutboxState } from '@tallyui/pos';
-import { createCustomersBlockedReason, deriveSellingCapabilities, type CashierCapabilities } from '../lib/auth/capabilities';
+import { createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, type CashierCapabilities } from '../lib/auth/capabilities';
 import { useRequestContext } from '../lib/auth/request-context';
 import { useSession } from '../lib/auth/session-context';
 import { drawerFigureText, drawerVerbs, sheetMoney } from '../lib/cashier/sheet-figures';
@@ -65,6 +65,7 @@ import { VariantChooser } from './variant-chooser';
 import { CatalogueView, PosBar } from './catalogue-view';
 import type { CatalogueViewProps } from './catalogue-view';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { useSaveToCustomer } from '../lib/customers/use-save-to-customer';
 import { CartCustomer } from './cart-customer';
 import { TaxBasedOnCaption } from './tax-based-on-caption';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
@@ -202,6 +203,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const saleRef = useRef(sale);
   saleRef.current = sale;
+  const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
+    canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
@@ -506,7 +509,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
-            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} /> : null}
+            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} save={saveToCustomer} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
             checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}

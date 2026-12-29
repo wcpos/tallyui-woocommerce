@@ -700,6 +700,42 @@ async function resumeAndEmpty() {
   removeLine('Espresso');
 }
 
+test.each([['with', 'edit_users', true], ['without', 'read', false]])('81b row 14: a cashier %s the right to edit customers (%s) has "Also save to customer": %s', async (_, right, offered) => {
+  const till = lateTill();
+  till({ customers: { ...picking, get: vi.fn(), update: vi.fn() }, cashier: { known: true, granted: [right] } });
+  await pick(anna);
+  chipSays('Anna Bell');
+  fireEvent.click(screen.getByTestId('cart-customer-address'));
+  expect(screen.getByTestId('customer-address-dialog')).toBeTruthy();
+  expect(screen.queryByTestId('cart-address-update-customer') !== null).toBe(offered);
+}, 20_000);
+
+test('81e: a save that waits for the store is still waiting after the checkout is opened and closed', async () => {
+  const till = lateTill();
+  let answer!: (customer: typeof anna) => void;
+  const get = vi.fn(() => new Promise<typeof anna>(resolve => { answer = resolve; }));
+  const update = vi.fn(async () => anna);
+  till({ customers: { ...picking, get, update }, cashier: { known: true, granted: ['edit_users'] } });
+  await pick(anna);
+  tapEspresso();
+  const openAddress = () => fireEvent.click(screen.getByTestId('cart-customer-address'));
+  const saveDisabled = () => screen.getByTestId('cart-address-update-customer').getAttribute('aria-disabled') === 'true';
+  openAddress();
+  fireEvent.change(screen.getByTestId('cart-billing-city'), { target: { value: 'Lyon' } });
+  expect(saveDisabled()).toBe(false);
+  fireEvent.click(screen.getByTestId('cart-address-update-customer'));
+  fireEvent.click(screen.getByTestId('customer-address-close'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await waitFor(() => expect(screen.queryByTestId('cart-customer-address')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Back to cart' }));
+  openAddress();
+  expect(saveDisabled()).toBe(true);
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => { answer(anna); });
+  await waitFor(() => expect(saveDisabled()).toBe(false));
+  expect(update).toHaveBeenCalledTimes(1);
+}, 20_000);
+
 test.each<[string, (till: Till) => Promise<void>, string, string, string]>([
   ['1: Anna picked, then the default arrives', async till => { await pick(anna); till(bob); }, 'Anna Bell', '$10.00', 'Gee Four'],
   ['2: Guest picked, then the default arrives', async till => { await pick(null); till(bob); }, 'Guest', '$11.00', 'Gee Four'],
