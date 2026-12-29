@@ -49,7 +49,7 @@ function cart(id: string, parkedAt: string, names: string[], totalMinor: number,
 }
 
 function order(names: string[], totalMinor: number): OpenOrderTabsCurrent {
-  return { id: 'current', lineItems: names.map(name => ({ name })), customer: null, totalMinor };
+  return { id: 'current', lineItems: names.map(name => ({ name })), customer: null, totalMinor, discounts: [], note: '' };
 }
 
 function handlers() {
@@ -133,6 +133,7 @@ test.each<[string, Partial<OpenOrderTabsCurrent>, number]>([
   ['a typed address emptied again', { customer: { name: 'Gee Four' }, addresses: {}, addressSource: 'entered' }, 0],
   ['an entered address with only an empty country', { addresses: { billing: { country: '' } }, addressSource: 'entered' }, 0],
   ['a customer', { customer: { name: 'Gee Four' } }, 0],
+  ['the tax exempt mark', { taxExempt: true }, 1],
   ['tax ids typed for the sale', { customer: { name: 'Gee Four', taxIdSource: 'sale' } }, 1],
   ["a customer's own tax ids", { customer: { name: 'Gee Four', taxIdSource: 'customer' } }, 0],
   ["a customer's own address", { customer: { name: 'Gee Four' }, addresses: { billing: { country: 'DE' } }, addressSource: 'customer' }, 0],
@@ -890,7 +891,7 @@ test('selecting the first tab scrolls the strip to it once it is the open sale, 
   expect(onSelect).toHaveBeenCalledWith('a');
   // Tally's resume parks the open sale as the newest cart, so the cart picked becomes the open sale, at the right.
   rerender(strip([twoParked[1], cart('was-open', '2026-11-10T10:10:00.000Z', ['Espresso'], 300)],
-    { id: 'a', lineItems: [{ name: 'Espresso' }], customer: null, totalMinor: 300 }));
+    { id: 'a', lineItems: [{ name: 'Espresso' }], customer: null, totalMinor: 300, discounts: [], note: '' }));
   expect(screen.getByTestId('open-order-tab-a').getAttribute('aria-selected')).toBe('true');
   rowLayout(390, 286, { b: 105, 'was-open': 105, a: 140 });
   // 210 + 70 - 143 = 137, clamped to 350 - 286 = 64.
@@ -996,7 +997,7 @@ function SteppingStrip() {
     setCarts(was => {
       const picked = was.parked.find(entry => entry.id === id)!;
       return { parked: [...was.parked.filter(entry => entry.id !== id), parkCurrent(was)], openedAt: picked.parkedAt,
-        current: { id: picked.id, lineItems: picked.lines, customer: null, totalMinor: picked.totalMinor } };
+        current: { id: picked.id, lineItems: picked.lines, customer: null, totalMinor: picked.totalMinor, discounts: [], note: '' } };
     });
     return null;
   };

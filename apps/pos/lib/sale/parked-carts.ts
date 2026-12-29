@@ -23,6 +23,8 @@ export interface ParkedCart {
   fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
   /** Typed on the sale; `{}` is a customer whose addresses were cleared for it. */
   addresses?: { billing?: CustomerAddress; shipping?: CustomerAddress };
+  /** The cashier took the tax off this sale. */
+  taxExempt?: true;
   note?: string;
   coupons?: string[];
   currency?: string;
@@ -32,11 +34,12 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 9, primaryKey: 'id', type: 'object',
+  version: 10, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
     note: { type: 'string' },
+    taxExempt: { type: 'boolean' },
     customer: {
       type: 'object', properties: {
         id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, billing: addressSchema, shipping: addressSchema,
@@ -107,8 +110,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v6 customers have no tax ids.
 // v7 carts have no entered addresses.
 // v8 customers have no taxIdSource: their tax ids are their own.
+// v9 carts have no taxExempt, and they restore taxed.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -133,10 +137,12 @@ function parkedCustomer({ id, name, email, billing, shipping, taxIds, taxIdSourc
 
 // A cart keeps its first parking time as its place in the strip (v2 sorts open orders by date_created).
 export function parkCart(order: Order, now = new Date(), openedAt?: string): ParkedCart {
+  const { fees, shipping } = order.exemptedFrom ?? order; // An exempt order's charges have lost their tax: the cart keeps them as entered.
   return {
     id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
     ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
     ...(order.addresses && order.addressSource === 'entered' ? { addresses: parkedAddresses(order.addresses) } : {}),
+    ...(order.taxExempt ? { taxExempt: true as const } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
       regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
@@ -150,12 +156,12 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
         ...(anyAttributes?.length ? { picks: Object.fromEntries(anyAttributes.map(key => [key, attributes![key]])) } : {}),
       }), quantity, name, discounts: discounts.map(discountFields),
     })),
-    ...(order.fees?.length ? { fees: order.fees.map(({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => ({
+    ...(fees?.length ? { fees: fees.map(({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}),
       ...(percent !== undefined ? { percent } : {}),
       ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
-    ...(order.shipping?.length ? { shipping: order.shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId, amountIncludesTax }) => ({
+    ...(shipping?.length ? { shipping: shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}), ...(methodId !== undefined ? { methodId } : {}),
       ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
@@ -169,7 +175,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
   'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote' |
-  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds'>;
+  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds' | 'setTaxExempt'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -317,9 +323,16 @@ export function* restoreCart(
   const typed = parked.addresses;
   if (typed && (typed.billing || typed.shipping || sale.order.customer)
     && !(sale.order.addressSource === 'entered' && deepEqual(sale.order.addresses, typed))) {
-    if (sale.setAddresses(typed.billing, typed.shipping)) yield;
+    if (sale.setAddresses(typed.billing, typed.shipping)) sale = yield;
     // Not refusal(): it reads sale.error of the render before this call.
     else problems.push('The address on this sale could not be brought back. Enter it again with the address pin beside the customer.');
+  }
+  // After the addresses, and before the caller's coupons: on a store that takes no coupon on an exempt sale, the coupon is the one
+  // refused and named, not the exemption.
+  if (parked.taxExempt) {
+    if (sale.setTaxExempt(true)) sale = yield;
+    else problems.push('This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.');
+    if (sale.order.taxExempt && !sale.order.lineItems.length) problems.push('This sale is still tax exempt. Add a product, then turn it off in Order details if tax is due.');
   }
   return problems;
 }
