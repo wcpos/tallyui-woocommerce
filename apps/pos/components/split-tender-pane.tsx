@@ -2,15 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Platform, View } from 'react-native';
 import type { ViewProps } from 'react-native';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Text, TenderPane } from '@tallyui/components';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Text, TenderPane, type TenderPicker } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedDue } from '@tallyui/pos';
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
-import { noRounding, type SplitTender } from '../lib/sale/use-split-tender';
+import { noRounding, paymentTitle, untouchedCashMinor, type SplitTender } from '../lib/sale/use-split-tender';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { SCAN_CLEARED } from '../lib/scan/use-scan-clears-amount';
+import { CheckoutPickList } from './checkout-pick-list';
 import { PlanStrip } from './split-plan';
 import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
 
@@ -81,10 +82,12 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
 /** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
-export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, onRecordedOffline, voiding }: {
+export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, picker, onRecordedOffline, voiding }: {
   sale: ReturnType<typeof useSale>;
   /** Held by the till (`useSplitTender`), so it outlives this pane. */
   tender: SplitTender;
+  /** The phone's: "Pick items" then puts the order's lines in the keypad's place. Wide, the lines beside the tender pick. */
+  picker?: TenderPicker;
   onRecordedOffline: (paymentId: string) => void; voiding: () => boolean;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
@@ -161,6 +164,8 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
     }
   });
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
+  const listShown = useRef(false);
+  const onListShown = useCallback((shown: boolean) => { listShown.current = shown; }, []);
   if (!tender) return null;
   // WCPOS v2: tender-pane.tsx:363-374.
   const keys: ViewProps & Record<'onKeyDown' | 'onKeyDownCapture', (event: KeyboardEvent<HTMLElement>) => void> = {
@@ -171,16 +176,20 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
       event.preventDefault();
       // Digits typed now would stand in the entry once the sale is due again.
       if (balance <= 0) return;
+      // The pick list stands in the keypad's place: a key would change an amount nobody sees, so it does not count as typed either.
+      if (listShown.current) return;
+      // The library's `sendKey`: the key edits the amount on the line. Before `typed`, whose mark a `set-entry` takes away.
+      const line = name === 'backspace' || (name !== 'clear' && state.entryShare) ? untouchedCashMinor(sale.order, state, offered) : undefined;
+      if (line !== undefined && line !== state.entryMinor) dispatch({ type: 'set-entry', minor: line });
       if (name.length === 1 && state.view === 'amount' && !state.entryRefused) typed();
       dispatch({ type: 'key', key: name });
     },
   };
   // The plan strip reads the legs the pane's plan counts (its `before` ids, else `from`).
   const captured = sale.order.payments.filter(countsTowardPaid);
-  const titleOf = (leg: (typeof captured)[number]) => base.find(m => m.id === (leg.methodId ?? leg.method))?.title ?? (leg.method === 'cash' ? 'Cash' : 'Card');
   const before = state.plan?.before;
   const since = (before ? captured.filter(leg => !before.includes(leg.id)) : captured.slice(state.plan?.from ?? 0))
-    .map(leg => ({ title: titleOf(leg), minor: leg.amountMinor }));
+    .map(leg => ({ title: paymentTitle(base, leg), minor: leg.amountMinor }));
   const plan = activePlan(state.plan, since.length, balance);
   const planned = plan ? planLegs(plan, since, balance) : null;
   // WCPOS v2: tender-pane.tsx:285-334. The library pane has no "less than planned" hint, so the app keeps it (B-2b H1).
@@ -191,14 +200,15 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
     hint = toCome === 2 ? `${short} payments ${planned.label.n + 1} and ${planned.label.n + 2}`
       : toCome > 2 ? `${short} the next ${toCome} payments` : `${short} the next payment`;
   }
-  const taken = captured.map(leg => ({ title: titleOf(leg), minor: leg.amountMinor }));
+  const taken = captured.map(leg => ({ title: paymentTitle(base, leg), minor: leg.amountMinor }));
   const held = sale.saving || asking !== null;
   const method = asking ? base.find(m => m.id === asking.methodId)?.title ?? '' : '';
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
     {scanned && balance > 0 && <Text testID="checkout-scan-cleared" accessibilityRole="alert" className="text-center text-warning-text">{SCAN_CLEARED}</Text>}
     {/* The app handles Escape, Backspace and digits so Escape goes Back. */}
     <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
-      beforeTake={beforeTake} onTaken={onTaken} offline={!online} />
+      beforeTake={beforeTake} onTaken={onTaken} offline={!online}
+      pickList={picker ? <CheckoutPickList picker={picker} order={sale.order} methods={base} onShown={onListShown} /> : undefined} />
     {balance > 0 && planned && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
       <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}
         onChange={() => {

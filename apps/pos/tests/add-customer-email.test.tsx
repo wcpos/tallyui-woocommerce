@@ -63,7 +63,7 @@ test('a double press creates once and stays disabled with a spinner while saving
   fireEvent.change(screen.getByPlaceholderText('email@example.com'), { target: { value: 'ann@example.com' } });
   const add = screen.getByTestId('customer-form-add');
   act(() => { fireEvent.click(add); fireEvent.click(add); });
-  expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com' });
+  expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com', billing: { email: 'ann@example.com' } });
   expect(add.getAttribute('aria-disabled')).toBe('true');
   expect(add.getAttribute('aria-busy')).toBe('true');
   expect(screen.getByTestId('customer-form-add-spinner')).not.toBeNull();
@@ -83,7 +83,7 @@ test('a failed create clears busy and allows another save', async () => {
 
 test('a valid email saves once and shows no errors block', async () => {
   saveWith('ann@example.com');
-  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com' }));
+  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com', billing: { email: 'ann@example.com' } }));
   expect(screen.queryByTestId('customer-form-error')).toBeNull();
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
@@ -92,7 +92,7 @@ test('fixing the email and saving again clears the block and saves', async () =>
   saveWith('ann@');
   expectErrorsBlock();
   saveWith(' ann@example.com ');
-  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com' }));
+  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'ann@example.com', billing: { email: 'ann@example.com' } }));
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(screen.queryByTestId('customer-form-error')).toBeNull();
   expect(screen.queryByTestId('customer-form-error-email')).toBeNull();
