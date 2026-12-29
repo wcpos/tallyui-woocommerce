@@ -32,6 +32,7 @@ import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useChord } from '../lib/sale/use-search-chord';
+import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
 import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
@@ -184,8 +185,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const draftCollection = outboxOrders?.database.collections.drafts;
   // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
   const [filling, setFilling] = useState(false);
-  const [defaultCustomer, setDefaultCustomer] = useState(props.defaultCustomer);
-  const [heldFor, setHeldFor] = useState<string>();
+  const lateDefault = useLateDefault(props.defaultCustomer);
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -197,18 +197,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     orders: outboxOrders,
     drafts: filling ? undefined : draftCollection,
     discountCodes,
-    defaultCustomer,
+    defaultCustomer: lateDefault.given,
   });
-  // A new default customer restarts a blank sale. That would drop an address typed on it, or the customer picked after it
-  // (picking one clears the address), so the new default waits while that sale is open and blank. A sale that is not blank
-  // is not restarted: the default is taken there and counts from the next sale, also one a product starts beside the receipt.
-  // Set during render, so no frame shows the old one.
-  if (defaultCustomer !== props.defaultCustomer) {
-    const { id, lineItems, fees, shipping } = sale.order;
-    const blank = sale.stage.kind === 'cart' && !lineItems.length && !fees?.length && !shipping?.length;
-    if (!blank || (heldFor !== id && !typedAddress(sale.order))) setDefaultCustomer(props.defaultCustomer);
-    else if (heldFor !== id) setHeldFor(id);
-  }
   const saleRef = useRef(sale);
   saleRef.current = sale;
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
@@ -260,6 +250,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     catalogueReady: props.status === 'ready', say: sayAtTill,
   });
+  lateDefault.follow(sale, currentOpenedAt !== undefined);
   const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill,
     orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
   const paymentCounts = hasPayment(sale.order);
@@ -512,7 +503,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
-            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={assignCustomer} orderCreate={orderCreate} /> : null}
+            customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
             checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}

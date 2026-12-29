@@ -17,6 +17,8 @@ import { openParkedList, parkedRow, parkedTabs, rowContents, stripLayout } from 
 import { Toaster } from '../components/toaster';
 import { dismissToast } from '../lib/toast/toast';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import { moreThanAddress } from '../lib/sale/typed-address';
+import { openAddMenuItem } from './cart-head-helpers';
 import { classesOf } from './classes-of';
 
 function SaleScreen(props: SaleScreenProps) {
@@ -424,6 +426,79 @@ test('81c row 3: Undo of a void does not take the place of a typed address eithe
   expect(checkout()).toBe('Checkout $12.00');
   expect(parkedTabs()).toHaveLength(1);
 }, 20_000);
+
+const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it, or take the other entries off and press + to clear the address.';
+const altN = () => act(async () => { fireEvent.keyDown(document.body, { altKey: true, key: '˜', code: 'KeyN' }); });
+const warned = async (sentence: string) => expect(within(await screen.findByTestId('warning-toast')).getByText(sentence)).toBeTruthy();
+function addCharge(item: 'fee' | 'shipping', label: string) {
+  openAddMenuItem(item);
+  const form = within(screen.getByTestId('charge-form'));
+  fireEvent.change(form.getByLabelText(label), { target: { value: 'Extra' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '2.00' } });
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+}
+const addFee = () => addCharge('fee', 'Fee Name');
+function addNote() {
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.change(screen.getByTestId('order-details-note'), { target: { value: 'Extra' } });
+  fireEvent.click(screen.getByTestId('order-details-close'));
+}
+
+test.each<[string, () => void, string, () => Promise<void>]>([
+  ['17: + with a fee', addFee, 'cart-fee-0', plus],
+  ['17: Alt+N with a fee', addFee, 'cart-fee-0', altN],
+  ['18: + with a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', plus],
+  ['19: + with a note', addNote, 'cart-note-row', plus],
+])('#873 row %s beside a typed address clears nothing and says so', async (_, add, entry, press) => {
+  taxedTill();
+  typeGermany();
+  add();
+  act(() => dismissToast());
+  await press();
+  await warned(ADDRESS_AND_MORE);
+  expect(within(screen.getByTestId(entry)).getByText('Extra')).toBeTruthy();
+  expect(countryShown()).toBe('Germany');
+  expect(parkedTabs()).toEqual([]);
+  // With a product it parks, as the sentence says.
+  addTile(80);
+  await plus();
+  expect(parkedTabs()).toHaveLength(1);
+  expect(screen.queryByTestId(entry)).toBeNull();
+}, 20_000);
+
+test('#873 row 20: a parked sale does not take the place of a typed address with a fee; both stay', async () => {
+  taxedTill();
+  addTile(80);
+  await plus();
+  typeGermany();
+  addFee();
+  act(() => dismissToast());
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await warned(ADDRESS_AND_MORE);
+  expect(parkedTabs()).toHaveLength(1);
+  expect(screen.getByTestId('cart-fee-0')).toBeTruthy();
+  expect(countryShown()).toBe('Germany');
+  expectBlankCart();
+}, 20_000);
+
+test.each([['+', plus], ['Alt+N', altN]])('#873 row 21: %s clears an address that is all there is', async (_, press) => {
+  taxedTill();
+  typeGermany();
+  act(() => dismissToast());
+  await press();
+  expect(screen.queryByTestId('warning-toast')).toBeNull();
+  expect(parkedTabs()).toEqual([]);
+  expect(countryShown()).not.toBe('Germany');
+}, 20_000);
+
+test('#873: a discount, a coupon and a note count as more than the address; a blank note does not', () => {
+  const none = { discounts: [], note: ' \n' };
+  expect(moreThanAddress({ ...none, fees: [], shipping: [], coupons: [] })).toBe(false);
+  expect(moreThanAddress({ ...none, discounts: [{ id: 'd', type: 'fixed', value: 100, amountMinor: 100 }] })).toBe(true);
+  expect(moreThanAddress({ ...none, coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] })).toBe(true);
+  expect(moreThanAddress({ ...none, note: 'Ring' })).toBe(true);
+});
 
 // v2 cart/tabs.tsx:156-161 closeList: the list closing hands focus back to the strip's active tab.
 test('when the list closes, focus goes back to the current cart\'s tab, or + on the blank cart', () => {
