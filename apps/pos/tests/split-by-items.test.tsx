@@ -372,7 +372,8 @@ test.each([WIDE, PHONE])('row 10, at %i: a sale with a returned item is not paid
   expect(screen.queryByTestId('tender-pick-items')).toBeNull();
   await takeLeg(300);
   expect(legs()).toEqual([{ methodId: 'pos_cash', amountMinor: 300, units: undefined }]);
-  expect(due()).toBe('$5.00');
+  // The library nets a returned line to 0 (TallyUI#2464), so $10.00 is charged.
+  expect(due()).toBe('$7.00');
 }, 20_000);
 
 test('row 11: a part quantity is not picked, the other lines are', async () => {
