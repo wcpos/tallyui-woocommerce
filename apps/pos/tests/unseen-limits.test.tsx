@@ -27,23 +27,27 @@ const quickFilters = [
   quick('deal', 'Cheap coffee deals', [coffee, sale, upToFour]), quick('sale', 'Coffee deals', [coffee, sale]), quick('cheap', 'Cheap', [upToFour]),
   quick('plain', 'Plain', [{ field: 'on_sale', value: false }, { field: 'type', value: 'simple' }]),
   quick('out', 'Coffee to order', [coffee, { field: 'stock_status', value: 'outofstock' }]),
+  quick('merch', 'Merch deals', [{ field: 'categories', value: [27] }, sale]),
 ];
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { vi.useRealTimers(); cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function open({ hidden = [], items = catalogue, ...view }: { hidden?: string[]; items?: unknown[]; browseBy?: string; showOutOfStock?: boolean } = {}) {
+function open({ hidden = [], items = catalogue, saved = quickFilters, ...view }: { hidden?: string[]; items?: unknown[]; saved?: QuickFilter[]; browseBy?: string; showOutOfStock?: boolean } = {}) {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'all', ...view }));
-  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify(quickFilters));
+  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify(saved));
   localStorage.setItem(FILTER_BAR_PILLS_KEY, JSON.stringify(hidden));
-  render(<><CatalogueView connector={createWooCommerceConnector()} currency={stores[0].currency} products={items} storeName={stores[0].name}
-    cashierName="Paul" status="ready" onSignOut={() => {}} onSelect={() => {}} onAddEntry={() => {}} /><PortalHost /></>);
+  const withProducts = (shown: unknown[]) => <><CatalogueView connector={createWooCommerceConnector()} currency={stores[0].currency} products={shown} storeName={stores[0].name}
+    cashierName="Paul" status="ready" onSignOut={() => {}} onSelect={() => {}} onAddEntry={() => {}} /><PortalHost /></>;
+  const { rerender } = render(withProducts(items));
+  return { rerender: (next: unknown[]) => rerender(withProducts(next)) };
 }
 const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
 const pill = (field: string) => screen.queryByTestId(`filter-pill-${field}`);
 const limit = (field: string) => screen.queryByTestId(`filter-limit-${field}`);
 const limits = () => screen.queryAllByTestId(/^filter-limit-(?!remove-)/).map(node => node.textContent);
 const tiles = () => screen.queryAllByTestId(/^product-tile-\d+$/).map(node => Number(node.getAttribute('data-testid')!.slice(13))).sort((a, b) => a - b);
+const crumb = () => screen.getByTestId('products-breadcrumb').textContent;
 const lit = (id: string) => screen.getByTestId(`quick-filter-${id}`).getAttribute('aria-pressed');
 const search = (text: string) => fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: text } });
 
@@ -116,15 +120,24 @@ test('"Not on sale" and a type get chips of their own when another condition put
 test('an open category shows itself in the crumb, so its switched-off pill stays off', () => {
   open({ hidden: ['categories'], browseBy: 'categories' });
   press('browse-term-25');
-  expect(screen.getByTestId('products-breadcrumb').textContent).toContain('Coffee');
+  press('quick-filter-sale');
+  press('filter-pill-on_sale');
+  expect(lit('sale')).toBe('false');
+  expect(crumb()).toBe('CategoriesCoffee');
   expect(pill('categories')).toBeNull();
+  // The filter really is Coffee: with the level closed, only the pill can say so.
+  press('products-breadcrumb-back');
+  expect(pill('categories')!.textContent).toBe('Coffee');
+  expect(tiles()).toEqual([80, 84]);
 });
 
 test('an open shortcut shows its own price, also beside another filter', () => {
   open({ browseBy: 'shortcuts' });
   press('browse-shortcut-cheap');
   expect(limits()).toEqual([]);
+  expect(tiles()).toEqual([80, 84]);
   press('filter-pill-on_sale');
+  expect(tiles()).toEqual([84]);
   expect(lit('cheap')).toBe('false');
   expect(screen.getByTestId('products-breadcrumb').textContent).toContain('Cheap');
   expect(limits()).toEqual([]);
@@ -158,10 +171,79 @@ test('with a product open the chip is dimmed and has no ×', () => {
   open({ items: [products[1], shirt] });
   press('quick-filter-deal');
   press('filter-pill-remove-categories');
+  expect(limits()).toEqual(['Price up to $4.00']);
   expect(classesOf('filter-limit-price')).not.toContain('opacity-45');
   press('product-tile-102');
   expect(screen.getByTestId('products-breadcrumb-here').textContent).toBe('T-Shirt');
   expect(limits()).toEqual(['Price up to $4.00']);
   expect(classesOf('filter-limit-price')).toContain('opacity-45');
   expect(screen.queryByTestId('filter-limit-remove-price')).toBeNull();
+});
+
+test.each([['on the bar', []], ['switched off', ['categories']]])('"All products" does not name a category, so its filter is a lit pill with an ×, with the pill %s', (_, hidden) => {
+  open({ hidden, browseBy: 'categories' });
+  press('browse-all-products');
+  press('quick-filter-sale');
+  press('filter-pill-on_sale');
+  expect(pill('categories')!.textContent).toBe('Coffee');
+  expect(tiles()).toEqual([80, 84]);
+
+  press('filter-pill-remove-categories');
+  expect(tiles()).toEqual([80, 84, 93, 102]);
+  expect(crumb()).toBe('CategoriesAll products');
+  // With no category in force the level folds its own pill again, as v2, also one that is on the bar.
+  expect(pill('categories')).toBeNull();
+});
+
+test("a category other than the open level's is a lit pill, and its × gives the level's products back", () => {
+  open({ hidden: ['categories'], browseBy: 'categories' });
+  press('browse-term-25');
+  press('quick-filter-merch');
+  press('filter-pill-on_sale');
+  expect(crumb()).toBe('CategoriesCoffee');
+  expect(pill('categories')!.textContent).toBe('Merch');
+  expect(tiles()).toEqual([]);
+  press('filter-pill-remove-categories');
+  expect(tiles()).toEqual([80, 84]);
+  expect(crumb()).toBe('CategoriesCoffee');
+});
+
+test('an × that makes a quick filter match again lights it, and the returned pill goes in the same press', () => {
+  open({ hidden: ['categories'], saved: [quick('sale', 'Coffee deals', [coffee, sale]),
+    quick('four', 'Featured coffee deals', [coffee, sale, upToFour, { field: 'featured', value: true }])] });
+  press('quick-filter-four');
+  press('filter-pill-featured');
+  expect(pill('categories')!.textContent).toBe('Coffee');
+  expect(limits()).toEqual(['Price up to $4.00']);
+  expect(lit('sale')).toBe('false');
+  expect(tiles()).toEqual([84]);
+
+  press('filter-limit-remove-price');
+  expect(lit('sale')).toBe('true');
+  expect(pill('categories')).toBeNull();
+  expect(limits()).toEqual([]);
+  expect(tiles()).toEqual([84]);
+});
+
+test('Clear all counts and takes off a category the open level does not name, and the level stays', () => {
+  open({ hidden: ['categories'], browseBy: 'categories' });
+  press('browse-all-products');
+  press('quick-filter-deal');
+  press('filter-pill-on_sale');
+  expect(pill('categories')!.textContent).toBe('Coffee');
+  expect(limits()).toEqual(['Price up to $4.00']);
+  press('filter-bar-clear-all');
+  expect(pill('categories')).toBeNull();
+  expect(limits()).toEqual([]);
+  expect(crumb()).toBe('CategoriesAll products');
+  expect(tiles()).toEqual([80, 84, 93, 102]);
+});
+
+test('the empty state names the filters in a level whose category no product carries any more', () => {
+  const { rerender } = open({ browseBy: 'categories' });
+  press('browse-term-27');
+  press('filter-pill-on_sale');
+  expect(tiles()).toEqual([93]);
+  rerender(catalogue.filter(doc => doc.id !== 93 && doc.id !== 102));
+  expect(screen.getByTestId('no-data-message-title').textContent).toBe('Nothing here matches In Stock, On Sale');
 });

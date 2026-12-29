@@ -47,6 +47,9 @@ export function initialCatalogueQuery(baseline: CatalogueFilters): CatalogueQuer
   return { draft: '', term: '', filters: baseline, sortOverride: null, place: null };
 }
 
+/** The open level's field while the crumb says all there is to it: no filter on it, or exactly the level's own term. Any other term needs its pill. */
+export const fieldShownByLevel = (level: BrowsePlace | null, field: BrowseField | undefined, filters: CatalogueFilters): BrowseField | undefined => field && (filters[field] ?? []).every(id => level?.kind === 'term' && id === level.id) ? field : undefined;
+
 type ShortcutPlace = Extract<BrowsePlace, { kind: 'shortcut' }>;
 
 /** The shortcut's own filter keys that still hold its value, by isQuickFilterActive's comparison of one condition. */

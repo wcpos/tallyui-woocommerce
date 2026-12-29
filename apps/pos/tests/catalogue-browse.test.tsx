@@ -318,27 +318,28 @@ test('pressing a product inside a level calls onSelect with that doc', () => {
 test('inside a tag level the place field does not count toward Clear all or name an empty condition', () => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'tags' }));
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'sale-picks', type: 'quick', label: 'Sale picks',
-    conditions: [{ field: 'tags', value: [8] }, { field: 'on_sale', value: true }] }]));
+    conditions: [{ field: 'tags', value: [7] }, { field: 'on_sale', value: true }] }]));
   render(<CatalogueView {...props} products={taggedCatalogue} />);
   fireEvent.click(screen.getByTestId('browse-term-7'));
   fireEvent.click(screen.getByTestId('quick-filter-sale-picks'));
   expect(within(screen.getByTestId('catalogue-chip-row')).queryByTestId('filter-bar-clear-all')).toBeNull();
   const title = screen.getByTestId('no-data-message-title').textContent;
   expect(title).toBe('None of the 1 products in Hot match In Stock, On Sale, Sale picks');
-  expect(title).not.toMatch(/Iced|Tag/);
+  expect(title).not.toMatch(/Hot,|Tag/);
 });
 
 test('Clear all inside a tag level keeps the place field and the crumb', () => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'tags' }));
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'simple-sale', type: 'quick', label: 'Simple sale',
-    conditions: [{ field: 'tags', value: [8] }, { field: 'on_sale', value: true }, { field: 'type', value: 'simple' }] }]));
+    conditions: [{ field: 'tags', value: [7] }, { field: 'on_sale', value: true }, { field: 'type', value: 'simple' }] }]));
   render(<CatalogueView {...props} products={taggedCatalogue} />);
   fireEvent.click(screen.getByTestId('browse-term-7'));
   fireEvent.click(screen.getByTestId('quick-filter-simple-sale'));
   const clear = within(screen.getByTestId('catalogue-chip-row')).queryByTestId('filter-bar-clear-all');
   expect(clear).not.toBeNull();
+  expect(productTiles()).toEqual([]);
   fireEvent.click(clear!);
-  expect(screen.queryByTestId('product-tile-80')).toBeNull();
+  expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
 });
 

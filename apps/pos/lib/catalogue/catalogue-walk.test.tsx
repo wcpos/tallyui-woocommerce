@@ -1,10 +1,10 @@
 // Every sequence of up to four presses in the catalogue (#904): each limit in force is on the bar, and the bar can take it off.
 // The row is rendered for each distinct state and read back from the page, so what is drawn does not rest on unshownLimits' word.
-import { fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { CatalogueFilterChips } from '../../components/catalogue-filter-chips';
 import type { BrowsePlace } from '../../components/browse-terms-view';
-import { catalogueQuery, initialCatalogueQuery } from './catalogue-query';
+import { catalogueQuery, fieldShownByLevel, initialCatalogueQuery } from './catalogue-query';
 import type { CatalogueQuery } from './catalogue-query';
 import type { BuiltInPillId } from './filter-bar-pills';
 import { isQuickFilterActive, unshownLimits } from './quick-filters';
@@ -21,16 +21,21 @@ const quickFilters = Object.entries<QuickFilterCondition[]>({
 }).map(([label, conditions]): QuickFilter => ({ id: label, type: 'quick', label, conditions }));
 const places: [string, BrowsePlace][] = [['open Coffee', { kind: 'term', id: 25, name: 'Coffee' }], ['open All products', { kind: 'all' }]];
 
-// The view browses by categories, so any open level folds the Category pill.
-const levelField = (query: CatalogueQuery) => query.place ? 'categories' as const : undefined;
+// The view browses by categories: what it hands the row, and what Clear all keeps.
+const levelField = ({ place, filters }: CatalogueQuery) => place ? fieldShownByLevel(place, 'categories', filters) : undefined;
+// The test's own word on it, so that a wrong fieldShownByLevel is found: the crumb names one category, or there is no filter to name.
+const levelShowsCategory = ({ place, filters: { categories = [] } }: CatalogueQuery) => place !== null
+  && (categories.length === 0 || (place.kind === 'term' && categories.length === 1 && categories[0] === place.id));
 const litOnes = (query: CatalogueQuery) => quickFilters.filter(qf => isQuickFilterActive(qf, { filters: query.filters, search: query.term, sort: null }, null, baseline));
 const inForce = ({ filters }: CatalogueQuery) => Object.entries(filters)
   .filter(([, value]) => Array.isArray(value) ? value.length > 0 : value !== undefined).map(([key]) => key);
 const searchFor = (query: CatalogueQuery, term: string) => catalogueQuery(query, { type: 'search', term });
 const filterTo = (query: CatalogueQuery, filters: CatalogueFilters) => catalogueQuery(query, { type: 'filter', filters });
 
-/** What the row draws lit, read from the page: the limit, whether it is a chip of its own, and the filters its × (or a toggle's press) leaves. */
-interface Drawn { key: string; own: boolean; after: CatalogueFilters }
+/** What the row draws lit, read from the page: the limit, whether it is a chip of its own, the filters its × (or a toggle's press) leaves,
+ *  and what is wrong with those. */
+interface Drawn { key: string; own: boolean; after: CatalogueFilters; wrong: string[] }
+const LIT = '[data-testid^="filter-pill-remove-"], [data-testid^="filter-limit-remove-"], [data-testid^="filter-pill-"][aria-pressed="true"]';
 const rows = new Map<string, Drawn[]>();
 function drawn(query: CatalogueQuery, hidden: BuiltInPillId[]): Drawn[] {
   const { filters } = query, placeField = levelField(query), lit = litOnes(query);
@@ -38,14 +43,22 @@ function drawn(query: CatalogueQuery, hidden: BuiltInPillId[]): Drawn[] {
   const known = rows.get(state);
   if (known) return known;
   let after = filters;
-  const { container, unmount } = render(<CatalogueFilterChips products={[]} filters={filters} onChange={next => { after = next; }} placeField={placeField} hidden={hidden}
-    limits={{ keys: unshownLimits({ filters, baseline, hidden, placeField, lit }), baseline, describe: key => key }} />);
-  const row = Array.from(container.querySelectorAll('[data-testid^="filter-pill-remove-"], [data-testid^="filter-limit-remove-"], [data-testid^="filter-pill-"][aria-pressed="true"]')).map(node => {
-    const id = node.getAttribute('data-testid')!;
-    fireEvent.click(node);
-    return { key: id.replace(/^filter-(pill|limit)-(remove-)?/, ''), own: id.startsWith('filter-limit-'), after };
+  function draw(): Element[] {
+    cleanup();
+    after = filters;
+    return Array.from(render(<CatalogueFilterChips products={[]} filters={filters} onChange={next => { after = next; }} placeField={placeField} hidden={hidden}
+      limits={{ keys: unshownLimits({ filters, baseline, hidden, placeField, lit }), baseline, describe: key => key }} />).container.querySelectorAll(LIT));
+  }
+  // Each × is pressed in a row of its own, and takes off its own limit and nothing else.
+  const row = draw().map((node, index): Drawn => {
+    const id = node.getAttribute('data-testid')!, key = id.replace(/^filter-(pill|limit)-(remove-)?/, '');
+    fireEvent.click(draw()[index]);
+    const value = (from: CatalogueFilters, other: string) => JSON.stringify(from[other as keyof CatalogueFilters]);
+    const changed = Object.keys({ ...filters, ...after }).filter(other => other !== key && value(after, other) !== value(filters, other));
+    return { key, own: id.startsWith('filter-limit-'), after,
+      wrong: [...(key in after ? [`× ${key} took nothing off`] : []), ...changed.map(other => `× ${key} also changed ${other}`)] };
   });
-  unmount();
+  cleanup();
   rows.set(state, row);
   return row;
 }
@@ -74,13 +87,15 @@ function takeOff(query: CatalogueQuery, hidden: BuiltInPillId[]): CatalogueQuery
 
 function problems(query: CatalogueQuery, hidden: BuiltInPillId[]): string[] {
   const row = drawn(query, hidden);
-  const shown: (string | undefined)[] = [levelField(query), ...litOnes(query).flatMap(qf => qf.conditions.map(condition => condition.field))];
+  const byLevel = levelShowsCategory(query) ? ['categories'] : [];
+  const shown: string[] = [...byLevel, ...litOnes(query).flatMap(qf => qf.conditions.map(condition => condition.field))];
   // At the root the level's own field is back on the bar, and with the search gone a quick filter may be lit again.
   const root = catalogueQuery(takeOff(query, hidden), { type: 'open', place: null });
   const end = takeOff(searchFor(root, ''), hidden);
   return [
     ...inForce(query).filter(key => !shown.includes(key) && !row.some(chip => chip.key === key)).map(key => `${key} is nowhere`),
-    ...row.filter(chip => chip.own && shown.includes(chip.key)).map(chip => `${chip.key} is shown twice`),
+    ...row.filter(chip => (chip.own ? shown : byLevel).includes(chip.key)).map(chip => `${chip.key} is shown twice`),
+    ...row.flatMap(chip => chip.wrong),
     ...inForce(end).map(key => `${key} cannot be taken off`), ...(end.term ? ['the search stays'] : []),
   ];
 }
