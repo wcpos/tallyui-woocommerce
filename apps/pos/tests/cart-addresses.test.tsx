@@ -888,6 +888,22 @@ test('897: a shipping address typed until it equals billing stays its own', () =
   expect(till.sale.order.addresses?.shipping?.city).toBe('Elko');
 });
 
+test('897: two quick shipping changes, the first equal to billing, do not link shipping to billing again', () => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', 'Elko');
+  press('cart-shipping-different');
+  // The field starts as billing's copy, so it is changed first: the same text again would be no write.
+  type('cart-shipping-fields-city', 'Elk');
+  act(() => { type('cart-shipping-fields-city', 'Elko'); type('cart-shipping-fields-city', 'Reno'); });
+  expect(till.writes.mock.calls.slice(-2).map(([, shipping]) => shipping?.city)).toEqual(['Elko', 'Reno']);
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Reno');
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing?.city).toBe('Ely');
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Reno');
+});
+
 test('the till has the pin in its cart head, and not at the checkout', async () => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
