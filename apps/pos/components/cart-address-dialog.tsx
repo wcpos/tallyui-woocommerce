@@ -91,7 +91,8 @@ export function CartAddressDialog({ sale, orderCreate, onClose, save }: {
     <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent side="right" testID="customer-address-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>Edit Customer Address</DialogTitle></DialogHeader>
-        <AddressForm key={sale.order.id} sale={sale} orderCreate={orderCreate} />
+        {/* Per sale and customer: both "Same as billing" links are read only when the form mounts. */}
+        <AddressForm key={`${sale.order.id}|${sale.order.customer?.id ?? ''}`} sale={sale} orderCreate={orderCreate} />
         <DialogFooter className="gap-2 sm:flex-wrap sm:items-center">
           <Text testID="cart-address-autosaves" className="text-sm text-muted-foreground sm:mr-auto">Changes save to this order</Text>
           {save ? <Button testID="cart-address-update-customer" variant="outline" {...save}><Text>Also save to customer</Text></Button> : null}

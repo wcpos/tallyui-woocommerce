@@ -740,6 +740,82 @@ test.each<[string, (till: ReturnType<typeof mount>) => void]>([
   expect(store.update.mock.calls).toEqual([withStreet]);
 });
 
+const annElko = { ...local, shipping: { country: 'US', city: 'Elko', address1: '1 Mine Rd' } };
+/** What a restore does under the open dialog of a guest's sale: the new sale first, its customer one render later. */
+function restoreUnderDialog(customer: CustomerSummary) {
+  const store = storeWith(customer);
+  const till = mount({ customers: store });
+  openDialog();
+  act(() => till.sale.newSale());
+  act(() => till.sale.setCustomer(customer));
+  return store;
+}
+
+test('81h: a customer put on the sale under an open dialog keeps a shipping address of their own', async () => {
+  const store = restoreUnderDialog(annElko);
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
+  expect((await saveCity('Ely')).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls).toEqual([['7', {
+    billing: { country: 'US', city: 'Ely', email: 'ann@example.invalid' }, shipping: { country: 'US', city: 'Elko', address1: '1 Mine Rd' } }]]);
+});
+
+test('81h: a customer without a shipping address stays linked', async () => {
+  const store = restoreUnderDialog(local);
+  expect(screen.getByTestId('cart-shipping-linked')).toBeTruthy();
+  expect((await saveCity('Ely')).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls).toEqual([written({ country: 'US', city: 'Ely' })]);
+});
+
+test("81h: a guest's address form stays the same one while it is typed in", () => {
+  const till = mount();
+  openDialog();
+  const city = field('cart-billing-city');
+  for (const value of ['Ely', 'Elko']) {
+    type('cart-billing-city', value);
+    expect(field('cart-billing-city')).toBe(city);
+  }
+  expect(till.sale.order.addresses?.billing).toEqual({ city: 'Elko' });
+  press('cart-shipping-different');
+  type('cart-billing-city', 'Reno');
+  expect(till.sale.order.addresses?.billing).toEqual({ city: 'Reno' });
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
+});
+
+test("81h: a customer change while an address is being typed shows the new customer's address and keeps nothing typed", () => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing).toEqual({ city: 'Ely' });
+  act(() => till.sale.setCustomer(local));
+  expect(field('cart-billing-city').value).toBe('Reno');
+  expect(till.sale.order.addresses).toBeUndefined();
+  type('cart-billing-city', 'Elko');
+  expect(till.sale.order.addresses?.billing).toEqual({ ...local.billing, city: 'Elko' });
+});
+
+test("81h: a save on one sale says nothing about the next sale's address, also when both are typed in one step", async () => {
+  const store = storeWith(local);
+  // `freshRates`: only a call that taxes again puts the new address in the same render as the new sale.
+  const till = mount({ customer: local, customers: store, freshRates: true });
+  expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
+  const { id } = till.sale.order;
+  act(() => {
+    till.sale.newSale();
+    till.sale.setCustomer(local);
+    till.sale.setAddresses({ ...local.billing, city: 'York' }, undefined);
+    dismissToast();
+  });
+  expect(till.sale.order.id).not.toBe(id);
+  expect(till.sale.order.addresses?.billing?.city).toBe('York');
+  openDialog();
+  press(SAVE);
+  expect(await toastShown()).toMatchObject(different);
+  await waitFor(() => expect(saveDisabled()).toBe(false));
+  expect(store.update).toHaveBeenCalledTimes(1);
+});
+
 test('the till has the pin in its cart head, and not at the checkout', async () => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
