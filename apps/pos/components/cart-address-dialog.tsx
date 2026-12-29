@@ -49,14 +49,12 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
   const [refused, setRefused] = useState(false);
   const [mounts, setMounts] = useState(0);
   const now = textOf(shown);
-  // The dialog's portal passes the sale on one render late, so what this form wrote and has not been shown yet is kept, oldest first.
-  const [known, setKnown] = useState<{ shown: string; written: readonly string[] }>({ shown: now, written: [] });
+  // The dialog's portal passes the sale on one render late, so what this form wrote is kept apart from what it last showed.
+  const [known, setKnown] = useState<{ shown: string; written?: string }>({ shown: now });
   if (now !== known.shown) {
-    const own = known.written.indexOf(now);
-    // Texts before the match were skipped by a render that took several writes at once.
-    setKnown({ shown: now, written: own < 0 ? [] : known.written.slice(own + 1) });
+    setKnown({ shown: now });
     // Not this form's write: a parked sale's own addresses arrive one render after its customer, so the link is read again.
-    if (own < 0 && sameAsBilling(shown) !== linked) { setLinked(!linked); setMounts(count => count + 1); }
+    if (now !== known.written && sameAsBilling(shown) !== linked) { setLinked(!linked); setMounts(count => count + 1); }
   }
   const locked = lockReason(sale, orderCreate);
   const addressUsed = sale.taxLocation?.addressUsed;
@@ -73,7 +71,7 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
     const accepted = sale.setAddresses(next.billing, next.shipping);
     setRefused(!accepted);
     setLinked(accepted ? link : sameAsBilling(shown));
-    if (accepted) setKnown(({ shown, written }) => ({ shown, written: [...written, textOf(next)] }));
+    if (accepted) setKnown(({ shown }) => ({ shown, written: textOf(next) }));
     // The shipping block reads its link only when it mounts.
     else setMounts(count => count + 1);
   }
