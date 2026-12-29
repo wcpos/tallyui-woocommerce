@@ -13,6 +13,7 @@ import { cashierNameFor, deviceCashiers } from '../lib/auth/cashier-name';
 import { useSession } from '../lib/auth/session-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useRegister } from '../lib/register/register-context';
+import { namedRegister, oneRegisterName, salesRegisterName, useRegisterFacts } from '../lib/register/sale-register';
 import { printReceipt } from '../lib/receipts/print-receipt';
 import { closuresCsv } from '../lib/reports/closures-csv';
 import { categoryFigures, productCategoryChoices, productsInCategory } from '../lib/reports/category-figures';
@@ -73,6 +74,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const { products: catalogueProducts, catalogue } = useCatalogue();
   const user = session?.tokens.user;
   const register = useRegister();
+  const registerFacts = useRegisterFacts();
   // The presets are read from the day the screen opened, as today's range was.
   const [opened] = useState(() => new Date());
   const [period, setPeriod] = useState<DatePreset | DayRange>('today');
@@ -132,9 +134,13 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // The register's resolver too (register-context.tsx), so a closure's names match the ones it was stamped with.
   const resolveCashierName = (id: string) => cashierNameFor(deviceCashiers(session, cashiers), id);
   const cashierName = cashierId === null ? 'Everyone' : reportCashierRows.find(row => row.id === cashierId)?.name ?? cashierId;
-  // v2 scope.tsx `registerLabel` names the register on every print scope; Tally's reports are this device's sales, so "This till" with none.
-  const registerName = register.registerName ?? 'This till';
-  const scopeTitle = `${storeName} · ${registerName}`;
+  // v2 scope.tsx `registerLabel` names the register on every print scope. Tally names the one register that made every order
+  // or closure shown, not the one the till is at now; "This till" when that is not one known register with a name.
+  const boundName = register.registerName ?? 'This till';
+  const tillName = shown.length === 0 ? boundName : (registerFacts && salesRegisterName(registerFacts, shown)) ?? 'This till';
+  const closuresName = closures.length === 0 && !openSession ? boundName : (registerFacts && oneRegisterName(registerFacts, [
+    ...closures.map(row => namedRegister(registerFacts, row.register_id, row)),
+    ...(openSession ? [namedRegister(registerFacts, openSession.register_id)] : [])])) ?? 'This till';
   const printDate = (day: string) => formatClosureDate(rangeBounds({ from: day, to: day }).startIso, { timezone: 'device', locale }).date;
   const money = (amount: number) => formatMoney({ amount, currency }, locale);
   // v2 reports/context.tsx:264-288: unticked orders in the period drop out of every figure; the comparison is untouched.
@@ -153,9 +159,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // shares and names are this till's too.
   const tillPeriod = storeOrders ? salesRoom(counted, roomOptions).today : room.today;
   // Store figures cover every till even when a cashier is chosen.
-  const figuresName = storeOrders ? storeName : registerName;
+  const figuresName = storeOrders ? storeName : tillName;
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
-  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? registerName : figuresName}`;
+  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}`;
   const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
     <MenuChip name="scope" value={scope} defaultValue="store"
@@ -193,13 +199,14 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
       zone={zone}
       date={range.from === range.to ? printDate(range.from) : `${printDate(range.from)} – ${printDate(range.to)}`} money={minor => money(minor) ?? ''} locale={locale} cashierName={resolveCashierName} />;
-    const common = { storeName, currency, locale, registerName, resolveCashierName, preview };
-    if (shown !== 'x') return <ClosurePrint {...common} closure={shown} copy />;
-    return register.session && <ClosurePrint {...common} kind="x" closure={register.session} expected={register.expected} />;
+    const common = { storeName, currency, locale, resolveCashierName, preview };
+    // A closure without a stamped name says "This till", as the list and the CSV do; the X-report is the bound register's.
+    if (shown !== 'x') return <ClosurePrint {...common} registerName="This till" closure={shown} copy />;
+    return register.session && <ClosurePrint {...common} registerName={boundName} kind="x" closure={register.session} expected={register.expected} />;
   };
   const sheetText = sheet === 'summary' ? { title: 'Sales summary', printLabel: 'Print summary', description: summaryScope }
-    : sheet === 'x' ? { title: 'X-report', printLabel: 'Print X-report', description: registerName }
-    : { title: 'Closure', printLabel: 'Print closure', description: String(sheet?.breakdowns.register_name || registerName) };
+    : sheet === 'x' ? { title: 'X-report', printLabel: 'Print X-report', description: boundName }
+    : { title: 'Closure', printLabel: 'Print closure', description: String(sheet?.breakdowns.register_name || 'This till') };
   const downloadCsv = (csv: string, filename: string) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -252,10 +259,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
               <ArrowLeftIcon size={20} />
             </IconButton>
             <Text testID="closures-title" numberOfLines={1} className="min-w-0 shrink font-semibold text-foreground">
-              {scopeTitle}
+              {`${storeName} · ${closuresName}`}
             </Text>
           </View>
-        : <Text testID="reports-title" numberOfLines={1} className="min-w-0 shrink font-semibold text-foreground">{scopeTitle}</Text>} />
+        : <Text testID="reports-title" numberOfLines={1} className="min-w-0 shrink font-semibold text-foreground">{`${storeName} · ${storeOrders ? 'All registers' : tillName}`}</Text>} />
       {reportsRoom === 'closures' ? <>
         {/* Keyed: without the keys React keeps one scroll view for both rooms, and its position with it. */}
         <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
