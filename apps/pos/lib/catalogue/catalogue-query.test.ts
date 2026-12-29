@@ -26,8 +26,41 @@ test('draft changes the box without changing the search term', () => {
   expect(catalogueQuery(state, { type: 'draft', draft: 'cot' })).toEqual({ ...state, draft: 'cot' });
 });
 
-test('search replaces the draft and term together', () => {
-  expect(catalogueQuery(state, { type: 'search', term: 'cotton' })).toEqual({ ...state, draft: 'cotton', term: 'cotton' });
+test('search replaces the draft and term together, and closes the open level', () => {
+  expect(catalogueQuery(state, { type: 'search', term: 'cotton' })).toEqual({ ...state, draft: 'cotton', term: 'cotton', place: null });
+});
+
+const inAll: CatalogueQuery = { ...state, place: { kind: 'all' } };
+
+test('a blank search keeps the open level, and a search closes All products', () => {
+  expect(catalogueQuery(state, { type: 'search', term: '  ' })).toEqual({ ...state, draft: '  ', term: '  ' });
+  expect(catalogueQuery(inAll, { type: 'search', term: 'cotton' })).toEqual({ ...state, draft: 'cotton', term: 'cotton', place: null });
+});
+
+test("a search takes the open level's own term out of the filters, and leaves every other filter", () => {
+  const search = (categories: number[]) => catalogueQuery({ ...state, filters: { categories, on_sale: true } },
+    { type: 'search', term: 'cotton', placeField: 'categories' });
+  expect(search([7])).toStrictEqual({ ...state, draft: 'cotton', term: 'cotton', filters: { on_sale: true }, place: null });
+  expect(search([3])).toStrictEqual({ ...state, draft: 'cotton', term: 'cotton', filters: { categories: [3], on_sale: true }, place: null });
+});
+
+const hats = (value: number[]) => ({ field: 'categories' as const, value });
+const onSale = { field: 'on_sale' as const, value: true };
+const cotton = { field: 'search' as const, value: 'cotton' };
+test.each<[string, CatalogueQuery, QuickFilter['conditions'], 'categories' | 'tags', boolean]>([
+  ['its own term, in that term', state, [hats([7])], 'categories', true],
+  ['its own term and another, in that term', state, [hats([7, 8])], 'categories', false],
+  ['only On sale, in a term', state, [onSale], 'categories', false],
+  ['its own term and a search, in that term', state, [hats([7]), cotton], 'categories', false],
+  ["the same id in another source's field, in a term", state, [hats([7])], 'tags', false],
+  ['only On sale, in All products', inAll, [onSale], 'categories', true],
+  ['a term, in All products', inAll, [hats([7])], 'categories', false],
+  ['a search, in All products', inAll, [cotton], 'categories', false],
+])('a quick filter with %s: the level stays or closes', (_name, from, conditions, placeField, stays) => {
+  const next = catalogueQuery(from, { type: 'applyQuickFilter', quickFilter: { ...quickFilter, conditions }, baseline, placeField });
+  const patch = quickFilterToQueryPatch({ ...quickFilter, conditions });
+  expect(next.place).toEqual(stays ? from.place : null);
+  expect(next).toMatchObject({ term: patch.search, filters: { ...baseline, ...patch.filters }, appliedId: 'hats' });
 });
 
 test('filter replaces only the filters', () => {
@@ -56,12 +89,12 @@ test('browseByChanged clears only the place', () => {
   expect(catalogueQuery(state, { type: 'browseByChanged' })).toEqual({ ...state, place: null });
 });
 
-test('applyQuickFilter replaces the query from the baseline and keeps the place', () => {
+test('applyQuickFilter replaces the query from the baseline and keeps the place it names', () => {
   const patch = quickFilterToQueryPatch(quickFilter);
-  expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter, baseline })).toEqual({
+  expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter, baseline, placeField: 'categories' })).toEqual({
     ...state, draft: patch.search, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: quickFilter.sort, appliedId: 'hats',
   });
-  expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter: { ...quickFilter, sort: undefined }, baseline })).toEqual({
+  expect(catalogueQuery(state, { type: 'applyQuickFilter', quickFilter: { ...quickFilter, sort: undefined }, baseline, placeField: 'categories' })).toEqual({
     ...state, draft: patch.search, term: patch.search, filters: { ...baseline, ...patch.filters }, sortOverride: null, appliedId: 'hats',
   });
 });
@@ -75,6 +108,12 @@ test('applyQuickFilter puts its search in both the draft and term', () => {
 test('clearQuickFilter restores the baseline and returns to the browse root', () => {
   expect(catalogueQuery(state, { type: 'clearQuickFilter', baseline })).toEqual({
     draft: '', term: '', filters: baseline, sortOverride: null, place: null,
+  });
+});
+
+test('clearQuickFilter in All products restores the baseline and stays there', () => {
+  expect(catalogueQuery(inAll, { type: 'clearQuickFilter', baseline })).toEqual({
+    draft: '', term: '', filters: baseline, sortOverride: null, place: { kind: 'all' },
   });
 });
 
@@ -217,11 +256,12 @@ test('after a quick filter goes, every limit has a pill, an open level or a save
   const previous = [a, b, c];
   let checked = 0;
   for (const place of ['none', 'shortcut', 'categories']) {
+    const placeField = place === 'categories' ? 'categories' : undefined;
     let opened = initialCatalogueQuery(baseline);
     if (place === 'shortcut') opened = catalogueQuery(opened, { type: 'openShortcut', quickFilter: a, baseline });
     if (place === 'categories') opened = catalogueQuery(opened, { type: 'open', place: { kind: 'term', id: 25, name: 'Coffee' } });
     for (const last of ['none', 'a', 'b', 'sale', 'changed category']) {
-      let before = last === 'none' ? opened : catalogueQuery(opened, { type: 'applyQuickFilter', quickFilter: last === 'a' ? a : b, baseline });
+      let before = last === 'none' ? opened : catalogueQuery(opened, { type: 'applyQuickFilter', quickFilter: last === 'a' ? a : b, baseline, placeField });
       if (last === 'sale') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, on_sale: true } });
       if (last === 'changed category') before = catalogueQuery(before, { type: 'filter', filters: { ...before.filters, categories: [27] } });
 
@@ -230,7 +270,7 @@ test('after a quick filter goes, every limit has a pill, an open level or a save
         for (const hiddenPills of [[], ['categories']] as const) {
           const result = catalogueQuery(before, {
             type: 'quickFilterGone', previous, saved, goneIds: [gone.id], baseline, baselineSort: null,
-            hiddenPills, placeField: place === 'categories' ? 'categories' : undefined,
+            hiddenPills, placeField,
           });
           const { filters, term, sortOverride } = result;
           const active = saved.some(qf => isQuickFilterActive(qf, { filters, search: term, sort: sortOverride }, null, baseline));

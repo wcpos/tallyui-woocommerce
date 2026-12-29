@@ -8,7 +8,7 @@ interface WebKeyProps extends ViewProps { onKeyDown: (event: KeyboardEvent<HTMLE
  * WCPOS v2's LevelBack (pos/products/level-back.tsx), its web key handler only: Escape while focus is inside the
  * level goes back one step. It stops at the deepest wrapper, so a drill inside a level goes back one step per press.
  * react-native-web's TextInput stops every key from bubbling (TextInput handleKeyDown, its #612), so Escape typed in
- * the search, which sits inside the level in the wide table, never reaches the wrapper; v2 has no guard either. No edge swipe here.
+ * a field inside a level never reaches the wrapper; v2 has no guard either. The search stands outside it. No edge swipe here.
  */
 export function LevelBack({ onBack, testID, children }: { onBack: () => void; testID: string; children: ReactNode }): JSX.Element {
   const keys: WebKeyProps = {

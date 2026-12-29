@@ -243,7 +243,7 @@ test('a search at an empty catalogue root names the zero census', async () => {
 test('Clear filters in a category level turns the quick filter off and keeps the level open', () => {
   browseCategories();
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([
-    { id: 'ext', type: 'quick', label: 'External', conditions: [{ field: 'type', value: 'external' }] },
+    { id: 'ext', type: 'quick', label: 'External', conditions: [{ field: 'categories', value: [25] }, { field: 'type', value: 'external' }] },
   ]));
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
@@ -260,7 +260,7 @@ test('Clear filters in a category level turns the quick filter off and keeps the
 test('inside a category level, the categories condition is the place and only the quick filter is named', () => {
   browseCategories();
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([
-    { id: 'merch', type: 'quick', label: 'Merch picks', conditions: [{ field: 'categories', value: [27] }] },
+    { id: 'merch', type: 'quick', label: 'Merch picks', conditions: [{ field: 'categories', value: [25] }, { field: 'type', value: 'external' }] },
   ]));
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
@@ -834,5 +834,7 @@ test.each([[390, 'px-3 py-1'], [1280, 'px-2']])('at %ipx the category tiles sit 
     if (testID === 'browse-root-tiles' && contentContainerClassName) found.push(contentContainerClassName);
   }
   expect(found).toContain(tiles);
-  expect(screen.getByTestId('browse-root').contains(screen.getByTestId('catalogue-search'))).toBe(width > 768);
+  const search = screen.getByTestId('catalogue-search');
+  expect(screen.getByTestId('browse-root').contains(search)).toBe(false);
+  expect(screen.getByTestId(width > 768 ? 'catalogue-window-head' : 'catalogue-phone-head').contains(search)).toBe(true);
 });

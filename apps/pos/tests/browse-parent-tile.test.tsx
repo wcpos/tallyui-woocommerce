@@ -78,15 +78,14 @@ test('an empty level still shows the parent tile, with the empty state under it'
   expect(footer()).toBe('0 products');
 });
 
-test('a search with no match inside a level names the parent tile count, place and conditions', async () => {
+test('a pill with no match inside a level names the parent tile count, place and conditions', () => {
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
-  fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'T-Shirt' } });
-  await screen.findByTestId('browse-level-empty');
+  fireEvent.click(screen.getByTestId('filter-pill-featured'));
   expect(slots()).toEqual(['browse-parent-tile']);
   expect(screen.getByTestId('browse-parent-tile').textContent).toBe('Coffee2 products');
   expect(within(screen.getByTestId('browse-level-empty')).getByTestId('no-data-message-title').textContent)
-    .toBe('None of the 2 products in Coffee match “T-Shirt”, In Stock');
+    .toBe('None of the 2 products in Coffee match In Stock, Featured');
 });
 
 test('a level with products shows no empty state', () => {
@@ -95,14 +94,13 @@ test('a level with products shows no empty state', () => {
   expect(screen.queryByTestId('browse-level-empty')).toBeNull();
 });
 
-test('a category search with no matches uses the parent tile baseline count', async () => {
+test('a category pill with no matches uses the parent tile baseline count', () => {
   render(<CatalogueView {...props} products={[...products, { ...products[0], id: 90, stock_status: 'outofstock' }]} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   expect(screen.getByTestId('browse-parent-tile').textContent).toBe('Coffee2 products');
-  fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: 'missing' } });
-  await screen.findByTestId('browse-level-empty');
+  fireEvent.click(screen.getByTestId('filter-pill-featured'));
   expect(within(screen.getByTestId('browse-level-empty')).getByTestId('no-data-message-title').textContent)
-    .toBe('None of the 2 products in Coffee match “missing”, In Stock');
+    .toBe('None of the 2 products in Coffee match In Stock, Featured');
 });
 
 test('the footer counts the level\'s products, not the parent tile', () => {
