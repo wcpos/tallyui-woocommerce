@@ -410,6 +410,7 @@ test('deleting the twin of the pressed quick filter keeps the list limited and i
 
 const low = quick('low', 'Low', [...bee.conditions, ...out.conditions]);
 const dearBee = { ...bee, sort: dear.sort }, dearCee = { ...cee, sort: dear.sort };
+const cheapestBee: QuickFilter = { ...bee, sort: { field: 'price', dir: 'asc' } };
 const settings = (...testIDs: string[]) => ['catalogue-settings-button', ...testIDs].forEach(press);
 
 // The pressed quick filter counts as pressed only while it has matched without a break.
@@ -456,6 +457,19 @@ test.each<[string, 'root' | 'cee', QuickFilter[], () => void | Promise<void>]>([
     await waitFor(() => expect(lit('cee')).toBe('false'));
     fireEvent.change(search(), { target: { value: '' } });
     await waitFor(() => expect(lit('cee')).toBe('true'));
+  }],
+  ['N8 a match kept when the open shortcut is deleted was not pressed', 'root', [cheapestBee, cee, dear], () => {
+    press('browse-shortcut-dear');
+    press('quick-filter-cee');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('false');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('true');
+    openFilterBar();
+    ['filter-bar-delete-dear', 'filter-bar-delete-confirm', 'filter-bar-modal-close'].forEach(press);
+    expect(lit('cee')).toBe('true');
+    settings('sort-by', 'sort-by-option-price');
+    expect(lit('bee')).toBe('true');
   }],
 ])('%s: deleting the first twin then shows %s', async (_name, result, saved, steps) => {
   open(saved);

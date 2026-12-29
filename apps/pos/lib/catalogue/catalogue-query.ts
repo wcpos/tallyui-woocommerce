@@ -125,7 +125,7 @@ function reduce(state: CatalogueQuery, action: CatalogueQueryAction): CatalogueQ
       let next = goneIds.some(id => id === state.appliedId) ? { ...state, appliedId: undefined } : state;
       if (own && goneIds.includes(own.id)) {
         next = (pressed || !isActive(own, state)) && active && !goneIds.includes(active.id)
-          ? applied({ ...state, place: null }, active, baseline, active.id) : takeOutShortcut(next);
+          ? applied({ ...state, place: null }, active, baseline, pressed?.id) : takeOutShortcut(next);
       } else if (active && goneIds.includes(active.id)) {
         next = reduce(state, { type: 'appliedQuickFilterGone', baseline });
       }
