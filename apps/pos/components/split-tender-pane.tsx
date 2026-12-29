@@ -8,7 +8,7 @@ import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedD
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
-import { noRounding, paymentTitle, type SplitTender } from '../lib/sale/use-split-tender';
+import { noRounding, paymentTitle, untouchedCashMinor, type SplitTender } from '../lib/sale/use-split-tender';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { SCAN_CLEARED } from '../lib/scan/use-scan-clears-amount';
 import { CheckoutPickList } from './checkout-pick-list';
@@ -178,6 +178,9 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
       if (balance <= 0) return;
       // The pick list stands in the keypad's place: a key would change an amount nobody sees, so it does not count as typed either.
       if (listShown.current) return;
+      // The library's `sendKey`: the key edits the amount on the line. Before `typed`, whose mark a `set-entry` takes away.
+      const line = name === 'backspace' || (name !== 'clear' && state.entryShare) ? untouchedCashMinor(sale.order, state, offered) : undefined;
+      if (line !== undefined && line !== state.entryMinor) dispatch({ type: 'set-entry', minor: line });
       if (name.length === 1 && state.view === 'amount' && !state.entryRefused) typed();
       dispatch({ type: 'key', key: name });
     },

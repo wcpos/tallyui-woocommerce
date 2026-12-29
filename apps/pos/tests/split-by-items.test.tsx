@@ -22,6 +22,7 @@ import { classesOf } from './classes-of';
 import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
 import stores from './fixtures/stores.json';
+import { openCartTab, paneShown } from './phone-tabs-helpers';
 import { takeLeg } from './tender-helpers';
 
 // PARITY 109: with Split on, a payment is made up of picked items. The row numbers are those of the job's case table.
@@ -113,10 +114,19 @@ async function take() {
   press('tender-take');
   await act(async () => {});
 }
-/** No stepper and no pressable name, in either layout. */
-function expectNoPicker() {
+/** No stepper and no pressable name, on a screen that has drawn `drawn`. */
+function expectNoPicker(drawn: 'checkout-order-lines' | 'tender-keypad' | 'cancel-payment' = 'checkout-order-lines') {
+  expect(screen.queryByTestId(drawn)).not.toBeNull();
   expect(screen.queryAllByTestId(/^cart-line-.+-pick-/)).toEqual([]);
   expect(screen.queryAllByTestId(/^checkout-order-line-.+-pick$/)).toEqual([]);
+}
+/** What shows that the sale is drawn: the lines beside the tender, or the phone's keypad. */
+const drawnAt = (width: number) => width === PHONE ? 'tender-keypad' : 'checkout-order-lines';
+/** Presses a key of the keyboard or of the screen's keypad, and reads the amount. */
+function enter(way: string, key: string) {
+  if (way === 'keyboard') fireEvent.keyDown(screen.getByTestId('split-tender'), { key: { backspace: 'Backspace', clear: 'Clear' }[key] ?? key });
+  else press(`tender-keypad-key-${key}`);
+  return text('tender-entry-amount');
 }
 /** Opens Split and, on the phone, the list in the keypad's place. */
 function openPicks(width = WIDE) {
@@ -166,11 +176,17 @@ async function openCheckout() {
   fireEvent.click(await screen.findByTestId('cart-checkout'));
   await screen.findByTestId('tender-keypad');
 }
+/** The phone's till starts on Products with the tender hidden, where a test could still press it: the cashier opens Cart. */
+function toPhone(resize: (width: number) => void) {
+  resize(PHONE);
+  openCartTab();
+  expect([paneShown('cart'), paneShown('products')]).toEqual([true, false]);
+}
 /** The cart's checkout, drawn at `width`. */
 async function checkout(width = WIDE, options?: Parameters<typeof openCart>[0]) {
   const resize = await openCart(options);
   await openCheckout();
-  if (width !== WIDE) resize(width);
+  if (width === PHONE) toPhone(resize);
 }
 
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
@@ -350,9 +366,9 @@ test.each([WIDE, PHONE])('row 10, at %i: a sale with a returned item is not paid
   const resize = await openCart();
   act(() => { till.real!.addCustomLine({ name: 'Returned cup', priceMinor: -200 }); });
   await openCheckout();
-  if (width === PHONE) resize(PHONE);
+  if (width === PHONE) toPhone(resize);
   press('tender-split-chip');
-  expectNoPicker();
+  expectNoPicker(drawnAt(width));
   expect(screen.queryByTestId('tender-pick-items')).toBeNull();
   await takeLeg(300);
   expect(legs()).toEqual([{ methodId: 'pos_cash', amountMinor: 300, units: undefined }]);
@@ -379,7 +395,7 @@ test.each([WIDE, PHONE])('row 12, at %i: Split off drops the picks', async width
   plus('Espresso');
   expect(text('tender-take')).toBe('Take $3.00 in Cash');
   press('tender-split-chip');
-  expectNoPicker();
+  expectNoPicker(drawnAt(width));
   expect(screen.queryByTestId('tender-keypad')).not.toBeNull();
   expect(text('tender-take')).toBe('Take $10.00 in Cash');
   openPicks(width);
@@ -403,12 +419,11 @@ test.each([WIDE, PHONE])('row 13, at %i: nothing is picked under the cancel ques
     expect(units('Espresso')).toBe('1 of 1');
   };
   press('checkout-cancel-payment');
-  expect(screen.queryByTestId('cancel-payment')).not.toBeNull();
-  expectNoPicker();
+  expectNoPicker('cancel-payment');
   press('checkout-cancel-keep-going');
   expectPickStands();
   lay({ saving: true });
-  expectNoPicker();
+  expectNoPicker(drawnAt(width));
   lay({});
   expectPickStands();
 }, 20_000);
@@ -442,6 +457,8 @@ test.each([WIDE, PHONE])('row 15, at %i: a scan that reaches the amount clears i
   byCard();
   openPicks(width);
   plus('Espresso');
+  act(() => screen.getByTestId('split-tender').focus());
+  expect(document.activeElement).toBe(screen.getByTestId('split-tender'));
   holdClock();
   scan('split-tender', '0000');
   // The phone's list is still open: these four reached nothing.
@@ -501,6 +518,64 @@ test('row 17: Cancel on the offline question keeps the pick', async () => {
   expect(text('tender-take')).toBe('Take $3.00 in Card');
 }, 20_000);
 
+const WAYS = ['keyboard', 'keypad'];
+const espressoTaken = () => [expect.objectContaining({ method: 'cash', amountMinor: 300, units: { [idOf('Espresso')]: 1 } })];
+
+test.each(WAYS.flatMap(way => [[way, WIDE], [way, PHONE]] as const))('row 18, by %s at %i: Backspace edits the picked amount the line shows', async (way, width) => {
+  await checkout(width);
+  openPicks(width);
+  plus('Espresso');
+  if (width === PHONE) press('tender-pick-items');
+  expect(text('tender-entry-amount')).toBe('$3.00');
+  expect(['backspace', '0'].map(key => enter(way, key))).toEqual(['$0.30', '$3.00']);
+  await take();
+  expect(till.real!.order.payments).toEqual(espressoTaken());
+  expect(till.real!.order.payments[0].changeMinor ?? 0).toBe(0);
+  expect(due()).toBe('$7.00');
+}, 20_000);
+
+test.each(WAYS)('rows 19 and 20, by %s: a digit replaces the picked amount, and the clear key empties it', async way => {
+  await checkout();
+  openPicks();
+  plus('Espresso');
+  expect(['5', 'backspace', 'clear'].map(key => enter(way, key))).toEqual(['$0.05', '$0.00', '$0.00']);
+  // Row 20 starts from an amount nobody typed.
+  press('tender-split-chip');
+  openPicks();
+  plus('Espresso');
+  expect(text('tender-entry-amount')).toBe('$3.00');
+  expect(['clear', '3', '0', '0'].map(key => enter(way, key))).toEqual(['$0.00', '$0.03', '$0.30', '$3.00']);
+  await take();
+  expect(till.real!.order.payments).toEqual(espressoTaken());
+}, 20_000);
+
+test.each(WAYS)('row 21, by %s: a digit after the chip of the card goes on from the picked amount', async way => {
+  await checkout();
+  byCard();
+  press('tender-quick-balance');
+  press('tender-method-pos_cash');
+  openPicks();
+  plus('Espresso');
+  expect(text('tender-entry-amount')).toBe('$3.00');
+  expect(enter(way, '5')).toBe('$30.05');
+}, 20_000);
+
+test.each(WAYS)('row 22, by %s: with nothing picked Backspace edits the balance', async way => {
+  await checkout();
+  openPicks();
+  expect(enter(way, 'backspace')).toBe('$1.00');
+}, 20_000);
+
+test.each([['authorized', '1 of 2 paid · Card', '0 of 1'], ['pending', '1 of 2 paid · Card', '0 of 1'], ['failed', undefined, '0 of 2'],
+  ['voided', undefined, '0 of 2']] as const)('a payment that is %s: the paid mark is %s and the stepper says %s', async (status, mark, left) => {
+  await checkout();
+  lay({ order: { ...till.real!.order, payments: [{ id: crypto.randomUUID(), method: 'external', methodId: 'pos_card', amountMinor: 300, status,
+    takenAt: new Date().toISOString(), units: { [idOf('Espresso')]: 1 } }] } });
+  openPicks();
+  expect(paidMark('Espresso')).toBe(mark);
+  expect(units('Espresso')).toBe(left);
+}, 20_000);
+
 test('a press on the name picks every unpaid unit, also after one was paid', async () => {
   await checkout(WIDE, { espresso: 3 });
   byCard();
@@ -546,6 +621,44 @@ test('at 390 the keyboard changes the amount only while the keypad is shown', as
   press('tender-pick-items');
   expect(screen.queryByTestId('tender-pick-list')).toBeNull();
   expect(['5', '0', '0', 'Backspace'].map(type)).toEqual(['$0.05', '$0.50', '$5.00', '$0.50']);
+}, 20_000);
+
+const pickOne = () => plus('Espresso');
+/** Every way the phone's list closes but "Back to keypad" (above): what is done with the list open, then a key and the amount it leaves. */
+const CLOSES: [string, () => void | Promise<void>, string, string][] = [
+  ['Split off', () => { pickOne(); press('tender-split-chip'); }, 'backspace', '$1.00'],
+  ['a payment taken', async () => { pickOne(); await take(); }, 'backspace', '$0.70'],
+  ['a plan', () => { pickOne(); press('tender-split-even-2'); }, 'backspace', '$0.50'],
+  ['percent entry', () => press('tender-percent'), '5', '$0.50'],
+  ['a save that ends', () => { pickOne(); lay({ saving: true }); lay({}); }, 'backspace', '$0.30'],
+  ['a returned item', () => {
+    pickOne();
+    const { order } = till.real!;
+    lay({ order: { ...order, lineItems: order.lineItems.map(line => line.name === 'Cold Brew' ? { ...line, unitPriceMinor: -400 } : line) } });
+  }, 'backspace', '$1.00'],
+  ['a removed payment', async () => {
+    pickOne();
+    await take();
+    openPicks(PHONE);
+    fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
+    await waitFor(() => expect(due()).toBe('$10.00'));
+  }, 'backspace', '$1.00'],
+  ['the cancel question', async () => {
+    pickOne();
+    await take();
+    openPicks(PHONE);
+    pickOne();
+    press('checkout-cancel-payment');
+    press('checkout-cancel-keep-going');
+  }, 'backspace', '$0.30'],
+];
+test.each(CLOSES)('at 390 the keyboard works again once the list was closed by %s', async (_way, close, key, amount) => {
+  await checkout(PHONE);
+  openPicks(PHONE);
+  expect(screen.queryByTestId('tender-pick-list')).not.toBeNull();
+  await close();
+  expect(screen.queryByTestId('tender-pick-list')).toBeNull();
+  expect(enter('keyboard', key)).toBe(amount);
 }, 20_000);
 
 test('pickableUnits: a whole, positive quantity less its paid units, on a line that is not a return', () => {

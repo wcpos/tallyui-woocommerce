@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useTender, type TenderPicker } from '@tallyui/components';
-import type { PaymentMethodDescriptor } from '@tallyui/core';
-import type { Payment, TenderAction, TenderState, useSale } from '@tallyui/pos';
+import { pickFigure, useTender, type TenderPicker } from '@tallyui/components';
+import { wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
+import { inMotionMinor, type Payment, type TenderAction, type TenderState, type useSale } from '@tallyui/pos';
 import { useDueAgainClearsAmount, useScanClearsAmount, type ScanEnds } from '../scan/use-scan-clears-amount';
 
 export const noRounding = (method: PaymentMethodDescriptor): PaymentMethodDescriptor =>
@@ -10,6 +10,20 @@ export const noRounding = (method: PaymentMethodDescriptor): PaymentMethodDescri
 /** The store's title of the method a payment was taken with, else what the till calls it. */
 export const paymentTitle = (methods: readonly PaymentMethodDescriptor[], leg: Pick<Payment, 'method' | 'methodId'>): string =>
   methods.find(m => m.id === (leg.methodId ?? leg.method))?.title ?? (leg.method === 'cash' ? 'Cash' : 'Card');
+
+/**
+ * The amount on the line of cash nobody typed, which can differ from the one held; undefined for any other entry. As in
+ * @tallyui/components 6.61.0 src/sale/tender-pane.tsx:430-457, for its `sendKey` (:689-696). The till's cash rounding is off.
+ */
+export function untouchedCashMinor(order: ReturnType<typeof useSale>['order'], state: TenderState, methods: readonly PaymentMethodDescriptor[]): number | undefined {
+  const method = methods.find(m => m.id === state.methodId && !m.unavailable);
+  if (state.entryMode === 'percent' || (state.entryDirty && !state.entryShare) || !method || wireMethodOf(method) !== 'cash') return undefined;
+  const balance = order.balanceDueMinor;
+  const free = balance - inMotionMinor(order.payments);
+  const pick = state.plan || order.lineItems.some(line => line.unitPriceMinor < 0) ? null : pickFigure(order, state.pickedUnits);
+  const target = pick ? Math.min(pick.minor, free) : balance;
+  return target < balance ? target : Math.min(state.entryMinor, Math.max(0, free));
+}
 
 /** The split payment as the till holds it: the methods it offers, and the picked method, typed amount and split plan. */
 export type SplitTender = {
