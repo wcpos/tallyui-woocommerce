@@ -60,7 +60,6 @@ test('no omissions at version 14, before sending or while awaiting the store', (
 });
 
 const address = { country: 'DE', city: 'Bonn' };
-const addressLine = "The address on this sale couldn't be sent to the store.";
 const addressCouponLine = "The address on this sale couldn't be sent to the store, because the sale has a coupon.";
 const codeOnly = { code: 'save', couponId: '301', discountMinor: 50, discountTaxMinor: 0 };
 const addressed: PosOrder = { ...sale, sentVersion: 14, customer: { billing: address, shipping: address }, meta: [],
@@ -68,7 +67,7 @@ const addressed: PosOrder = { ...sale, sentVersion: 14, customer: { billing: add
 const registered = { customerId: '7', id: '7', ...addressed.customer };
 
 test.each<[string, Partial<PosOrder>, string[]]>([
-  ['a guest at version 7', { sentVersion: 7 }, [addressLine]],
+  ['a guest at version 7', { sentVersion: 7 }, []],
   ['a guest at version 14', {}, []],
   ['a guest with a coupon', { coupons: [codeOnly] }, [addressCouponLine]],
   ['a registered customer with a coupon', { coupons: [codeOnly], customer: registered }, [addressCouponLine]],
@@ -85,6 +84,13 @@ test("the line about a guest's address stays after the store's order is read wit
   const held: PosOrder = { ...addressed, coupons: [codeOnly] };
   const customer = storeBuyer(held, { customer: { id: null, label: 'Guest' }, billingAddress: {}, shippingAddress: {} });
   expect(notSentLines({ ...held, customer })).toEqual([addressCouponLine]);
+});
+
+test.each([4, 10] as const)("no line for an address the store gives a guest's sale that was sent without one at version %i", sentVersion => {
+  const held: PosOrder = { ...addressed, sentVersion, customer: null };
+  const customer = storeBuyer(held, { customer: { id: null, label: 'Guest' }, billingAddress: address, shippingAddress: {} });
+  expect(customer).toEqual({ billing: address });
+  expect(notSentLines({ ...held, customer })).toEqual([]);
 });
 
 test('each omitted customer field comes before the payment reference and extras', () => {

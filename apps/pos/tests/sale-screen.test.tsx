@@ -597,6 +597,68 @@ test('81c row 6: without a typed address the blank sale takes the default custom
   expect(checkout()).toBe('Checkout $11.00');
 }, 20_000);
 
+// France has no rate in the table, so a sale for Anna has no tax: neither the shop's nor the typed country's.
+const anna = { id: '3', name: 'Anna Bell', email: 'anna@example.invalid', billing: { country: 'FR' } };
+/** DE is typed on the blank sale, Gee Four arrives as the default, and the cashier picks Anna. */
+async function pickAnnaAfterLateDefault() {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const customers = { search: async () => [anna], create: vi.fn() };
+  const view = render(<SaleScreen {...props} {...taxed} customers={customers} />);
+  typeGermany();
+  view.rerender(<SaleScreen {...props} {...taxed} customers={customers} defaultCustomer={american} />);
+  fireEvent.click(screen.getByTestId('cart-customer-name'));
+  fireEvent.change(screen.getByPlaceholderText('Search Customers'), { target: { value: 'anna' } });
+  fireEvent.click(await screen.findByLabelText('Anna Bell, anna@example.invalid'));
+}
+
+test('81d A1: a customer picked after the typed address stays when a default customer has arrived', async () => {
+  await pickAnnaAfterLateDefault();
+  expect(customerChip()).toBe('Customer: Anna Bell');
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $10.00');
+  expect(customerChip()).toBe('Customer: Anna Bell');
+}, 20_000);
+
+test('81d A2: a product tapped beside the receipt starts a sale for the default customer that arrived late', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const OrderStoreReady = () => { const outbox = useOutbox(); return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null; };
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  const storage = getRxStorageMemory();
+  const till = (late: Partial<SaleScreenProps>) => <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}>
+    <OrderStoreReady /><SaleScreen {...props} {...taxed} {...late} />
+  </OutboxProvider></SessionProvider>;
+  const view = render(till({}));
+  await screen.findByText('Order store ready');
+  typeGermany();
+  view.rerender(till({ defaultCustomer: american }));
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $12.00');
+  expect(customerChip()).toBe('Customer: Guest');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(1200);
+  await screen.findByTestId('receipt-order');
+  fireEvent.click(within(screen.getByTestId('pos-products-panel')).getByText('Espresso'));
+  expect(customerChip()).toBe('Customer: Gee Four');
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+// + does nothing on a cart with only a customer, so a product goes in first.
+test('81d A3: the sale that + starts after the picked customer has the default customer', async () => {
+  await pickAnnaAfterLateDefault();
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(customerChip()).toBe('Customer: Anna Bell');
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  expect(parkedTabs()).toHaveLength(1);
+  expect(customerChip()).toBe('Customer: Gee Four');
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
 // B7: v2's cells/price.tsx and cells/quantity-keypad.tsx. The popovers' keypad keys are `<kind>-popover-keypad-key-<name>`.
 function typeOnKeypad(kind: 'price' | 'quantity', digits: string) {
   for (const key of digits) fireEvent.click(screen.getByTestId(`${kind}-popover-keypad-key-${key === '.' ? 'decimal' : key}`));

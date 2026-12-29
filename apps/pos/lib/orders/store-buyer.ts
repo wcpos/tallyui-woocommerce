@@ -3,7 +3,7 @@ import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { deepEqual } from 'rxdb/plugins/utils';
 import { person } from './customer-name';
-import { addressesSent } from './sent-addresses';
+import { addressesSent, codeOnlyCoupon } from './sent-addresses';
 
 const parts = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
 
@@ -40,10 +40,11 @@ export function storeBuyer(held: PosOrder, snapshot: OrderEditSnapshot): PosOrde
   const same = id === (old?.id ?? null) && (id !== null || sameGuest);
   const billing = address(bill), shipping = address(ship);
   // The till keeps a buyer it had to leave out, unless the store had an address of theirs: that is the store's to clear.
-  // A guest known only by an address that was not sent has no `customer_omitted`, so the address itself says it.
+  // A guest's address left out for a code-only coupon gives no `customer_omitted`, so the coupon says it. Without such a
+  // coupon nothing was left out: a sale without an address goes in an older form too, and what it has now came from the store.
   if (!(sentAddresses && (old?.billing || old?.shipping)) && !storeHadName && !id && !billing && !shipping && !bill?.email &&
     (held.localWarnings?.some(w => w.code === 'customer_omitted') ||
-      (!sentAddresses && !old?.id && (old?.billing || old?.shipping)))) return old;
+      (!sentAddresses && codeOnlyCoupon(held) && !old?.id && (old?.billing || old?.shipping)))) return old;
 
   const email = bill ? bill.email : same && old?.email;
   const kept = same && !cleared && !storeHadName && old?.name;

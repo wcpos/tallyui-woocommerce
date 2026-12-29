@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { View } from 'react-native';
 import { Text } from '@tallyui/components';
 import { extrasNotSent, type PosOrder } from '@tallyui/pos';
-import { addressesSent } from '../lib/orders/sent-addresses';
+import { addressesSent, codeOnlyCoupon } from '../lib/orders/sent-addresses';
 
 export function notSentLines(order: PosOrder | undefined): string[] {
   if (order?.syncStatus !== 'applied') return [];
@@ -20,11 +20,9 @@ export function notSentLines(order: PosOrder | undefined): string[] {
   if (taxIds) lines.push("The customer's tax IDs couldn't be sent to the store.");
   const { customer } = order;
   const hasAddress = [customer?.billing, customer?.shipping].some(address => address && Object.values(address).some(Boolean));
-  if (hasAddress && !addressesSent(order)) {
-    if (order.coupons?.some(coupon => !coupon.carried && !coupon.lines)) {
-      lines.push("The address on this sale couldn't be sent to the store, because the sale has a coupon.");
-      // A registered customer's profile at the store has the address.
-    } else if (!customer?.id) lines.push("The address on this sale couldn't be sent to the store.");
+  // Without a code-only coupon nothing was left out: a sale without an address goes in an older form too.
+  if (hasAddress && codeOnlyCoupon(order) && !addressesSent(order)) {
+    lines.push("The address on this sale couldn't be sent to the store, because the sale has a coupon.");
   }
   if (meta) lines.push("The order's custom fields couldn't be sent to the store.");
   if (skuLineIds.length) lines.push(`The edited ${skuLineIds.length === 1 ? 'SKU' : 'SKUs'} of ${names(skuLineIds)} couldn't be sent to the store.`);

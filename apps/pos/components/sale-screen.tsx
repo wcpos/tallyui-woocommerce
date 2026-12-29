@@ -184,6 +184,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
   const [filling, setFilling] = useState(false);
   const [defaultCustomer, setDefaultCustomer] = useState(props.defaultCustomer);
+  const [heldFor, setHeldFor] = useState<string>();
   const sale = useSale({ currency, calcDiscountsSequentially: props.storeSettings.calcDiscountsSequentially }, {
     registerId: REGISTER_ID, cashierRef: props.cashierRef,
     capabilities,
@@ -197,9 +198,16 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     discountCodes,
     defaultCustomer,
   });
-  // A new default customer restarts a blank sale, which would drop an address typed on it: the new one waits until that
-  // address is gone. Set during render, so no frame shows the old one.
-  if (defaultCustomer !== props.defaultCustomer && !typedAddress(sale.order)) setDefaultCustomer(props.defaultCustomer);
+  // A new default customer restarts a blank sale. That would drop an address typed on it, or the customer picked after it
+  // (picking one clears the address), so the new default waits while that sale is open and blank. A sale that is not blank
+  // is not restarted: the default is taken there and counts from the next sale, also one a product starts beside the receipt.
+  // Set during render, so no frame shows the old one.
+  if (defaultCustomer !== props.defaultCustomer) {
+    const { id, lineItems, fees, shipping } = sale.order;
+    const blank = sale.stage.kind === 'cart' && !lineItems.length && !fees?.length && !shipping?.length;
+    if (!blank || (heldFor !== id && !typedAddress(sale.order))) setDefaultCustomer(props.defaultCustomer);
+    else if (heldFor !== id) setHeldFor(id);
+  }
   const saleRef = useRef(sale);
   saleRef.current = sale;
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);

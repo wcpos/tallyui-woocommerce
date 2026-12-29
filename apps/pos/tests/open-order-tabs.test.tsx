@@ -1,4 +1,4 @@
-import { EMPTY_CART_TEXT } from './cart-line-helpers';
+import { EMPTY_CART_TEXT, removeLine } from './cart-line-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
 import { useState } from 'react';
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -122,6 +122,7 @@ test.each<[string, Partial<OpenOrderTabsCurrent>, number]>([
   ['a typed address', { addresses: { billing: { country: 'DE' } }, addressSource: 'entered' }, 1],
   ['a typed shipping address', { addresses: { shipping: { city: 'Bonn' } }, addressSource: 'entered' }, 1],
   ['a typed address emptied again', { customer: { name: 'Gee Four' }, addresses: {}, addressSource: 'entered' }, 0],
+  ['an entered address with only an empty country', { addresses: { billing: { country: '' } }, addressSource: 'entered' }, 0],
   ['a customer', { customer: { name: 'Gee Four' } }, 0],
   ["a customer's own address", { customer: { name: 'Gee Four' }, addresses: { billing: { country: 'DE' } }, addressSource: 'customer' }, 0],
 ])('on a blank cart with %s, + calls onNew as often as there is a typed address', async (_, extra, calls) => {
@@ -345,6 +346,14 @@ function countryShown() {
   return shown;
 }
 const plus = () => act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+/** The open sale's tab, whose test id has the order id; + on a blank cart. */
+const openTab = () => within(screen.getByTestId('open-order-strip')).getAllByRole('tab')
+  .find(tab => tab.getAttribute('aria-selected') === 'true')?.getAttribute('data-testid');
+/** The cart is blank: the parked sale's product is not in it. */
+function expectBlankCart() {
+  expect(openTab()).toBe('new-order-tab');
+  expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
+}
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
 
 function taxedTill() {
@@ -381,14 +390,20 @@ test('81c row 3: a parked cart does not take the place of a typed address; both 
   taxedTill();
   addTile(80);
   await plus();
+  // A blank cart's tab has no order id, so a product goes in and out to read it.
+  addTile(80);
+  const open = openTab();
+  removeLine('Espresso');
   typeGermany();
   act(() => dismissToast());
   await act(async () => { fireEvent.click(parkedTabs()[0]); });
   expect(within(await screen.findByTestId('warning-toast')).getByText(ADDRESS_ONLY)).toBeTruthy();
   expect(parkedTabs()).toHaveLength(1);
   expect(countryShown()).toBe('Germany');
+  expectBlankCart();
   addTile(80);
   expect(checkout()).toBe('Checkout $12.00');
+  expect(openTab()).toBe(open);
 }, 20_000);
 
 test('81c row 3: Undo of a void does not take the place of a typed address either; the voided cart is parked', async () => {
@@ -403,6 +418,11 @@ test('81c row 3: Undo of a void does not take the place of a typed address eithe
   expect(within(await screen.findByTestId('warning-toast')).getByText(ADDRESS_ONLY)).toBeTruthy();
   expect(parkedTabs()).toHaveLength(1);
   expect(countryShown()).toBe('Germany');
+  expectBlankCart();
+  addTile(80);
+  // One Espresso, taxed for Germany: the voided cart's own is not in this sale.
+  expect(checkout()).toBe('Checkout $12.00');
+  expect(parkedTabs()).toHaveLength(1);
 }, 20_000);
 
 // v2 cart/tabs.tsx:156-161 closeList: the list closing hands focus back to the strip's active tab.

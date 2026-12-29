@@ -227,6 +227,16 @@ test('row 12: a payment on the sale locks the address', () => {
   expectLocked(till, "This sale has a payment on it, so its address can't change.", 1200);
 });
 
+test('81d: a locked dialog on a sale with a coupon shows the reason for the lock and no coupon notice', async () => {
+  const till = mount({ taxBasedOn: 'base', customer: german });
+  await addCoupon(till);
+  openDialog();
+  expect(screen.getByTestId('cart-address-coupon').textContent).toBe(COUPON);
+  act(() => till.sale.startTender('cash'));
+  act(() => { till.sale.addTender({ method: 'cash', amountMinor: 500 }); });
+  expectLocked(till, "This sale has a payment on it, so its address can't change.", 990);
+});
+
 test('the pin is there for a guest, muted until the billing address has a street, a city or a postcode', () => {
   mount();
   expect(screen.getByRole('button', { name: 'Edit Customer Address' }).getAttribute('data-testid')).toBe('cart-customer-address');
@@ -280,6 +290,17 @@ test('shipping follows billing while linked, without the email; Different stops 
   expect(saved().shipping).toEqual({ country: 'US', city: 'Ely' });
   type('cart-billing-city', 'Eureka');
   expect(saved().shipping).toEqual({ country: 'US', city: 'Eureka' });
+});
+
+test('81d: a shipping address other than billing opens on Different, and typing in billing leaves it', () => {
+  const till = mount({ customer: { ...local, shipping: { country: 'US', city: 'Elko' } } });
+  openDialog();
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing).toMatchObject({ country: 'US', city: 'Ely' });
+  expect(till.sale.order.addresses?.shipping).toEqual({ country: 'US', city: 'Elko' });
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
 });
 
 test.each([
@@ -381,7 +402,7 @@ test('81c rows 10 to 12: no notice without an address, the version notice with o
   expect(notices()).toEqual([null, null]);
 });
 
-test('81c row 13: at version 8 an address that sets the tax is sent, so there is no notice', () => {
+test('81c row 13: there is no notice when an address sets the tax at version 8', () => {
   const till = mount({ orderCreate: 8 });
   openDialog();
   pick('cart-billing-country', 'DE');
@@ -389,7 +410,7 @@ test('81c row 13: at version 8 an address that sets the tax is sent, so there is
   expect(notices()).toEqual([null, null]);
 });
 
-test('81c row 14: from version 11 every address is sent, so there is no notice', () => {
+test('81c row 14: there is no notice when the store takes version 14', () => {
   mount({ taxBasedOn: 'base' });
   openDialog();
   type('cart-billing-city', 'Bonn');

@@ -199,6 +199,10 @@ const reads: [string, PosOrder, [OrderEditSnapshot, PosOrder['customer']][]][] =
   ['known limit: an address the store had stays after clearing on a sale sent without its own', typed, [
     [{ customer: guest, billingAddress: billing }, { billing }],
     [allEmpty, { billing }]]],
+  ["a guest's address the store had on a sale sent at version 4, then cleared", walkIn, [
+    [{ customer: guest, billingAddress: town }, { billing: town }], [allEmpty, null]]],
+  ["a guest's address the store had on a sale sent at version 10, then cleared", { ...walkIn, sentVersion: 10 }, [
+    [{ customer: guest, billingAddress: town }, { billing: town }], [allEmpty, null]]],
 ];
 
 test.each(reads)('storeBuyer reads: %s', (_, held, steps) => {
