@@ -1,10 +1,17 @@
 import type { JSX } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Dialog, DialogOverlay, DialogPortal, DialogTitle, IconButton, Text, XIcon } from '@tallyui/components';
 import { Dialog as DialogPrimitive } from '@tallyui/primitives';
 import { chordPlatform, keycaps, pressChord, TILL_CHORDS, type TillChordId } from '../lib/sale/till-chords';
 import { CART_SHEET } from './cart-settings';
 import { SHEET_TITLE, SheetCloseButton } from './sheet';
+
+/** Web: a key opens this sheet, so the focus is still on the control behind it, and Enter would press that. A ref, and one
+ *  that never changes: it runs once per opening, after the library's trap has read the focus to give back (its insertion
+ *  effect) and before the trap's own effect. */
+const takeFocus = (button: View | null) => {
+  if (Platform.OS === 'web') (button as unknown as HTMLElement | null)?.focus({ preventScroll: true });
+};
 
 /** v2's HelpSheet (hotkeys/help-sheet.tsx:30-97): the shell's side, always right, size lg; every chord's MenuRow with
  *  its keycaps, dimmed (pressable-surface opacity-45) when its command cannot run, and a row runs what its key does. */
@@ -23,7 +30,7 @@ export function KeyboardShortcutsSheet({ open, onOpenChange, enabled }: {
     <DialogPrimitive.Content testID="hotkeys-help-sheet" className={CART_SHEET.right(false)}>
       <View className="pl-4 pr-11"><DialogTitle testID="hotkeys-help-title" className={SHEET_TITLE}>Keyboard shortcuts</DialogTitle></View>
       <View className="absolute right-1 top-1">
-        <IconButton variant="ghost" className="h-11 w-11" testID="hotkeys-help-x" accessibilityLabel="Close" onPress={close}><XIcon size={18} /></IconButton>
+        <IconButton ref={takeFocus} variant="ghost" className="h-11 w-11" testID="hotkeys-help-x" accessibilityLabel="Close" onPress={close}><XIcon size={18} /></IconButton>
       </View>
       <ScrollView className="flex-1" contentContainerClassName="px-2 py-1">
         {TILL_CHORDS.map(({ id, label, code, key }) => <Pressable key={id} testID={`hotkeys-help-row-${id}`} role="button"
