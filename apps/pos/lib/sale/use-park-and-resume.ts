@@ -208,7 +208,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         if (copy && !await leave(open, copy, store, true)) {
           return 'The sale could not be resumed: the open sale could not be left. It is still in the parked sales.';
         }
-        const refusal = await sale.resume(id);
+        const refusal = await latestSale.current.resume(id);
         if (refusal !== null) return refusal;
       } catch (error) {
         return error instanceof Error ? error.message : String(error);

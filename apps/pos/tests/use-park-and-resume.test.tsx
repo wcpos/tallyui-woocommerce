@@ -6,9 +6,10 @@ import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, createOrderBuilder, orderDraftSchema, SALE_PARTLY_PAID, TaxProvider, useSale } from '@tallyui/pos';
+import { catalogueEntries, createOrderBuilder, orderDraftSchema, SALE_PARTLY_PAID, TaxProvider, useSale, type CustomerSummary } from '@tallyui/pos';
 import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
+import { useLateDefault } from '../lib/sale/use-late-default';
 import { useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
@@ -609,19 +610,25 @@ test.each([
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
 });
 
-/** The till with the library's drafts beside the stored carts. */
+/** The till with the library's drafts beside the stored carts. The default customer is Guest until `setDefault`. */
 async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const { result } = renderHook(() => {
-    const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts }));
+    const [defaultCustomer, setDefaultCustomer] = useState<CustomerSummary | null>(null);
+    const lateDefault = useLateDefault(defaultCustomer);
+    const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 }, drafts,
+      defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    return { sale, setMarked, ...useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
-      drafts: { collection: drafts, parked: useParkedDrafts(drafts) } }) };
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
+      drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
+    lateDefault.follow(sale, till.currentOpenedAt !== undefined);
+    return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
   }, { wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }) });
   await waitFor(() => expect(result.current.parked).toHaveLength(rows.length));
   return { result, drafts,
+    setDefault: (customer: CustomerSummary) => act(() => result.current.setDefaultCustomer(customer)),
     finishElsewhere: () => act(() => result.current.setMarked(result.current.sale.order.id)),
     draftIds: async () => (await drafts.find().exec()).map(doc => doc.id).sort(),
     addColdBrew: () => act(() => { result.current.sale.add(catalogueEntries([products.find(({ id }) => id === 84)!], traits, { currency: 'USD' })[0], traits); }),
@@ -660,6 +667,35 @@ test('D3: the refusal of a draft is the answer, and both sales are kept', async 
   expect(await press(() => result.current.resume('draft'))()).toBe('That parked sale is in another currency');
   await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
   expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
+});
+
+test('#873 row 24: a draft that cannot be deleted leaves a fresh sale with the default customer of now, and of later', async () => {
+  const bob = { id: '7', name: 'Bob' };
+  const { result, drafts, lines, addColdBrew, draftIds, setDefault } = await setupDrafts([draftOf('draft')]);
+  const removing = vi.fn(async (_row: { id: string }) => {}).mockRejectedValueOnce(new Error('disk full'));
+  drafts.preRemove(removing, false);
+  addColdBrew();
+  const { id } = result.current.sale.order;
+  const { asked, resolve } = holdInsert();
+  const answer = press(() => result.current.resume('draft'));
+  expect(asked).toHaveBeenCalledOnce();
+  setDefault(bob);
+  // Bob is drawn while the open sale is still a Guest's, and still there: its copy is not stored yet.
+  expect(result.current.given).toEqual(bob);
+  expect([result.current.sale.order.id, result.current.sale.order.customer ?? null, lines()]).toEqual([id, null, [['84', 1]]]);
+  expect([await stored(), removing.mock.calls]).toEqual([[], []]);
+  resolve();
+  expect(await answer()).toBe('disk full');
+  expect(removing.mock.calls.map(([row]) => row.id)).toEqual(['draft']);
+  expect(await stored()).toMatchObject([{ totalMinor: 400, lines: [{ productId: '84', quantity: 1 }] }]);
+  expect(await draftIds()).toEqual(['draft']);
+  expect(lines()).toEqual([]);
+  expect([id, 'draft']).not.toContain(result.current.sale.order.id);
+  expect(result.current.sale.order.customer?.id).toBe('7');
+  // Nobody touched the fresh sale, so it follows the next default too.
+  setDefault({ id: '9', name: 'Cy' });
+  expect(result.current.sale.order.customer?.id).toBe('9');
+  expect(lines()).toEqual([]);
 });
 
 test('row 44: park leaves the till message during a payment', async () => {
