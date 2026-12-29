@@ -34,9 +34,10 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 
 type CartProps = ComponentProps<typeof Cart>;
 
-/** The address typed on the sale, for the new customer's form; never a picked customer's own, which is somebody else's. */
+/** The address typed on a guest's sale, for the new customer's form. With a customer on the sale nothing is offered:
+ *  the typed address was started from that customer's own, name and email included. */
 function offeredAddresses(order: Order): AddressEditorValue | undefined {
-  if (!typedAddress(order)) return undefined;
+  if (order.customer || !typedAddress(order)) return undefined;
   const { billing, shipping } = order.addresses ?? {};
   // Without a shipping address the form reads "Same as billing", and shipping follows a later change of billing.
   return { ...(billing && Object.values(billing).some(Boolean) ? { billing } : {}), ...(shipsToBilling(shipping, billing) ? {} : { shipping }) };

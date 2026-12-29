@@ -245,3 +245,30 @@ test('row 16: a failed create leaves the typed address on the sale and the form 
   expect((screen.getByPlaceholderText('email@example.com') as HTMLInputElement).value).toBe(EMAIL);
   expect(field(`${ADDRESSES}-billing-city`).value).toBe('Ulm');
 });
+
+// As the address dialog leaves it: started from Bo's own address, name and email included, then the city changed.
+const BO_BILLING: CustomerAddress = { firstName: 'Bo', email: 'bo@example.invalid', ...BONN };
+const BO = { customer: { id: '8', name: 'Bo Kern', billing: BO_BILLING },
+  typed: { billing: { ...BO_BILLING, city: 'Ulm' }, shipping: { firstName: 'Bo', country: 'DE', city: 'Ulm' } }, before: 1200 };
+
+test('row 17: an address typed on the sale of a picked customer is not offered to the new one', async () => {
+  const till = mount(BO);
+  expect(screen.getByTestId(`${ADDRESSES}-billing-add`)).toBeTruthy();
+  expect(screen.getByTestId(`${ADDRESSES}-shipping-add`)).toBeTruthy();
+  const sent = await save();
+  expect(sent).toStrictEqual({ email: EMAIL, billing: { email: EMAIL } });
+  expect(till.total()).toBe(1100);
+  expect(till.sale.order.customer?.id).toBe('9');
+  expect(till.sale.order.addresses).toBeUndefined();
+});
+
+test('row 18: a failed create keeps the picked customer and the address typed for them on the sale', async () => {
+  create.mockRejectedValue(new Error('Offline'));
+  const till = mount(BO);
+  type('email@example.com', EMAIL);
+  press('customer-form-add');
+  expect(within(await screen.findByTestId('error-toast')).getByText('Failed to save customer')).toBeTruthy();
+  expect(till.sale.order.customer?.id).toBe('8');
+  expect(till.sale.order.addresses).toEqual(BO.typed);
+  expect(till.total()).toBe(1200);
+});
