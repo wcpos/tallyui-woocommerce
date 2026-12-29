@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { ComponentProps, JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { ConnectorProvider, moneyFromMajor } from '@tallyui/core';
+import { ConnectorProvider } from '@tallyui/core';
 import type { TallyConnector } from '@tallyui/core';
 import { Button, CameraScanButton, CameraScannerPanel, defaultProductColumns, ProductGrid, ProductTable, SearchInput, Text } from '@tallyui/components';
 import type { ProductTableColumn } from '@tallyui/components';
@@ -19,7 +19,7 @@ import { optionsLabel, tileStockMark } from '../lib/catalogue/tile-words';
 import type { TileTax } from '../lib/catalogue/tile-words';
 import { needsAnyPick, variantMatchesStock } from '../lib/catalogue/variation-match';
 import { useIsWide } from '../lib/layout/wide';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { useFilterPrice } from '../lib/catalogue/filter-price';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useStorageDegraded } from '../lib/storage-health';
@@ -334,7 +334,7 @@ export function CatalogueView({
   const filtersOn = Object.entries(beyond).filter(([key, value]) => key !== crumbField && (Array.isArray(value)
     ? value.length > 0 : value !== undefined && value !== null) && JSON.stringify(value) !== JSON.stringify(baseline[key as keyof typeof baseline])).length;
   const isActive = (qf: QuickFilter) => isQuickFilterActive(qf, queryState, viewState.sort, baseline);
-  const formatMoney = useFormatStoreMoney();
+  const formatPrice = useFilterPrice(currency);
   // What the row has to show beyond v2's chips; the empty state's sentence names the same limits.
   const limits: UnshownLimits = {
     keys: unshownLimits({ filters: beyond, baseline, hidden: hiddenPills, placeField: crumbField, lit: quickFilters.filter(isActive) }), baseline,
@@ -439,10 +439,7 @@ export function CatalogueView({
   const emptyState = <EmptyState kind={emptyStore ? 'empty' : 'no-results'} title={emptyTitle}
     description={emptyStore ? 'Products you add to the store will appear here.' : undefined}
     action={conditionsOn ? { label: 'Clear filters', onPress: clearFilters } : undefined} />;
-  function describe(quickFilter: QuickFilter): string { return describeQuickFilter(quickFilter, value => {
-    const money = moneyFromMajor(value, currency);
-    return (money && formatMoney(money)) ?? String(value);
-  }); }
+  function describe(quickFilter: QuickFilter): string { return describeQuickFilter(quickFilter, formatPrice); }
   // The root in the bar's own order, as v2.
   const shortcuts = viewState.browseBy !== 'shortcuts' ? [] : barOrder.flatMap(id => quickFilters.filter(qf => qf.id === id))
     .map(quickFilter => ({ quickFilter, description: describe(quickFilter) }));
