@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Badge, PickStepper, Text, type TenderPicker } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
-import { countsTowardPaid, heldUnitsByLine, isInMotion } from '@tallyui/pos';
+import { countsTowardPaid, displayLineOriginalMinor, displayLineTotalMinor, heldUnitsByLine, isInMotion } from '@tallyui/pos';
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { paymentTitle } from '../lib/sale/use-split-tender';
@@ -30,6 +30,18 @@ export function PaidMark({ lineId, children }: { lineId: string; children: strin
   </Badge>;
 }
 
+/** A line's total after its discounts, as the library's cart draws it (cart-line.tsx): the amount before stands above, struck through. */
+export function LineAmounts({ order, lineId, money }: { order: Order; lineId: string; money: (amount: number) => string }): JSX.Element {
+  const originalMinor = displayLineOriginalMinor(order, lineId);
+  const original = originalMinor === undefined ? undefined : money(originalMinor);
+  return <View>
+    {original === undefined ? null : <Text testID={`checkout-order-line-${lineId}-original`} accessibilityLabel={`Before discount ${original}`}
+      style={{ textDecorationLine: 'line-through' }} numberOfLines={1}
+      className="text-right text-base leading-tight tabular-nums text-muted-foreground line-through">{original}</Text>}
+    <Text className="text-right font-semibold tabular-nums text-foreground">{money(displayLineTotalMinor(order, lineId))}</Text>
+  </View>;
+}
+
 /** A line's name. While units can be picked, a press picks all of them. */
 export function PickName({ line, units, picker }: { line: { id: string; name: string }; units: number; picker: TenderPicker | undefined }): JSX.Element {
   const name = <Text className="text-foreground" numberOfLines={2}>{line.name}</Text>;
@@ -47,10 +59,9 @@ export function CheckoutOrderLines({ order, picker, methods }: {
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? '';
-  const total = (lineId: string) => order.display.lines.find(line => line.lineId === lineId)?.amountMinor ?? 0;
   return <ScrollView testID="checkout-order-lines" className="min-h-0 flex-1">
     {order.lineItems.map((line, index) => {
-      const units = pickableUnits(picker, line, total(line.id));
+      const units = pickableUnits(picker, line, order.display.lines.find(entry => entry.lineId === line.id)?.amountMinor ?? 0);
       const picked = units > 0 && (picker?.picked[line.id] ?? 0) > 0;
       const paid = paidUnitsText(order, methods, line);
       return <View key={line.id} testID={`checkout-order-line-${line.id}`}
@@ -62,7 +73,7 @@ export function CheckoutOrderLines({ order, picker, methods }: {
         </View> : <Text className="flex-1 text-foreground" numberOfLines={2}>{line.name}</Text>}
         {picker && units > 0 ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={units} currency={order.currency} />
           : line.quantity !== 1 ? <Text className="tabular-nums text-muted-foreground">{`× ${line.quantity}`}</Text> : null}
-        <Text className="text-right font-semibold tabular-nums text-foreground">{money(total(line.id))}</Text>
+        <LineAmounts order={order} lineId={line.id} money={money} />
       </View>;
     })}
   </ScrollView>;
