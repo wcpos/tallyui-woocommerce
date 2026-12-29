@@ -26,12 +26,13 @@ export function usePaneFocus(pane: RefObject<View | null>, tender: boolean): voi
     /** `last` was gone or disabled, also if it is enabled again by now: the focus does not come back with it. */
     let stranded = false;
     const onFocusIn = ({ target }: FocusEvent) => {
-      if (within(target, MODAL)) return;
+      // Not only inside the question: its backdrop takes the focus from a press, and stands outside the marked modal.
+      if (document.querySelector(MODAL)) return;
       stranded = false;
       last = within(target, CHECKOUT) && !inField(target) ? target as Element : null;
     };
     // A press on nothing takes the focus away because the cashier wants it so. A press on the button that has the focus
-    // already does not: no `focusin` follows it, so `last` must stay. Under a question a press beside it moves nothing.
+    // already does not: no `focusin` follows it, so `last` must stay. Under a question a press beside it means nothing.
     const onPointerDown = ({ target }: PointerEvent) => {
       if (document.querySelector(MODAL)) return;
       if (last === document.activeElement && last?.contains(target as Node)) return;

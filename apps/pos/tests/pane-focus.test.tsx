@@ -156,14 +156,19 @@ test('split: a press on the Take that already has the focus leaves the keyboard 
 
 test('split: a press beside the open offline question, then Cancel, gives the keyboard back to the payment', async () => {
   const cancel = await ask(true);
-  // The scrim has no handle: the full-screen wrapper around the dialog stands in for it.
-  const beside = screen.getByTestId('checkout-offline-dialog').parentElement!;
-  expect(beside.closest('[aria-modal]')).toBeNull();
-  fireEvent.pointerDown(beside);
-  expect(document.activeElement).toBe(cancel);
+  // The library's backdrop has no handle: it stands in the wrapper before the dialog's own, and a press focuses it.
+  const wrapper = screen.getByTestId('checkout-offline-dialog').parentElement!;
+  const backdrop = wrapper.previousElementSibling!.querySelector<HTMLElement>('[tabindex="-1"]')!;
+  expect(backdrop).not.toBeNull();
+  expect(backdrop.closest('[aria-modal]')).toBeNull();
+  fireEvent.pointerDown(backdrop);
+  // The dialog may take the focus back at once: which of the two has it now does not matter.
+  act(() => backdrop.focus());
   fireEvent.click(cancel);
   await waitFor(() => expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull());
   await paneHasFocus();
+  type('5');
+  expect(amount()).toBe('$0.05');
 }, 20_000);
 
 test('single: a digit that disables the focused Take leaves the keyboard on the pane', async () => {
@@ -188,10 +193,15 @@ test.each(BOTH)('$name: the pane takes nothing while the offline question is ope
   const cancel = await ask(multi);
   await tick();
   expect(document.activeElement).toBe(cancel);
+  const focus = vi.spyOn(pane(), 'focus');
   act(() => cancel.blur());
+  // The single pane leaves Take enabled under the question, so nothing would be lost there.
+  if (!multi) take().setAttribute('disabled', '');
+  expect(take().matches(':disabled')).toBe(true);
   document.body.appendChild(document.createElement('div')).remove();
   await tick();
   expect(document.activeElement).toBe(document.body);
+  expect(focus).not.toHaveBeenCalled();
 }, 20_000);
 
 test.each(BOTH)('$name: a Terminal reference field that goes does not hand its keys to the amount', async ({ multi }) => {
