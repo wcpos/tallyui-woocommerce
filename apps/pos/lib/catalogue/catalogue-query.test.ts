@@ -339,3 +339,11 @@ test('editing the pressed quick filter that is also the open shortcut forgets it
   expect(after.appliedId).toBeUndefined();
   expect(after).toEqual(root);
 });
+
+test('Clear all inside a shortcut keeps the pressed quick filter that means the same', () => {
+  const query = pressC(catalogueQuery(root, { type: 'openShortcut', quickFilter: twinB, baseline }));
+  expect(query).toMatchObject({ appliedId: 'c', place: { kind: 'shortcut', quickFilter: twinB } });
+  const after = catalogueQuery(query, { type: 'clearAll', baseline, keep: 'shortcut' });
+  expect(after).toMatchObject({ appliedId: 'c', place: { kind: 'shortcut', quickFilter: twinB }, term: 'wool' });
+  expect(after.filters).toEqual({ ...baseline, on_sale: true });
+});
