@@ -684,6 +684,7 @@ async function pick(customer: typeof anna | null) {
 }
 const tapEspresso = () => fireEvent.click(within(screen.getByTestId('pos-products-panel')).getByText('Espresso'));
 const plus = () => act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+const chipSays = (name: string) => expect(customerChip()).toBe(`Customer: ${name}`);
 function clearCountry() {
   fireEvent.click(screen.getByTestId('cart-customer-address'));
   fireEvent.click(screen.getByTestId('cart-billing-country'));
@@ -708,7 +709,9 @@ test.each<[string, (till: Till) => Promise<void>, string, string, string]>([
     'Anna Bell', '$10.50', 'Gee Four'],
   ['5: Anna picked, new rates, then the default', async till => { await pick(anna); till(newRates); till(bob); }, 'Anna Bell', '$10.50', 'Gee Four'],
   ['6: Anna picked, a default, new rates, another basis, another default', async till => {
-    await pick(anna); till(bob); till(newRates); till(shopBasis); till({ defaultCustomer: cy });
+    await pick(anna);
+    chipSays('Anna Bell');
+    for (const next of [bob, newRates, shopBasis, { defaultCustomer: cy }]) { till(next); chipSays('Anna Bell'); }
   }, 'Anna Bell', '$11.50', 'Cy Young'],
   ['7: Anna picked, a default, a product in and out, new rates', async till => {
     await pick(anna); till(bob); tapEspresso(); removeLine('Espresso'); till(newRates);
@@ -720,15 +723,25 @@ test.each<[string, (till: Till) => Promise<void>, string, string, string]>([
     typeGermany(); till(bob); clearCountry(); till(newRates);
   }, 'Guest', '$11.50', 'Gee Four'],
   ['10: an untouched sale follows the default, new rates and the next default', async till => {
-    till(bob); till(newRates); till({ defaultCustomer: cy });
+    till(bob);
+    chipSays('Gee Four');
+    till(newRates);
+    chipSays('Gee Four');
+    till({ defaultCustomer: cy });
   }, 'Cy Young', '$12.50', 'Cy Young'],
   ['11: a product in and out is no pick', async till => { tapEspresso(); removeLine('Espresso'); till(bob); }, 'Gee Four', '$11.00', 'Gee Four'],
   ["12: Anna's sale resumed and emptied, a default, new rates", async till => {
     await pick(anna); await resumeAndEmpty(); till(bob); till(newRates);
   }, 'Anna Bell', '$10.50', 'Gee Four'],
   ['13: a Guest sale resumed and emptied, then the default', async till => { await resumeAndEmpty(); till(bob); }, 'Guest', '$11.00', 'Gee Four'],
-  ['14: + clears the typed address, and the waiting default is on the fresh sale', async till => { typeGermany(); till(bob); await plus(); },
-    'Gee Four', '$11.00', 'Gee Four'],
+  ['14: + clears the typed address, and the waiting default is on the fresh sale', async till => {
+    typeGermany(); till(bob);
+    chipSays('Guest');
+    fireEvent.click(screen.getByTestId('cart-customer-address'));
+    expect(screen.getByTestId('cart-billing-country').textContent).toBe('Germany');
+    fireEvent.click(screen.getByTestId('customer-address-close'));
+    await plus();
+  }, 'Gee Four', '$11.00', 'Gee Four'],
 ])('#873 row %s', async (_, steps, buyer, total, next) => {
   const till = lateTill();
   await steps(till);
@@ -763,7 +776,11 @@ test.each(['New sale', 'a product'])("#873 row 15: Anna's sale is paid, the defa
   await takeCash(1000);
   await screen.findByTestId('receipt-order');
   view.rerender(till(bob));
-  if (close === 'New sale') fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  if (close === 'New sale') {
+    fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+    expect(screen.queryByTestId('receipt-order')).toBeNull();
+    chipSays('Gee Four');
+  }
   tapEspresso();
   expect(customerChip()).toBe('Customer: Gee Four');
   expect(checkout()).toBe('Checkout $11.00');
@@ -780,6 +797,47 @@ test('#873 row 16: the sale parked for Anna keeps Anna, and the fresh one has th
   await waitFor(() => expect(queryCartItem('Espresso')).not.toBeNull());
   expect(customerChip()).toBe('Customer: Anna Bell');
   expect(checkout()).toBe('Checkout $10.00');
+}, 20_000);
+
+const altN = () => act(async () => { fireEvent.keyDown(document.body, { altKey: true, key: '˜', code: 'KeyN' }); });
+test.each([['22: +', plus], ['23: Alt+N', altN]])('#873 row %s, and a default that arrives while the sale is being stored is on the fresh sale', async (_, park) => {
+  const db = await createRxDatabase({
+    name: `parked_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts: parkedCarts } = await db.addCollections<{ parked_carts: ParkedCartCollection }>({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    // The write waits for `store()`, so the new default is drawn before the copy is there.
+    let store = () => {};
+    const held = new Promise<void>(resolve => { store = resolve; });
+    const insert = parkedCarts.insert.bind(parkedCarts);
+    const inserting = vi.spyOn(parkedCarts, 'insert').mockImplementation(async cart => { await held; return insert(cart); });
+    const till = lateTill();
+    till({ parkedCarts });
+    tapEspresso();
+    await park();
+    till(bob);
+    expect(inserting).toHaveBeenCalledOnce();
+    expect(parkedTabs()).toEqual([]);
+    expect(queryCartItem('Espresso')).not.toBeNull();
+    chipSays('Guest');
+    await act(async () => { store(); });
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    await waitFor(() => expect(queryCartItem('Espresso')).toBeNull());
+    chipSays('Gee Four');
+    if (park === altN) return;
+    // Nobody touched the fresh sale, so it follows the next default too.
+    till({ defaultCustomer: cy });
+    chipSays('Cy Young');
+    tapEspresso();
+    expect(checkout()).toBe('Checkout $12.00');
+    chipSays('Cy Young');
+  } finally {
+    cleanup();
+    await db.remove();
+  }
 }, 20_000);
 
 // B7: v2's cells/price.tsx and cells/quantity-keypad.tsx. The popovers' keypad keys are `<kind>-popover-keypad-key-<name>`.

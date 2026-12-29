@@ -13,7 +13,7 @@ const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed mea
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
-const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it, or take the other entries off and press + to clear the address.';
+const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it.';
 export const FINISHED_CLEARED = 'This sale was already finished as another order, so it was cleared.';
 
 /** The sale holds money: a captured, pending or authorized payment, with or without `takenAt`. */
@@ -84,6 +84,9 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // The same order on every stage: it tells whether the till has left a sale, which its receipt has not.
   const latestOrder = useRef(sale.order);
   latestOrder.current = sale.order;
+  // newSale() gives the default customer of its own render, and one can arrive while a copy is stored: it is asked of this.
+  const latestSale = useRef(sale);
+  latestSale.current = sale;
   // The Undo toast calls the resumeCart of the render that voided, so what may have changed since is read from here.
   const latest = useRef(context);
   latest.current = context;
@@ -115,8 +118,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // Clears a sale another order finished. No copy of it is stored: its new id would bring it back as an unpaid sale.
   function clearFinished(): boolean {
     if (!finished.current) return false;
-    sale.newSale();
-    if (sale.registerView().saleId === latestOrder.current.id) throw new Error(NOT_LEFT);
+    latestSale.current.newSale();
+    if (latestSale.current.registerView().saleId === latestOrder.current.id) throw new Error(NOT_LEFT);
     latest.current.say(FINISHED_CLEARED);
     return true;
   }
@@ -136,8 +139,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   async function leave(open: typeof sale.order, copy: ParkedCart, store: ParkedCartStore, resuming = false) {
     let left = false;
     try {
-      sale.newSale();
-      left = sale.registerView().saleId !== open.id;
+      latestSale.current.newSale();
+      left = latestSale.current.registerView().saleId !== open.id;
     } catch (error) {
       if (resuming) throw error;
     } finally {
@@ -163,8 +166,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       if (!open.lineItems.length) {
         const held = addressHeld(null);
         if (held) return held;
-        sale.newSale();
-        if (sale.registerView().saleId === open.id) return NOT_LEFT;
+        latestSale.current.newSale();
+        if (latestSale.current.registerView().saleId === open.id) return NOT_LEFT;
       } else {
         const copy = await storeCopy(open, context.store);
         if (!copy) return CHANGED;

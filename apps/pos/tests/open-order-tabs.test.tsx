@@ -427,7 +427,7 @@ test('81c row 3: Undo of a void does not take the place of a typed address eithe
   expect(parkedTabs()).toHaveLength(1);
 }, 20_000);
 
-const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it, or take the other entries off and press + to clear the address.';
+const ADDRESS_AND_MORE = 'This sale has an address and more on it, but no products yet. Add a product to park it.';
 const altN = () => act(async () => { fireEvent.keyDown(document.body, { altKey: true, key: '˜', code: 'KeyN' }); });
 const warned = async (sentence: string) => expect(within(await screen.findByTestId('warning-toast')).getByText(sentence)).toBeTruthy();
 function addCharge(item: 'fee' | 'shipping', label: string) {
