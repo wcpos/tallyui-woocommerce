@@ -5,14 +5,15 @@ import * as ReactNative from 'react-native';
 import { Cart } from '@tallyui/components';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
-import { catalogueEntries, finalizeOrder, saleTaxContexts, TaxProvider, taxProviderProps, toOrderCreateEnvelope, useSale, woocommerceDiscountCodes } from '@tallyui/pos';
-import type { CustomerSummary, PosOrder } from '@tallyui/pos';
+import { catalogueEntries, createOrderBuilder, finalizeOrder, saleTaxContexts, TaxProvider, taxProviderProps, toOrderCreateEnvelope, useSale, woocommerceDiscountCodes } from '@tallyui/pos';
+import type { CustomerSummary, OrderBuilder, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrderDetailsSheet } from '../components/order-details-sheet';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkCart } from '../lib/sale/parked-carts';
+import { clearable } from '../lib/sale/typed-address';
 import { useCartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import { dismissToast } from '../lib/toast/toast';
 import { openAddMenuItem } from './cart-head-helpers';
@@ -320,10 +321,16 @@ function exemptSale() {
   expect(checkout()).toBe('Checkout $10.00');
   act(() => dismissToast());
 }
+// The open sale's tab is named by its order id; without a product + is the tab.
+const openTab = () => within(screen.getByTestId('open-order-strip')).getByRole('tab', { selected: true }).getAttribute('data-testid');
+/** Returns the tab the sale had before it was emptied. */
 function emptiedExemptSale() {
   exemptSale();
+  const open = openTab();
+  expect(open).not.toBe('new-order-tab');
   removeLine('Espresso');
   expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
+  return open;
 }
 
 test.each<[string, () => void]>([
@@ -350,11 +357,13 @@ test('85 row 24: an emptied exempt sale is still exempt with its next product', 
 
 test.each([['25: +', plus], ['26: Alt+N', altN]])('85 row %s on an emptied exempt sale starts a taxed one and parks nothing', async (_, startNew) => {
   showTill();
-  emptiedExemptSale();
+  const before = emptiedExemptSale();
   await startNew();
   expect(parkedTabs()).toEqual([]);
   addEspresso();
   expect(checkout()).toBe('Checkout $11.00');
+  expect(openTab()).not.toBe('new-order-tab');
+  expect(openTab()).not.toBe(before);
 }, 20_000);
 
 test.each([['29: +', plus], ['30: Alt+N', altN]])('85 row %s on an emptied exempt sale with a fee and a note leaves it open', async (_, startNew) => {
@@ -368,8 +377,6 @@ test.each([['29: +', plus], ['30: Alt+N', altN]])('85 row %s on an emptied exemp
   openDetails();
   fireEvent.change(screen.getByTestId('order-details-note'), { target: { value: 'Ring the bell' } });
   click('order-details-close');
-  // The open sale's tab is named by its order id; without a product + is the tab.
-  const openTab = () => within(screen.getByTestId('open-order-strip')).getByRole('tab', { selected: true }).getAttribute('data-testid');
   const open = openTab();
   expect(open).not.toBe('new-order-tab');
   removeLine('Espresso');
@@ -406,6 +413,7 @@ test.each([[false, 'Checkout $22.00'], [true, 'Checkout $20.00']])('85 row 27: a
   expect(checked()).toBe(on);
 }, 20_000);
 
+// The registry is synthetic here: the real connector offers the exemption only on 1.10.x and 2.0.x stores.
 test('85 row 28: the switch follows the permission of a cashier on a 2.1 store', () => {
   for (const granted of [[], ['edit_woocommerce_pos_taxes']]) {
     showTill({ cashier: { known: true, registry: true, granted } });
@@ -417,3 +425,19 @@ test('85 row 28: the switch follows the permission of a cashier on a 2.1 store',
     cleanup();
   }
 }, 20_000);
+
+test.each<[string, boolean, (builder: OrderBuilder) => void]>([
+  ['nothing else', true, () => {}],
+  ['a fee', false, builder => builder.addFee({ name: 'Service', amountMinor: 500 })],
+  ['a shipping line', false, builder => builder.addShipping({ name: 'Courier', amountMinor: 300 })],
+  ['a discount', false, builder => builder.applyOrderDiscount({ type: 'percentage', value: 10 })],
+  ['a coupon', false, () => {}],
+  ['a note', false, builder => builder.setNote('Ring the bell')],
+])('85 row 38: + clears an exempt sale without products that holds %s: %s', (holds, clears, change) => {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 100000, pricesIncludeTax: false } });
+  builder.setTaxExempt(true);
+  change(builder);
+  // By hand: the builder prices a coupon only on lines.
+  const coupons = holds === 'a coupon' ? { coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] } : {};
+  expect(clearable({ ...builder.getSnapshot(), ...coupons })).toBe(clears);
+});

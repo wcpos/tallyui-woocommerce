@@ -137,6 +137,7 @@ function parkedCustomer({ id, name, email, billing, shipping, taxIds, taxIdSourc
 
 // A cart keeps its first parking time as its place in the strip (v2 sorts open orders by date_created).
 export function parkCart(order: Order, now = new Date(), openedAt?: string): ParkedCart {
+  const { fees, shipping } = order.exemptedFrom ?? order; // An exempt order's charges have lost their tax: the cart keeps them as entered.
   return {
     id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
     ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
@@ -155,12 +156,12 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
         ...(anyAttributes?.length ? { picks: Object.fromEntries(anyAttributes.map(key => [key, attributes![key]])) } : {}),
       }), quantity, name, discounts: discounts.map(discountFields),
     })),
-    ...(order.fees?.length ? { fees: order.fees.map(({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => ({
+    ...(fees?.length ? { fees: fees.map(({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}),
       ...(percent !== undefined ? { percent } : {}),
       ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
-    ...(order.shipping?.length ? { shipping: order.shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId, amountIncludesTax }) => ({
+    ...(shipping?.length ? { shipping: shipping.map(({ name, amountMinor, taxStatus, taxClass, methodId, amountIncludesTax }) => ({
       name, amountMinor, taxStatus, ...(taxClass !== undefined ? { taxClass } : {}), ...(methodId !== undefined ? { methodId } : {}),
       ...(amountIncludesTax !== undefined && amountIncludesTax !== order.pricesIncludeTax ? { amountIncludesTax } : {}),
     })) } : {}),
@@ -329,8 +330,9 @@ export function* restoreCart(
   // After the addresses, and before the caller's coupons: on a store that takes no coupon on an exempt sale, the coupon is the one
   // refused and named, not the exemption.
   if (parked.taxExempt) {
-    if (sale.setTaxExempt(true)) yield;
-    else problems.push('This sale was tax exempt, and that could not be brought back, so tax is charged again. Turn on Tax exempt in Order details if the store still takes it.');
+    if (sale.setTaxExempt(true)) sale = yield;
+    else problems.push('This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.');
+    if (sale.order.taxExempt && !sale.order.lineItems.length) problems.push('This sale is still tax exempt. Press + to start one that is taxed.');
   }
   return problems;
 }

@@ -967,6 +967,7 @@ test('a flagged item the sale will not put back is reported, and the next line f
 test('a v5 cart with a custom line migrates to v10 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
+  delete v5Schema.properties.taxExempt;
   delete v5Schema.properties.addresses;
   delete v5Schema.properties.customer.properties.taxIds;
   delete v5Schema.properties.customer.properties.taxIdSource;
@@ -998,6 +999,7 @@ test('a v5 cart with a custom line migrates to v10 unchanged', async () => {
 test('#626: a v6 cart whose customer has addresses migrates to v10 unchanged and restores', async () => {
   const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v6Schema.version = 6;
+  delete v6Schema.properties.taxExempt;
   delete v6Schema.properties.addresses;
   delete v6Schema.properties.customer.properties.taxIds;
   delete v6Schema.properties.customer.properties.taxIdSource;
@@ -1264,6 +1266,7 @@ test('81tb row 11: a customer refused at resume takes the typed ids along, and o
 test("a v8 cart with the customer's own tax ids migrates to v10 unchanged", async () => {
   const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v8Schema.version = 8;
+  delete v8Schema.properties.taxExempt;
   delete v8Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_typed_ids_migration', multiInstance: false, storage };
@@ -1287,6 +1290,7 @@ test("a v8 cart with the customer's own tax ids migrates to v10 unchanged", asyn
 test('a v7 cart migrates to v10 unchanged, and v10 stores typed addresses', async () => {
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
+  delete v7Schema.properties.taxExempt;
   delete v7Schema.properties.addresses;
   delete v7Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
@@ -1316,7 +1320,7 @@ test('a v7 cart migrates to v10 unchanged, and v10 stores typed addresses', asyn
   }
 });
 
-const EXEMPT_LOST = 'This sale was tax exempt, and that could not be brought back, so tax is charged again. Turn on Tax exempt in Order details if the store still takes it.';
+const EXEMPT_LOST = 'This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.';
 const exemptStore = { rate: 100000, taxExempt: true };
 /** Espresso 3.00, a fee of 5.00 and a custom line of 3.00: 12.10 with 10 % tax, 11.00 exempt. */
 function chargedSale(exempt: boolean) {
@@ -1394,4 +1398,91 @@ test('85 row 22: a v9 cart migrates to v10 unchanged and restores taxed', async 
   } finally {
     await db.remove();
   }
+});
+
+const STILL_EXEMPT = 'This sale is still tax exempt. Press + to start one that is taxed.';
+type Charge = Parameters<ReturnType<typeof useSale>['addFee']>[0];
+/** One Espresso at 3.00, a fee and a shipping line of 13.20 on a 10 % store: the cart parked taxed, then made exempt and parked again. */
+function parkedCharges(fee: Partial<Charge>, courier: Partial<Charge>) {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 1320, ...fee }); });
+  act(() => { result.current.addShipping({ name: 'Courier', amountMinor: 1320, ...courier }); });
+  const taxed = parkCart(result.current.order);
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  return { taxed, exempt: parkCart(result.current.order), totalMinor: result.current.order.totalMinor };
+}
+const withTax = { amountIncludesTax: true };
+
+test('85 row 31: an exempt sale parks its charges as they were entered, at the exempt total', () => {
+  const { exempt, totalMinor } = parkedCharges(withTax, withTax);
+  expect(exempt.fees).toStrictEqual([{ name: 'Service', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  expect(exempt.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...withTax }]);
+  expect(totalMinor).toBe(2700);
+  expect(exempt.totalMinor).toBe(2700);
+});
+
+test('85 row 32: charges of a parked exempt sale cost what was entered when the rate has changed and the exemption goes off', async () => {
+  const cart = await stored(parkedCharges(withTax, withTax).exempt);
+  const { result, problems } = restore(cart, products, 14, undefined, undefined, { rate: 200000, taxExempt: true });
+  expect(problems).toEqual([]);
+  expect(result.current.order.taxExempt).toBe(true);
+  act(() => { expect(result.current.setTaxExempt(false)).toBe(true); });
+  const { fees, shipping: lines, totalMinor } = result.current.order;
+  // 13.20 with 2.20 tax in it: 11.00 net.
+  const figures = [...fees!, ...lines!].map(({ amountMinor, amountIncludesTax, taxMicros }) => [amountMinor, amountIncludesTax, Number(taxMicros) / 1e6]);
+  expect(figures).toEqual([[1320, true, 220], [1320, true, 220]]);
+  // Espresso 3.60 and twice 13.20.
+  expect(totalMinor).toBe(3000);
+});
+
+test.each<[string, Partial<Charge>, Partial<Charge>, object]>([
+  ['33: charges entered without tax', {}, {}, { amountMinor: 1320 }],
+  ['34: a percent fee', { percent: 10 }, {}, { amountMinor: 30, percent: 10 }],
+  ['34: a percent fee that includes tax', { percent: 10, ...withTax }, withTax, { amountMinor: 30, percent: 10, ...withTax }],
+])('85 row %s parks from an exempt sale as from the taxed one', (_, fee, courier, asParked) => {
+  const { taxed, exempt, totalMinor } = parkedCharges(fee, courier);
+  expect(exempt.fees).toStrictEqual([{ name: 'Service', taxStatus: 'taxable', ...asParked }]);
+  expect(exempt).toStrictEqual({ ...taxed, id: exempt.id, parkedAt: exempt.parkedAt, taxExempt: true, totalMinor });
+});
+
+test('85 row 35: an exempt cart whose only product is gone says that the sale is still exempt', () => {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  const { order, problems } = restore(parkCart(result.current.order), [], 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual(['Espresso is no longer in the catalogue.', STILL_EXEMPT]);
+  expect(order.lineItems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+});
+
+test.each([
+  ['36: the exemption comes back once, after the customer, the tax ids and the address', true, []],
+  ['37: a refused address leaves the sale exempt', false, ['The address on this sale could not be brought back. Enter it again with the address pin beside the customer.']],
+])('85 row %s', (_, addressTaken, expected) => {
+  const store = { ...copies, taxExempt: true };
+  const open = () => restore(undefined, products, 14, undefined, byBilling, store).result;
+  const before = open();
+  act(() => before.current.setCustomer(gee));
+  act(() => before.current.add(espressoEntry, traits));
+  act(() => { expect(before.current.setTaxIds(typedId)).toBe(true); });
+  act(() => { expect(before.current.setAddresses(bonn, bonn)).toBe(true); });
+  act(() => { expect(before.current.setTaxExempt(true)).toBe(true); });
+  const after = open();
+  const calls: string[] = [];
+  const recording = () => {
+    const sale = after.current;
+    const noted = <A extends unknown[], R>(name: string, call: (...args: A) => R) => (...args: A) => { calls.push(name); return call(...args); };
+    return { ...sale, setCustomer: noted('setCustomer', sale.setCustomer), setTaxIds: noted('setTaxIds', sale.setTaxIds),
+      setAddresses: noted('setAddresses', addressTaken ? sale.setAddresses : () => false), setTaxExempt: noted('setTaxExempt', sale.setTaxExempt) };
+  };
+  const steps = restoreCart(recording(), parkCart(before.current.order), products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(recording()); }); while (!step!.done);
+  expect(step!.value).toEqual(expected);
+  expect(new Set(calls)).toEqual(new Set(['setCustomer', 'setTaxIds', 'setAddresses', 'setTaxExempt']));
+  // Its first call is the last call of all: once, and after the others.
+  expect(calls.indexOf('setTaxExempt')).toBe(calls.length - 1);
+  expect(after.current.order.taxExempt).toBe(true);
+  expect(after.current.order.totalMinor).toBe(300);
 });
