@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
@@ -12,6 +13,7 @@ import { CartCustomer } from '../components/cart-customer';
 import { SaleScreen } from '../components/sale-screen';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { useSaveToCustomer } from '../lib/customers/use-save-to-customer';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { dismissToast, getToasts, type ToastItem } from '../lib/toast/toast';
 import { classesOf } from './classes-of';
@@ -55,9 +57,9 @@ beforeEach(() => {
 afterEach(() => { act(() => dismissToast()); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** The cart's chip over a real sale with the $10.00 line. `freshRates`: every address gives a new tax context, so every change taxes again. */
-function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates = false, customers = source, canEditCustomers = true }: {
+function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates = false, customers = source, canEdit = true }: {
   orderCreate?: number; taxBasedOn?: StoreSettings['taxBasedOn']; customer?: CustomerSummary; freshRates?: boolean;
-  customers?: CustomerSource; canEditCustomers?: boolean;
+  customers?: CustomerSource; canEdit?: boolean;
 } = {}) {
   const settings = { ...taxed, taxBasedOn };
   const till = {
@@ -68,14 +70,25 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
     /** The store's status is read again and gives another version. */
     setOrderCreate: undefined as unknown as (version: number) => void,
     setStatus: undefined as unknown as (status: OnlineStatus) => void,
+    /** Another cashier or store. */
+    setWho: undefined as unknown as (who: string) => void,
+    /** False takes the chip alone away, as the checkout does. */
+    showChip: undefined as unknown as (shown: boolean) => void,
     total: () => till.sale.order.totalMinor,
   };
+  function Online({ children }: { children: ReactNode }) {
+    const [status, setStatus] = useState<OnlineStatus>('online-website-available');
+    till.setStatus = setStatus;
+    return <OnlineStatusContext.Provider value={{ status }}>{children}</OnlineStatusContext.Provider>;
+  }
   function Till() {
     const [error, setError] = useState<string | null>(null);
     const [version, setVersion] = useState(orderCreate);
     till.setOrderCreate = setVersion;
-    const [status, setStatus] = useState<OnlineStatus>('online-website-available');
-    till.setStatus = setStatus;
+    const [who, setWho] = useState('shop|2');
+    till.setWho = setWho;
+    const [chip, setChip] = useState(true);
+    till.showChip = setChip;
     const taxContextFor = useMemo<ReturnType<typeof saleTaxContexts>>(() => {
       const contexts = () => saleTaxContexts(settings, { orderCreateVersion: version });
       return freshRates ? input => contexts()(input) : contexts();
@@ -83,6 +96,7 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
     const capabilities = useMemo<ServerCapabilities>(() => ({ orderCreate: version, coupons: true, taxRounding }), [version]);
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities, taxContextFor, discountCodes });
     till.sale = sale;
+    const save = useSaveToCustomer({ source: customers, order: sale.order, canEdit, who });
     const setAddresses: Sale['setAddresses'] = (billing, shipping) => {
       till.writes(billing, shipping);
       if (till.refuseWith === undefined) return sale.setAddresses(billing, shipping);
@@ -90,12 +104,10 @@ function mount({ orderCreate = 14, taxBasedOn = 'billing', customer, freshRates 
       till.refuseWith = undefined;
       return false;
     };
-    return <OnlineStatusContext.Provider value={{ status }}>
-      <CartCustomer sale={{ ...sale, setAddresses, error: error ?? sale.error }} source={customers} onChange={sale.setCustomer} orderCreate={version}
-        canEditCustomers={canEditCustomers} />
-    </OnlineStatusContext.Provider>;
+    return chip ? <CartCustomer sale={{ ...sale, setAddresses, error: error ?? sale.error }} source={customers} onChange={sale.setCustomer}
+      orderCreate={version} save={save} /> : null;
   }
-  render(<TaxProvider {...taxProviderProps(settings)}><Till /><PortalHost /></TaxProvider>);
+  render(<TaxProvider {...taxProviderProps(settings)}><Online><Till /></Online><PortalHost /></TaxProvider>);
   act(() => {
     if (customer) till.sale.setCustomer(customer);
     till.sale.add(entry, traits);
@@ -428,11 +440,11 @@ test('81c row 14: there is no notice when the store takes version 14', () => {
   expect(notices()).toEqual([null, null]);
 });
 
-/** A store that holds one customer (null: none), and keeps what is saved. */
-function storeWith(stored: Customer | null) {
+/** A store that holds one customer (null: none), and answers and keeps what `kept` makes of a save. */
+function storeWith(stored: Customer | null, kept = (patch: CustomerPatch) => patch) {
   let held = stored;
   return { ...source, get: vi.fn(async (_id: string) => held),
-    update: vi.fn(async (_id: string, patch: CustomerPatch): Promise<Customer> => held = { ...held!, ...patch }) };
+    update: vi.fn(async (_id: string, patch: CustomerPatch): Promise<Customer> => held = { ...held!, ...kept(patch) }) };
 }
 const SAVE = 'cart-address-update-customer';
 const saveDisabled = () => screen.getByTestId(SAVE).getAttribute('aria-disabled') === 'true';
@@ -442,7 +454,7 @@ test('81b row 9: "Also save to customer" needs a customer, the right to edit cus
   const { get, update } = storeWith(local);
   const all = { customer: local, customers: { ...source, get, update } };
   for (const [options, offered] of [
-    [{ ...all, customer: undefined }, false], [{ ...all, canEditCustomers: false }, false],
+    [{ ...all, customer: undefined }, false], [{ ...all, canEdit: false }, false],
     [{ ...all, customers: { ...source, get } }, false], [{ ...all, customers: { ...source, update } }, false], [all, true],
   ] as const) {
     mount(options);
@@ -477,13 +489,16 @@ test('81b row 11: two quick presses read the customer once, and the button works
   await waitFor(() => expect(saveDisabled()).toBe(false));
   expect(store.get).toHaveBeenCalledTimes(1);
   expect(store.update).toHaveBeenCalledTimes(1);
+  expect((await saveCity('York')).title).toBe('Ann Lee saved');
+  expect(store.get).toHaveBeenCalledTimes(2);
+  expect(store.update).toHaveBeenCalledTimes(2);
 });
 
-/** Types a city and saves it to the customer, then closes the dialog. */
-async function saveCity(city: string) {
+/** Types a city, or another part of the billing address, and saves it to the customer, then closes the dialog. */
+async function saveCity(value: string, part = 'city') {
   act(() => dismissToast());
-  openDialog();
-  type('cart-billing-city', city);
+  if (!screen.queryByTestId('customer-address-dialog')) openDialog();
+  type(`cart-billing-${part}`, value);
   press(SAVE);
   const shown = await toastShown();
   await waitFor(() => expect(saveDisabled()).toBe(false));
@@ -491,7 +506,19 @@ async function saveCity(city: string) {
   return shown;
 }
 
-test('81b row 12: after a save the profile is compared with what the store answered, also when the dialog was closed', async () => {
+const different: Partial<ToastItem> = { type: 'warning', title: 'Customer not updated',
+  description: "The store holds an address for this customer that isn't the one shown here. Check it in Customers and change it there." };
+
+test('81e row 12: after a save the profile is compared with what the till sent, so a postcode the store rewrote is not replaced unseen', async () => {
+  const capitals = (address?: CustomerAddress) => ({ ...address, postcode: address?.postcode?.toUpperCase() });
+  const store = storeWith(local, ({ billing, shipping }) => ({ billing: capitals(billing), shipping: capitals(shipping) }));
+  mount({ customer: local, customers: store });
+  expect((await saveCity('sw1a 1aa', 'postcode')).title).toBe('Ann Lee saved');
+  expect(await saveCity('London')).toMatchObject(different);
+  expect(store.update).toHaveBeenCalledTimes(1);
+});
+
+test('81e row 12b: a store that keeps what it is given takes the next city too, also when the dialog was closed', async () => {
   const store = storeWith(local);
   mount({ customer: local, customers: store });
   expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
@@ -505,7 +532,7 @@ test('81b: the next sale shows the customer without an address, so the one saved
   expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
   act(() => till.sale.newSale());
   act(() => till.sale.setCustomer({ id: '7', name: 'Ann Lee' }));
-  expect((await saveCity('York')).title).toBe('Saved to the order only');
+  expect((await saveCity('York')).title).toBe('Customer not updated');
   expect(store.update).toHaveBeenCalledTimes(1);
 });
 
@@ -518,9 +545,8 @@ const failing = (method: 'get' | 'update', cause: Error) => {
 test.each<[string, () => ReturnType<typeof storeWith>, 'paid' | 'closed' | '', Partial<ToastItem>]>([
   ['saved, with a payment on the sale', () => storeWith(local), 'paid', { type: 'success', title: 'Ann Lee saved' }],
   ['gone', () => storeWith(null), '',
-    { type: 'warning', title: "Saved to the order. This customer isn't in the store any more, so no profile was updated." }],
-  ['different, with the dialog closed before the answer', () => storeWith(oslo), 'closed', { type: 'warning', title: 'Saved to the order only',
-    description: "The store holds an address for this customer that isn't the one shown here. Check it in Customers and change it there." }],
+    { type: 'warning', title: 'Customer not updated', description: "This customer isn't in the store any more." }],
+  ['different, with the dialog closed before the answer', () => storeWith(oslo), 'closed', different],
   ['no permission', () => failing('update', new ConnectorUnauthorizedError('Forbidden', 403)), '', { type: 'error', title: 'Failed to save customer',
     description: "You don't have permission to save customers. An administrator can grant it in WP Admin > POS > Settings > Access." }],
   ['no network', () => failing('get', new CustomerServiceError('network', 'timed out')), '', { type: 'error', title: 'Failed to save customer',
@@ -543,6 +569,107 @@ test.each<[string, () => ReturnType<typeof storeWith>, 'paid' | 'closed' | '', P
   expect({ type: kind, title, description }).toEqual(told);
   if (state !== 'closed') await waitFor(() => expect(saveDisabled()).toBe(false));
   expect(till.sale.order.addresses).toBe(addresses);
+});
+
+/** A store that holds Ann Lee and answers one call of `method` only when told to, with every answer let through to the till. */
+function lateStore(method: 'get' | 'update') {
+  const store = storeWith(local);
+  let answer!: () => void, fail!: (cause: Error) => void;
+  const told = new Promise<void>((resolve, reject) => { answer = resolve; fail = reject; });
+  const call = store[method].getMockImplementation() as (id: string, patch?: CustomerPatch) => Promise<Customer>;
+  store[method].mockImplementationOnce(async (id: string, patch?: CustomerPatch) => { await told; return call(id, patch); });
+  const settle = (end: () => void) => act(async () => { end(); await new Promise(resolve => setTimeout(resolve)); });
+  return { store, answer: () => settle(answer), fail: () => settle(() => fail(new CustomerServiceError('network', 'timed out'))) };
+}
+/** The till with Ann Lee, a city typed and "Also save to customer" pressed once. */
+async function pressSave(customers: CustomerSource) {
+  const till = mount({ customer: local, customers });
+  openDialog();
+  type('cart-billing-city', 'Leeds');
+  await act(async () => { press(SAVE); });
+  expect(getToasts()).toEqual([]);
+  return till;
+}
+/** To the checkout and back: only the chip is mounted again. */
+function checkoutAndBack(till: ReturnType<typeof mount>) {
+  act(() => till.showChip(false));
+  expect(screen.queryByTestId('cart-customer-address')).toBeNull();
+  act(() => till.showChip(true));
+}
+
+test('81e row 16: a save still waiting after the checkout and back keeps the button disabled until its answer', async () => {
+  const { store, answer } = lateStore('get');
+  checkoutAndBack(await pressSave(store));
+  openDialog();
+  expect(saveDisabled()).toBe(true);
+  press(SAVE);
+  expect(store.get).toHaveBeenCalledTimes(1);
+  await answer();
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Ann Lee saved' }]);
+  expect(saveDisabled()).toBe(false);
+  expect((await saveCity('York')).title).toBe('Ann Lee saved');
+  expect(store.get).toHaveBeenCalledTimes(2);
+});
+
+test('81e row 17: the address of the last save is still known after the checkout and back', async () => {
+  const store = storeWith(local);
+  const till = mount({ customer: local, customers: store });
+  expect((await saveCity('Leeds')).title).toBe('Ann Lee saved');
+  checkoutAndBack(till);
+  expect((await saveCity('York')).title).toBe('Ann Lee saved');
+  expect(store.update.mock.calls.map(([, patch]) => patch.billing?.city)).toEqual(['Leeds', 'York']);
+});
+
+test.each([
+  ['row 18: the customer is read', 'get', 'answer', 0],
+  ['row 19: the read fails', 'get', 'fail', 0],
+  ['row 20: the customer is saved', 'update', 'answer', 1],
+] as const)('81e %s after the cashier changed: nothing more is written, and the next cashier is told nothing', async (_, method, end, updates) => {
+  const late = lateStore(method);
+  const till = await pressSave(late.store);
+  expect(late.store[method]).toHaveBeenCalledTimes(1);
+  act(() => till.setWho('shop|3'));
+  await late[end]();
+  expect(late.store.update).toHaveBeenCalledTimes(updates);
+  expect(getToasts()).toEqual([]);
+  // The save has ended, and the next cashier can save.
+  expect(saveDisabled()).toBe(false);
+  expect((await saveCity('York')).title).toBe('Ann Lee saved');
+});
+
+test('81e row 21: a till that is gone when the customer has been read writes nothing and says nothing', async () => {
+  const { store, answer } = lateStore('get');
+  await pressSave(store);
+  cleanup();
+  await answer();
+  expect(store.update).not.toHaveBeenCalled();
+  expect(getToasts()).toEqual([]);
+});
+
+test.each<[string, (till: ReturnType<typeof mount>) => void]>([
+  ['another customer is picked', till => till.sale.setCustomer(german)],
+  ['a new sale is started', till => till.sale.newSale()],
+])('81e row 22: %s while the customer is read: the save still goes to the customer and with the address of the press', async (_, change) => {
+  const { store, answer } = lateStore('get');
+  const till = await pressSave(store);
+  act(() => change(till));
+  expect(till.sale.order.customer?.id).not.toBe('7');
+  await answer();
+  expect(store.update.mock.calls).toEqual([['7', {
+    billing: { country: 'US', city: 'Leeds', email: 'ann@example.invalid' }, shipping: { country: 'US', city: 'Leeds' } }]]);
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Ann Lee saved' }]);
+});
+
+test('81e row 23: after a failed save the button works again, and a second press saves', async () => {
+  const { store, fail } = lateStore('get');
+  await pressSave(store);
+  await fail();
+  expect(getToasts()).toMatchObject([{ type: 'error', title: 'Failed to save customer' }]);
+  expect(saveDisabled()).toBe(false);
+  act(() => dismissToast());
+  press(SAVE);
+  expect(await toastShown()).toMatchObject({ type: 'success', title: 'Ann Lee saved' });
+  expect(store.update).toHaveBeenCalledTimes(1);
 });
 
 test('the till has the pin in its cart head, and not at the checkout', async () => {

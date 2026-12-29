@@ -7,11 +7,11 @@ const reno: Addresses = { billing: { city: 'Reno', country: 'US', email } };
 const leeds: Addresses = { billing: { city: 'Leeds', country: 'GB', email }, shipping: { city: 'Leeds', country: 'GB' } };
 
 /** Runs the save against a store that holds `stored` for customer 7 (null: it has none). */
-async function run({ stored, seen, sale }: { stored: Addresses | null; seen: Addresses; sale: Addresses }) {
+async function run({ stored, seen, sale, live = () => true }: { stored: Addresses | null; seen: Addresses; sale: Addresses; live?: () => boolean }) {
   const held: Customer | null = stored && { id: '7', name: 'Ann Lee', email: 'account@example.invalid', ...stored };
   const get = vi.fn(async (_id: string) => held);
   const update = vi.fn(async (_id: string, patch: CustomerPatch): Promise<Customer> => ({ ...held!, ...patch }));
-  const result = await saveSaleAddress({ source: { get, update }, customerId: '7', seen, sale });
+  const result = await saveSaleAddress({ source: { get, update }, customerId: '7', seen, sale, live });
   expect(get.mock.calls).toEqual([['7']]);
   return { result, held, update };
 }
@@ -67,4 +67,13 @@ test('81b row 8: another stored email is no other address, and is the one kept; 
   const lost = await run({ stored: null, seen: reno, sale: leeds });
   expect(lost.result).toEqual({ status: 'gone' });
   expect(lost.update).not.toHaveBeenCalled();
+});
+
+test('81e: a cashier who left while the customer was read writes nothing', async () => {
+  let here = true;
+  const reading = run({ stored: reno, seen: reno, sale: leeds, live: () => here });
+  here = false;
+  const { result, update } = await reading;
+  expect(result).toEqual({ status: 'left' });
+  expect(update).not.toHaveBeenCalled();
 });
