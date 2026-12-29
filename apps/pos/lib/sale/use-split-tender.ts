@@ -12,11 +12,11 @@ export const paymentTitle = (methods: readonly PaymentMethodDescriptor[], leg: P
   methods.find(m => m.id === (leg.methodId ?? leg.method))?.title ?? (leg.method === 'cash' ? 'Cash' : 'Card');
 
 /**
- * The amount on the line of cash nobody typed, which can differ from the one held; undefined for any other entry. As in
+ * The amount on the line of cash nobody typed, of a method the pane offers; it can differ from the one held. Else undefined. As in
  * @tallyui/components 6.61.0 src/sale/tender-pane.tsx:430-457, for its `sendKey` (:689-696). The till's cash rounding is off.
  */
 export function untouchedCashMinor(order: ReturnType<typeof useSale>['order'], state: TenderState, methods: readonly PaymentMethodDescriptor[]): number | undefined {
-  const method = methods.find(m => m.id === state.methodId && !m.unavailable);
+  const method = methods.find(m => m.id === state.methodId && m.capture.mode === 'manual' && !m.unavailable);
   if (state.entryMode === 'percent' || (state.entryDirty && !state.entryShare) || !method || wireMethodOf(method) !== 'cash') return undefined;
   const balance = order.balanceDueMinor;
   const free = balance - inMotionMinor(order.payments);
