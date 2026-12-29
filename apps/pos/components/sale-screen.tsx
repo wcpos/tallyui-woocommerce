@@ -527,7 +527,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
-        <CheckoutOrderLines order={sale.order} />
+        <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker} />
         <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
           onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
       </> : checkoutColumn(false) : sale.stage.kind === 'receipt' ? (() => {

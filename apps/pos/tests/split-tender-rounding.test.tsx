@@ -17,7 +17,7 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
-import { useSplitTender } from '../lib/sale/use-split-tender';
+import { useSplitTender, type SplitTender } from '../lib/sale/use-split-tender';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -33,7 +33,7 @@ const down = cash({ incrementMinor: 5, mode: 'down' });
 const trait = createWooCommerceConnector().traits.product;
 const voids = { bulkInsert: async (rows: unknown[]) => ({ success: rows, error: [] }) } as unknown as TenderVoidCollection;
 
-type Run = { sale: ReturnType<typeof useSale>; cancel: ReturnType<typeof useTenderCancel>; inputs: Record<string, unknown>[];
+type Run = { sale: ReturnType<typeof useSale>; tender: SplitTender; cancel: ReturnType<typeof useTenderCancel>; inputs: Record<string, unknown>[];
   completed: PosOrder[]; offline: string[]; completes: number; failSaves: number };
 let run: Run;
 
@@ -47,12 +47,13 @@ function Harness({ methods, rounds, voiding }: { methods: readonly PaymentMethod
   run.sale = real;
   run.cancel = useTenderCancel(sale, { collection: () => voids, sessionId: undefined, cashierRef: '2' });
   const tender = useSplitTender({ sale, methods, ready: true, cashRounding: true });
+  run.tender = tender;
   return <SplitTenderPane sale={sale} tender={tender} onRecordedOffline={id => run.offline.push(id)} voiding={voiding} />;
 }
 
-/** One line at `priceMinor` in tender on the split pane: rounding store unless `rounds` is false, cash 5 nearest by default. */
-async function start({ priceMinor, methods = [nearest, appCard], rounds = true, status = 'online-website-available', voiding = () => false, failSaves = 0 }: {
-  priceMinor: number; methods?: readonly PaymentMethodDescriptor[]; rounds?: boolean; status?: OnlineStatus; voiding?: () => boolean; failSaves?: number;
+/** One line of `units` at `priceMinor` in tender on the split pane: rounding store unless `rounds` is false, cash 5 nearest by default. */
+async function start({ priceMinor, methods = [nearest, appCard], rounds = true, status = 'online-website-available', voiding = () => false, failSaves = 0, units = 1 }: {
+  priceMinor: number; methods?: readonly PaymentMethodDescriptor[]; rounds?: boolean; status?: OnlineStatus; voiding?: () => boolean; failSaves?: number; units?: number;
 }) {
   run = { inputs: [], completed: [], offline: [], completes: 0, failSaves } as unknown as Run;
   render(<OnlineStatusContext.Provider value={{ status }}>
@@ -60,7 +61,7 @@ async function start({ priceMinor, methods = [nearest, appCard], rounds = true, 
     <PortalHost />
   </OnlineStatusContext.Provider>);
   const price = (priceMinor / 100).toFixed(2);
-  act(() => { run.sale.add(catalogueEntries([{ ...products[0], price, regular_price: price }], trait, { currency: 'USD' })[0], trait); });
+  for (let n = 0; n < units; n++) act(() => { run.sale.add(catalogueEntries([{ ...products[0], price, regular_price: price }], trait, { currency: 'USD' })[0], trait); });
   act(() => run.sale.startTender('cash'));
   await screen.findByTestId('tender-keypad');
 }
@@ -550,4 +551,24 @@ test("R16: a save that starts between onTaken and the leg's render does not comp
   rerender({ sale: paid });
   rerender({ sale: { ...paid } });
   expect(complete).not.toHaveBeenCalled();
+});
+
+test.each(['keyboard', 'keypad'])('by %s: Backspace edits the whole amount held when the opening cash method is not one the pane offers', async way => {
+  const byDevice: PaymentMethodDescriptor = { ...appCash, id: 'cash', capture: { mode: 'device', provider: null, hardware: null } };
+  await start({ priceMinor: 500, units: 2, rounds: false, methods: [byDevice, appCard] });
+  const amount = () => screen.getByTestId('tender-entry-amount').textContent;
+  expect(run.sale.order.lineItems.map(line => line.quantity)).toEqual([2]);
+  expect(run.sale.order.balanceDueMinor).toBe(1000);
+  expect(run.tender.state.methodId).toBe('cash');
+  expect(amount()).toBe('$10.00');
+  fireEvent.click(screen.getByTestId('tender-split-chip'));
+  const [{ id }] = run.sale.order.lineItems;
+  act(() => run.tender.picker!.onPick(id, 1));
+  expect(run.tender.state.pickedUnits).toEqual({ [id]: 1 });
+  expect(amount()).toBe('$5.00');
+  if (way === 'keyboard') fireEvent.keyDown(screen.getByTestId('split-tender'), { key: 'Backspace' });
+  else fireEvent.click(screen.getByTestId('tender-keypad-key-backspace'));
+  expect(amount()).toBe('$1.00');
+  expect(screen.queryByTestId('tender-take')).toBeNull();
+  expect(run.sale.order.payments).toEqual([]);
 });

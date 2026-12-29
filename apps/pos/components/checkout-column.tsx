@@ -83,7 +83,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
         </CheckoutTitleBar>
         {voidLine}
         {/* A free sale's pane needs no started tender: it takes no money, only Complete sale. */}
-        {splitReady ? <SplitTenderPane sale={sale} tender={tender} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+        {splitReady ? <SplitTenderPane sale={sale} tender={tender} picker={wide ? undefined : tender.picker} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
