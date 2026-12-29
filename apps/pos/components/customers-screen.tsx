@@ -2,12 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Circle, Line, Path } from 'react-native-svg';
-import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, CustomerPage } from '@tallyui/core';
 import { Avatar, Button, IconButton, Loader, SearchInput, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, addressLines, createSvgIcon } from '@tallyui/components';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
+import { customerErrorMessage } from '../lib/customers/customer-error';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from '../lib/customers/customer-source';
 import { DEFAULT_CUSTOMER_SORT, customerInitials, sortCustomers, storeSort } from '../lib/customers/customer-table';
 import type { CustomerSort, CustomerSortField } from '../lib/customers/customer-table';
@@ -103,12 +103,6 @@ export interface CustomersScreenProps {
   defaultCountry?: string;
 }
 
-function searchErrorMessage(cause: unknown): string {
-  return cause instanceof ConnectorUnauthorizedError ? 'Sign in again to search customers'
-    : cause instanceof CustomerServiceError && cause.code === 'invalid' ? `The store refused: ${cause.message}`
-    : `Could not reach the store's customers: ${(cause as Error).message}`;
-}
-
 // A new first page (`list`) starts at the top of the same mounted list, so the pressed head keeps the keyboard focus.
 function CustomersList({ list, onEndReached, children }: { list?: number; onEndReached(): void; children: ReactNode }) {
   const scroll = useRef<ScrollView>(null);
@@ -181,7 +175,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       Object.assign(mine, { rows: got, read: page, held: got.length && page });
       setMore(undefined); setSearching(false);
     }, cause => {
-      if (mine === request.current) { setSearching(false); if (mine.held) setMore('failed'); else setError(searchErrorMessage(cause)); }
+      if (mine === request.current) { setSearching(false); if (mine.held) setMore('failed'); else setError(customerErrorMessage(cause, 'search')); }
     });
   }
   function loadMore(retrying = false) {
@@ -202,7 +196,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
       if (fresh) setEditing(fresh);
       else toast({ type: 'error', title: 'Customer not found', description: 'The store no longer has this customer.' });
     } catch (cause) {
-      toast({ type: 'error', title: 'Could not open customer', description: searchErrorMessage(cause) });
+      toast({ type: 'error', title: 'Could not open customer', description: customerErrorMessage(cause, 'search') });
     }
   }
   const shown = sortCustomers(results, sort);

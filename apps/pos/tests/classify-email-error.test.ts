@@ -16,7 +16,8 @@ test.each([
 
 test.each([
   [new ConnectorUnauthorizedError('Expired token', 401), { kind: 'permanent', reason: 'Sign in again to send the receipt', status: 401 }],
-  [new ConnectorUnauthorizedError('Expired token', 403), { kind: 'permanent', reason: 'Sign in again to send the receipt', status: 403 }],
+  [new ConnectorUnauthorizedError('Forbidden', 403),
+    { kind: 'permanent', reason: "Your account can't send receipt emails. Ask the store's administrator.", status: 403 }],
   [new CustomerServiceError('invalid', 'Invalid order ID'), { kind: 'permanent', reason: 'The store refused the email: Invalid order ID' }],
   [new CustomerServiceError('server', 'HTTP 409'),
     { kind: 'permanent', reason: 'The store could not send the email (HTTP 409). Send again to retry.', status: 409 }],

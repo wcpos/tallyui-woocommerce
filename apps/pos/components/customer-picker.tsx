@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
-import { ConnectorUnauthorizedError, CustomerServiceError, customerTraits } from '@tallyui/core';
+import { customerTraits } from '@tallyui/core';
 import type { Customer } from '@tallyui/core';
 import type { CustomerSummary } from '@tallyui/pos';
 import { CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
+import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { saleTaxIds } from '../lib/customers/sale-tax-ids';
 import { customerInitials } from '../lib/customers/customer-table';
@@ -103,12 +104,6 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
     close();
   }
 
-  function showError(cause: unknown) {
-    setError(cause instanceof ConnectorUnauthorizedError ? 'Sign in again to search customers'
-      : cause instanceof CustomerServiceError && cause.code === 'invalid' ? `The store refused: ${cause.message}`
-      : `Could not reach the store's customers: ${(cause as Error).message}`);
-  }
-
   // v2 CustomerSearch: the store's customers before anything is typed (TallyUI 3.14.0 search '').
   function defaultList() {
     if (!defaults.current) {
@@ -132,7 +127,7 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
         setEmpty(found.length === 0);
       }
     } catch (cause) {
-      if (current === request.current) showError(cause);
+      if (current === request.current) setError(customerErrorMessage(cause, 'search'));
     }
   }
 
