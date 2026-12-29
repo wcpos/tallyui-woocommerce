@@ -150,46 +150,18 @@ test('row 7: the sale takes the address the store answered, not the one typed', 
   expect(till.sale.order.customer?.billing).toEqual(RENO);
 });
 
-test('row 8: an address typed on the sale is offered, goes to the new customer and keeps its tax', async () => {
+test("row 8: an address typed on a guest's sale is not in the form, and creating the customer replaces it", async () => {
   const till = mount({ typed: { billing: BONN, shipping: BONN }, before: 1200 });
-  const shown = screen.queryByTestId(`${ADDRESSES}-billing-summary`)?.textContent;
-  const linked = screen.queryByTestId(`${ADDRESSES}-shipping-linked`);
-  const sent = await save();
-  expect(till.total()).toBe(1200);
-  expect(till.sale.order.customer?.billing?.country).toBe('DE');
-  expect(till.sale.order.addresses).toBeUndefined();
-  expect(shown).toBe('Bonn, DE');
-  expect(linked).not.toBeNull();
-  expect(sent).toStrictEqual({ email: EMAIL, billing: { ...BONN, email: EMAIL }, shipping: BONN });
-});
-
-test('row 9: a shipping address of its own, typed on the sale, stays one in the form', async () => {
-  const till = mount({ taxBasedOn: 'shipping', typed: { billing: RENO, shipping: BONN }, before: 1200 });
-  const city = (screen.queryByTestId(`${ADDRESSES}-shipping-fields-city`) as HTMLInputElement | null)?.value;
-  const sent = await save();
-  expect(till.total()).toBe(1200);
-  expect(city).toBe('Bonn');
-  expect(sent).toStrictEqual({ email: EMAIL, billing: { ...RENO, email: EMAIL }, shipping: BONN });
-});
-
-test('row 10: the offered address removed in the form does not reach the customer or the sale', async () => {
-  const till = mount({ typed: { billing: BONN, shipping: BONN }, before: 1200 });
-  press(`${ADDRESSES}-billing-remove`);
+  expect(screen.getByTestId(`${ADDRESSES}-billing-add`)).toBeTruthy();
+  expect(screen.getByTestId(`${ADDRESSES}-shipping-add`)).toBeTruthy();
+  expect(screen.queryByTestId(`${ADDRESSES}-billing-summary`)).toBeNull();
+  expect(screen.queryByTestId(`${ADDRESSES}-shipping-linked`)).toBeNull();
+  expect(till.sale.order.addresses).toEqual({ billing: BONN, shipping: BONN });
   const sent = await save();
   expect(sent).toStrictEqual({ email: EMAIL, billing: { email: EMAIL } });
-  expect(till.total()).toBe(1100);
+  expect(till.sale.order.customer?.id).toBe('9');
   expect(till.sale.order.addresses).toBeUndefined();
-});
-
-test('row 11: a sale with only a typed shipping address offers it as shipping', async () => {
-  const till = mount({ taxBasedOn: 'shipping', typed: { shipping: BONN }, before: 1200 });
-  const city = (screen.queryByTestId(`${ADDRESSES}-shipping-fields-city`) as HTMLInputElement | null)?.value;
-  const billingAdd = screen.queryByTestId(`${ADDRESSES}-billing-add`);
-  const sent = await save();
-  expect(till.total()).toBe(1200);
-  expect(city).toBe('Bonn');
-  expect(billingAdd).toBeNull();
-  expect(sent).toStrictEqual({ email: EMAIL, billing: { email: EMAIL }, shipping: BONN });
+  expect(till.total()).toBe(1100);
 });
 
 test("row 12: a picked customer's own address is not offered to the new one", async () => {
@@ -222,19 +194,10 @@ test('row 14: an added address starts in the country of the store, and the butto
   expect(body.contains(screen.getByTestId('customer-form-close'))).toBe(false);
 });
 
-test('row 15: the offered shipping address stays "Same as billing" when billing changes', async () => {
-  const till = mount({ taxBasedOn: 'shipping', typed: { billing: BONN, shipping: BONN }, before: 1200 });
-  press(`${ADDRESSES}-billing-edit`);
-  fireEvent.change(field(`${ADDRESSES}-billing-city`), { target: { value: 'Ulm' } });
-  const sent = await save();
-  expect(sent.shipping).toStrictEqual({ country: 'DE', city: 'Ulm' });
-  expect(till.total()).toBe(1200);
-});
-
 test('row 16: a failed create leaves the typed address on the sale and the form as it was', async () => {
   create.mockRejectedValue(new Error('Offline'));
   const till = mount({ typed: { billing: BONN, shipping: BONN }, before: 1200 });
-  press(`${ADDRESSES}-billing-edit`);
+  press(`${ADDRESSES}-billing-add`);
   fireEvent.change(field(`${ADDRESSES}-billing-city`), { target: { value: 'Ulm' } });
   type('email@example.com', EMAIL);
   press('customer-form-add');
@@ -299,18 +262,15 @@ test('row 20: a shipping address of its own, added before billing, stays one', a
   expect(sent).toStrictEqual({ email: EMAIL, billing: { country: 'DE', email: EMAIL }, shipping: RENO });
 });
 
-test('row 21: the names, phone and company of an offered address are in the fields at the top, and change there', async () => {
-  const typed: CustomerAddress = { firstName: 'Bo', lastName: 'Kern', company: 'Kern Ltd', phone: '1', ...BONN };
-  const till = mount({ typed: { billing: typed, shipping: typed }, before: 1200 });
-  expect([top('First name'), top('Last name'), top('Phone number')]).toEqual(['Bo', 'Kern', '1']);
-  expect(screen.getByTestId(`${ADDRESSES}-billing-summary`).textContent).toBe('Bonn, DE');
-  expect(screen.getByTestId(`${ADDRESSES}-shipping-linked`)).toBeTruthy();
-  type('First name', 'Cy');
-  type('Last name', 'Ray');
+test('row 21: a company typed at the top goes to billing and to the linked shipping address', async () => {
+  const till = mount({ before: 1100 });
+  const company = within(screen.getByTestId('customer-form')).getByText('Company').parentElement!.querySelector('input')!;
+  fireEvent.change(company, { target: { value: 'Acme' } });
+  press(`${ADDRESSES}-billing-add`);
+  pick(`${ADDRESSES}-billing-country`, 'DE');
   const sent = await save();
-  const shipping = { ...typed, firstName: 'Cy', lastName: 'Ray' };
-  expect(sent).toStrictEqual({ email: EMAIL, firstName: 'Cy', lastName: 'Ray', phone: '1', company: 'Kern Ltd',
-    billing: { ...shipping, email: EMAIL }, shipping });
+  expect(sent).toStrictEqual({ email: EMAIL, company: 'Acme',
+    billing: { country: 'DE', company: 'Acme', email: EMAIL }, shipping: { country: 'DE', company: 'Acme' } });
   expect(till.total()).toBe(1200);
 });
 
@@ -360,25 +320,6 @@ test('row 23: a create that answers after Cancel changes no sale and closes noth
   expect(till.sale.order.customer).toBeNull();
   expect(till.total()).toBe(1100);
   expect(screen.getByTestId('add-fee-dialog')).toBeTruthy();
-});
-
-test('row 24: the name in an offered shipping address shows without a press', async () => {
-  const shipping: CustomerAddress = { firstName: 'Bo', ...BONN };
-  const till = mount({ taxBasedOn: 'shipping', typed: { shipping }, before: 1200 });
-  expect(field(`${ADDRESSES}-shipping-fields-firstName`).value).toBe('Bo');
-  const sent = await save();
-  expect(till.total()).toBe(1200);
-  expect(sent).toStrictEqual({ email: EMAIL, billing: { email: EMAIL }, shipping });
-});
-
-test('an offered shipping address that differs from billing only by the name at the top is "Same as billing"', async () => {
-  const till = mount({ taxBasedOn: 'shipping', typed: { billing: { firstName: 'Bo', ...BONN }, shipping: BONN }, before: 1200 });
-  expect(screen.getByTestId(`${ADDRESSES}-shipping-linked`)).toBeTruthy();
-  press(`${ADDRESSES}-billing-edit`);
-  pick(`${ADDRESSES}-billing-country`, 'US');
-  const sent = await save();
-  expect(sent.shipping).toStrictEqual({ firstName: 'Bo', country: 'US', city: 'Bonn' });
-  expect(till.total()).toBe(1100);
 });
 
 test('the errors stay outside the part that scrolls', () => {

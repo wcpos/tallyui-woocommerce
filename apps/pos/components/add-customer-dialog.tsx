@@ -20,8 +20,6 @@ export interface AddCustomerDialogProps {
   onCreated?(customer: CustomerSummary): void;
   /** The store's base country, where a new address starts. */
   defaultCountry?: string;
-  /** The addresses the form opens with; read once, at mount. */
-  initialAddresses?: AddressEditorValue;
 }
 
 /** The billing address as the form draws and saves it. WooCommerce has one phone and one company for a customer, so
@@ -29,30 +27,22 @@ export interface AddCustomerDialogProps {
 const drawnBilling = ({ billing, phone, company }: CustomerEditValues): CustomerAddress | undefined =>
   billing && { ...billing, ...(phone ? { phone } : {}), ...(company ? { company } : {}) };
 
-/** For when a billing address appears: the library then reads once if it says "Same as billing", so a shipping address
- *  that matches must not stay behind that line. */
-const foldShipping = (values: CustomerEditValues): CustomerEditValues =>
-  shipsToBilling(values.shipping, drawnBilling(values)) ? { ...values, shipping: undefined } : values;
-
-function startValues({ billing, shipping }: AddressEditorValue = {}): CustomerEditValues {
-  // The offered address is drawn as one closed line, without its names: they go to the fields at the top.
-  const { firstName = '', lastName = '', email = '', phone = '', company = '', ...rest } = billing ?? {};
-  // Beside a billing address, even an empty one, the library draws a shipping address of its own open.
-  return foldShipping({ firstName, lastName, email, phone, company, billing: Object.values(rest).some(Boolean) ? rest : shipping && {}, shipping });
-}
-
 function withAddresses(values: CustomerEditValues, next: AddressEditorValue): CustomerEditValues {
   if (!next.billing) return { ...values, ...next };
-  // Add reports the country only: the phone and company at the top stay.
-  if (!values.billing) return foldShipping({ ...values, ...next });
+  if (!values.billing) {
+    // Add reports the country only: the phone and company at the top stay.
+    const added = { ...values, ...next };
+    // The library now reads once if it says "Same as billing", so a shipping address that matches must not stay behind that line.
+    return shipsToBilling(added.shipping, drawnBilling(added)) ? { ...added, shipping: undefined } : added;
+  }
   const { phone = '', company = '', ...billing } = next.billing;
   return { ...values, ...next, phone, company, billing };
 }
 
 // v2 packages/core/src/screens/main/customers/add.tsx, and the cart + menu's add-customer.tsx (with onCreated).
-export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry, initialAddresses }: AddCustomerDialogProps): JSX.Element {
+export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry }: AddCustomerDialogProps): JSX.Element {
   // `shipping` undefined is "Same as billing".
-  const [values, setValues] = useState(() => startValues(initialAddresses));
+  const [values, setValues] = useState<CustomerEditValues>({ firstName: '', lastName: '', email: '', phone: '', company: '' });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
