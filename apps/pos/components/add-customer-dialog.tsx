@@ -1,10 +1,14 @@
 import { useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { View } from 'react-native';
-import type { CustomerSummary } from '@tallyui/pos';
-import { Button, CustomerForm, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Loader, Text } from '@tallyui/components';
+import { toCustomerInput } from '@tallyui/pos';
+import type { CustomerEditValues, CustomerSummary } from '@tallyui/pos';
+import { Button, CustomerForm, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, Loader, Text } from '@tallyui/components';
+import type { AddressEditorValue } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { saleCustomer } from '../lib/customers/sale-customer';
+import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
 import { toast } from '../lib/toast/toast';
 import { INVALID_EMAIL_MESSAGE, isValidEmail } from '../lib/receipts/receipt-emails';
 
@@ -13,11 +17,17 @@ export interface AddCustomerDialogProps {
   onClose(): void;
   /** v2 pos/cart/add-customer.tsx: the cart's Add new customer attaches the saved customer to the order. */
   onCreated?(customer: CustomerSummary): void;
+  /** The store's base country, where a new address starts. */
+  defaultCountry?: string;
+  /** The addresses the form opens with; read once, at mount. */
+  initialAddresses?: AddressEditorValue;
 }
 
 // v2 packages/core/src/screens/main/customers/add.tsx, and the cart + menu's add-customer.tsx (with onCreated).
-export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDialogProps): JSX.Element {
-  const [values, setValues] = useState({ firstName: '', lastName: '', email: '', phone: '', address: '' });
+export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry, initialAddresses }: AddCustomerDialogProps): JSX.Element {
+  // `shipping` undefined is "Same as billing".
+  const [values, setValues] = useState<CustomerEditValues>(() => ({ firstName: '', lastName: '', email: '', phone: '', company: '',
+    billing: initialAddresses?.billing, shipping: initialAddresses?.shipping }));
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -27,14 +37,13 @@ export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDia
     const email = values.email.trim();
     // v2 customer-form.tsx:39 `email: z.string().email()`: zod 4 rejects "" and non-addresses with one copy.
     if (!isValidEmail(email)) { setError(INVALID_EMAIL_MESSAGE); return; }
-    const firstName = values.firstName.trim(), lastName = values.lastName.trim(), phone = values.phone.trim();
     setError(undefined);
     try {
       savingRef.current = true; setSaving(true);
-      const created = await source.create({ email, ...(firstName ? { firstName } : {}),
-        ...(lastName ? { lastName } : {}), ...(phone ? { phone } : {}) });
+      const created = await source.create(toCustomerInput({ ...values, email, firstName: values.firstName.trim(),
+        lastName: values.lastName.trim(), phone: values.phone.trim(), company: values.company?.trim() }));
       toast({ type: 'success', title: `${created.name || email} saved` });
-      onCreated?.({ id: created.id, name: created.name, ...(created.email ? { email: created.email } : {}) });
+      onCreated?.(saleCustomer(created));
       onClose();
     } catch (cause) {
       savingRef.current = false; setSaving(false);
@@ -48,16 +57,21 @@ export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDia
           the cart's pos/cart/add-customer.tsx:190-197 is size lg (TallyUI's max-w-lg), titled "Add new customer". */}
       <DialogContent side="right" testID="add-customer-dialog" className={onCreated ? undefined : 'max-w-[560px]'}>
         <DialogHeader><DialogTitle>{onCreated ? 'Add new customer' : 'Add Customer'}</DialogTitle></DialogHeader>
-        {/* v2 form-errors.tsx:32-35, above the fields (customer-form.tsx:153): a bad-tone Notice (none in TallyUI
-            3.20.1) titled common.please_fix_the_following_errors, one row per error with the raw path. */}
-        {error ? (
-          <View testID="customer-form-error" accessibilityRole="alert">
-            <Text className="text-destructive">Please fix the following errors:</Text>
-            <Text testID="customer-form-error-email" className="text-muted-foreground">{'\u2022'} email: {error}</Text>
-          </View>
-        ) : null}
-        <CustomerForm testID="customer-form" values={values} onChangeField={(field, value) => setValues(v => ({ ...v, [field]: value }))}
-          showAddress={false} />
+        <DialogBody testID="customer-form-body" keyboardShouldPersistTaps="handled">
+          {/* v2 form-errors.tsx:32-35, above the fields (customer-form.tsx:153): a bad-tone Notice (none in TallyUI
+              3.20.1) titled common.please_fix_the_following_errors, one row per error with the raw path. */}
+          {error ? (
+            <View testID="customer-form-error" accessibilityRole="alert">
+              <Text className="text-destructive">Please fix the following errors:</Text>
+              <Text testID="customer-form-error-email" className="text-muted-foreground">{'\u2022'} email: {error}</Text>
+            </View>
+          ) : null}
+          {/* `address` is the library's free-text field, which `addresses` replaces. */}
+          <CustomerForm testID="customer-form" values={{ ...values, address: '' }} showCompany
+            onChangeField={(field, value) => setValues(v => ({ ...v, [field]: value }))}
+            addresses={{ billing: values.billing, shipping: values.shipping }} onChangeAddresses={next => setValues(v => ({ ...v, ...next }))}
+            countries={WOO_COUNTRY_OPTIONS} statesFor={wooStatesFor} defaultCountry={defaultCountry} />
+        </DialogBody>
         <DialogFooter>
           <Button testID="customer-form-close" variant="outline" onPress={onClose}><Text>Cancel</Text></Button>
           {/* v2 packages/core/src/screens/main/customers/add.tsx:95-105 and pos/cart/add-customer.tsx:158-168;

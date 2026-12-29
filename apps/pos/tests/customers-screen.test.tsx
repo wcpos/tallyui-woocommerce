@@ -51,12 +51,12 @@ function hover(el: HTMLElement) {
 }
 
 function renderScreen(search = vi.fn<CustomerSource['search']>().mockResolvedValue([]), onBack = vi.fn(),
-  { create = vi.fn<CustomerSource['create']>(), createBlockedReason, get, update, canEditCustomers }: {
+  { create = vi.fn<CustomerSource['create']>(), createBlockedReason, get, update, canEditCustomers, defaultCountry }: {
     create?: Mock<CustomerSource['create']>; createBlockedReason?: string;
-    get?: CustomerSource['get']; update?: CustomerSource['update']; canEditCustomers?: boolean;
+    get?: CustomerSource['get']; update?: CustomerSource['update']; canEditCustomers?: boolean; defaultCountry?: string;
   } = {}) {
   render(<><CustomersScreen source={{ search, create, get, update }} onBack={onBack} createBlockedReason={createBlockedReason}
-    canEditCustomers={canEditCustomers} /><PortalHost /><Toaster /></>);
+    canEditCustomers={canEditCustomers} defaultCountry={defaultCountry} /><PortalHost /><Toaster /></>);
   return { search, onBack, create };
 }
 
@@ -653,8 +653,22 @@ test('Add new customer opens Add Customer, requires an email and saves', async (
   fireEvent.change(screen.getByPlaceholderText('First name'), { target: { value: ' Gee ' } });
   fireEvent.change(screen.getByPlaceholderText('Last name'), { target: { value: '  ' } });
   submit();
-  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'gee@example.invalid', firstName: 'Gee' }));
+  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'gee@example.invalid', firstName: 'Gee',
+    billing: { firstName: 'Gee', email: 'gee@example.invalid' }, shipping: { firstName: 'Gee' } }));
   expect(within(await screen.findByTestId('success-toast')).getByText('Gee Four saved')).not.toBeNull();
+  await waitFor(() => expect(screen.queryByTestId('customer-form')).toBeNull());
+});
+
+test('row 14: an address added in Add Customer starts in the country of the store', async () => {
+  const create = vi.fn<CustomerSource['create']>().mockResolvedValue(gee);
+  renderScreen(undefined, undefined, { create, defaultCountry: 'DE' });
+  fireEvent.click(screen.getByRole('button', { name: 'Add new customer' }));
+  fireEvent.click(screen.getByTestId('customer-form-addresses-billing-add'));
+  expect(screen.getByTestId('customer-form-addresses-billing-country').textContent).toBe('Germany');
+  fireEvent.change(screen.getByPlaceholderText('email@example.com'), { target: { value: 'gee@example.invalid' } });
+  fireEvent.click(screen.getByTestId('customer-form-add'));
+  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ email: 'gee@example.invalid',
+    billing: { country: 'DE', email: 'gee@example.invalid' }, shipping: { country: 'DE' } }));
   await waitFor(() => expect(screen.queryByTestId('customer-form')).toBeNull());
 });
 

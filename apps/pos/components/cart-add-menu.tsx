@@ -7,10 +7,14 @@ import { Path } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
 import { Cart, ChargeForm, createSvgIcon, Dialog, DialogContent, DialogHeader, DialogTitle, DiscountForm, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Text } from '@tallyui/components';
-import { CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION } from '@tallyui/pos';
+import type { AddressEditorValue } from '@tallyui/components';
+import { CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION, shipsToBilling } from '@tallyui/pos';
+import type { Order } from '@tallyui/pos';
+import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { useChord } from '../lib/sale/use-search-chord';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
+import { typedAddress } from '../lib/sale/typed-address';
 import { AddCustomerDialog } from './add-customer-dialog';
 import { CouponPicker } from './coupon-entry';
 import { BoxIcon } from './icons';
@@ -30,6 +34,14 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 
 type CartProps = ComponentProps<typeof Cart>;
 
+/** The address typed on the sale, for the new customer's form; never a picked customer's own, which is somebody else's. */
+function offeredAddresses(order: Order): AddressEditorValue | undefined {
+  if (!typedAddress(order)) return undefined;
+  const { billing, shipping } = order.addresses ?? {};
+  // Without a shipping address the form reads "Same as billing", and shipping follows a later change of billing.
+  return { ...(billing && Object.values(billing).some(Boolean) ? { billing } : {}), ...(shipsToBilling(shipping, billing) ? {} : { shipping }) };
+}
+
 export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
   canApplyDiscounts = true, canAddCustomLines = true }: {
   sale: CartProps['sale'];
@@ -44,6 +56,7 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
   canAddCustomLines?: boolean;           // the cashier's custom line permission: custom item, fee and shipping
 }): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
+  const storeCountry = useCatalogue().catalogue?.store?.address?.country;
   const [dialog, setDialog] = useState<'customer' | 'misc-product' | 'fee' | 'shipping' | 'discount' | null>(null);
   const [kind, setKind] = useState<'quick' | 'coupon'>('quick');
   const couponCollection = couponsOffered && coupons ? coupons : null;
@@ -93,7 +106,8 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
           <ShippingIcon testID="cart-add-menu-shipping-icon" {...ICON} /><Text>Add Shipping</Text></DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
-    {dialog === 'customer' && customers && <AddCustomerDialog source={customers} onClose={close} onCreated={assignCustomer} />}
+    {dialog === 'customer' && customers && <AddCustomerDialog source={customers} onClose={close} onCreated={assignCustomer}
+      defaultCountry={storeCountry} initialAddresses={offeredAddresses(sale.order)} />}
     {(dialog === 'misc-product' || dialog === 'fee' || dialog === 'shipping') && <Dialog open onOpenChange={onOpenChange}>
       <DialogContent testID={`add-${dialog}-dialog`} className="w-full max-w-lg">
         {/* As the library Cart wires its ChargeForm (4.2.0), plus `sku` for v2's custom item SKU; v2 cart/add-fee.tsx, add-shipping.tsx, add-misc-product.tsx. */}

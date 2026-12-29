@@ -8,7 +8,7 @@ import { CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@
 import type { SvgIconProps } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
-import { saleTaxIds } from '../lib/customers/sale-tax-ids';
+import { saleCustomer } from '../lib/customers/sale-customer';
 import { customerInitials } from '../lib/customers/customer-table';
 import { UserIcon } from './icons';
 import { ChevronDownIcon } from './select-chevron';
@@ -98,9 +98,7 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
   function pick(selected: Customer) {
     if (disabled) return;
     if (onPick) onPick(selected);
-    else onChange({ id: selected.id, name: selected.name, ...(selected.email ? { email: selected.email } : {}),
-      ...(selected.billing ? { billing: selected.billing } : {}), ...(selected.shipping ? { shipping: selected.shipping } : {}),
-      ...saleTaxIds(selected.taxIds) });
+    else onChange(saleCustomer(selected));
     close();
   }
 
