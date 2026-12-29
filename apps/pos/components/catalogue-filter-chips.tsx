@@ -13,6 +13,7 @@ import type { SvgIconProps } from '@tallyui/components';
 import { Combobox as ComboboxPrimitive, Popover } from '@tallyui/primitives';
 import { termsOf, type BrowseField } from '../lib/catalogue/browse-terms';
 import { BUILT_IN_PILL_IDS, BUILT_IN_PILL_LABELS, type BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
+import { pillDrawsLit } from '../lib/catalogue/quick-filters';
 import type { CatalogueFilters, QuickFilter, QuickFilterStockStatus } from '../lib/catalogue/quick-filters';
 import { FiltersIcon, FolderIcon } from './icons';
 
@@ -102,6 +103,9 @@ function without(filters: CatalogueFilters, field: keyof CatalogueFilters): Cata
   return next;
 }
 
+/** The limits nothing else on the bar shows (unshownLimits), the baseline each goes back to, and a limit in words. */
+export interface UnshownLimits { keys: readonly (keyof CatalogueFilters)[]; baseline: CatalogueFilters; describe(key: keyof CatalogueFilters): string }
+
 interface ChipOption { value: string; label: string; testID: string }
 
 /** The distinct terms the synced products carry, by name. */
@@ -114,17 +118,18 @@ export function termOptions(products: any[], field: BrowseField, prefix: string)
     .map(([id, name]) => ({ value: String(id), label: name, testID: `${prefix}-option-${id}` }));
 }
 
-/** v2's useActiveConditionLabels (filter-bar.tsx:63-123): the lit, shown pills and the active quick filters, in bar order, the place's own field left out. */
-export function activeConditionLabels({ products, filters, order, hidden, placeField, quickFilters, isActive }: {
+/** v2's useActiveConditionLabels (filter-bar.tsx:63-123): the lit, shown pills and the active quick filters, in bar order, the place's own field left out.
+ *  Beyond v2, the limits only the row's extra chips show are named too, as the row draws them. */
+export function activeConditionLabels({ products, filters, order, hidden, placeField, quickFilters, isActive, limits }: {
   products: any[]; filters: CatalogueFilters; order: readonly string[]; hidden: readonly string[];
-  placeField?: BrowseField; quickFilters: readonly QuickFilter[]; isActive(qf: QuickFilter): boolean;
+  placeField?: BrowseField; quickFilters: readonly QuickFilter[]; isActive(qf: QuickFilter): boolean; limits?: UnshownLimits;
 }): string[] {
-  return order.flatMap(id => {
+  const labels = order.flatMap(id => {
     if (!BUILT_IN_PILL_IDS.includes(id as BuiltInPillId)) {
       const qf = quickFilters.find(qf => qf.id === id);
       return qf && isActive(qf) ? [qf.label] : [];
     }
-    if (hidden.includes(id) || id === placeField) return [];
+    if ((hidden.includes(id) && !limits?.keys.includes(id as BuiltInPillId)) || id === placeField) return [];
     if (id === 'stock_status') return filters.stock_status === undefined ? [] : [STOCK_LABELS[filters.stock_status]];
     if (id === 'featured' || id === 'on_sale') return filters[id] === true ? [BUILT_IN_PILL_LABELS[id]] : [];
     if (id === 'categories' || id === 'tags' || id === 'brands') {
@@ -136,6 +141,7 @@ export function activeConditionLabels({ products, filters, order, hidden, placeF
     }
     return [];
   });
+  return [...labels, ...(limits?.keys ?? []).filter(key => !pillDrawsLit(key, filters[key])).map(key => limits!.describe(key))];
 }
 
 /** v2's search box copy for the term chips (core en.json:771 common.search_categories, :779 common.search_tags). */
@@ -233,6 +239,17 @@ function SelectChip({ field, icon: Icon, active, dimmed = false, label, extra, s
   </View>;
 }
 
+/** Beyond v2: a limit in force that no pill can draw (a price, a type, a `false`), in words, with the clear that takes it off. */
+function LimitChip({ field, text, dimmed, onRemove }: { field: string; text: string; dimmed: boolean; onRemove(): void }): JSX.Element {
+  const chip = <View testID={`filter-limit-${field}`} className={filterChipClassName(true, dimmed)}>
+    <Text className={filterChipTextClassName(true)}>{text}</Text>
+    {!dimmed && <Pressable testID={`filter-limit-remove-${field}`} role="button" accessibilityLabel="Remove" className={CHIP_CLEAR_CELL_CLASS} onPress={onRemove}>
+      <XIcon size={CHIP_CLEAR_GLYPH_SIZE} className={chipGlyphClassName(true)} />
+    </Pressable>}
+  </View>;
+  return dimmed ? <DimmedChipTooltip>{chip}</DimmedChipTooltip> : chip;
+}
+
 export interface CatalogueFilterChipsProps {
   products: any[];
   filters: CatalogueFilters;
@@ -247,6 +264,8 @@ export interface CatalogueFilterChipsProps {
   trailing?: ReactNode;
   /** The built-ins switched off in the Filter bar dialog (v2 filter-bar.tsx:505, `!item.show` draws nothing). */
   hidden?: readonly BuiltInPillId[];
+  /** Beyond v2: each of these gets its switched-off pill back while it is in force, or a chip of its own after the last one. */
+  limits?: UnshownLimits;
   /** The shared order of built-in pills and quick filters; defaults to the built-ins. */
   order?: readonly string[];
   /** Renders an ordered id that is not a built-in pill. */
@@ -255,17 +274,22 @@ export interface CatalogueFilterChipsProps {
   menu?: PillMenu;
 }
 
-export function CatalogueFilterChips({ products, filters, onChange, dimmed = false, placeField, trailing, hidden = [], menu, order, renderOther }: CatalogueFilterChipsProps): JSX.Element {
+export function CatalogueFilterChips({ products, filters, onChange, dimmed = false, placeField, trailing, hidden = [], limits, menu, order, renderOther }: CatalogueFilterChipsProps): JSX.Element {
   const stock = filters.stock_status;
   const stockLabel = stock !== undefined && stock in STOCK_LABELS ? STOCK_LABELS[stock] : undefined;
+  /** A pill on the bar takes its key off; a limit shown only while it is in force goes back to the baseline's value (only the stock has one). */
+  function takeOff(field: keyof CatalogueFilters): void {
+    const back = limits?.keys.includes(field) ? limits.baseline[field] : undefined;
+    onChange(back === undefined ? without(filters, field) : { ...filters, [field]: back });
+  }
   /** v2's BarSlot: a long press opens the chip's menu; a dimmed chip opens nothing (filter-bar.tsx:147-149). */
   function slot(id: BuiltInPillId, chip: (onLongPress?: () => void) => JSX.Element): JSX.Element {
     if (!menu || (dimmed && id !== 'stock_status')) return chip();
     return <LongPressMenu chip={chip}>
       {/* v2's row leads with an eye-off icon (`Icon name="hide"`); the app has none and new icons wait on a licence
           check, so a blank of the icon's size keeps the label in line with Customise's. */}
-      <DropdownMenuItem testID={`filter-bar-menu-hide-${id}`} className="gap-2" onPress={() => menu.onHide(id)}>
-        <View className="size-[18px]" /><Text>Hide from bar</Text></DropdownMenuItem>
+      {!hidden.includes(id) && <DropdownMenuItem testID={`filter-bar-menu-hide-${id}`} className="gap-2" onPress={() => menu.onHide(id)}>
+        <View className="size-[18px]" /><Text>Hide from bar</Text></DropdownMenuItem>}
       <CustomiseMenuItem id={id} onPress={menu.onCustomise} />
     </LongPressMenu>;
   }
@@ -295,7 +319,7 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
       selected={stockLabel === undefined ? undefined : { value: stock!, label: stockLabel }}
       options={(Object.keys(STOCK_LABELS) as QuickFilterStockStatus[]).map(value => ({ value, label: STOCK_LABELS[value], testID: `stock-status-option-${value}` }))}
       onChoose={value => onChange({ ...filters, stock_status: value as QuickFilterStockStatus })}
-      onRemove={() => onChange(without(filters, 'stock_status'))} onLongPress={onLongPress} />);
+      onRemove={() => takeOff('stock_status')} onLongPress={onLongPress} />);
     if (id === 'featured') return toggleChip('featured', FeaturedIcon);
     if (id === 'on_sale') return toggleChip('on_sale', CurrencyIcon);
     if (id === 'categories') return termChip('categories', 'category', 'Category', 'No category found');
@@ -303,12 +327,15 @@ export function CatalogueFilterChips({ products, filters, onChange, dimmed = fal
     if (id === 'brands') return termChip('brands', 'brand', 'Brand', 'No brand found');
     return null;
   }
+  const comesBack = (id: BuiltInPillId) => limits?.keys.includes(id) && pillDrawsLit(id, filters[id]);
   // Both callers (the till's catalogue-chip-row, the Products screen's products-chip-row) draw it in v2's horizontal ChipRow.
   return <View testID="filter-chips" className="flex-row items-center gap-2">
     {(order ?? BUILT_IN_PILL_IDS).map(id => <Fragment key={id}>
       {BUILT_IN_PILL_IDS.includes(id as BuiltInPillId)
-        ? hidden.includes(id as BuiltInPillId) ? null : pill(id as BuiltInPillId) : renderOther?.(id) ?? null}
+        ? hidden.includes(id as BuiltInPillId) && !comesBack(id as BuiltInPillId) ? null : pill(id as BuiltInPillId) : renderOther?.(id) ?? null}
     </Fragment>)}
+    {limits?.keys.filter(key => !pillDrawsLit(key, filters[key]))
+      .map(key => <LimitChip key={key} field={key} text={limits.describe(key)} dimmed={dimmed} onRemove={() => takeOff(key)} />)}
     {trailing}
   </View>;
 }

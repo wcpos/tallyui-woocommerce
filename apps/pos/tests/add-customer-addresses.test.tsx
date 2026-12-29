@@ -304,6 +304,42 @@ test('row 22: the phone at the top outlives the billing address, and is in the n
   expect(field(`${ADDRESSES}-billing-phone`).value).toBe('1');
 });
 
+test('row 24: a shipping address that matches billing only through the phone at the top is Same as billing', async () => {
+  const till = mount({ before: 1100 });
+  type('Phone number', '1');
+  press(`${ADDRESSES}-shipping-add`);
+  fireEvent.change(field(`${ADDRESSES}-shipping-phone`), { target: { value: '1' } });
+  press(`${ADDRESSES}-billing-add`);
+  expect(screen.getByTestId(`${ADDRESSES}-shipping-linked`)).toBeTruthy();
+  pick(`${ADDRESSES}-billing-country`, 'DE');
+  const sent = await save();
+  expect(sent).toStrictEqual({ email: EMAIL, phone: '1', billing: { country: 'DE', phone: '1', email: EMAIL }, shipping: { country: 'DE', phone: '1' } });
+  expect(till.total()).toBe(1200);
+});
+
+test('row 25: a shipping address of its own stays one, also when billing passes through the same text', async () => {
+  mount({ before: 1100 });
+  press(`${ADDRESSES}-shipping-add`);
+  fireEvent.change(field(`${ADDRESSES}-shipping-city`), { target: { value: 'Reno' } });
+  press(`${ADDRESSES}-billing-add`);
+  fireEvent.change(field(`${ADDRESSES}-billing-city`), { target: { value: 'Reno' } });
+  fireEvent.change(field(`${ADDRESSES}-billing-city`), { target: { value: 'Reno Park' } });
+  expect(field(`${ADDRESSES}-shipping-fields-city`).value).toBe('Reno');
+  const sent = await save();
+  expect(sent).toStrictEqual({ email: EMAIL, billing: { country: 'US', city: 'Reno Park', email: EMAIL }, shipping: RENO });
+});
+
+test('row 26: spaces around the phone and the company reach neither the customer nor its addresses', async () => {
+  mount({ before: 1100 });
+  type('Phone number', ' 1 ');
+  const company = within(screen.getByTestId('customer-form')).getByText('Company').parentElement!.querySelector('input')!;
+  fireEvent.change(company, { target: { value: ' Acme ' } });
+  press(`${ADDRESSES}-billing-add`);
+  const sent = await save();
+  expect(sent).toStrictEqual({ email: EMAIL, phone: '1', company: 'Acme',
+    billing: { country: 'US', phone: '1', company: 'Acme', email: EMAIL }, shipping: { country: 'US', phone: '1', company: 'Acme' } });
+});
+
 test('row 23: a create that answers after Cancel changes no sale and closes nothing', async () => {
   let answer!: (customer: Customer) => void;
   create.mockReturnValue(new Promise(resolve => { answer = resolve; }));

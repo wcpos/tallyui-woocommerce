@@ -28,7 +28,8 @@ is not there yet.
    and edit; coupon add and edit.
 5. **Orders and customers are fetched online, page by page** (v2 is local-first). Reports cover this device only,
    count rejected and pending sales, and ignore refunds.
-6. **Tax fidelity:** the cart ignores `tax_display_cart`, always itemises, labels a rate by its store name
+6. **Tax fidelity:** the cart ignores `tax_display_cart`, itemises the tax by rate (an exempt sale shows one
+   "Tax exempt" row instead), labels a rate by its store name
    ("Tax n%" when it has none, or shares its percentage with another name); the till's tax and number-format overrides are locked.
 7. **Cart depth:** no line edit dialog, decimal quantities, stock guard, customer address edit, order meta or
    remove-undo; thin fee, shipping and custom-item forms.
@@ -143,7 +144,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
 | 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MATCH | – | – | All of v2's sources |
-| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills |
+| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills. Beyond v2: a limit in force whose pill is off, or that has none, gets a chip with an ×. A category named by a quick filter stays as a lit pill after a search, where v2's search takes it out. When an × makes a quick filter match again, its button lights and the returned pill goes in the same press: the limit is still named. |
 | 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | MATCH | – | – | Brand condition included |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
 | 59 | Wedge scan detection and settings | use-barcode.ts | L scan-settings, wedge | MATCH | – | – | |
