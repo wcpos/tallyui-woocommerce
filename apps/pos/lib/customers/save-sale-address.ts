@@ -1,4 +1,4 @@
-import { sameOrderEditTaxIds, type Customer, type CustomerAddress, type CustomerTaxId } from '@tallyui/core';
+import type { Customer, CustomerAddress, CustomerTaxId } from '@tallyui/core';
 import type { CustomerSource } from './customer-source';
 import { saleTaxIds } from './sale-tax-ids';
 
@@ -19,6 +19,8 @@ const entryOf = ({ type, value, country: own }: CustomerTaxId) => {
   const number = value.replace(/\s/g, '').toUpperCase();
   return JSON.stringify([type, (type === 'eu_vat' || type === 'gb_vat') && !/^[A-Z]{2}/.test(number) ? country.toUpperCase() + number : number]);
 };
+export const hasTaxId = (list: CustomerTaxId[], id: CustomerTaxId) => list.some(other => entryOf(other) === entryOf(id));
+const numbers = (list: CustomerTaxId[]) => JSON.stringify(list.map(entryOf).sort()); // No country or label: the store fills in a blank country itself.
 const entries = (list: CustomerTaxId[]) => JSON.stringify(list.map(id => JSON.stringify([entryOf(id), (id.country ?? '').toUpperCase(), id.label ?? ''])).sort());
 /** The same tax ids, with the same countries and labels, in any order. */
 export const sameTaxIds = (a: CustomerTaxId[], b: CustomerTaxId[]) => entries(a) === entries(b);
@@ -38,7 +40,7 @@ export async function saveSaleAddress({ source, customerId, seen, sale, taxIds, 
   const typed = sale && !same(stored, sale) ? sale : undefined;
   if (typed && !same(stored, seen)) return { status: 'different' };
   const listed = stored.taxIds ?? [], held = heldTaxIds(stored);
-  const unseen = (id: CustomerTaxId) => !!taxIds && ![...taxIds.seen, ...taxIds.sale].some(other => entryOf(other) === entryOf(id));
+  const unseen = (id: CustomerTaxId) => !!taxIds && !hasTaxId([...taxIds.seen, ...taxIds.sale], id);
   // The till shows none of a list that `saleTaxIds` refuses.
   if (held.some(unseen)) return { status: stored.unlistedTaxIds?.some(unseen) || !saleTaxIds(listed).taxIds ? 'taxIdsHidden' : 'taxIds' };
   const changed = taxIds && (held.length !== listed.length || !sameTaxIds(listed, taxIds.sale)) ? taxIds.sale : undefined;
@@ -47,6 +49,5 @@ export async function saveSaleAddress({ source, customerId, seen, sale, taxIds, 
   const address = typed && { billing: { ...filledParts(typed.billing), ...(email ? { email } : {}) }, shipping: filledParts(typed.shipping) };
   // `update` reads the customer again and takes no expected address: a change another till makes between the two reads is overwritten.
   const customer = await source.update(customerId, { ...address, ...(changed && { taxIds: changed, seenTaxIds: held }) });
-  const now = heldTaxIds(customer);
-  return { status: changed && (now.length !== changed.length || !sameOrderEditTaxIds(now, changed)) ? 'kept' : 'saved', customer };
+  return { status: changed && numbers(heldTaxIds(customer)) !== numbers(changed) ? 'kept' : 'saved', customer };
 }

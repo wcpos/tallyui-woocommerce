@@ -953,12 +953,14 @@ test('81u row 33: a refusal names the customer of the press, not the one picked 
   expect(store.update).not.toHaveBeenCalled();
 });
 
-test('81u row 34: an ID the store answered with beside the ones sent counts as seen for the next save', async () => {
+test('81u row 34: an ID the store answered with that was never on the sale is not removed by the next save', async () => {
   const store = storeWith(vera, patch => ({ ...patch, taxIds: [...patch.taxIds ?? [], fr] }));
   mount({ customer: vera, customers: store });
   expect(await saveChange(removeFirst)).toMatchObject(notTaken);
-  await saveChange(removeFirst);
-  expect(store.update.mock.calls.slice(1)).toStrictEqual([['7', { taxIds: [], seenTaxIds: [ref, fr] }]]);
+  expect(await saveChange(removeFirst)).toMatchObject(notOnSale);
+  // This store adds `fr` again on every update, so only the number of updates shows that none removed it.
+  expect(store.update).toHaveBeenCalledTimes(1);
+  expect((await store.get('7'))?.taxIds).toStrictEqual([ref, fr]);
 });
 
 test.each<[string, string, string, string, CustomerTaxId, Partial<ToastItem>, unknown[]]>([

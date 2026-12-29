@@ -7,12 +7,16 @@ const reno: Addresses = { billing: { city: 'Reno', country: 'US', email } };
 const leeds: Addresses = { billing: { city: 'Leeds', country: 'GB', email }, shipping: { city: 'Leeds', country: 'GB' } };
 
 type TaxIdLists = Pick<Customer, 'taxIds' | 'unlistedTaxIds'>;
-/** Runs the save against a store that holds `stored` for customer 7 (null: it has none). `answer`: what its update answers other than it was sent. */
+/** Runs the save against a store that holds `stored` for customer 7 (null: it has none). `answer`: what its update answers other than it was sent.
+ *  Like the connector, a list sent leaves no ID in `unlistedTaxIds`, unless `answer` has one. */
 async function run({ stored, seen = {}, sale, taxIds, answer, live = () => true }: { stored: (Addresses & TaxIdLists) | null; seen?: Addresses; sale?: Addresses;
   taxIds?: { seen: CustomerTaxId[]; sale: CustomerTaxId[] }; answer?: TaxIdLists; live?: () => boolean }) {
   const held: Customer | null = stored && { id: '7', name: 'Ann Lee', email: 'account@example.invalid', ...stored };
   const get = vi.fn(async (_id: string) => held);
-  const update = vi.fn(async (_id: string, { seenTaxIds: _seen, ...patch }: CustomerPatch): Promise<Customer> => ({ ...held!, ...patch, ...answer }));
+  const update = vi.fn(async (_id: string, { seenTaxIds: _seen, ...patch }: CustomerPatch): Promise<Customer> => {
+    const { unlistedTaxIds, ...rest } = held!;
+    return { ...rest, ...(!patch.taxIds && unlistedTaxIds && { unlistedTaxIds }), ...patch, ...answer };
+  });
   const result = await saveSaleAddress({ source: { get, update }, customerId: '7', seen, sale, taxIds, live });
   expect(get.mock.calls).toEqual([['7']]);
   return { result, held, update };
@@ -162,4 +166,17 @@ test('81u row 29: one of two IDs with the same digits that the store did not tak
   const { result, update } = await run({ stored: {}, taxIds: { seen: [], sale }, answer: { taxIds: [{ ...sale[0]!, value: 'DK12345678' }] } });
   expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [] }]]);
   expect(result.status).toBe('kept');
+});
+
+const vat = (value: string, country: string): CustomerTaxId => ({ type: 'eu_vat', value, country });
+test.each<[string, CustomerTaxId[], CustomerTaxId[], string]>([
+  ['row 38: one dropped and another one held with the same digits', [vat('12345678', 'DK'), vat('1234 5678', 'FI')],
+    [vat('DK12345678', 'DK'), vat('LU12345678', 'LU')], 'kept'],
+  ['row 39: the same IDs in another order, as the store writes them', [vat('123 456 789', 'DE'), { type: 'other', value: 'ref-77' }],
+    [{ type: 'other', value: 'REF-77' }, de], 'saved'],
+  ['row 40: the same digits under another type', [digits], [de], 'kept'],
+])('81u the answer is compared one ID to one. %s', async (_, sale, taxIds, status) => {
+  const { result, held, update } = await run({ stored: {}, taxIds: { seen: [], sale }, answer: { taxIds } });
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: sale, seenTaxIds: [] }]]);
+  expect(result).toEqual({ status, customer: { ...held, taxIds } });
 });

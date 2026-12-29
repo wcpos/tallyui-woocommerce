@@ -7,7 +7,7 @@ import { typedAddress, typedOnSale } from '../sale/typed-address';
 import { toast } from '../toast/toast';
 import { customerErrorMessage } from './customer-error';
 import type { CustomerSource } from './customer-source';
-import { heldTaxIds, sameTaxIds, saveSaleAddress, type Addresses } from './save-sale-address';
+import { hasTaxId, heldTaxIds, sameTaxIds, saveSaleAddress, type Addresses } from './save-sale-address';
 
 const WARNINGS = {
   gone: "This customer isn't in the store any more.",
@@ -31,7 +31,7 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
   const run = useRef<object>({});
   useLayoutEffect(() => { if (!order.addresses) run.current = {}; });
   // The customer's own tax ids as this sale last showed them, before any was changed on it. A resumed sale with changed ones has none.
-  // After a save it has the ones the store answered with, and `sent`: the sale's list, when the store took it as it was.
+  // After a save it has the ones the store answered with that were seen before or sent, and `sent`: the sale's list, when the store took it as it was.
   const own = useRef<{ orderId: string; customerId: string; taxIds: CustomerTaxId[]; sent?: CustomerTaxId[] } | null>(null);
   useLayoutEffect(() => {
     const shown = order.customer;
@@ -64,7 +64,8 @@ export function useSaveToCustomer({ source, order, canEdit, who }: {
       if ('customer' in result && sale) sent.current = { ...names, run: pressed, seen: sale };
       // A customer picked again during the save has made a new `own`, and that one stays.
       if ('customer' in result && changed && own.current === before) {
-        own.current = { ...names, taxIds: heldTaxIds(result.customer), ...(result.status === 'saved' && { sent: changed }) };
+        const known = [...shown?.taxIds ?? [], ...changed];
+        own.current = { ...names, taxIds: heldTaxIds(result.customer).filter(id => hasTaxId(known, id)), ...(result.status === 'saved' && { sent: changed }) };
       }
       if (result.status === 'left' || !live()) return;
       const title = 'customer' in result ? `${result.customer.name || result.customer.email} saved` : `${customer.name || customer.email || 'Customer'} not updated`;
