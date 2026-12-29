@@ -7,11 +7,11 @@ import { Button, CameraScanButton, CameraScannerPanel, defaultProductColumns, Pr
 import type { ProductTableColumn } from '@tallyui/components';
 import { catalogueEntries, resolveGridColumns, searchProducts, sortProducts } from '@tallyui/pos';
 import type { CatalogueEntry } from '@tallyui/pos';
-import { catalogueQuery, filtersBeyondShortcut, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
+import { catalogueQuery, fieldShownByLevel, filtersBeyondShortcut, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState } from '../lib/catalogue/catalogue-view-state';
-import { captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, describeQuickFilter, isQuickFilterActive, matchesCatalogueFilters, quickFilterToQueryPatch, useQuickFilters } from '../lib/catalogue/quick-filters';
-import type { CapturedQuickFilter, QuickFilter } from '../lib/catalogue/quick-filters';
+import { captureQuickFilter, catalogueFilterBaseline, catalogueSortValue, describeQuickFilter, isQuickFilterActive, matchesCatalogueFilters, quickFilterToQueryPatch, unshownLimits, useQuickFilters } from '../lib/catalogue/quick-filters';
+import type { CapturedQuickFilter, QuickFilter, QuickFilterCondition } from '../lib/catalogue/quick-filters';
 import { normalizeFilterBarOrder, useFilterBarOrder } from '../lib/catalogue/filter-bar-order';
 import { useHiddenPills } from '../lib/catalogue/filter-bar-pills';
 import type { BuiltInPillId } from '../lib/catalogue/filter-bar-pills';
@@ -33,6 +33,7 @@ import type { BrowsePlace } from './browse-terms-view';
 import { BRANDS_LABEL, BrowseCrumb, BrowseRootGrid, BrowseRootTable, CATEGORIES_LABEL, ParentTermTile, SHORTCUTS_LABEL, TAGS_LABEL } from './browse-terms-view';
 import { CatalogueDisplayOptions, CatalogueSettingsButton } from './catalogue-display-options';
 import { activeConditionLabels, CatalogueFilterChips } from './catalogue-filter-chips';
+import type { UnshownLimits } from './catalogue-filter-chips';
 import { LockedNotice } from './locked-notice';
 import type { TillLock } from '../lib/sale/till-lock';
 import { DrawerSheet } from './drawer-content';
@@ -204,6 +205,7 @@ export function CatalogueView({
     : { ...place, quickFilter: quickFilters.find(qf => qf.id === place.quickFilter.id) ?? place.quickFilter }, [browsing, place, quickFilters]);
   const shortcut = level?.kind === 'shortcut' ? level : null;
   const placeField = level === null ? undefined : field ?? undefined;
+  const crumbField = fieldShownByLevel(level, placeField, filters);
   // The terms count what the baseline lets through: with out-of-stock hidden, only in-stock products.
   const baselineProducts = useMemo(() => products.filter(doc => matchesCatalogueFilters(doc, baseline)), [products, baseline]);
   const terms = useMemo(() => field === null ? [] : browseTerms(baselineProducts, field), [baselineProducts, field]);
@@ -329,9 +331,15 @@ export function CatalogueView({
   // An open shortcut's own values are the place's, not conditions the cashier set.
   const beyond = shortcut ? filtersBeyondShortcut(filters, shortcut) : filters;
   // v2's `active` (filter-bar.tsx:495-503): set filters that differ from the baseline; an open level's place is not one.
-  const filtersOn = Object.entries(beyond).filter(([key, value]) => !(level !== null && key === field) && (Array.isArray(value)
+  const filtersOn = Object.entries(beyond).filter(([key, value]) => key !== crumbField && (Array.isArray(value)
     ? value.length > 0 : value !== undefined && value !== null) && JSON.stringify(value) !== JSON.stringify(baseline[key as keyof typeof baseline])).length;
   const isActive = (qf: QuickFilter) => isQuickFilterActive(qf, queryState, viewState.sort, baseline);
+  const formatMoney = useFormatStoreMoney();
+  // What the row has to show beyond v2's chips; the empty state's sentence names the same limits.
+  const limits: UnshownLimits = {
+    keys: unshownLimits({ filters: beyond, baseline, hidden: hiddenPills, placeField: crumbField, lit: quickFilters.filter(isActive) }), baseline,
+    describe: key => describe({ id: key, type: 'quick', label: '', conditions: [{ field: key, value: filters[key] } as QuickFilterCondition] }),
+  };
   // Dropped as soon as it stops matching, so a pressed quick filter that matches again later does not count as pressed.
   if (query.appliedId !== undefined && !quickFilters.some(qf => qf.id === query.appliedId && isActive(qf))) dispatch({ type: 'pressedStopped' });
   // Like v2, a press replaces the whole filter state, and pressing the active button restores the baseline.
@@ -392,13 +400,13 @@ export function CatalogueView({
           index.tsx:599): the source's field, for a term and All products alike, and for a product drilled
           inside the level. A product drilled from no level only dims it (filter-bar.tsx:508). */}
       <CatalogueFilterChips products={products} filters={filters} onChange={next => dispatch({ type: 'filter', filters: next })} dimmed={drilled !== undefined}
-        placeField={placeField} hidden={hiddenPills}
+        placeField={crumbField} hidden={hiddenPills} limits={limits}
         order={barOrder} renderOther={id => {
           const qf = quickFilters.find(qf => qf.id === id);
           return qf ? <QuickFilterChip quickFilter={qf} active={isActive(qf)} onPress={pressQuickFilter} dimmed={drilled !== undefined} menu={chipMenu} /> : null;
         }}
         menu={{ onHide: id => showPill(id, false), onCustomise: chipMenu.onCustomise }} />
-      {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: shortcut ? 'shortcut' : placeField })} />}
+      {filtersOn >= 2 && <ClearAllButton onPress={() => dispatch({ type: 'clearAll', baseline, keep: shortcut ? 'shortcut' : crumbField })} />}
       {filtersOn >= 1 && <SaveAsButton onPress={() => setCaptured(captureQuickFilter({ ...queryState, search: draft }, baseline, viewState.sort))} />}
     </ScrollView>
     {/* v2 index.tsx:607-610: the panel mounts under the chips, above the products, and keeps scanning after a decode. */}
@@ -419,7 +427,7 @@ export function CatalogueView({
   // v2 counts no products: nothing narrows the baseline (pos/products/index.tsx:361, `!browsePlace && !conditionsOn`).
   const emptyStore = level === null && !conditionsOn;
   const conditions = [...(searching && !shortcut ? [`“${term.trim()}”`] : []), ...activeConditionLabels({
-    products, filters: beyond, order: barOrder, placeField, quickFilters, isActive,
+    products, filters: beyond, order: barOrder, placeField: crumbField, quickFilters, isActive, limits,
     hidden: shortcut ? [...hiddenPills, ...Object.keys(quickFilterToQueryPatch(shortcut.quickFilter).filters)] : hiddenPills,
   })].join(', ');
   const placeCount = level?.kind === 'term' ? terms.find(term => term.id === level.id)?.count : products.length;
@@ -427,15 +435,14 @@ export function CatalogueView({
   // v2's none_match / none_match_in (pos/products/index.tsx:366-376).
   const emptyTitle = emptyStore ? 'No products yet' : conditionsOn && placeCount !== undefined && conditions
     ? `None of the ${placeCount} products${placeName === undefined ? '' : ` in ${placeName}`} match ${conditions}`
-    : 'Nothing here matches the filters';
+    : `Nothing here matches ${(conditionsOn && conditions) || 'the filters'}`;
   const emptyState = <EmptyState kind={emptyStore ? 'empty' : 'no-results'} title={emptyTitle}
     description={emptyStore ? 'Products you add to the store will appear here.' : undefined}
     action={conditionsOn ? { label: 'Clear filters', onPress: clearFilters } : undefined} />;
-  const formatMoney = useFormatStoreMoney();
-  const describe = (quickFilter: QuickFilter) => describeQuickFilter(quickFilter, value => {
+  function describe(quickFilter: QuickFilter): string { return describeQuickFilter(quickFilter, value => {
     const money = moneyFromMajor(value, currency);
     return (money && formatMoney(money)) ?? String(value);
-  });
+  }); }
   // The root in the bar's own order, as v2.
   const shortcuts = viewState.browseBy !== 'shortcuts' ? [] : barOrder.flatMap(id => quickFilters.filter(qf => qf.id === id))
     .map(quickFilter => ({ quickFilter, description: describe(quickFilter) }));

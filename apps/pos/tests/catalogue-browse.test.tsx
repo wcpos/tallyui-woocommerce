@@ -442,7 +442,7 @@ test('inside a tag level the place field does not count toward Clear all or name
   expect(within(screen.getByTestId('catalogue-chip-row')).queryByTestId('filter-bar-clear-all')).toBeNull();
   const title = screen.getByTestId('no-data-message-title').textContent;
   expect(title).toBe('None of the 1 products in Hot match In Stock, On Sale, Sale picks');
-  expect(title).not.toMatch(/match.*Hot|Tag/);
+  expect(title).not.toMatch(/Hot,|Tag/);
 });
 
 test('Clear all inside a tag level keeps the place field and the crumb', () => {
@@ -454,6 +454,7 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   fireEvent.click(screen.getByTestId('quick-filter-simple-sale'));
   const clear = within(screen.getByTestId('catalogue-chip-row')).queryByTestId('filter-bar-clear-all');
   expect(clear).not.toBeNull();
+  expect(productTiles()).toEqual([]);
   fireEvent.click(clear!);
   expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
