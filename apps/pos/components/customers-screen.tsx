@@ -300,7 +300,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         <TableSurface testID="customers-table-surface"><ListErrorBoundary resetKey={`${query}:${searching}`}>{body}</ListErrorBoundary></TableSurface>
         {/* The store's count of every match, when it gives one (v2 data-table/footer.tsx:58-63). */}
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching || more === 'loading'} onSync={retry} /></CaptionRowInset> : null}
-        {adding ? <AddCustomerDialog source={source} onClose={() => { setAdding(false); retry(); }} /> : null}
+        {adding ? <AddCustomerDialog source={source} defaultCountry={defaultCountry} onClose={() => { setAdding(false); retry(); }} /> : null}
         {/* Every save starts a new generation: the store may have moved the customer, and an answer on its way may hold the old values. */}
         {editing && source?.update ? <EditCustomerDialog customer={editing} update={source.update} defaultCountry={defaultCountry}
           onClose={() => setEditing(null)} onSaved={saved => { setResults(rows => rows.map(old => old.id === saved.id ? saved : old)); load(); }} /> : null}

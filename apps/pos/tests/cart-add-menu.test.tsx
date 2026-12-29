@@ -546,7 +546,8 @@ test('Add new customer requires an email, omits empty fields, toasts and attache
   fireEvent.change(form().getByPlaceholderText('Last name'), { target: { value: '  ' } });
   submit();
   await waitFor(() => expect(screen.queryByTestId('customer-form')).toBeNull());
-  expect(customers.create).toHaveBeenCalledExactlyOnceWith({ email: 'gee@example.invalid', firstName: 'Gee' });
+  expect(customers.create).toHaveBeenCalledExactlyOnceWith({ email: 'gee@example.invalid', firstName: 'Gee',
+    billing: { firstName: 'Gee', email: 'gee@example.invalid' }, shipping: { firstName: 'Gee' } });
   expect(within(screen.getByTestId('success-toast')).getByText('Gee Four saved')).not.toBeNull();
   expect(chip()).toBe('Customer: Gee Four');
 }, 20_000);

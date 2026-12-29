@@ -1,10 +1,15 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { View } from 'react-native';
-import type { CustomerSummary } from '@tallyui/pos';
-import { Button, CustomerForm, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Loader, Text } from '@tallyui/components';
+import { shipsToBilling, toCustomerInput } from '@tallyui/pos';
+import type { CustomerEditValues, CustomerSummary } from '@tallyui/pos';
+import type { CustomerAddress } from '@tallyui/core';
+import { Button, CustomerForm, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, Loader, Text } from '@tallyui/components';
+import type { AddressEditorValue } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { saleCustomer } from '../lib/customers/sale-customer';
+import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
 import { toast } from '../lib/toast/toast';
 import { INVALID_EMAIL_MESSAGE, isValidEmail } from '../lib/receipts/receipt-emails';
 
@@ -13,28 +18,52 @@ export interface AddCustomerDialogProps {
   onClose(): void;
   /** v2 pos/cart/add-customer.tsx: the cart's Add new customer attaches the saved customer to the order. */
   onCreated?(customer: CustomerSummary): void;
+  /** The store's base country, where a new address starts. */
+  defaultCountry?: string;
+}
+
+/** The billing address as the form draws and saves it. WooCommerce has one phone and one company for a customer, so
+ *  `values.billing` holds neither: the fields at the top are the only copies. */
+const drawnBilling = ({ billing, phone, company }: CustomerEditValues): CustomerAddress | undefined =>
+  billing && { ...billing, ...(phone ? { phone } : {}), ...(company ? { company } : {}) };
+
+function withAddresses(values: CustomerEditValues, next: AddressEditorValue): CustomerEditValues {
+  if (!next.billing) return { ...values, ...next };
+  if (!values.billing) {
+    // Add reports the country only: the phone and company at the top stay.
+    const added = { ...values, ...next };
+    // The library now reads once if it says "Same as billing", so a shipping address that matches must not stay behind that line.
+    return shipsToBilling(added.shipping, drawnBilling(added)) ? { ...added, shipping: undefined } : added;
+  }
+  const { phone = '', company = '', ...billing } = next.billing;
+  return { ...values, ...next, phone, company, billing };
 }
 
 // v2 packages/core/src/screens/main/customers/add.tsx, and the cart + menu's add-customer.tsx (with onCreated).
-export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDialogProps): JSX.Element {
-  const [values, setValues] = useState({ firstName: '', lastName: '', email: '', phone: '', address: '' });
+export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry }: AddCustomerDialogProps): JSX.Element {
+  // `shipping` undefined is "Same as billing".
+  const [values, setValues] = useState<CustomerEditValues>({ firstName: '', lastName: '', email: '', phone: '', company: '' });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   async function save() {
     if (savingRef.current) return;
     const email = values.email.trim();
     // v2 customer-form.tsx:39 `email: z.string().email()`: zod 4 rejects "" and non-addresses with one copy.
     if (!isValidEmail(email)) { setError(INVALID_EMAIL_MESSAGE); return; }
-    const firstName = values.firstName.trim(), lastName = values.lastName.trim(), phone = values.phone.trim();
     setError(undefined);
     try {
       savingRef.current = true; setSaving(true);
-      const created = await source.create({ email, ...(firstName ? { firstName } : {}),
-        ...(lastName ? { lastName } : {}), ...(phone ? { phone } : {}) });
+      const trimmed = { ...values, email, firstName: values.firstName.trim(), lastName: values.lastName.trim(),
+        phone: values.phone.trim(), company: values.company?.trim() };
+      const created = await source.create(toCustomerInput({ ...trimmed, billing: drawnBilling(trimmed) }));
       toast({ type: 'success', title: `${created.name || email} saved` });
-      onCreated?.({ id: created.id, name: created.name, ...(created.email ? { email: created.email } : {}) });
+      // Too late: another sale may be open by now, and onClose would close what the menu has opened since.
+      if (onCreated && !mounted.current) return;
+      onCreated?.(saleCustomer(created));
       onClose();
     } catch (cause) {
       savingRef.current = false; setSaving(false);
@@ -56,8 +85,13 @@ export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDia
             <Text testID="customer-form-error-email" className="text-muted-foreground">{'\u2022'} email: {error}</Text>
           </View>
         ) : null}
-        <CustomerForm testID="customer-form" values={values} onChangeField={(field, value) => setValues(v => ({ ...v, [field]: value }))}
-          showAddress={false} />
+        <DialogBody testID="customer-form-body" keyboardShouldPersistTaps="handled">
+          {/* `address` is the library's free-text field, which `addresses` replaces. */}
+          <CustomerForm testID="customer-form" values={{ ...values, address: '' }} showCompany
+            onChangeField={(field, value) => setValues(v => ({ ...v, [field]: value }))}
+            addresses={{ billing: drawnBilling(values), shipping: values.shipping }} onChangeAddresses={next => setValues(v => withAddresses(v, next))}
+            countries={WOO_COUNTRY_OPTIONS} statesFor={wooStatesFor} defaultCountry={defaultCountry} />
+        </DialogBody>
         <DialogFooter>
           <Button testID="customer-form-close" variant="outline" onPress={onClose}><Text>Cancel</Text></Button>
           {/* v2 packages/core/src/screens/main/customers/add.tsx:95-105 and pos/cart/add-customer.tsx:158-168;
