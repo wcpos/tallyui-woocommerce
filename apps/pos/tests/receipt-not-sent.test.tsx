@@ -59,6 +59,14 @@ test('no omissions at version 14, before sending or while awaiting the store', (
   expect(notSentLines(undefined)).toEqual([]);
 });
 
+test('81t row 25: tax ids removed from the sale have their own line, which is not the one for ids that were not sent', () => {
+  const plain: PosOrder = { ...sale, sentVersion: 7, meta: [], lines: [{ ...line, id: 'a', name: 'Tea', sku: '' }] };
+  const changed = { customerId: '7', id: '7', taxIdSource: 'sale' as const };
+  expect(notSentLines({ ...plain, customer: changed })).toEqual(["The tax IDs removed from this sale couldn't be removed from the store's order."]);
+  expect(notSentLines({ ...plain, customer: { ...changed, taxIds: sale.customer!.taxIds } })).toEqual([extras[0]]);
+  expect(notSentLines({ ...plain, sentVersion: 14, customer: changed })).toEqual([]);
+});
+
 const address = { country: 'DE', city: 'Bonn' };
 const addressCouponLine = "The address on this sale couldn't be sent to the store, because the sale has a coupon.";
 const codeOnly = { code: 'save', couponId: '301', discountMinor: 50, discountTaxMinor: 0 };
