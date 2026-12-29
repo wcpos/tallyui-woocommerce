@@ -8,6 +8,10 @@ export const typedAddress = ({ addresses, addressSource }: Pick<Order, 'addresse
 export const typedOnSale = (order: Pick<Order, 'addresses' | 'addressSource'> & { customer?: Pick<NonNullable<Order['customer']>, 'taxIdSource'> | null }): boolean =>
   typedAddress(order) || order.customer?.taxIdSource === 'sale';
 
+/** … or marked it tax exempt. Not in typedOnSale: a mark alone is no reason to refuse opening a parked sale. */
+export const clearable = (order: Parameters<typeof typedOnSale>[0] & Pick<Order, 'taxExempt'>): boolean =>
+  typedOnSale(order) || order.taxExempt === true;
+
 /** Beside its address the sale holds a fee, a shipping line, a discount, a coupon or a note. */
 export const moreThanAddress = ({ fees, shipping, discounts, coupons, note }: Pick<Order, 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note'>): boolean =>
   [fees, shipping, discounts, coupons].some(entries => !!entries?.length) || !!note.trim();

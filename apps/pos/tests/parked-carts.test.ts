@@ -47,9 +47,9 @@ function orderFixture(withOrderDiscount = false) {
 
 function restore(parked?: ParkedCart, catalogue = products, orderCreate = 2, customer?: ParkedCart['customer'], taxContextFor?: ReturnType<typeof saleTaxContexts>,
   { pricesIncludeTax = false, rate = 0, preventOverselling = false, currency = 'USD', customLineFacts = undefined as ServerCapabilities['customLineFacts'],
-    customerTaxIdsCopied = undefined as ServerCapabilities['customerTaxIdsCopied'] } = {}) {
+    customerTaxIdsCopied = undefined as ServerCapabilities['customerTaxIdsCopied'], taxExempt = undefined as boolean | undefined } = {}) {
   const { result } = renderHook(() => useSale({ currency, preventOverselling }, {
-    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts, customerTaxIdsCopied }, taxContextFor,
+    registerId: 'web', cashierRef: '2', capabilities: { orderCreate, customLineFacts, customerTaxIdsCopied, taxExempt }, taxContextFor,
     stockFor: preventOverselling ? id => traits.getStock(catalogue.find(product => String(product.id) === id)!) : undefined,
   }), {
     wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, {
@@ -284,13 +284,13 @@ test.each<[string, NonNullable<Customer>, string | null]>([
   }
 });
 
-test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v9 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v10 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(9);
+    expect(parkedCartSchema.version).toBe(10);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -473,7 +473,7 @@ test('a v4 cart migrates to v5 unchanged and resumes at the current catalogue pr
 });
 
 test('migrates a v0 cart unchanged, without a customer, after reopening the database', async () => {
-  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses'>> = {
+  const v0Schema: RxJsonSchema<Omit<ParkedCart, 'customer' | 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses' | 'taxExempt'>> = {
     version: 0, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -579,7 +579,7 @@ test('parks and restores a fee, shipping and a custom line with an equal total',
 });
 
 test('migrates a v1 cart unchanged and restores it', async () => {
-  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses'>> = {
+  const v1Schema: RxJsonSchema<Omit<ParkedCart, 'fees' | 'shipping' | 'coupons' | 'note' | 'currency' | 'addresses' | 'taxExempt'>> = {
     version: 1, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 64 },
@@ -964,7 +964,7 @@ test('a flagged item the sale will not put back is reported, and the next line f
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
 });
 
-test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
+test('a v5 cart with a custom line migrates to v10 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
   delete v5Schema.properties.addresses;
@@ -987,7 +987,7 @@ test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
   } finally {
@@ -995,7 +995,7 @@ test('a v5 cart with a custom line migrates to v9 unchanged', async () => {
   }
 });
 
-test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and restores', async () => {
+test('#626: a v6 cart whose customer has addresses migrates to v10 unchanged and restores', async () => {
   const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v6Schema.version = 6;
   delete v6Schema.properties.addresses;
@@ -1016,7 +1016,7 @@ test('#626: a v6 cart whose customer has addresses migrates to v9 unchanged and 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     const { order, problems } = restore(carts[0].toJSON() as ParkedCart);
@@ -1261,14 +1261,14 @@ test('81tb row 11: a customer refused at resume takes the typed ids along, and o
   expect(writes).toBe(0);
 });
 
-test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async () => {
+test("a v8 cart with the customer's own tax ids migrates to v10 unchanged", async () => {
   const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v8Schema.version = 8;
   delete v8Schema.properties.customer.properties.taxIdSource;
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_typed_ids_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, taxIds } });
-  const { 9: _, ...toV8 } = parkedCartMigrationStrategies;
+  const { 9: _, 10: __, ...toV8 } = parkedCartMigrationStrategies;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({ parked_carts: { schema: v8Schema, migrationStrategies: toV8 } });
   await old.parked_carts.insert(parked);
@@ -1284,7 +1284,7 @@ test("a v8 cart with the customer's own tax ids migrates to v9 unchanged", async
   }
 });
 
-test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async () => {
+test('a v7 cart migrates to v10 unchanged, and v10 stores typed addresses', async () => {
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
   delete v7Schema.properties.addresses;
@@ -1304,13 +1304,93 @@ test('a v7 cart migrates to v9 unchanged, and v9 stores typed addresses', async 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(9);
+    expect(parked_carts.schema.version).toBe(10);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     for (const typed of [parkCart(typedSale(undefined, bonn)), parkCart(typedSale({ ...gee, billing }))]) {
       await parked_carts.insert(typed);
       expect((await parked_carts.findOne(typed.id).exec())!.toJSON()).toStrictEqual(typed);
     }
+  } finally {
+    await db.remove();
+  }
+});
+
+const EXEMPT_LOST = 'This sale was tax exempt, and that could not be brought back, so tax is charged again. Turn on Tax exempt in Order details if the store still takes it.';
+const exemptStore = { rate: 100000, taxExempt: true };
+/** Espresso 3.00, a fee of 5.00 and a custom line of 3.00: 12.10 with 10 % tax, 11.00 exempt. */
+function chargedSale(exempt: boolean) {
+  const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => { result.current.addFee({ name: 'Service', amountMinor: 500 }); });
+  act(() => { result.current.addCustomLine({ name: 'Gift wrap', priceMinor: 300 }); });
+  expect(result.current.order.totalMinor).toBe(1210);
+  if (!exempt) return result.current.order;
+  act(() => { expect(result.current.setTaxExempt(true)).toBe(true); });
+  expect(result.current.order.totalMinor).toBe(1100);
+  return result.current.order;
+}
+
+test('85 row 18: an exempt sale parks, is stored and comes back exempt at its total', async () => {
+  const parked = await stored(parkCart(chargedSale(true)));
+  expect(parked.taxExempt).toBe(true);
+  const { order, problems } = restore(parked, products, 14, undefined, undefined, exemptStore);
+  expect(problems).toEqual([]);
+  expect(order.taxExempt).toBe(true);
+  expect(order.totalMinor).toBe(1100);
+  expect(parked.totalMinor).toBe(1100);
+});
+
+test('85 row 19: a taxed sale is stored without the mark, and its restore does not ask for it', async () => {
+  for (const exempt of [true, false]) {
+    const parked = await stored(parkCart(chargedSale(exempt)));
+    expect('taxExempt' in parked).toBe(exempt);
+    const { result } = restore(undefined, products, 14, undefined, undefined, exemptStore);
+    const asked: boolean[] = [];
+    const counting = () => ({ ...result.current, setTaxExempt: (on: boolean) => { asked.push(on); return result.current.setTaxExempt(on); } });
+    const steps = restoreCart(counting(), parked, products, traits, 'USD');
+    let step: IteratorResult<void, string[]>;
+    do act(() => { step = steps.next(counting()); }); while (!step!.done);
+    expect(step!.value).toEqual([]);
+    expect(asked).toEqual(exempt ? [true] : []);
+    expect(result.current.order.totalMinor).toBe(exempt ? 1100 : 1210);
+  }
+});
+
+test('85 row 20: a store that no longer takes it gets the sale back taxed, and the cashier is told', async () => {
+  const parked = await stored(parkCart(chargedSale(true)));
+  const { order, problems } = restore(parked, products, 14, undefined, undefined, { rate: 100000 });
+  expect(problems).toEqual([EXEMPT_LOST]);
+  expect('taxExempt' in order).toBe(false);
+  expect(order.totalMinor).toBe(1210);
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso', 'Gift wrap']);
+  expect(order.fees?.map(fee => fee.name)).toEqual(['Service']);
+});
+
+test('85 row 22: a v9 cart migrates to v10 unchanged and restores taxed', async () => {
+  const v9Schema = JSON.parse(JSON.stringify(parkedCartSchema));
+  v9Schema.version = 9;
+  delete v9Schema.properties.taxExempt;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: 'parked_tax_exempt_migration', multiInstance: false, storage };
+  const parked = parkCart(chargedSale(false));
+  const { 10: _, ...toV9 } = parkedCartMigrationStrategies;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({ parked_carts: { schema: v9Schema, migrationStrategies: toV9 } });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  try {
+    const { parked_carts } = await db.addCollections({
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    expect(parked_carts.schema.version).toBe(10);
+    const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
+    expect(cart).toStrictEqual(parked);
+    const { order, problems } = restore(cart, products, 14, undefined, undefined, exemptStore);
+    expect(problems).toEqual([]);
+    expect('taxExempt' in order).toBe(false);
+    expect(order.totalMinor).toBe(1210);
   } finally {
     await db.remove();
   }

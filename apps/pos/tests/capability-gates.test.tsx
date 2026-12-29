@@ -36,7 +36,7 @@ const wooSettings: StoreSettings = { ...noTaxSettings, taxRounding: { granularit
 const customers: CustomerSource = { search: vi.fn<CustomerSource['search']>().mockResolvedValue([]), create: vi.fn<CustomerSource['create']>() };
 
 const SELLING = { discounts: 'apply_woocommerce_pos_discounts', prices: 'edit_woocommerce_pos_prices', coupons: 'apply_woocommerce_pos_coupons',
-  customLines: 'add_woocommerce_pos_custom_lines', voids: 'void_woocommerce_pos_sales' };
+  customLines: 'add_woocommerce_pos_custom_lines', voids: 'void_woocommerce_pos_sales', taxes: 'edit_woocommerce_pos_taxes' };
 /** A cashier on WCPOS 2.1.0 with every selling permission but `missing`. */
 const without = (...missing: (keyof typeof SELLING)[]): CashierCapabilities => ({ known: true, registry: true,
   granted: Object.entries(SELLING).filter(([name]) => !missing.includes(name as keyof typeof SELLING)).map(([, capability]) => capability) });

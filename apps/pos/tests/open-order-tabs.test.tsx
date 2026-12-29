@@ -133,6 +133,7 @@ test.each<[string, Partial<OpenOrderTabsCurrent>, number]>([
   ['a typed address emptied again', { customer: { name: 'Gee Four' }, addresses: {}, addressSource: 'entered' }, 0],
   ['an entered address with only an empty country', { addresses: { billing: { country: '' } }, addressSource: 'entered' }, 0],
   ['a customer', { customer: { name: 'Gee Four' } }, 0],
+  ['the tax exempt mark', { taxExempt: true }, 1],
   ['tax ids typed for the sale', { customer: { name: 'Gee Four', taxIdSource: 'sale' } }, 1],
   ["a customer's own tax ids", { customer: { name: 'Gee Four', taxIdSource: 'customer' } }, 0],
   ["a customer's own address", { customer: { name: 'Gee Four' }, addresses: { billing: { country: 'DE' } }, addressSource: 'customer' }, 0],

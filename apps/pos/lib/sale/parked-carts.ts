@@ -23,6 +23,8 @@ export interface ParkedCart {
   fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
   /** Typed on the sale; `{}` is a customer whose addresses were cleared for it. */
   addresses?: { billing?: CustomerAddress; shipping?: CustomerAddress };
+  /** The cashier took the tax off this sale. */
+  taxExempt?: true;
   note?: string;
   coupons?: string[];
   currency?: string;
@@ -32,11 +34,12 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 9, primaryKey: 'id', type: 'object',
+  version: 10, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
     note: { type: 'string' },
+    taxExempt: { type: 'boolean' },
     customer: {
       type: 'object', properties: {
         id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, billing: addressSchema, shipping: addressSchema,
@@ -107,8 +110,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v6 customers have no tax ids.
 // v7 carts have no entered addresses.
 // v8 customers have no taxIdSource: their tax ids are their own.
+// v9 carts have no taxExempt, and they restore taxed.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -137,6 +141,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
     id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
     ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
     ...(order.addresses && order.addressSource === 'entered' ? { addresses: parkedAddresses(order.addresses) } : {}),
+    ...(order.taxExempt ? { taxExempt: true as const } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
       regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
@@ -169,7 +174,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
   'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote' |
-  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds'>;
+  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds' | 'setTaxExempt'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -317,9 +322,15 @@ export function* restoreCart(
   const typed = parked.addresses;
   if (typed && (typed.billing || typed.shipping || sale.order.customer)
     && !(sale.order.addressSource === 'entered' && deepEqual(sale.order.addresses, typed))) {
-    if (sale.setAddresses(typed.billing, typed.shipping)) yield;
+    if (sale.setAddresses(typed.billing, typed.shipping)) sale = yield;
     // Not refusal(): it reads sale.error of the render before this call.
     else problems.push('The address on this sale could not be brought back. Enter it again with the address pin beside the customer.');
+  }
+  // After the addresses, and before the caller's coupons: on a store that takes no coupon on an exempt sale, the coupon is the one
+  // refused and named, not the exemption.
+  if (parked.taxExempt) {
+    if (sale.setTaxExempt(true)) yield;
+    else problems.push('This sale was tax exempt, and that could not be brought back, so tax is charged again. Turn on Tax exempt in Order details if the store still takes it.');
   }
   return problems;
 }

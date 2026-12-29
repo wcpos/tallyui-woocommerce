@@ -50,7 +50,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { typedOnSale } from '../lib/sale/typed-address';
+import { clearable } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -318,7 +318,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const phoneLayout = !split;
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
-  const canStartNew = cartChords && (hasLines || typedOnSale(sale.order));
+  const canStartNew = cartChords && (hasLines || clearable(sale.order));
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
@@ -524,7 +524,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
               onSelect={resume} onClose={() => setListOpen(false)} onError={sayAtTill} leaving={!listOpen} />} listOpen={listOpen} />
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}
             note={sale.order.note} onNoteChange={sale.setNote} onVoid={voidOffered ? voiding.voidSale : undefined}
-            onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined} />
+            onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined}
+            taxExempt={{ sale, canEdit: selling.canEditTaxes }} />
           <OpenSaleReceipt open={billOpen} onClose={() => setBillOpen(false)} side={viewState.position} order={sale.order}
             config={{ storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined }} />
         </>

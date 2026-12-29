@@ -125,6 +125,7 @@ const SELLING = {
   canApplyCoupons: 'apply_woocommerce_pos_coupons',
   canAddCustomLines: 'add_woocommerce_pos_custom_lines',
   canVoidSales: 'void_woocommerce_pos_sales',
+  canEditTaxes: 'edit_woocommerce_pos_taxes',
 };
 /** Every selling gate, open where `open` says so. */
 const gates = (open: (gate: string) => boolean) => Object.fromEntries(Object.keys(SELLING).map(gate => [gate, open(gate)]));
