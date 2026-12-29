@@ -36,6 +36,7 @@ const props: CatalogueViewProps = {
   storeName: stores[0].name, cashierName: 'Paul', status: 'ready', onSignOut: () => {},
 };
 
+const ROOT = ['browse-all-products', 'browse-term-25', 'browse-term-27'];
 const termIds = () => screen.getAllByTestId(/^browse-(all-products|term-\d+)$/).map(node => node.getAttribute('data-testid'));
 const productTiles = () => screen.queryAllByTestId(/^product-tile-\d+$/).map(node => node.getAttribute('data-testid'));
 const productRows = () => screen.queryAllByTestId(/^product-row-\d+$/).map(node => node.getAttribute('data-testid'));
@@ -81,16 +82,74 @@ test('All products opens every product under the crumb Categories › All produc
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesAll products');
 });
 
-test('a search inside a level applies within the level, and Browse by stays in it', async () => {
+test('a search inside a level looks in every product, and clearing it brings the root back', async () => {
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   search('T-Shirt');
-  await screen.findByTestId('browse-level-empty');
+  await waitFor(() => expect(productTiles()).toEqual(['product-tile-102']));
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  search('');
+  await waitFor(() => expect(termIds()).toEqual(ROOT));
   expect(productTiles()).toEqual([]);
-  expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
-  search('Espresso');
-  await waitFor(() => expect(productTiles()).toEqual(['product-tile-80']));
-  expect(footer()).toBe('Showing 1 of 3');
+});
+
+test('a scanned code that becomes a search inside a level looks in every product', () => {
+  const onScan = vi.fn(() => 'search' as const);
+  render(<CatalogueView {...props} onScan={onScan} />);
+  fireEvent.click(screen.getByTestId('browse-term-27'));
+  search('COF-ESP');
+  fireEvent.keyDown(screen.getByPlaceholderText('Search products'), { key: 'Enter' });
+  expect(onScan).toHaveBeenCalledWith('COF-ESP');
+  expect(productTiles()).toEqual(['product-tile-80']);
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+});
+
+const wideWindow = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+
+// The keyboard stays with the input only while the page keeps the same input.
+test.each([['grid', 'window'], ['table', 'window'], ['grid', 'phone'], ['table', 'phone']] as const)(
+  'the %s on a %s keeps the search input and its focus when a search leaves the root and when it is cleared', async (view, size) => {
+    if (size === 'window') wideWindow();
+    render(<CatalogueView {...props} viewState={{ ...CATALOGUE_VIEW_DEFAULTS, view }} onViewStateChange={() => {}} />);
+    const input = screen.getByTestId('catalogue-search');
+    const kept = () => {
+      expect(screen.getByTestId('catalogue-search')).toBe(input);
+      expect(document.activeElement).toBe(input);
+    };
+    input.focus();
+    search('Cold');
+    await screen.findByTestId(`product-${view === 'grid' ? 'tile' : 'row'}-84`);
+    kept();
+    search('');
+    await waitFor(() => expect(termIds()).toEqual(ROOT));
+    kept();
+  });
+
+test.each([['grid', 'window'], ['table', 'window'], ['grid', 'phone'], ['table', 'phone']] as const)(
+  'the %s on a %s keeps the search input and its focus when a search leaves a level', async (view, size) => {
+    if (size === 'window') wideWindow();
+    render(<CatalogueView {...props} viewState={{ ...CATALOGUE_VIEW_DEFAULTS, view }} onViewStateChange={() => {}} />);
+    fireEvent.click(screen.getByTestId('browse-term-25'));
+    const input = screen.getByTestId('catalogue-search');
+    input.focus();
+    search('T-Shirt');
+    await screen.findByTestId(`product-${view === 'grid' ? 'tile' : 'row'}-102`);
+    expect(screen.getByTestId('catalogue-search')).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  });
+
+test.each(['grid', 'table'] as const)('in a window the %s has its search in the window head, 8 round it over the root and the table', view => {
+  wideWindow();
+  render(<CatalogueView {...props} viewState={{ ...CATALOGUE_VIEW_DEFAULTS, view }} onViewStateChange={() => {}} />);
+  const head = (classes: string[]) => {
+    expect(classesOf('catalogue-window-head')).toEqual(classes);
+    expect(screen.getByTestId('catalogue-window-head').contains(screen.getByTestId('catalogue-search'))).toBe(true);
+    expect(screen.getByTestId('register-products').contains(screen.getByTestId('catalogue-search'))).toBe(false);
+  };
+  head(['gap-2', 'px-3', 'py-2']);
+  fireEvent.click(screen.getByTestId('browse-term-25'));
+  head(view === 'grid' ? ['px-3', 'pt-2'] : ['gap-2', 'px-3', 'py-2']);
 });
 
 test('the table view shows the term rows at the root, and a row opens the level as a table', () => {
@@ -286,16 +345,74 @@ test('switching from Categories to Tags in Product settings drops the category l
   expect(productTiles()).toEqual([]);
 });
 
-test('a quick filter applies inside a level, and pressing it again restores the baseline and drops the level', () => {
-  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'sale', type: 'quick', label: 'Sale', conditions: [{ field: 'on_sale', value: true }] }]));
+const saveSale = (...more: object[]) => localStorage.setItem(QUICK_FILTERS_KEY,
+  JSON.stringify([{ id: 'sale', type: 'quick', label: 'Sale', conditions: [{ field: 'on_sale', value: true }, ...more] }]));
+
+test.each([['Coffee', 25], ['Merch', 27]])('a quick filter inside %s looks in every product, and pressed again it brings the root back', (_name, id) => {
+  saveSale();
+  render(<CatalogueView {...props} />);
+  fireEvent.click(screen.getByTestId(`browse-term-${id}`));
+  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  expect(productTiles()).toEqual(['product-tile-84']);
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  expect(termIds()).toEqual(ROOT);
+});
+
+test('a quick filter inside All products stays there, pressed once and again', () => {
+  saveSale();
+  render(<CatalogueView {...props} />);
+  fireEvent.click(screen.getByTestId('browse-all-products'));
+  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  expect(productTiles()).toEqual(['product-tile-84']);
+  expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesAll products');
+  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesAll products');
+  expect(productTiles()).toEqual(['product-tile-84', 'product-tile-80', 'product-tile-102']);
+});
+
+test('the On sale pill narrows the open level and keeps it', () => {
+  render(<CatalogueView {...props} />);
+  fireEvent.click(screen.getByTestId('browse-term-25'));
+  fireEvent.click(screen.getByTestId('filter-pill-on_sale'));
+  expect(productTiles()).toEqual(['product-tile-84']);
+  expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
+});
+
+test('a quick filter that names the open level keeps it, and a search then closes the level and shows its term in the pill', async () => {
+  saveSale({ field: 'categories', value: [25] });
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   fireEvent.click(screen.getByTestId('quick-filter-sale'));
   expect(productTiles()).toEqual(['product-tile-84']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('CategoriesCoffee');
-  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  search('T-Shirt');
+  await waitFor(() => expect(productTiles()).toEqual([]));
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
-  expect(termIds()).toEqual(['browse-all-products', 'browse-term-25', 'browse-term-27']);
+  expect(screen.getByTestId('filter-pill-categories').textContent).toBe('Coffee');
+  expect(screen.getByTestId('filter-pill-remove-categories')).toBeTruthy();
+  search('');
+  await waitFor(() => expect(productTiles()).toEqual(['product-tile-84']));
+  expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
+  expect(screen.getByTestId('quick-filter-sale').getAttribute('aria-pressed')).toBe('true');
+});
+
+// Price has no pill: only the quick filter's chip tells the cashier why Cold Brew (4) is not there.
+test('a quick filter with a highest price, pressed in the level it names, lights again when a search is cleared', async () => {
+  localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([{ id: 'cheap', type: 'quick', label: 'Cheap coffee',
+    conditions: [{ field: 'categories', value: [25] }, { field: 'price', value: { max: 3 } }] }]));
+  render(<CatalogueView {...props} />);
+  const lit = () => screen.getByTestId('quick-filter-cheap').getAttribute('aria-pressed');
+  fireEvent.click(screen.getByTestId('browse-term-25'));
+  fireEvent.click(screen.getByTestId('quick-filter-cheap'));
+  expect(lit()).toBe('true');
+  search('Espresso');
+  await waitFor(() => expect(lit()).toBe('false'));
+  expect(productTiles()).toEqual(['product-tile-80']);
+  search('');
+  await waitFor(() => expect(lit()).toBe('true'));
+  expect(productTiles()).toEqual(['product-tile-80']);
 });
 
 test('a quick filter at the root shows the products it matches, not the tiles', () => {
@@ -341,15 +458,15 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   fireEvent.click(clear!);
   expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.getByTestId('products-breadcrumb').textContent).toBe('TagsHot');
-  // With the level closed, only the filter can limit the products.
+  // Outside the level only the kept field still narrows the products.
   fireEvent.click(screen.getByTestId('products-breadcrumb-back'));
-  expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Hot');
   expect(productTiles()).toEqual(['product-tile-80']);
+  expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Hot');
+  expect(screen.getByTestId('filter-pill-remove-tags')).toBeTruthy();
 });
 
 const saveQuick = (conditions: object[], sort?: object) => localStorage.setItem(QUICK_FILTERS_KEY,
   JSON.stringify([{ id: 'one', type: 'quick', label: 'One', conditions, ...(sort ? { sort } : {}) }]));
-const ROOT = ['browse-all-products', 'browse-term-25', 'browse-term-27'];
 
 test.each([
   ["the settings' own sort", [], { field: 'name', dir: 'asc' }],

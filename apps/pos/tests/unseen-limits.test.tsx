@@ -48,6 +48,7 @@ const limit = (field: string) => screen.queryByTestId(`filter-limit-${field}`);
 const limits = () => screen.queryAllByTestId(/^filter-limit-(?!remove-)/).map(node => node.textContent);
 const tiles = () => screen.queryAllByTestId(/^product-tile-\d+$/).map(node => Number(node.getAttribute('data-testid')!.slice(13))).sort((a, b) => a - b);
 const crumb = () => screen.getByTestId('products-breadcrumb').textContent;
+const levelClosed = () => screen.queryByTestId('products-breadcrumb') === null;
 const lit = (id: string) => screen.getByTestId(`quick-filter-${id}`).getAttribute('aria-pressed');
 const search = (text: string) => fireEvent.change(screen.getByPlaceholderText('Search products'), { target: { value: text } });
 
@@ -180,32 +181,31 @@ test('with a product open the chip is dimmed and has no ×', () => {
   expect(screen.queryByTestId('filter-limit-remove-price')).toBeNull();
 });
 
-test.each([['on the bar', []], ['switched off', ['categories']]])('"All products" does not name a category, so its filter is a lit pill with an ×, with the pill %s', (_, hidden) => {
+test.each([['on the bar', []], ['switched off', ['categories']]])('a quick filter with a category closes "All products", and its category is a lit pill with an ×, with the pill %s', (_, hidden) => {
   open({ hidden, browseBy: 'categories' });
   press('browse-all-products');
   press('quick-filter-sale');
+  expect(levelClosed()).toBe(true);
   press('filter-pill-on_sale');
   expect(pill('categories')!.textContent).toBe('Coffee');
   expect(tiles()).toEqual([80, 84]);
 
   press('filter-pill-remove-categories');
-  expect(tiles()).toEqual([80, 84, 93, 102]);
-  expect(crumb()).toBe('CategoriesAll products');
-  // With no category in force the level folds its own pill again, as v2, also one that is on the bar.
-  expect(pill('categories')).toBeNull();
+  expect(screen.queryByTestId('browse-term-25')).not.toBeNull();
+  expect(tiles()).toEqual([]);
 });
 
-test("a category other than the open level's is a lit pill, and its × gives the level's products back", () => {
+test('a quick filter for another category closes the open one, and its category is a lit pill with an ×', () => {
   open({ hidden: ['categories'], browseBy: 'categories' });
   press('browse-term-25');
   press('quick-filter-merch');
+  expect(levelClosed()).toBe(true);
   press('filter-pill-on_sale');
-  expect(crumb()).toBe('CategoriesCoffee');
   expect(pill('categories')!.textContent).toBe('Merch');
-  expect(tiles()).toEqual([]);
+  expect(tiles()).toEqual([93, 102]);
   press('filter-pill-remove-categories');
-  expect(tiles()).toEqual([80, 84]);
-  expect(crumb()).toBe('CategoriesCoffee');
+  expect(screen.queryByTestId('browse-term-25')).not.toBeNull();
+  expect(tiles()).toEqual([]);
 });
 
 test('an × that makes a quick filter match again lights it, and the returned pill goes in the same press', () => {
@@ -225,18 +225,19 @@ test('an × that makes a quick filter match again lights it, and the returned pi
   expect(tiles()).toEqual([84]);
 });
 
-test('Clear all counts and takes off a category the open level does not name, and the level stays', () => {
+test('Clear all counts and takes off the category and the price a quick filter left at the root', () => {
   open({ hidden: ['categories'], browseBy: 'categories' });
   press('browse-all-products');
   press('quick-filter-deal');
+  expect(levelClosed()).toBe(true);
   press('filter-pill-on_sale');
   expect(pill('categories')!.textContent).toBe('Coffee');
   expect(limits()).toEqual(['Price up to $4.00']);
   press('filter-bar-clear-all');
   expect(pill('categories')).toBeNull();
   expect(limits()).toEqual([]);
-  expect(crumb()).toBe('CategoriesAll products');
-  expect(tiles()).toEqual([80, 84, 93, 102]);
+  expect(screen.queryByTestId('browse-term-25')).not.toBeNull();
+  expect(tiles()).toEqual([]);
 });
 
 test('the empty state names the filters in a level whose category no product carries any more', () => {
