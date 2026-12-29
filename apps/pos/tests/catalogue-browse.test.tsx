@@ -465,6 +465,20 @@ test('Clear all inside a tag level keeps the place field and the crumb', () => {
   expect(screen.getByTestId('filter-pill-remove-tags')).toBeTruthy();
 });
 
+test('a quick filter for another tag, pressed inside a tag level, shows its tag in the pill, and Clear all takes it off', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ ...CATALOGUE_VIEW_DEFAULTS, browseBy: 'tags' }));
+  saveSale({ field: 'tags', value: [8] }, { field: 'type', value: 'simple' });
+  render(<CatalogueView {...props} products={taggedCatalogue} />);
+  fireEvent.click(screen.getByTestId('browse-term-7'));
+  fireEvent.click(screen.getByTestId('quick-filter-sale'));
+  expect(screen.getByTestId('filter-pill-tags').textContent).toBe('Iced');
+  expect(productTiles()).toEqual(['product-tile-84']);
+  fireEvent.click(within(screen.getByTestId('catalogue-chip-row')).getByTestId('filter-bar-clear-all'));
+  const pills = screen.getAllByTestId(/^filter-pill-(?!remove-)/).map(node => node.textContent);
+  expect(pills).toContain('Tag');
+  expect(pills).not.toContain('Iced');
+});
+
 const saveQuick = (conditions: object[], sort?: object) => localStorage.setItem(QUICK_FILTERS_KEY,
   JSON.stringify([{ id: 'one', type: 'quick', label: 'One', conditions, ...(sort ? { sort } : {}) }]));
 

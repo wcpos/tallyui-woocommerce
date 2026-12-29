@@ -43,7 +43,8 @@ const props: SaleScreenProps = {
   status: 'ready', onSignOut: () => {},
 };
 
-const till = () => render(<><SaleScreen {...props} /><PortalHost /><Toaster /></>);
+const page = () => <><SaleScreen {...props} /><PortalHost /><Toaster /></>;
+const till = () => render(page());
 /** Adds a product and dismisses its Added to cart toast, so the void's toast is the one success toast. */
 const add = (name: string) => { fireEvent.click(screen.getByText(name)); act(() => dismissToast(ADDED_TO_CART_TOAST_ID)); };
 const line = (name: string) => screen.queryByLabelText(`Edit quantity of ${name}`);
@@ -133,4 +134,15 @@ test('the Firefox note shows off a Mac only', async () => {
   till();
   await openSheet();
   expect(screen.queryByTestId('hotkeys-help-firefox-note')).toBeNull();
+}, 20_000);
+
+test('the open sheet takes the focus once: drawn again, it leaves the focus on Close', async () => {
+  const { rerender } = till();
+  expect(document.activeElement).toBe(document.body);
+  await openSheet();
+  const close = screen.getByTestId('hotkeys-help-close');
+  act(() => close.focus());
+  rerender(page());
+  await act(async () => {});
+  expect(document.activeElement).toBe(close);
 }, 20_000);
