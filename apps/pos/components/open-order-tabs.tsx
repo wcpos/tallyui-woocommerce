@@ -53,12 +53,10 @@ export interface OpenOrderTabsParked {
   shipping?: readonly { name: string }[];
 }
 
-export interface OpenOrderTabsCurrent extends Pick<Order, 'addresses' | 'addressSource' | 'taxExempt'> {
+export interface OpenOrderTabsCurrent extends Pick<Order, 'addresses' | 'addressSource' | 'taxExempt' | 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note'> {
   id: string; totalMinor: number;
   lineItems: readonly { name: string }[];
   customer: { name: string; taxIdSource?: 'customer' | 'sale' } | null;
-  fees?: readonly { name: string }[];
-  shipping?: readonly { name: string }[];
 }
 
 export interface OpenOrderTabsProps {

@@ -15,6 +15,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkCart } from '../lib/sale/parked-carts';
 import { useCartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import { dismissToast } from '../lib/toast/toast';
+import { openAddMenuItem } from './cart-head-helpers';
 import { removeLine } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { parkedTabs } from './open-orders-helpers';
@@ -354,6 +355,38 @@ test.each([['25: +', plus], ['26: Alt+N', altN]])('85 row %s on an emptied exemp
   expect(parkedTabs()).toEqual([]);
   addEspresso();
   expect(checkout()).toBe('Checkout $11.00');
+}, 20_000);
+
+test.each([['29: +', plus], ['30: Alt+N', altN]])('85 row %s on an emptied exempt sale with a fee and a note leaves it open', async (_, startNew) => {
+  showTill();
+  exemptSale();
+  openAddMenuItem('fee');
+  const form = within(screen.getByTestId('charge-form'));
+  fireEvent.change(form.getByLabelText('Fee Name'), { target: { value: 'Service' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+  openDetails();
+  fireEvent.change(screen.getByTestId('order-details-note'), { target: { value: 'Ring the bell' } });
+  click('order-details-close');
+  // The open sale's tab is named by its order id; without a product + is the tab.
+  const openTab = () => within(screen.getByTestId('open-order-strip')).getByRole('tab', { selected: true }).getAttribute('data-testid');
+  const open = openTab();
+  expect(open).not.toBe('new-order-tab');
+  removeLine('Espresso');
+  const expectKept = () => {
+    expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
+    expect(openTab()).toBe('new-order-tab');
+    expect(within(screen.getByTestId('cart-fee-0')).getByText('Service')).toBeTruthy();
+    expect(screen.getByTestId('cart-note-row').textContent).toBe('Ring the bell');
+    expect(screen.getByTestId('cart-total-tax-0').textContent).toBe('Tax exempt$0.00');
+  };
+  expectKept();
+  await startNew();
+  expectKept();
+  expect(parkedTabs()).toEqual([]);
+  addEspresso();
+  expect(openTab()).toBe(open);
+  expect(checkout()).toBe('Checkout $15.00');
 }, 20_000);
 
 test.each([[false, 'Checkout $22.00'], [true, 'Checkout $20.00']])('85 row 27: an emptied exempt sale gives way to a parked one (exempt: %s)', async (on, total) => {

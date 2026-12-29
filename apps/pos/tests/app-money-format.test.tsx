@@ -100,7 +100,7 @@ const tabs = (currency: string) => (
   <OpenOrderTabs currency={currency} onSelect={async () => null} onNew={async () => null} onError={() => {}}
     now={() => Date.parse('2026-11-10T10:10:00.000Z')}
     parked={[{ id: 'a', parkedAt: '2026-11-10T10:05:00.000Z', totalMinor: 123456, lines: [{ name: 'Espresso' }] }]}
-    current={{ id: 'current', lineItems: [{ name: 'Espresso' }], customer: null, totalMinor: 1250 }} />
+    current={{ id: 'current', lineItems: [{ name: 'Espresso' }], customer: null, totalMinor: 1250, discounts: [], note: '' }} />
 );
 
 test('(e) an open-order tab total reads the store format, thousands included', () => {
