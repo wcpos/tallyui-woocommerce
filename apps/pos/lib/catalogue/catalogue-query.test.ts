@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { catalogueQuery, initialCatalogueQuery, takeOutShortcut } from './catalogue-query';
+import { catalogueQuery, fieldShownByLevel, initialCatalogueQuery, takeOutShortcut } from './catalogue-query';
 import type { CatalogueQuery, CatalogueQueryAction } from './catalogue-query';
 import { isQuickFilterActive, quickFilterToQueryPatch } from './quick-filters';
 import type { CatalogueFilters, QuickFilter } from './quick-filters';
@@ -62,6 +62,21 @@ test.each<[string, CatalogueQuery, QuickFilter['conditions'], 'categories' | 'ta
   const patch = quickFilterToQueryPatch({ ...quickFilter, conditions });
   expect(next.place).toEqual(stays ? from.place : null);
   expect(next).toMatchObject({ term: patch.search, filters: { ...baseline, ...patch.filters }, appliedId: 'hats' });
+});
+
+// No press in the view reaches an open level with another category in force any more, so the rule is held here directly.
+const inCoffee = { kind: 'term' as const, id: 25, name: 'Coffee' };
+test.each<[string, CatalogueQuery['place'], 'categories' | undefined, CatalogueFilters, 'categories' | undefined]>([
+  ['its own category', inCoffee, 'categories', { categories: [25] }, 'categories'],
+  ['another category', inCoffee, 'categories', { categories: [27] }, undefined],
+  ['its own category and another', inCoffee, 'categories', { categories: [25, 27] }, undefined],
+  ['no category', inCoffee, 'categories', {}, 'categories'],
+  ['an empty list', inCoffee, 'categories', { categories: [] }, 'categories'],
+  ['a category, in All products', { kind: 'all' }, 'categories', { categories: [25] }, undefined],
+  ['no category, in All products', { kind: 'all' }, 'categories', {}, 'categories'],
+  ['no field given', inCoffee, undefined, { categories: [25] }, undefined],
+])('fieldShownByLevel, with %s', (_name, level, field, filters, shown) => {
+  expect(fieldShownByLevel(level, field, filters)).toBe(shown);
 });
 
 test('filter replaces only the filters', () => {
