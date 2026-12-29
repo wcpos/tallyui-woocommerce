@@ -408,6 +408,72 @@ test('deleting the twin of the pressed quick filter keeps the list limited and i
   expect(lit('cee')).toBe('true');
 });
 
+const low = quick('low', 'Low', [...bee.conditions, ...out.conditions]);
+const dearBee = { ...bee, sort: dear.sort }, dearCee = { ...cee, sort: dear.sort };
+const settings = (...testIDs: string[]) => ['catalogue-settings-button', ...testIDs].forEach(press);
+
+// The pressed quick filter counts as pressed only while it has matched without a break.
+test.each<[string, 'root' | 'cee', QuickFilter[], () => void | Promise<void>]>([
+  ['N1 the pressed one stops matching and an edit makes it match again', 'root', [bee, low], () => {
+    press('browse-shortcut-bee');
+    press('quick-filter-low');
+    settings('show-out-of-stock');
+    expect(lit('low')).toBe('false');
+    openFilterBar();
+    ['filter-bar-edit-low', 'quick-filter-condition-remove-1', 'quick-filter-save'].forEach(press);
+    expect(lit('low')).toBe('true');
+  }],
+  ['N2 the stock status already chosen is chosen again', 'cee', [bee, cee], () => {
+    press('quick-filter-cee');
+    pick('stock_status', 'stock-status-option-instock');
+  }],
+  ['N3 Browse by moves away from the open shortcut', 'cee', [dear, bee, cee], () => {
+    press('browse-shortcut-dear');
+    press('quick-filter-cee');
+    settings('ui-settings-browse-by-categories');
+  }],
+  ['N4 the settings sort by Price', 'cee', [bee, cee], () => {
+    press('quick-filter-cee');
+    settings('sort-by', 'sort-by-option-price');
+  }],
+  ['N5 the settings sort leaves its sort and comes back to it', 'root', [dearBee, dearCee], () => {
+    press('quick-filter-cee');
+    settings('sort-direction-segment-desc');
+    expect(lit('cee')).toBe('false');
+    settings('sort-by', 'sort-by-option-price');
+    expect(lit('cee')).toBe('true');
+  }],
+  ['N6 a pill goes on and off again', 'root', [bee, cee], () => {
+    press('quick-filter-cee');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('false');
+    press('filter-pill-featured');
+    expect(lit('cee')).toBe('true');
+  }],
+  ['N7 a search runs and is cleared', 'root', [bee, cee], async () => {
+    press('quick-filter-cee');
+    fireEvent.change(search(), { target: { value: 'Shirt' } });
+    await waitFor(() => expect(lit('cee')).toBe('false'));
+    fireEvent.change(search(), { target: { value: '' } });
+    await waitFor(() => expect(lit('cee')).toBe('true'));
+  }],
+])('%s: deleting the first twin then shows %s', async (_name, result, saved, steps) => {
+  open(saved);
+  await steps();
+  openFilterBar();
+  press('filter-bar-delete-bee');
+  press('filter-bar-delete-confirm');
+  expect(screen.queryByTestId('quick-filter-bee')).toBeNull();
+  if (result === 'cee') {
+    expect(tiles()).toEqual([84]);
+    expect(lit('cee')).toBe('true');
+  } else {
+    expect(tiles()).toEqual([]);
+    expect(root()).toEqual(['browse-all-products', `browse-shortcut-${saved[1].id}`]);
+    expect(screen.getByTestId('filter-pill-on_sale').getAttribute('aria-pressed')).toBe('false');
+  }
+});
+
 test("giving the pressed quick filter the settings' own sort gives the open shortcut its order back", () => {
   open([dear, bee]);
   press('browse-shortcut-dear');

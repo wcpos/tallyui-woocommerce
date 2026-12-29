@@ -332,6 +332,8 @@ export function CatalogueView({
   const filtersOn = Object.entries(beyond).filter(([key, value]) => !(level !== null && key === field) && (Array.isArray(value)
     ? value.length > 0 : value !== undefined && value !== null) && JSON.stringify(value) !== JSON.stringify(baseline[key as keyof typeof baseline])).length;
   const isActive = (qf: QuickFilter) => isQuickFilterActive(qf, queryState, viewState.sort, baseline);
+  // Dropped as soon as it stops matching, so a pressed quick filter that matches again later does not count as pressed.
+  if (query.appliedId !== undefined && !quickFilters.some(qf => qf.id === query.appliedId && isActive(qf))) dispatch({ type: 'pressedStopped' });
   // Like v2, a press replaces the whole filter state, and pressing the active button restores the baseline.
   function pressQuickFilter(qf: QuickFilter) {
     if (isActive(qf)) {

@@ -170,7 +170,7 @@ test.each<[string, CatalogueQueryAction, Partial<CatalogueQuery>]>([
 
 test('another quick filter with equal filters and another search applies in full and closes the place', () => {
   const stew: QuickFilter = { ...lunch, id: 'stew', conditions: [...lunch.conditions.slice(0, 2), { field: 'search', value: 'stew' }] };
-  expect(catalogueQuery(inLunch, { type: 'applyQuickFilter', quickFilter: stew, baseline })).toEqual({ ...inLunch, draft: 'stew', term: 'stew', place: null });
+  expect(catalogueQuery(inLunch, { type: 'applyQuickFilter', quickFilter: stew, baseline })).toEqual({ ...inLunch, draft: 'stew', term: 'stew', place: null, appliedId: 'stew' });
 });
 
 test("a shortcut's sort goes with it: another shortcut without one, and the settings sort, clear it", () => {
@@ -291,8 +291,11 @@ const deleteFrom = (query: CatalogueQuery, previous: QuickFilter[], gone: QuickF
 test.each<[string, CatalogueQueryAction, CatalogueFilters]>([
   ['Show out-of-stock switched on', { type: 'stockSettingChanged', showOutOfStock: true }, {}],
   ['the same search from the box', { type: 'search', term: 'wool ' }, baseline],
-  ['a draft', { type: 'draft', draft: 'wool' }, baseline],
+  ['a draft', { type: 'draft', draft: 'wool h' }, baseline],
   ['an opened level', { type: 'open', place: { kind: 'all' } }, baseline],
+  ['equal filters from a pill', { type: 'filter', filters: { ...baseline, on_sale: true } }, baseline],
+  ['the settings sort', { type: 'sortSettingChanged' }, baseline],
+  ['another Browse by', { type: 'browseByChanged' }, baseline],
 ])('the pressed quick filter stays the applied one through %s, so deleting its twin keeps the limit', (_name, action, over) => {
   const after = deleteFrom(catalogueQuery(pressC(root), action), [twinB, twinC], twinB, over);
   expect(after.filters).toEqual({ ...over, on_sale: true });
@@ -319,9 +322,20 @@ test('a quick filter pressed in a shortcut stays when the stock setting makes th
   expect(deleteFrom(query, [twinB, inStock], twinB)).toMatchObject({ term: 'wool', filters: { ...baseline, on_sale: true }, place: null });
 });
 
-test('a limit added and taken off again forgets the pressed quick filter: the first match counts', () => {
-  const pressed = pressC(root);
-  const added = catalogueQuery(pressed, { type: 'filter', filters: { ...pressed.filters, featured: true } });
-  const removed = catalogueQuery(added, { type: 'filter', filters: pressed.filters });
-  expect(deleteFrom(removed, [twinB, twinC], twinB)).toEqual(root);
+test('pressedStopped forgets the pressed quick filter and changes nothing else', () => {
+  const pressed: CatalogueQuery = { ...inLunch, draft: 'soup b', appliedId: 'lunch' };
+  expect(catalogueQuery(pressed, { type: 'pressedStopped' })).toStrictEqual({ ...pressed, appliedId: undefined });
+});
+
+test('editing the pressed quick filter that is also the open shortcut forgets it', () => {
+  const narrower: QuickFilter = { ...twinC, id: 'n', conditions: [...twinC.conditions, { field: 'featured', value: true }] };
+  let query = catalogueQuery(root, { type: 'openShortcut', quickFilter: twinC, baseline });
+  query = pressC(catalogueQuery(query, { type: 'applyQuickFilter', quickFilter: narrower, baseline }));
+  expect(query).toMatchObject({ appliedId: 'c', place: { kind: 'shortcut', quickFilter: twinC } });
+  const edited: QuickFilter = { ...twinC, conditions: [{ field: 'on_sale', value: false }] };
+  const after = catalogueQuery(query, {
+    type: 'quickFilterGone', previous: [twinC, narrower], saved: [edited, narrower], goneIds: ['c'], baseline, baselineSort: null, hiddenPills: [],
+  });
+  expect(after.appliedId).toBeUndefined();
+  expect(after).toEqual(root);
 });
