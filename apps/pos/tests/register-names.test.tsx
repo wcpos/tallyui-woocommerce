@@ -67,7 +67,7 @@ const storeOrder = (over: Partial<StoreOrder> = {}): StoreOrder => ({
   shipping: [], coupons: [], taxLines: [], refunds: [], payments: [], discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 2500, ...over,
 });
 
-/** Mounts `node` over the real order store, whose sessions name both registers. */
+/** Mounts `node` over the real order store, with a closed session at each register of the store's list. */
 async function start(node: (offline: boolean) => React.ReactNode, sales: PosOrder[] = []) {
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { outbox = useOutbox(); return null; }
@@ -80,7 +80,7 @@ async function start(node: (offline: boolean) => React.ReactNode, sales: PosOrde
   await waitFor(() => expect(outbox.enabled && outbox.orders).toBeTruthy());
   const { orders } = outbox as Extract<typeof outbox, { enabled: true }>;
   await act(async () => {
-    await orders!.database.collections.register_sessions.bulkInsert([session(FRONT), session(BACK)]);
+    await orders!.database.collections.register_sessions.bulkInsert((till.registers as { id: string }[]).map(register => session(register)));
     await orders!.bulkInsert(sales);
   });
   return { closures: orders!.database.collections.closures, goOffline: () => rerender(tree(true)) };
@@ -196,13 +196,26 @@ test('row 20: a store order this till rang is named by its own sale, before the 
   await expectReceiptAt(FRONT.name);
 }, 20_000);
 
-test('row 21: a store order with no sale here and no register names none', async () => {
-  await orders([], [storeOrder()]);
-  await openStoreReceipt();
+async function expectNoRegister() {
   // Long enough for the sessions, the closures and the sale behind it to be read.
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
   expect(screen.queryByTestId('receipt-register')).toBeNull();
   expect(text('receipt-print-area')).not.toContain('Back Bar');
+}
+
+test('row 21: a store order with no sale here and no register names none', async () => {
+  await orders([], [storeOrder()]);
+  await openStoreReceipt();
+  await expectNoRegister();
+}, 20_000);
+
+test("872b: a sale without a session names none, even when the store's list holds only the till's register", async () => {
+  // Rung at Front, which the store has removed since: nothing here remembers it.
+  till = { ...till, registers: [BACK] };
+  const { sessionId: _none, ...unsessioned } = sale(FRONT);
+  await orders([unsessioned], [storeOrder({ clientOrderId: 'sale' })]);
+  await openStoreReceipt();
+  await expectNoRegister();
 }, 20_000);
 
 test("row 22: a store order with a register of the store's list is named by it", async () => {

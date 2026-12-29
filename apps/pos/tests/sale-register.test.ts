@@ -10,9 +10,9 @@ const facts = (over: Partial<RegisterFacts> = {}): RegisterFacts => ({ sessions:
   registerList: 'ready', boundRegisterId: BACK.id, registerName: BACK.name, ...over });
 
 test.each<[string, Partial<RegisterFacts>, Parameters<typeof saleRegister>[1], SaleRegister | null]>([
-  ['1: a closed session at Front, its session row there', { sessions: [session('s1', 'front')], closures: [closure('s1', 'front', FRONT.name)] },
-    { sessionId: 's1' }, FRONT],
-  ['1: a closed session at Front, its closure alone', { closures: [closure('s1', 'front', FRONT.name)] }, { sessionId: 's1' }, FRONT],
+  ['1: a closed session at Front, its session row there', { sessions: [session('s1', 'front')], closures: [closure('s1', 'front', 'Front')] },
+    { sessionId: 's1' }, { id: 'front', name: 'Front' }],
+  ['1: a closed session at Front, its closure alone', { closures: [closure('s1', 'front', 'Front')] }, { sessionId: 's1' }, { id: 'front', name: 'Front' }],
   ['2: an open session, the list has the id', { sessions: [session('s1', 'front')] }, { sessionId: 's1' }, FRONT],
   ['3: an open session at the bound register, not in the list', { sessions: [session('s1', 'back')], registers: [FRONT] }, { sessionId: 's1' }, BACK],
   ['4: an open session at a register neither listed nor bound', { sessions: [session('s1', 'front')], registers: [BACK] },
@@ -23,10 +23,19 @@ test.each<[string, Partial<RegisterFacts>, Parameters<typeof saleRegister>[1], S
   ['8: no session, two registers in the list', {}, {}, null],
   ['9: no session, the list out of reach', { registers: [], registerList: 'unreachable' }, {}, null],
   ['9: no session, the list on its way', { registers: [], registerList: 'loading' }, {}, null],
-  ['10: no session, a closure at another register', { registers: [BACK], closures: [closure('s1', 'front', FRONT.name)] }, {}, null],
-  ['10: no session, a session at another register', { registers: [BACK], sessions: [session('s1', 'front')] }, {}, null],
+  ['10: no session, a closure at another register', { registers: [], closures: [closure('s1', 'front', FRONT.name)] }, {}, null],
+  ['10: no session, a session at another register', { registers: [], sessions: [session('s1', 'front')] }, {}, null],
   ['11: renamed after the close', { sessions: [session('s1', 'front')], closures: [closure('s1', 'front', 'Front')] }, { sessionId: 's1' },
     { id: 'front', name: 'Front' }],
+  ['872b 2: no session, the list holds only the bound register, no rows', { registers: [BACK] }, {}, null],
+  ['872b 3: no session, the list holds only the bound register, all rows there',
+    { registers: [BACK], sessions: [session('s1', 'back')], closures: [closure('s1', 'back', BACK.name)] }, {}, null],
+  ['872b 4: closed as "This till", the list has the id', { sessions: [session('s1', 'front')], closures: [closure('s1', 'front', 'This till')] },
+    { sessionId: 's1' }, FRONT],
+  ['872b 5: closed as "This till", neither listed nor bound',
+    { sessions: [session('s1', 'front')], closures: [closure('s1', 'front', 'This till')], registers: [BACK] }, { sessionId: 's1' }, { id: 'front', name: null }],
+  ['872b 6: closed as "This till" at the bound register, not in the list',
+    { sessions: [session('s1', 'back')], closures: [closure('s1', 'back', 'This till')], registers: [FRONT] }, { sessionId: 's1' }, BACK],
   ['no session and no bound register', { registers: [], boundRegisterId: null, registerName: null }, {}, null],
 ])('the register of a sale, row %s', (_row, over, sale, expected) => {
   expect(saleRegister(facts(over), sale)).toEqual(expected);

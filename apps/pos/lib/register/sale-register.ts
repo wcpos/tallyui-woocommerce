@@ -19,9 +19,13 @@ type SaleSession = Pick<PosOrder, 'sessionId' | 'lateSessionId'>;
 
 const sessionOf = (sale: SaleSession) => sale.sessionId ?? sale.lateSessionId;
 
+/** This app's word for "no name": register-context.tsx binds a register it cannot name under it, and a close stamps it. */
+const NO_NAME = 'This till';
+
 /** A known register's name: the one stamped on `closure`, else the store's, else the bound one's own. Never another's. */
 export function namedRegister(facts: RegisterFacts, id: string, closure?: Pick<Closure, 'breakdowns'>): SaleRegister {
-  const name = String(closure?.breakdowns.register_name ?? '') || facts.registers.find(register => register.id === id)?.name
+  const stamped = String(closure?.breakdowns.register_name ?? '');
+  const name = (stamped !== NO_NAME && stamped) || facts.registers.find(register => register.id === id)?.name
     || (id === facts.boundRegisterId ? facts.registerName : null);
   return { id, name: name || null };
 }
@@ -34,9 +38,10 @@ export function saleRegister(facts: RegisterFacts, sale: SaleSession): SaleRegis
     const id = facts.sessions.find(row => row.id === sessionId)?.register_id ?? closure?.register_id;
     return id ? namedRegister(facts, id, closure) : null;
   }
-  // Without a session it is the bound register's, but only when this till can not have been at another one.
+  // Without a session it is the bound register's only at a store with no registers to choose from. In a list, even of the
+  // bound one alone, the sale's register may have been removed from the store since, and no row here would remember it.
   const { boundRegisterId: bound } = facts;
-  const only = facts.registerList === 'ready' && facts.registers.every(register => register.id === bound)
+  const only = facts.registerList === 'ready' && facts.registers.length === 0
     && [...facts.sessions, ...facts.closures].every(row => row.register_id === bound);
   return bound && only ? namedRegister(facts, bound) : null;
 }
