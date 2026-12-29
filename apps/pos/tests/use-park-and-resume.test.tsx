@@ -690,6 +690,20 @@ test('D3: the refusal of a draft is the answer, and both sales are kept', async 
   expect([await stored(), await draftIds()]).toMatchObject([[{ totalMinor: 400 }], ['draft']]);
 });
 
+test('885 row 12: opening a stored draft is refused while the open sale holds only a fee', async () => {
+  const { result, lines, addColdBrew, draftIds } = await setupDrafts([draftOf('draft')]);
+  act(() => { result.current.sale.addFee({ name: 'Service', amountMinor: 500 }); });
+  const { id } = result.current.sale.order;
+  expect(await press(() => result.current.resume('draft'))()).toBe('This sale has a fee but no products yet. Add a product to park it.');
+  expect(result.current.sale.order).toMatchObject({ id, fees: [{ name: 'Service', amountMinor: 500 }] });
+  expect(await draftIds()).toEqual(['draft']);
+  await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['draft']));
+  // The sentence's way forward works: with a product the open sale is parked and the draft opens.
+  addColdBrew();
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+});
+
 test('81t row 23: a new default customer waits while the blank sale has typed tax ids', async () => {
   const typedId = [{ type: 'eu_vat', value: 'DE123456789', country: 'DE' }];
   const { result, setDefault } = await setupDrafts([], true, true);
