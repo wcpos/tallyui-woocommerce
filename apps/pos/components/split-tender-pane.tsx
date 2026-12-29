@@ -8,6 +8,7 @@ import { activePlan, countsTowardPaid, planLegs, remainderEntriesMinor, roundedD
 import type { useSale } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
+import { usePaneFocus } from '../lib/sale/use-pane-focus';
 import { noRounding, paymentTitle, untouchedCashMinor, type SplitTender } from '../lib/sale/use-split-tender';
 import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { SCAN_CLEARED } from '../lib/scan/use-scan-clears-amount';
@@ -148,13 +149,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   }, []);
   const pane = useRef<View>(null);
   const tender = sale.stage.kind === 'tender';
-  // WCPOS v2: tender-pane.tsx:207-213.
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !tender) return;
-    const node = pane.current as unknown as HTMLElement | null;
-    const active = document.activeElement;
-    if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
-  }, [tender]);
+  usePaneFocus(pane, tender);
   const reopen = useRef(false);
   // The pane's resync on state.plan closes Split, so reopen it after that effect.
   useEffect(() => {

@@ -257,7 +257,7 @@ test('Clear filters in a category level turns the quick filter off and keeps the
   expect(screen.getByTestId('product-tile-84')).not.toBeNull();
 });
 
-test('inside a category level, the categories condition is the place and only the quick filter is named', () => {
+test('inside a category level, another category in force is named beside its quick filter', () => {
   browseCategories();
   localStorage.setItem(QUICK_FILTERS_KEY, JSON.stringify([
     { id: 'merch', type: 'quick', label: 'Merch picks', conditions: [{ field: 'categories', value: [27] }] },
@@ -265,7 +265,7 @@ test('inside a category level, the categories condition is the place and only th
   render(<CatalogueView {...props} />);
   fireEvent.click(screen.getByTestId('browse-term-25'));
   fireEvent.click(screen.getByTestId('quick-filter-merch'));
-  expect(emptyTitle()).toBe('None of the 2 products in Coffee match In Stock, Merch picks');
+  expect(emptyTitle()).toBe('None of the 2 products in Coffee match In Stock, Merch, Merch picks');
 });
 
 test('an empty level with nothing on shows the no-results title and no Clear filters', () => {

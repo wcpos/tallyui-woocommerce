@@ -8,6 +8,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
+import { usePaneFocus } from '../lib/sale/use-pane-focus';
 import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount, useScanEnds, type ScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { filterChipClassName, filterChipTextClassName } from './catalogue-filter-chips';
 import { CardIcon, RegisterIcon } from './icons';
@@ -150,13 +151,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   useEffect(() => {
     if (sale.stage.kind === 'tender' && sale.stage.method !== opening.method) sale.startTender(opening.method);
   }, []);
-  // WCPOS v2: tender-pane.tsx:207-213.
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !tender) return;
-    const node = pane.current as unknown as HTMLElement | null;
-    const active = document.activeElement;
-    if (node && !(node.contains(active) && editable(active))) node.focus({ preventScroll: true });
-  }, [tender]);
+  usePaneFocus(pane, tender);
   const onKeyDownCapture = useScanEnterGuard(state.entryRefused);
   // The take adds its payment before the save, and every payment taken here ends the sale: the order alone names the payment.
   const { scanned, typed, dispatch } = useScanClearsAmount({ active: tender, busy: sale.saving || completing || asking !== false,

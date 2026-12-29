@@ -961,6 +961,23 @@ test('81u row 34: an ID the store answered with beside the ones sent counts as s
   expect(store.update.mock.calls.slice(1)).toStrictEqual([['7', { taxIds: [], seenTaxIds: [ref, fr] }]]);
 });
 
+test("81h: a new sale's own shipping address is kept when it arrives together with the new sale", () => {
+  // `freshRates`: as above, the addresses come in the same render as the new sale.
+  const till = mount({ freshRates: true });
+  const { id } = till.sale.order;
+  openDialog();
+  act(() => {
+    till.sale.newSale();
+    till.sale.setAddresses({ country: 'US', city: 'Reno' }, { country: 'US', city: 'Elko' });
+  });
+  expect(till.sale.order.id).not.toBe(id);
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  type('cart-billing-city', 'York');
+  expect(till.sale.order.addresses?.billing?.city).toBe('York');
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Elko');
+});
+
 test('the till has the pin in its cart head, and not at the checkout', async () => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });
