@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { mintUuid, productSortValue } from '@tallyui/pos';
 import type { ProductSort, ProductSortValue } from '@tallyui/pos';
+import { BUILT_IN_PILL_IDS } from './filter-bar-pills';
 
 export const QUICK_FILTERS_KEY = 'tallywoo.quick_filters.v1';
 export type QuickFilterStockStatus = 'instock' | 'outofstock' | 'onbackorder';
@@ -245,6 +246,25 @@ export function isQuickFilterActive(
     if (Array.isArray(expected)) return Array.isArray(actual) && actual.length === expected.length && expected.every(id => actual.includes(id));
     if (field === 'price') return state.filters.price !== undefined && state.filters.price.min === expected.min && state.filters.price.max === expected.max;
     return actual === expected;
+  });
+}
+
+/** Whether the field has a built-in pill that draws lit for a value in force: a toggle pill does so only for `true`. */
+export function pillDrawsLit(field: keyof CatalogueFilters, value: unknown): boolean {
+  return (BUILT_IN_PILL_IDS as readonly string[]).includes(field) && value !== false;
+}
+
+/** The limits in force (set, and not the baseline's value) that nothing shows, in CatalogueFilters' own key order: not the open
+ *  level's field, not named by a lit quick filter, and with no pill on the bar that draws lit for the value.
+ *  `filters` come without what an open shortcut holds (filtersBeyondShortcut), since its crumb shows that. */
+export function unshownLimits({ filters, baseline, hidden, placeField, lit }: {
+  filters: CatalogueFilters; baseline: CatalogueFilters; hidden: readonly string[]; placeField?: string; lit: readonly QuickFilter[];
+}): (keyof CatalogueFilters)[] {
+  return QUICK_FILTER_CONDITION_FIELDS.filter((key): key is keyof CatalogueFilters => {
+    if (key === 'search' || key === placeField) return false;
+    const value = filters[key];
+    if (value === undefined || (Array.isArray(value) && !value.length) || JSON.stringify(value) === JSON.stringify(baseline[key])) return false;
+    return !lit.some(qf => qf.conditions.some(condition => condition.field === key)) && (hidden.includes(key) || !pillDrawsLit(key, value));
   });
 }
 

@@ -143,7 +143,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 53 | Online lookup when a search or scan misses locally | core/hooks/barcodes/use-barcode.ts ("Searching store…") | none | MISSING | behaviour | M | Local only. Confirmed for scan; for typed search v2's server leg was not settled |
 | 54 | Browse by categories, tags | browse | W catalogue-view-state.ts:18 | MATCH | – | – | |
 | 55 | Browse by brands, shortcuts | browse | catalogue-display-options.tsx | MATCH | – | – | All of v2's sources |
-| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills |
+| 56 | Filter pills | filter-bar-layout.ts | L filter-bar-pills.ts | MATCH | – | – | All of v2's pills. Beyond v2: a limit in force whose pill is off, or that has none, gets a chip with an ×. |
 | 57 | Quick filters editor | filter-bar | W/components/quick-filter-editor.tsx | MATCH | – | – | Brand condition included |
 | 58 | Variations: in place, popover, expanded rows; attribute picker | variations-popover, drill-in | W/components/variation-picker.tsx | MATCH | – | – | |
 | 59 | Wedge scan detection and settings | use-barcode.ts | L scan-settings, wedge | MATCH | – | – | |
