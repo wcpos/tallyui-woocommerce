@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Loader, OrderEditForm, Text, type OrderEditCustomer, type OrderEditRowName } from '@tallyui/components';
 import type { Customer, StoreOrder, SyncContext } from '@tallyui/core';
-import { useOrderEdit, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
+import { useOrderEdit, type OrderEditFormRows, type OrderEditRowProps, type UseOrderEditOptions } from '@tallyui/pos';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
@@ -29,6 +29,28 @@ function orderCustomer(customer: Customer | null): OrderEditCustomer {
   }
   return { id: customer?.id ?? null, label: customer?.name ?? 'Guest', billingAddress,
     shippingAddress: customer?.shipping ?? {}, taxIds: customer?.taxIds ?? [] };
+}
+
+const holds = (value?: object) => Object.values(value ?? {}).some(Boolean);
+/** What a staged customer change writes and drops besides the customer. Only the parts useOrderEdit sends are named. */
+function CustomerNotice({ picked, form: { customer, billingAddress: billing, shippingAddress: shipping }, unsaved }: {
+  picked: OrderEditCustomer; form: OrderEditFormRows; unsaved: readonly OrderEditRowName[];
+}) {
+  if (picked.id === customer?.value.id) return null;
+  const parts = [
+    { row: 'billingAddress', name: 'billing address', sent: billing?.onSave, from: billing?.value, to: picked.billingAddress },
+    // An order's shipping address has no email: useOrderEdit leaves the customer's out.
+    { row: 'shippingAddress', name: 'shipping address', sent: shipping?.onSave, from: shipping?.value, to: { ...picked.shippingAddress, email: '' } },
+    { row: 'taxIds', name: 'tax IDs', sent: customer?.taxIds, from: customer?.taxIds, to: picked.taxIds },
+  ].filter(part => part.sent);
+  const lines = Object.entries({
+    "Also replaced with this customer's": parts.filter(part => holds(part.to)),
+    'Also cleared': parts.filter(part => !holds(part.to) && holds(part.from)),
+    'What you typed but did not save is lost': parts.filter(part => unsaved.some(name => name === part.row)),
+  }).filter(([, named]) => named.length);
+  return lines.length ? <View testID="order-edit-customer-notice" className="gap-1">
+    {lines.map(([what, named]) => <Text key={what} className="text-sm text-muted-foreground">{`${what}: ${named.map(part => part.name).join(', ')}.`}</Text>)}
+  </View> : null;
 }
 
 export function OrderEditTab({ connector, context, customers, order, storageDegraded, canEditOrderStatus, onOrder, onSaving, onUnsaved }: {
@@ -107,11 +129,12 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
         billingAddress={addressReason === null
           ? counted('billingAddress', billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
           : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}
-        customer={customer ? { ...customer, renderPicker: customers ? ({ selected, onSelect, disabled }) => (
+        customer={customer ? { ...customer, renderPicker: customers ? ({ selected, onSelect, disabled }) => (<>
           <CustomerPicker source={customers} face="select" label="Customer" testID="order-edit-customer-select" disabled={disabled}
             customer={selected.id === null ? null : { id: selected.id, name: selected.label }}
             onPick={picked => onSelect(orderCustomer(picked))} onChange={() => onSelect(orderCustomer(null))} />
-        ) : undefined } : undefined}
+          <CustomerNotice picked={selected} form={edit.form} unsaved={unsaved} />
+        </>) : undefined } : undefined}
         status={statusReason === null ? counted('status', edit.form.status) : edit.form.status && {
           ...edit.form.status, onSave: undefined, options: [],
           reason: edit.form.status.reason ?? statusReason }}

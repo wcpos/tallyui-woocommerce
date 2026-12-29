@@ -354,6 +354,7 @@ test('with nothing matching it says so and Clear search empties the box', async 
 
 test.each([
   [new ConnectorUnauthorizedError('Unauthorized', 401), 'Sign in again to search customers'],
+  [new ConnectorUnauthorizedError('Forbidden', 403), "You don't have permission to search customers. An administrator can grant it in WP Admin > POS > Settings > Access."],
   [new CustomerServiceError('invalid', 'Bad search'), 'The store refused: Bad search'],
   [new CustomerServiceError('network', 'Offline'), "Could not reach the store's customers: Offline"],
 ])('a failed search says %s', async (cause, expected) => {

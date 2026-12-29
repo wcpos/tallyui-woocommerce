@@ -2,8 +2,8 @@ import { useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { View } from 'react-native';
 import type { CustomerSummary } from '@tallyui/pos';
-import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import { Button, CustomerForm, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Loader, Text } from '@tallyui/components';
+import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { toast } from '../lib/toast/toast';
 import { INVALID_EMAIL_MESSAGE, isValidEmail } from '../lib/receipts/receipt-emails';
@@ -13,12 +13,6 @@ export interface AddCustomerDialogProps {
   onClose(): void;
   /** v2 pos/cart/add-customer.tsx: the cart's Add new customer attaches the saved customer to the order. */
   onCreated?(customer: CustomerSummary): void;
-}
-
-function saveErrorMessage(cause: unknown): string {
-  return cause instanceof ConnectorUnauthorizedError ? 'Sign in again to save customers'
-    : cause instanceof CustomerServiceError && cause.code === 'invalid' ? `The store refused: ${cause.message}`
-    : `Could not reach the store's customers: ${(cause as Error).message}`;
 }
 
 // v2 packages/core/src/screens/main/customers/add.tsx, and the cart + menu's add-customer.tsx (with onCreated).
@@ -44,7 +38,7 @@ export function AddCustomerDialog({ source, onClose, onCreated }: AddCustomerDia
       onClose();
     } catch (cause) {
       savingRef.current = false; setSaving(false);
-      toast({ type: 'error', title: 'Failed to save customer', description: saveErrorMessage(cause) });
+      toast({ type: 'error', title: 'Failed to save customer', description: customerErrorMessage(cause, 'save') });
     }
   }
 

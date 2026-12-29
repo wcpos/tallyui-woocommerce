@@ -8,7 +8,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { createTallyDatabase } from '@tallyui/database';
-import { CustomerServiceError } from '@tallyui/core';
+import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
 import type { Customer, OrderCreateEnvelope, ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
@@ -555,6 +555,9 @@ test.each([
   { name: 'unreachable', cause: new CustomerServiceError('network', 'Offline'), message: "Could not reach the store's customers: Offline" },
   { name: 'refused', cause: new CustomerServiceError('invalid', 'An account is already registered with your email address.'),
     message: 'The store refused: An account is already registered with your email address.' },
+  { name: 'signed out', cause: new ConnectorUnauthorizedError('Unauthorized', 401), message: 'Sign in again to save customers' },
+  { name: 'no permission', cause: new ConnectorUnauthorizedError('Forbidden', 403),
+    message: "You don't have permission to save customers. An administrator can grant it in WP Admin > POS > Settings > Access." },
 ])('a failed create ($name) toasts the message, keeps the form and leaves the customer', async ({ cause, message }) => {
   const customers = customerSource();
   customers.create.mockRejectedValueOnce(cause);

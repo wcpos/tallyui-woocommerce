@@ -10,7 +10,8 @@ const TRANSPORT_MESSAGE = /network error|failed to fetch|load failed|timeout|tim
 
 export function classifyEmailSendError(error: unknown): EmailSendFailure {
   if (error instanceof ConnectorUnauthorizedError) {
-    return { kind: 'permanent', reason: 'Sign in again to send the receipt', status: error.status };
+    return { kind: 'permanent', status: error.status, reason: error.status === 403
+      ? "Your account can't send receipt emails. Ask the store's administrator." : 'Sign in again to send the receipt' };
   }
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof CustomerServiceError) {
