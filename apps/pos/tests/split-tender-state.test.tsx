@@ -332,3 +332,104 @@ test('S16. a typed amount goes with its pane when the offline question is unansw
   await act(async () => {});
   await questionGoesWithPane(resize);
 }, 20_000);
+
+// #876: a scan that starts before the pane listens. The first three digits of 00001500 land elsewhere, the rest on the pane.
+const FIFTEEN_OF_TEN = { ...fifteen, change: 'Change $5.00' };
+/** Checkout with the store's methods still on their way: they arrive after the scan's third digit. */
+async function scanAcrossTheMethods(startsInSearch = false) {
+  let letIn!: () => void;
+  await openCart(new Promise<void>(resolve => { letIn = resolve; }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const head = () => { for (const key of '000') { fireEvent.keyDown(document.activeElement!, { key }); advance(5); } };
+  if (startsInSearch) {
+    screen.getByTestId('catalogue-search').focus();
+    head();
+  }
+  press('cart-checkout');
+  await act(async () => {});
+  expect(screen.queryByTestId('tender-methods-loading')).not.toBeNull();
+  if (!startsInSearch) head();
+  expect(screen.queryByTestId('split-tender')).toBeNull();
+  await act(async () => { letIn(); await new Promise<void>(resolve => { setImmediate(() => resolve()); }); });
+  scan('01500');
+  expect(shown()).toEqual(FIFTEEN_OF_TEN);
+}
+
+test.each([
+  { row: '1 on the page', startsInSearch: false },
+  { row: '2 in the catalogue search', startsInSearch: true },
+])('#876 row $row: a scan that starts there while the methods load is cleared', async ({ startsInSearch }) => {
+  await scanAcrossTheMethods(startsInSearch);
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
+test('#876 row 3 the Enter of a scan that started while the methods loaded clears the amount and presses nothing', async () => {
+  await scanAcrossTheMethods();
+  const take = screen.getByTestId('tender-take');
+  take.focus();
+  expect(fireEvent.keyDown(take, { key: 'Enter' })).toBe(false);
+  fireEvent.keyUp(take, { key: 'Enter' });
+  await act(async () => {});
+  expect(shown()).toEqual(cleared);
+  expect(text('checkout-ledger-remaining')).toBe('$10.00');
+}, 20_000);
+
+test('#876 row 8b a yes to a sale that changed behind the question takes nothing and gives back no amount of a scan', async () => {
+  await openCart(undefined, 'offline');
+  await openCheckout();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  scan('00001500');
+  press('tender-take');
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).not.toBeNull();
+  scanEnds();
+  expect(shown()).toEqual({ ...FIFTEEN_OF_TEN, off: true });
+  // The till's own scanner rings up another Cold Brew ($4.00).
+  for (const key of [...'2000000000039', 'Enter']) {
+    fireEvent.keyDown(screen.getByTestId('checkout-offline-confirm'), { key });
+    advance(5);
+  }
+  expect(text('checkout-ledger-remaining')).toBe('$14.00');
+  press('checkout-offline-confirm');
+  await act(async () => {});
+  expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull();
+  expect(screen.queryByTestId('tender-sale-changed')).not.toBeNull();
+  expect(shown()).toEqual(cleared);
+  expect(text('checkout-ledger-empty')).toBe('No payments yet');
+  expect(text('checkout-ledger-remaining')).toBe('$14.00');
+}, 20_000);
+
+test('#876 row 16 the plan and the typed amount of a completed sale do not reach the next one', async () => {
+  await openCart();
+  await openCheckout();
+  press('tender-split-chip');
+  press('tender-split-even-2');
+  press('tender-take');
+  await act(async () => {});
+  expect(text('tender-plan')).toBe('2 of 2');
+  for (const key of '1500') press(`tender-keypad-key-${key}`);
+  expect(text('tender-entry-amount')).toBe('$15.00');
+  press('tender-take');
+  await screen.findByTestId('receipt-order');
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  fireEvent.click(await screen.findByText('Cold Brew'));
+  await openCheckout();
+  expect(screen.queryByTestId('tender-plan')).toBeNull();
+  expect(text('tender-take')).toBe('Take $4.00 in Cash');
+  expect(shown()).toEqual({ amount: '$4.00', change: undefined, notice: undefined, off: false });
+}, 20_000);
+
+test('#876 row 23 a scan that ends after its pane has gone with the offline question leaves the whole due', async () => {
+  const { resize } = await openCart(undefined, 'offline');
+  await openCheckout();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  scan('00001500');
+  expect(shown()).toEqual(FIFTEEN_OF_TEN);
+  press('tender-take');
+  await act(async () => {});
+  await questionGoesWithPane(resize);
+  scanEnds();
+  expect(shown()).toEqual({ amount: '$10.00', change: undefined, notice: undefined, off: false });
+  expect(text('tender-take')).toBe('Take $10.00 in Cash');
+}, 20_000);

@@ -6,6 +6,7 @@ import { legStatus, type useSale } from '@tallyui/pos';
 import type { useOfflineLegs } from '../lib/sale/offline-legs';
 import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import type { SplitTender } from '../lib/sale/use-split-tender';
+import type { ScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { finishedOrderMarks, type useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { CancelPaymentView } from './cancel-payment-view';
 import { CheckoutTitleBar } from './checkout-title-bar';
@@ -37,10 +38,12 @@ function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, singleMethods, tender, methodsReady, problem, reading, retry }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, scanEnds, singleMethods, tender, methodsReady, problem, reading, retry }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
   cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
   singleSave: ReturnType<typeof useSingleSave>;
+  /** The till's scan detector, for the single pane. */
+  scanEnds: ScanEnds;
   /** The single path's descriptors (`useSinglePaymentMethods`): empty when the store has none switched on that it can take. */
   singleMethods: readonly PaymentMethodDescriptor[];
   /** The split path's tender, held by the till, and whether a connector has answered for its methods (ADR-094 D5). */
@@ -70,7 +73,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}
-        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} singleSave={singleSave} />
+        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} singleSave={singleSave} scanEnds={scanEnds} />
           : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>
