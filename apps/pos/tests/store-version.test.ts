@@ -29,6 +29,54 @@ test('pauses double from five seconds and stay at sixty', async () => {
   version.stop();
 });
 
+test('a failed Retry keeps the pause that was running, and the timer still doubles it', async () => {
+  const version = storeVersion(async () => undefined, unknown);
+  void version.getMaxOrderCreateVersion();
+  await vi.advanceTimersByTimeAsync(20_000); // Reads at 0, 5 and 15 s.
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 15_000, failed: 3 });
+  version.wake();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 20_000, failed: 4 });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 40_000, failed: 5 });
+  version.stop();
+});
+
+test('three failed Retries in one pause leave it at five seconds and all count', async () => {
+  const version = storeVersion(async () => undefined, unknown);
+  void version.getMaxOrderCreateVersion();
+  await vi.advanceTimersByTimeAsync(0);
+  for (const failed of [2, 3, 4]) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    version.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(version.waiting()).toEqual({ nextAt: Date.now() + 5_000, failed });
+  }
+  version.stop();
+});
+
+test('the read that follows a wake during a read does not lengthen the pause either', async () => {
+  let fail!: () => void;
+  const read = vi.fn(() => new Promise<undefined>(resolve => { fail = () => resolve(undefined); }));
+  const version = storeVersion(read, unknown);
+  const failBoth = async () => {
+    version.wake();
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  void version.getMaxOrderCreateVersion();
+  await failBoth();
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 5_000, failed: 2 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  // The timer's own read doubles the pause once.
+  await failBoth();
+  expect(version.waiting()).toEqual({ nextAt: Date.now() + 10_000, failed: 4 });
+  version.stop();
+});
+
 test('waiting reports each pause and read after the first failure until the store answers', async () => {
   const read = vi.fn(async (): Promise<ServerCapabilities | undefined> => store)
     .mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);

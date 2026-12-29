@@ -78,17 +78,27 @@ export const IDLE_OUTBOX_STATE: OutboxState = { pending: 0, sending: false };
 export interface OutboxSyncStats {
   waiting: number; stuck: number; rejected: number;
   failing: { commandId: string; since: number; reason: string }[];
+  /** Set while every waiting sale waits for the store's settings; `stuck` then counts them all. */
+  storeWaits?: true;
+}
+
+/** Whether sales wait because the store does not answer. Offline that is no alarm: they go out once the till is online. */
+export function waitsForStore(outbox: { enabled: boolean; storeUnread?: boolean; offline?: boolean }): boolean {
+  return !!outbox.storeUnread && !outbox.offline;
 }
 
 // Stuck records and changes waiting to send come from the outboxes' own state, not from log rows. Tally sends no
 // register_commands yet (useRegisterSession gets no `commands`); when it does, the register outbox's state goes in
-// as the second argument.
-export function outboxSyncStats(sales: OutboxState, tillUpdates: OutboxState = IDLE_OUTBOX_STATE): OutboxSyncStats {
+// as the second argument. `storeWaits` is waitsForStore's answer.
+export function outboxSyncStats(sales: OutboxState, tillUpdates: OutboxState = IDLE_OUTBOX_STATE, storeWaits = false): OutboxSyncStats {
   const health = summarizeOutboxHealth(sales, tillUpdates);
   const failing = [sales, tillUpdates].flatMap(state => state.stuck?.orders ?? [])
     .map(({ commandId, since, reason }) => ({ commandId, since, reason })).sort((a, b) => a.since - b.since);
-  return { waiting: health.sales.pending + health.tillUpdates.pending, stuck: health.attention,
-    rejected: health.sales.rejected + health.tillUpdates.rejected, failing };
+  const waiting = health.sales.pending + health.tillUpdates.pending;
+  const rejected = health.sales.rejected + health.tillUpdates.rejected;
+  // A failing sale waits too, so it is counted once.
+  return storeWaits && waiting > 0 ? { waiting, stuck: waiting + rejected, rejected, failing, storeWaits }
+    : { waiting, stuck: health.attention, rejected, failing };
 }
 
 // v2 takes the stuck records as their own input, so the copy shows the same counts as the stats.
@@ -101,6 +111,7 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
   const { eventsToday, errorsToday } = logStats(rows, now);
   const errors = rows.filter(row => row.level === 'error').slice(0, RECENT_ERRORS_LIMIT);
   const stuckLines = [
+    ...(sync.storeWaits ? [`  - ${sync.waiting} waiting: the store's settings could not be read`] : []),
     ...sync.failing.slice(0, DEBUG_STUCK_RECORDS_LIMIT).map(order => `  - ${new Date(order.since).toISOString()} | failing`
       + ` | ${order.commandId} | ${order.reason}`),
     ...(sync.rejected > 0 ? [`  - ${sync.rejected} refused by the store: see Store health`] : []),

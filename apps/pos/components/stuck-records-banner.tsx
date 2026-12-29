@@ -2,8 +2,34 @@ import { useEffect, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Button, Text, orderReference } from '@tallyui/components';
-import { IDLE_OUTBOX_STATE, outboxSyncStats } from '../lib/logs/log-view';
+import type { OutboxState } from '@tallyui/pos';
+import { IDLE_OUTBOX_STATE, outboxSyncStats, waitsForStore } from '../lib/logs/log-view';
 import { storeStuckText, useOutbox } from '../lib/sale/outbox-context';
+
+const STORE_ERROR_TAIL = 'The till tries again by itself. If this stays, open Plugins in WordPress and check that WCPOS is active and up to date. '
+  + 'If a security plugin runs there, let it allow addresses that contain /wcpos/v2/.';
+
+// Plain words for the two codes a cashier meets while the store fails; Logs and the debug info keep the code.
+function uploadProblem(reason: string): string {
+  const status = /^status_(5\d\d)$/.exec(reason)?.[1];
+  if (status) return `the store answered with an error (${status}). ${STORE_ERROR_TAIL}`;
+  return reason === 'store_status_unknown' ? `the till could not read the store's status. ${STORE_ERROR_TAIL}` : reason;
+}
+
+// The sending or retrying line of the library's SyncStatus, in its words, for the next read of the store.
+function NextRead({ state: { sending, nextAttemptAt } }: { state: OutboxState }): JSX.Element {
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil(((nextAttemptAt ?? now) - now) / 1000));
+  const counting = !sending && seconds > 0;
+  useEffect(() => {
+    if (!counting) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [counting, nextAttemptAt]);
+  return <Text testID="db-attention-next" className="text-xs text-muted-foreground">
+    {sending ? 'Sending…' : `Retrying in ${seconds} s.`}</Text>;
+}
 
 /**
  * v2's Database attention panel (packages/core/src/screens/main/health/attention-panel.tsx): the stuck count, the oldest
@@ -14,8 +40,8 @@ import { storeStuckText, useOutbox } from '../lib/sale/outbox-context';
 export function StuckRecordsBanner(): JSX.Element | null {
   const router = useRouter();
   const outbox = useOutbox();
-  const sync = outboxSyncStats(outbox.enabled ? outbox.state : IDLE_OUTBOX_STATE);
-  const unread = outbox.enabled && outbox.storeUnread && sync.waiting > 0;
+  const sync = outboxSyncStats(outbox.enabled ? outbox.state : IDLE_OUTBOX_STATE, undefined, waitsForStore(outbox));
+  const unread = outbox.enabled && sync.storeWaits;
   const first = unread ? undefined : sync.failing[0];
   const orders = outbox.enabled ? outbox.orders : null;
   const [name, setName] = useState<string>();
@@ -26,7 +52,7 @@ export function StuckRecordsBanner(): JSX.Element | null {
       .subscribe(order => setName(order ? orderReference(order) : undefined));
     return () => subscription.unsubscribe();
   }, [orders, first?.commandId]);
-  const n = unread ? sync.waiting + sync.rejected : sync.stuck;
+  const n = sync.stuck;
   if (n === 0) return null;
   return (
     <View testID="db-attention-panel" className="gap-3 rounded-lg border border-border p-4">
@@ -36,7 +62,8 @@ export function StuckRecordsBanner(): JSX.Element | null {
         {/* Never the raw command id: support reads that from the log. */}
         {unread && <Text testID="db-attention-reason">{outbox.storeStuck ? storeStuckText('its sales')
           : "This till could not read the store's settings, so its sales wait here."}</Text>}
-        {first && <Text testID="db-attention-reason">{`"${name ?? 'A sale'}" can't upload — ${first.reason}`}</Text>}
+        {unread && <NextRead state={outbox.state} />}
+        {first && <Text testID="db-attention-reason">{`"${name ?? 'A sale'}" can't upload — ${uploadProblem(first.reason)}`}</Text>}
       </View>
       <View className="flex-row items-center gap-1">
         {/* A refused sale is sent again from the refused panel below. */}

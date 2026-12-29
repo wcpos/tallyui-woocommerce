@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -20,7 +20,7 @@ beforeEach(async () => {
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
   orders = await addPosOrderCollection(db);
 });
-afterEach(async () => { cleanup(); await db.close(); });
+afterEach(async () => { cleanup(); vi.useRealTimers(); await db.close(); });
 
 function insertOrder(id: string, commandId: string, extra: Partial<PosOrder> = {}) {
   return orders.insert({ id, createdAt: '2026-10-07T09:00:00.000Z', updatedAt: '2026-10-07T09:00:00.000Z',
@@ -77,6 +77,76 @@ test('waiting for store settings counts a stuck sale once and includes refused s
   expect(screen.getByTestId('db-attention-title').textContent).toBe('3 records need attention');
   expect(screen.getByTestId('db-attention-reason').textContent).toBe("This till could not read the store's settings, so its sales wait here.");
   expect(screen.getByTestId('db-attention-panel').textContent).not.toContain('Timed out');
+});
+
+test('a wait for the store counts down to the next read, says when it runs, and ends with the panel', () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  const next = () => screen.getByTestId('db-attention-next').textContent;
+  const waitFor = (state: Partial<OutboxState>) => {
+    openOutbox([], { pending: 1, ...state });
+    mocks.outbox.storeUnread = true;
+  };
+  waitFor({ nextAttemptAt: Date.now() + 5_000 });
+  const view = render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('1 record needs attention');
+  expect(next()).toBe('Retrying in 5 s.');
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(next()).toBe('Retrying in 4 s.');
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(next()).toBe('Retrying in 3 s.');
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(next()).toBe('Retrying in 0 s.');
+  expect(vi.getTimerCount()).toBe(0);
+  waitFor({ sending: true });
+  view.rerender(<StuckRecordsBanner />);
+  expect(next()).toBe('Sending…');
+  expect(vi.getTimerCount()).toBe(0);
+  waitFor({ nextAttemptAt: Date.now() + 10_000 });
+  view.rerender(<StuckRecordsBanner />);
+  expect(next()).toBe('Retrying in 10 s.');
+  expect(vi.getTimerCount()).toBe(1);
+  openOutbox([]);
+  view.rerender(<StuckRecordsBanner />);
+  expect(screen.queryByTestId('db-attention-panel')).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('offline, a sale that waits for the store is no alarm', () => {
+  openOutbox([], { pending: 1 });
+  Object.assign(mocks.outbox, { storeUnread: true, offline: true });
+  render(<StuckRecordsBanner />);
+  expect(screen.queryByTestId('db-attention-panel')).toBeNull();
+});
+
+test('offline, only the refused sale counts, with no reason, countdown or Retry', () => {
+  openOutbox([], { pending: 1, rejected: 1 });
+  Object.assign(mocks.outbox, { storeUnread: true, offline: true });
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('1 record needs attention');
+  for (const part of ['reason', 'next', 'retry']) expect(screen.queryByTestId(`db-attention-${part}`)).toBeNull();
+});
+
+test('offline, a failing sale keeps its own reason and Retry', () => {
+  openOutbox([{ commandId: 'cmd-1', since: 1000, reason: 'Timed out' }], { pending: 2 });
+  Object.assign(mocks.outbox, { storeUnread: true, offline: true });
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-title').textContent).toBe('1 record needs attention');
+  expect(screen.getByTestId('db-attention-reason').textContent).toBe('"A sale" can\'t upload — Timed out');
+  expect(screen.queryByTestId('db-attention-next')).toBeNull();
+  expect(screen.getByTestId('db-attention-retry')).not.toBeNull();
+});
+
+const tail = ' The till tries again by itself. If this stays, open Plugins in WordPress and check that WCPOS is active and up to date. '
+  + 'If a security plugin runs there, let it allow addresses that contain /wcpos/v2/.';
+test.each([
+  ['status_500', `the store answered with an error (500).${tail}`],
+  ['status_503', `the store answered with an error (503).${tail}`],
+  ['store_status_unknown', `the till could not read the store's status.${tail}`],
+  ['status_403', 'status_403'],
+])('a sale failing with %s reads in words where there are some', (reason, words) => {
+  openOutbox([{ commandId: 'cmd-1', since: 1000, reason }]);
+  render(<StuckRecordsBanner />);
+  expect(screen.getByTestId('db-attention-reason').textContent).toBe(`"A sale" can't upload — ${words}`);
 });
 
 test('unread settings alone show nothing when no sale waits', () => {
