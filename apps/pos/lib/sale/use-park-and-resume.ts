@@ -4,7 +4,7 @@ import { filter, firstValueFrom, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
-import { moreThanAddress, typedAddress, typedOnSale } from './typed-address';
+import { heldWithoutProducts, moreThanAddress, typedAddress, typedOnSale } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
@@ -153,11 +153,12 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return left;
   }
 
-  // A parked cart needs lines, so a typed address or tax id on a blank cart cannot be parked: another sale may not take its place.
-  // Nor may + clear it when more than that would go. `alone` is the answer when it is all there is: null for +, which clears it.
-  const addressHeld = (alone: string | null) => {
+  // A parked cart needs lines, so what is on a cart without products cannot be parked: another sale may not take its place.
+  // Nor may + clear what the cashier can take off there. `alone` is the answer when a typed address is all there is: null for +, which clears it.
+  const heldOpen = (alone: string | null) => {
     const open = currentOrder.current;
-    if (!open || open.lineItems.length || !typedOnSale(open)) return null;
+    if (!open || open.lineItems.length) return null;
+    if (!typedOnSale(open)) return heldWithoutProducts(open, !alone);
     const address = typedAddress(open);
     if (moreThanAddress(open)) return address ? ADDRESS_AND_MORE : TAX_IDS_AND_MORE;
     if (!address) return alone && TAX_IDS_ONLY;
@@ -170,7 +171,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       if (clearFinished()) return null;
       const open = latestOrder.current;
       if (!open.lineItems.length) {
-        const held = addressHeld(null);
+        const held = heldOpen(null);
         if (held) return held;
         latestSale.current.newSale();
         if (latestSale.current.registerView().saleId === open.id) return NOT_LEFT;
@@ -204,7 +205,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const failure = await alone(async () => {
       const { store } = latest.current;
       if (paying.current) return PAYING;
-      const held = addressHeld(ADDRESS_ONLY);
+      const held = heldOpen(ADDRESS_ONLY);
       if (held) return held;
       const cleared = finished.current;
       try {
@@ -255,7 +256,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     try {
       if (!store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       if (paying.current) return PAYING;
-      const held = addressHeld(ADDRESS_ONLY);
+      const held = heldOpen(ADDRESS_ONLY);
       if (held) return held;
       const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
       const copy = open && await storeCopy(open, store);

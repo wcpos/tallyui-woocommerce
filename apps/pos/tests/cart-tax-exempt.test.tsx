@@ -13,7 +13,7 @@ import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkCart } from '../lib/sale/parked-carts';
-import { clearable } from '../lib/sale/typed-address';
+import { holdsSomething } from '../lib/sale/typed-address';
 import { useCartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import { dismissToast } from '../lib/toast/toast';
 import { openAddMenuItem } from './cart-head-helpers';
@@ -389,6 +389,8 @@ test.each([['29: +', plus], ['30: Alt+N', altN]])('85 row %s on an emptied exemp
   };
   expectKept();
   await startNew();
+  expect(within(await screen.findByTestId('warning-toast'))
+    .getByText('This sale has a fee and a note but no products yet. Add a product to park it.')).toBeTruthy();
   expectKept();
   expect(parkedTabs()).toEqual([]);
   addEspresso();
@@ -426,18 +428,19 @@ test('85 row 28: the switch follows the permission of a cashier on a 2.1 store',
   }
 }, 20_000);
 
-test.each<[string, boolean, (builder: OrderBuilder) => void]>([
-  ['nothing else', true, () => {}],
-  ['a fee', false, builder => builder.addFee({ name: 'Service', amountMinor: 500 })],
-  ['a shipping line', false, builder => builder.addShipping({ name: 'Courier', amountMinor: 300 })],
-  ['a discount', false, builder => builder.applyOrderDiscount({ type: 'percentage', value: 10 })],
-  ['a coupon', false, () => {}],
-  ['a note', false, builder => builder.setNote('Ring the bell')],
-])('85 row 38: + clears an exempt sale without products that holds %s: %s', (holds, clears, change) => {
+test.each<[string, (builder: OrderBuilder) => void]>([
+  ['a tax exempt mark alone', () => {}],
+  ['a fee', builder => builder.addFee({ name: 'Service', amountMinor: 500 })],
+  ['a shipping line', builder => builder.addShipping({ name: 'Courier', amountMinor: 300 })],
+  ['a discount', builder => builder.applyOrderDiscount({ type: 'percentage', value: 10 })],
+  ['a coupon', () => {}],
+  ['a note', builder => builder.setNote('Ring the bell')],
+  ['nothing, taxed: it has not', builder => builder.setTaxExempt(false)],
+])('85 row 38: + has something to do on a sale without products that holds %s', (holds, change) => {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 100000, pricesIncludeTax: false } });
   builder.setTaxExempt(true);
   change(builder);
   // By hand: the builder prices a coupon only on lines.
   const coupons = holds === 'a coupon' ? { coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] } : {};
-  expect(clearable({ ...builder.getSnapshot(), ...coupons })).toBe(clears);
+  expect(holdsSomething({ ...builder.getSnapshot(), ...coupons })).toBe(!holds.startsWith('nothing'));
 });

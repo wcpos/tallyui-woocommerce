@@ -5,7 +5,7 @@ import { createSvgIcon, Text } from '@tallyui/components';
 import type { Order } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { tabWho } from '../lib/sale/tab-who';
-import { clearable } from '../lib/sale/typed-address';
+import { holdsSomething } from '../lib/sale/typed-address';
 import { ChevronDownIcon } from './select-chevron';
 
 // lucide `chevron-up` / `chevron-down`: v2's count cell points the way the list will travel (cart/tabs.tsx).
@@ -231,8 +231,8 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
           : tab(current.id, true, who(current.customer?.name), current.totalMinor, undefined, currentOpenedAt))}
       </ScrollView>
       <Pressable testID="new-order-tab" role="tab" aria-selected={fresh} accessibilityLabel="New order" disabled={busy} ref={focusOpen(fresh)}
-        // v2 cart/tabs.tsx:438-445: + always closes the list; on the blank cart there is nothing to park, but a typed address or tax id, or a tax exempt mark, is cleared.
-        onPress={() => { if (fresh && !clearable(current)) { if (listOpen) onOpenList?.(); } else void run(onNew); }}
+        // v2 cart/tabs.tsx:438-445: + always closes the list; on the blank cart there is nothing to park, but what it holds is cleared, or named when it stays.
+        onPress={() => { if (fresh && !holdsSomething(current)) { if (listOpen) onOpenList?.(); } else void run(onNew); }}
         className={`h-full flex-row items-center justify-center gap-1.5 px-3 web:hover:bg-accent active:bg-accent ${fresh ? 'border-b-2 border-primary' : ''}`}>
         <Text className={`text-lg ${fresh ? 'text-primary' : ''}`}>+</Text>
         {fresh ? <Text testID="new-order-tab-label" className="font-semibold">New</Text> : null}

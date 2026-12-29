@@ -50,7 +50,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { clearable } from '../lib/sale/typed-address';
+import { holdsSomething } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -318,7 +318,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const phoneLayout = !split;
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
-  const canStartNew = cartChords && (hasLines || clearable(sale.order));
+  const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
