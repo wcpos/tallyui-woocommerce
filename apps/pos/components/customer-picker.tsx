@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { ConnectorUnauthorizedError, CustomerServiceError, customerTraits } from '@tallyui/core';
 import type { Customer } from '@tallyui/core';
 import type { CustomerSummary } from '@tallyui/pos';
 import { CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@tallyui/components';
+import type { SvgIconProps } from '@tallyui/components';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { saleTaxIds } from '../lib/customers/sale-tax-ids';
 import { customerInitials } from '../lib/customers/customer-table';
@@ -38,7 +40,24 @@ function GuestMark({ testID }: { testID?: string }) {
   );
 }
 
-export function CustomerPicker({ source, customer, onChange, onPick, disabled, face = 'chip', label = 'Customer', testID = 'customer-select-trigger' }: {
+export interface ChipAction { label: string; testID: string; muted: boolean; icon: ComponentType<SvgIconProps>; onPress(): void }
+
+/** The pill around the chip's two presses: the customer, then the action. Without an action the chip is its own pill. */
+function ChipPill({ action, onPress, children }: { action?: ChipAction; onPress(): void; children: ReactNode }) {
+  if (!action) return children;
+  const { icon: Icon, label, muted, testID } = action;
+  return (
+    <View testID={`${testID}-pill`} className="min-w-0 shrink h-11 flex-row overflow-hidden rounded-full border border-border bg-card">
+      {children}
+      <Pressable accessibilityRole="button" testID={testID} accessibilityLabel={label} onPress={onPress}
+        className="min-w-11 h-full items-center justify-center border-l border-border web:hover:bg-accent">
+        <Icon testID={`${testID}-icon`} size={18} className={muted ? 'text-muted-foreground' : 'text-foreground'} />
+      </Pressable>
+    </View>
+  );
+}
+
+export function CustomerPicker({ source, customer, onChange, onPick, disabled, face = 'chip', label = 'Customer', testID = 'customer-select-trigger', action }: {
   source: CustomerSource;
   customer: CustomerSummary | null;
   onChange(customer: CustomerSummary | null): void;
@@ -47,6 +66,8 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
   face?: 'chip' | 'select';
   label?: string;
   testID?: string;
+  /** A second press at the end of the chip; only the chip face draws it. */
+  action?: ChipAction;
 }) {
   const name = customer ? customer.name : 'Guest';
   const [open, setOpen] = useState(false);
@@ -127,6 +148,7 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
     <View className={face === 'select' ? 'w-full' : 'flex-row items-center gap-2'}>
       {face === 'chip' && <Text className="text-muted-foreground">Customer</Text>}
       <Popover open={open} onOpenChange={next => { if (next) openPanel(); else close(); }}>
+        <ChipPill action={face === 'chip' ? action : undefined} onPress={() => { if (open) close(); action?.onPress(); }}>
         <PopoverTrigger asChild disabled={disabled}>
           {face === 'select' ? (
           <Pressable accessibilityRole="button" testID={testID} disabled={disabled}
@@ -139,13 +161,15 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
             // v2 a1c1d3340 / core.json:797: while the search is open the chip reads Select customer with the customer icon.
             accessibilityLabel={open ? 'Select customer' : `Customer: ${name}`}
             // h-11: v2's default Chip, `h-ctl px-3`, 44 px (monorepo packages/components/src/chip/index.tsx:158).
-            className="rounded-full border border-border bg-card px-3 h-11 flex-row items-center gap-2">
+            className={action ? 'min-w-0 shrink h-full flex-row items-center gap-2 px-3 web:hover:bg-accent'
+              : 'rounded-full border border-border bg-card px-3 h-11 flex-row items-center gap-2'}>
             {open || !customer ? <GuestMark testID="cart-customer-initials" />
               : <Initials testID="cart-customer-initials" text={customerInitials(customer)} />}
-            <Text testID="cart-customer-select-label" numberOfLines={1}>{open ? 'Select customer' : name}</Text>
+            <Text testID="cart-customer-select-label" numberOfLines={1} className={action && 'shrink'}>{open ? 'Select customer' : name}</Text>
           </Pressable>
           )}
         </PopoverTrigger>
+        </ChipPill>
         {/* Keep the search field anchored because the phone keyboard would cover a bottom sheet. */}
         <PopoverContent testID="customer-select-panel" sheet={false} align="start" className="w-80 gap-2">
           {/* v2 lists Guest first in the customer search, even when the order already is a guest. */}

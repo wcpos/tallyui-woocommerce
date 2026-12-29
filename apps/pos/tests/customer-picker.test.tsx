@@ -9,6 +9,7 @@ import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core'
 import type { Customer, OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { CustomerPicker } from '../components/customer-picker';
+import { AddressIcon } from '../components/icons';
 import { SaleScreen as SaleScreenWithoutHost } from '../components/sale-screen';
 import { PortalHost } from '@tallyui/primitives';
 import type { CustomerSource } from '../lib/customers/customer-source';
@@ -65,6 +66,30 @@ function openPicker(customer: Customer | null = null) {
   fireEvent.click(screen.getByTestId('cart-customer-name'));
   return within(screen.getByTestId('customer-select-panel'));
 }
+
+test('without an action the chip is one pill with one press', () => {
+  renderPicker();
+  expect([...new Set(classesOf('cart-customer-name'))].sort())
+    .toEqual('rounded-full border border-border bg-card px-3 h-11 flex-row items-center gap-2'.split(' ').sort());
+  expect(screen.queryByTestId('cart-customer-address')).toBeNull();
+  expect(screen.queryByTestId('cart-customer-address-pill')).toBeNull();
+});
+
+test('with an action the pill has two presses, and the second closes an open search', async () => {
+  const onPress = vi.fn();
+  render(<><CustomerPicker source={source} customer={null} onChange={onChange}
+    action={{ label: 'Edit Customer Address', testID: 'cart-customer-address', muted: true, icon: AddressIcon, onPress }} /><PortalHost /></>);
+  const pill = within(screen.getByTestId('cart-customer-address-pill'));
+  const pin = pill.getByTestId('cart-customer-address');
+  expect(pin.getAttribute('aria-label')).toBe('Edit Customer Address');
+  expect(classesOf('cart-customer-name')).not.toContain('border');
+  await act(async () => { fireEvent.click(pill.getByTestId('cart-customer-name')); });
+  expect(screen.getByTestId('customer-select-panel')).toBeTruthy();
+  expect(onPress).not.toHaveBeenCalled();
+  fireEvent.click(pin);
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('customer-select-panel')).toBeNull();
+});
 
 function typeQuery(value: string) {
   fireEvent.change(within(screen.getByTestId('customer-select-panel')).getByPlaceholderText('Search Customers'), { target: { value } });

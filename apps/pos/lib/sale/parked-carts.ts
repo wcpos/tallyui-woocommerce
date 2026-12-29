@@ -19,6 +19,8 @@ export interface ParkedCart {
   id: string; parkedAt: string; lines: ParkedLine[]; orderDiscounts: Discount[]; itemCount: number; totalMinor: number;
   customer?: { id: string; name: string; email?: string; billing?: CustomerAddress; shipping?: CustomerAddress; taxIds?: CustomerTaxId[] };
   fees?: Array<ParkedCharge & { percent?: number }>; shipping?: Array<ParkedCharge & { methodId?: string }>;
+  /** Typed on the sale; `{}` is a customer whose addresses were cleared for it. */
+  addresses?: { billing?: CustomerAddress; shipping?: CustomerAddress };
   note?: string;
   coupons?: string[];
   currency?: string;
@@ -28,7 +30,7 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 7, primaryKey: 'id', type: 'object',
+  version: 8, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
@@ -43,6 +45,7 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
         } },
       }, required: ['id', 'name'], additionalProperties: false,
     },
+    addresses: { type: 'object', properties: { billing: addressSchema, shipping: addressSchema }, additionalProperties: false },
     lines: { type: 'array', items: {
       type: 'object', properties: {
         productId: { type: 'string' }, variantId: { type: 'string' },
@@ -99,8 +102,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v4 carts have no currency and their catalogue lines no parked prices, and they restore at today's catalogue prices.
 // v5 custom lines have no virtual or downloadable flag.
 // v6 customers have no tax ids.
+// v7 carts have no entered addresses.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc, 7: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -109,11 +113,14 @@ function discountFields({ type, value, label, couponCode }: Discount): Discount 
 // RxDB refuses undefined values.
 const definedFields = <T extends object>(fields: T): T => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 
+const parkedAddresses = ({ billing, shipping }: NonNullable<ParkedCart['addresses']>) =>
+  ({ ...(billing ? { billing: definedFields(billing) } : {}), ...(shipping ? { shipping: definedFields(shipping) } : {}) });
+
 function parkedCustomer({ id, name, email, billing, shipping, taxIds }: NonNullable<Order['customer']>): NonNullable<ParkedCart['customer']> {
   return {
     id, name, ...(email ? { email } : {}),
     // Whole, as the sale holds them: order.create 8 sends every address field with taxAddress (#623).
-    ...(billing ? { billing: definedFields(billing) } : {}), ...(shipping ? { shipping: definedFields(shipping) } : {}),
+    ...parkedAddresses({ billing, shipping }),
     // Only the ids (#626). Their taxIdSource is not stored: setCustomer sets it again, and 'sale' comes only from setTaxIds, which
     // this app never calls. The first caller of setTaxIds stores it here and adds the receipt's line for extrasNotSent's taxIdsRemoval.
     ...(taxIds?.length ? { taxIds: taxIds.map(({ type, value, country, label }) => definedFields({ type, value, country, label })) } : {}),
@@ -125,6 +132,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
   return {
     id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
     ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
+    ...(order.addresses && order.addressSource === 'entered' ? { addresses: parkedAddresses(order.addresses) } : {}),
     ...(order.note ? { note: order.note } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
       regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
@@ -157,7 +165,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
   'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote' |
-  'capabilities' | 'removal' | 'remove' | 'restore'>;
+  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -286,6 +294,14 @@ export function* restoreCart(
     sale.setCustomer(customerMeant);
     sale = yield;
     if (customerDiffers()) problems.push(`${customerMeant ? `${customerMeant.name} was refused` : 'The customer could not be taken off this sale'}: ${refusal()}`);
+  }
+  // Typed on the sale, not the customer's: they come back after the last setCustomer, which drops them, and without a refused customer.
+  const typed = parked.addresses;
+  if (typed && (typed.billing || typed.shipping || sale.order.customer)
+    && !(sale.order.addressSource === 'entered' && deepEqual(sale.order.addresses, typed))) {
+    if (sale.setAddresses(typed.billing, typed.shipping)) yield;
+    // Not refusal(): it reads sale.error of the render before this call.
+    else problems.push('The address on this sale could not be brought back. Enter it again with the address pin beside the customer.');
   }
   return problems;
 }
