@@ -44,7 +44,11 @@ export function usePaneFocus(pane: RefObject<View | null>, tender: boolean): voi
       if (last && (!last.isConnected || last.matches(':disabled'))) stranded = true;
       if (!stranded || document.querySelector(MODAL)) return;
       const active = document.activeElement;
-      if (active && active !== document.body && !active.matches(':disabled')) return;
+      if (active && active !== document.body && !active.matches(':disabled')) {
+        // Something else has the focus: the pane's chance is over, also when that element goes later.
+        stranded = false;
+        return;
+      }
       stranded = false;
       last = null;
       (pane.current as unknown as HTMLElement | null)?.focus({ preventScroll: true });

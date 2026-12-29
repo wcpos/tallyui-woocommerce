@@ -383,3 +383,27 @@ test('918: a focus moved to Close inside the sheet stays there, and Escape then 
   await waitFor(() => expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull());
   await paneHasFocus();
 }, 20_000);
+
+test('918: a control that kept the focus when the sheet closed ends the late focus: its later removal gives the pane nothing', async () => {
+  const answer = await startBeforeMethods();
+  const button = document.body.appendChild(document.createElement('button'));
+  const modal = document.body.appendChild(document.createElement('div'));
+  modal.setAttribute('aria-modal', 'true');
+  try {
+    act(() => button.focus());
+    await answer();
+    expect(document.activeElement).toBe(button);
+    const before = amount();
+    modal.remove();
+    await tick();
+    button.remove();
+    await tick();
+    // Soft, so that the digit is tried also when the pane did take the focus.
+    expect.soft(document.activeElement).toBe(document.body);
+    type('7');
+    expect(amount()).toBe(before);
+  } finally {
+    button.remove();
+    modal.remove();
+  }
+}, 20_000);
