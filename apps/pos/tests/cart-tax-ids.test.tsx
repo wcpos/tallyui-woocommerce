@@ -105,8 +105,11 @@ test('81t row 1: Add offers the type and country of the customer, and the ID typ
   expect(shown(0)).toEqual(['EU VAT', 'DE', '']);
   expect(till.holds()).toEqual([undefined, undefined]);
   expect(till.writes).toBe(0);
-  type(row(0, 'value'), 'DE123456789');
+  type(row(0, 'value'), 'D');
   expect(till.writes).toBe(1);
+  expect(till.holds()).toStrictEqual([[{ type: 'eu_vat', value: 'D', country: 'DE' }], 'sale']);
+  type(row(0, 'value'), 'DE123456789');
+  expect(till.writes).toBe(2);
   expect(till.holds()).toStrictEqual([[{ type: 'eu_vat', value: 'DE123456789', country: 'DE' }], 'sale']);
   expect(till.sale.order.totalMinor).toBe(1200);
   absent('cart-tax-ids-error');
@@ -411,18 +414,25 @@ test('81tb row 5: a list from elsewhere is drawn, and so is the written one when
   expect(shown(0)).toEqual(['EU VAT', 'DE', 'DE999999999']);
 });
 
-test.each<[string, () => void, object | undefined]>([
-  ['untouched IDs are not sent', () => {}, undefined],
-  ['changed IDs are sent', () => type(row(0, 'value'), 'DE999999999'), [{ type: 'eu_vat', value: 'DE999999999', country: 'DE' }]],
-  ['removed IDs are sent as an empty list', () => press(row(0, 'remove')), []],
-])('81tb row 6: in the order for the store %s', (_, change, sent) => {
+// The library picks the version by what it sends: 11 for a customer's address, 12 for tax IDs. A customer's own IDs are not sent, so
+// an untouched sale stays at 11 on a store that takes 14: its order must hold the IDs, marked as the customer's.
+test.each<[string, () => void, object, number, object | undefined]>([
+  ['untouched IDs are not sent', () => {}, { taxIds: [own], taxIdSource: 'customer' }, 11, undefined],
+  ['changed IDs are sent', () => type(row(0, 'value'), 'DE999999999'),
+    { taxIds: [{ ...own, value: 'DE999999999' }], taxIdSource: 'sale' }, 12, [{ type: 'eu_vat', value: 'DE999999999', country: 'DE' }]],
+  ['removed IDs are sent as an empty list', () => press(row(0, 'remove')), { taxIds: undefined, taxIdSource: 'sale' }, 12, []],
+])('81tb row 6: in the order for the store %s', (_, change, stored, sentAt, sent) => {
   const till = mount({ ...german, taxIds: [own] });
   openDialog();
   change();
   closeDialog();
   act(() => till.sale.startTender('cash'));
   act(() => { till.sale.addTender({ method: 'cash', amountMinor: 1200 }); });
-  const { payload } = toOrderCreateEnvelope(finalizeOrder(till.sale.order, { capabilities: till.capabilities }), 'test-device');
+  const order = finalizeOrder(till.sale.order, { capabilities: till.capabilities });
+  expect({ taxIds: order.customer?.taxIds, taxIdSource: order.customer?.taxIdSource }).toStrictEqual(stored);
+  // As the outbox sends it: up to the version the store takes.
+  const { version, payload } = toOrderCreateEnvelope(order, 'test-device', 1, { maxVersion: till.capabilities.orderCreate });
+  expect(version).toBe(sentAt);
   expect(payload.customer?.customerId).toBe('8');
   expect(payload.customer?.taxIds).toStrictEqual(sent);
 });
