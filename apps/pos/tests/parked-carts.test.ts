@@ -1259,6 +1259,33 @@ test('81t row 22: typed ids the sale will not take are reported, and the rest of
   expect(result.current.order.customer).toStrictEqual(gee);
 });
 
+test.each<[string, 'none' | 'empty' | 'all', typeof bonn | undefined, number]>([
+  ['1: the placeholder is not taken off', 'empty', undefined, 2],
+  ['2: the same with a typed address', 'empty', bonn, 2],
+  ['3: the placeholder is not put on', 'all', undefined, 1],
+  ['3: nothing is refused', 'none', undefined, 1],
+])('906 row %s: removed ids leave no placeholder on the customer', (_, refused, address, customerCalls) => {
+  const before = restore(parkedWithIds({ ...gee, taxIds }, []), products, 14, undefined, byBilling, copies).result;
+  if (address) act(() => { expect(before.current.setAddresses(address, address)).toBe(true); });
+  const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
+  let calls = 0;
+  const refusing = (): typeof result.current => {
+    const sale = result.current;
+    return { ...sale, setCustomer: customer => { calls++; sale.setCustomer(customer); },
+      setTaxIds: ids => refused !== 'all' && (refused === 'none' || ids.length > 0) && sale.setTaxIds(ids) };
+  };
+  const steps = restoreCart(refusing(), parkCart(before.current.order), products, traits, 'USD');
+  let step: IteratorResult<void, string[]>;
+  do act(() => { step = steps.next(refusing()); }); while (!step!.done);
+  expect(step!.value).toEqual(refused === 'none' ? [] : ['The tax IDs on this sale could not be brought back. Enter them again with the address pin beside the customer.']);
+  const { order } = result.current;
+  expect(order.customer).toStrictEqual(refused === 'none' ? REMOVED : gee);
+  expect(order.lineItems.map(line => line.name)).toEqual(['Espresso']);
+  expect(order.addressSource === 'entered').toBe(address !== undefined);
+  if (address) expect(order.addresses).toEqual({ billing: address, shipping: address });
+  expect(calls).toBe(customerCalls);
+});
+
 test('81tb row 11: a customer refused at resume takes the typed ids along, and only the refusal is reported', () => {
   const parked = parkedWithIds(gee, typedId);
   const { result } = restore(undefined, products, 14, undefined, byBilling, copies);
@@ -1476,6 +1503,36 @@ test.each<[string, Partial<Charge>, Partial<Charge>, object]>([
   expect(exempt.fees).toStrictEqual([{ name: 'Service', taxStatus: 'taxable', ...asParked }]);
   expect(exempt.shipping).toStrictEqual([{ name: 'Courier', amountMinor: 1320, taxStatus: 'taxable', ...courier }]);
   expect(exempt).toStrictEqual({ ...taxed, id: exempt.id, parkedAt: exempt.parkedAt, taxExempt: true, totalMinor });
+});
+
+// One Espresso at 3.00 beside the charges, on a store that adds 10 % to its prices. Every figure is worked out by hand, in cents.
+test.each([
+  // 13.20 holds 1.20 tax at 10 % and 2.20 at 20 %, so an exempt charge is 12.00, or 11.00.
+  { charges: '13.20 and 13.20, both with tax in them', fee: withTax, courier: withTax,
+    parked: 2700, at10: 2700, at20: 2500, off10: 2970, off20: 3000 },
+  { charges: '13.20 and 13.20, both without tax', fee: {}, courier: {},
+    parked: 2940, at10: 2940, at20: 2940, off10: 3234, off20: 3528 },
+  // The fee is 0.30.
+  { charges: 'a 10 % fee and 13.20, both without tax', fee: { percent: 10 }, courier: {},
+    parked: 1650, at10: 1650, at20: 1650, off10: 1815, off20: 1980 },
+  // The fee is 0.30 with its tax: 0.27 exempt at 10 %, 0.25 at 20 %.
+  { charges: 'a 10 % fee and 13.20, both with tax in them', fee: { percent: 10, ...withTax }, courier: withTax,
+    parked: 1527, at10: 1527, at20: 1425, off10: 1680, off20: 1710 },
+])('85 money: $charges', async ({ fee, courier, parked, at10, at20, off10, off20 }) => {
+  const { taxed, exempt, totalMinor } = parkedCharges(fee, courier);
+  expect(taxed.totalMinor).toBe(off10);
+  expect(totalMinor).toBe(parked);
+  const cart = await stored(exempt);
+  expect(cart.totalMinor).toBe(parked);
+  for (const [rate, back, off] of [[100000, at10, off10], [200000, at20, off20]]) {
+    const { result, problems } = restore(cart, products, 14, undefined, undefined, { rate, taxExempt: true });
+    expect(problems).toEqual([]);
+    expect(result.current.order.taxExempt).toBe(true);
+    expect(result.current.order.totalMinor).toBe(back);
+    act(() => { expect(result.current.setTaxExempt(false)).toBe(true); });
+    expect('taxExempt' in result.current.order).toBe(false);
+    expect(result.current.order.totalMinor).toBe(off);
+  }
 });
 
 test('85 row 35: an exempt cart whose only product is gone says that the sale is still exempt', () => {

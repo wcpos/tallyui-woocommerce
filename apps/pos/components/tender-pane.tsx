@@ -6,7 +6,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
-import type { TenderKey, TenderState, useSale } from '@tallyui/pos';
+import type { TenderAction, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { usePaneFocus } from '../lib/sale/use-pane-focus';
 import { SCAN_CLEARED, useDueAgainClearsAmount, useScanClearsAmount, useScanEnds, type ScanEnds } from '../lib/scan/use-scan-clears-amount';
@@ -107,18 +107,31 @@ export function TenderPane({ sale, methods, voiding, singleSave, scanEnds }: {
   // Here, not in the entry: it is drawn anew when its tile goes, and a scan can be half way then.
   const ownEnds = useScanEnds(!scanEnds);
   const [count, setCount] = useState(0);
-  if (!tiles.some(m => m.id === chosen)) {
+  /** The pane itself changed the method: until the cashier presses something in the payment, typed keys do nothing (#908). */
+  const [gone, setGone] = useState<MethodGone>();
+  const tendering = sale.stage.kind === 'tender';
+  if (gone && (!tendering || gone.orderId !== sale.order.id)) setGone(undefined);
+  /** The chosen tile's title as last drawn: the store's new list no longer has it. */
+  const title = useRef(opening.title);
+  const tile = tiles.find(m => m.id === chosen);
+  if (tile) title.current = tile.title;
+  else {
+    const due = tendering && !sale.saving && sale.order.totalMinor - heldMinor(sale) > 0;
+    setGone(due ? { orderId: sale.order.id, from: title.current, to: opening.title } : undefined);
     setChosen(opening.id);
     setCount(count + 1);
     return null;
   }
-  return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} scanEnds={scanEnds ?? ownEnds} tiles={tiles} opening={opening} onPick={setChosen} />;
+  return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} scanEnds={scanEnds ?? ownEnds} tiles={tiles} opening={opening} onPick={setChosen}
+    gone={gone} onPressed={() => setGone(undefined)} />;
 }
 
 type Tile = (typeof METHODS)[number] & { title: string };
-function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick }: {
+type MethodGone = { orderId: string; from: string; to: string };
+function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick, gone, onPressed }: {
   sale: ReturnType<typeof useSale>; voiding?: () => boolean;
   singleSave: ReturnType<typeof useSingleSave>; scanEnds: ScanEnds; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
+  gone?: MethodGone; onPressed: () => void;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
@@ -158,6 +171,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     payment: sale.order.id, dispatch: send, scanEnds });
   // This pane does not follow the balance, so an amount nobody typed stands too.
   useDueAgainClearsAmount(balance, state.entryMinor !== 0, dispatch);
+  const pressAmount = (action: TenderAction) => { onPressed(); dispatch(action); };
   const { stage } = sale;
   if (stage.kind !== 'tender') return null;
 
@@ -178,6 +192,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   // WCPOS v2: use-tender-flow.ts:853-872. Offline every tile settles later, so a press with money due asks first;
   // the gate is held across the question, so a second press cannot open a second prompt.
   function press() {
+    onPressed();
     if (taking.current || voiding?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
     // After a failed save the library still holds the finished sale and sends that same one again.
@@ -209,7 +224,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       if (sale.saving || asking || metaKey || ctrlKey || altKey || editable(target) || name === undefined) return;
       event.preventDefault();
       // Digits typed now would stand in the entry once a held payment is removed.
-      if (nothingDue) return;
+      if (nothingDue || gone) return;
       if (name.length === 1 && !state.entryRefused) typed();
       dispatch({ type: 'key', key: name });
     },
@@ -235,6 +250,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       {!nothingDue && <Text testID="checkout-entry-hint" className={`min-h-6 text-center ${noChange ? 'text-warning-text' : 'text-muted-foreground'}`}>{hint}</Text>}
     </>}
     {scanned && !nothingDue && <Text testID="checkout-scan-cleared" accessibilityRole="alert" className="text-center text-warning-text">{SCAN_CLEARED}</Text>}
+    {gone && !nothingDue && <Text testID="checkout-method-gone" accessibilityRole="alert" className="text-center text-warning-text">
+      {`${gone.from} was removed from the payment methods, so this payment was changed to ${gone.to}. Press a payment method before typing an amount.`}</Text>}
     {!nothingDue && <>
     {/* WCPOS v2: tender-pane.tsx:475-483 draws the method tiles under the figure and its hint, before the quick amounts. */}
     <View className="flex-row gap-2">
@@ -244,6 +261,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
           aria-selected={selected} accessibilityState={{ selected }}
           className={`flex-1 items-center gap-1 rounded-lg border px-4 py-3 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
           onPress={() => {
+            onPressed();
             onPick(m.id);
             dispatch({ type: 'pick-method', methodId: m.id, prefillMinor: balance, readerId: null });
             if (m.method !== stage.method) sale.startTender(m.method);
@@ -265,11 +283,11 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     {/* WCPOS v2: tender-pane.tsx:721 and 893-918. */}
     <View testID="checkout-helpers" className="w-full flex-row flex-wrap justify-center gap-2">
       {quick.map(minor => <Pressable key={minor} accessibilityRole="button" testID={`checkout-quick-${minor / 10 ** dp}`}
-        className={filterChipClassName(false)} disabled={sale.saving} onPress={() => dispatch({ type: 'set-entry', minor })}>
+        className={filterChipClassName(false)} disabled={sale.saving} onPress={() => pressAmount({ type: 'set-entry', minor })}>
         <Text className={filterChipTextClassName(false)}>{fmt(minor)}</Text>
       </Pressable>)}
       <Pressable accessibilityRole="button" testID={method.givesChange ? 'checkout-quick-exact' : 'checkout-quick-balance'}
-        className={filterChipClassName(false)} disabled={sale.saving} onPress={() => dispatch({ type: 'set-entry', minor: balance })}>
+        className={filterChipClassName(false)} disabled={sale.saving} onPress={() => pressAmount({ type: 'set-entry', minor: balance })}>
         <Text className={filterChipTextClassName(false)}>
           {method.givesChange ? `Exact ${fmt(balance)}` : state.entryMinor === balance ? 'Full balance' : `Full balance ${fmt(balance)}`}
         </Text>
@@ -283,7 +301,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
       {KEY_ROWS.map(row => <View key={row.join()} className="flex-row gap-2">
         {row.map(key => <Pressable key={key} accessibilityRole="button" testID={`checkout-keypad-key-${key}`} disabled={sale.saving}
           accessibilityLabel={key === 'clear' ? 'C' : key === 'backspace' ? 'Delete last digit' : key}
-          className="min-h-12 flex-1 items-center justify-center rounded-lg bg-muted" onPress={() => dispatch({ type: 'key', key })}>
+          className="min-h-12 flex-1 items-center justify-center rounded-lg bg-muted" onPress={() => pressAmount({ type: 'key', key })}>
           <Text className="text-xl font-semibold text-foreground">{key === 'clear' ? 'C' : key === 'backspace' ? '⌫' : key}</Text>
         </Pressable>)}
       </View>)}

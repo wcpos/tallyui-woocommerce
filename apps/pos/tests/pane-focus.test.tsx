@@ -96,6 +96,11 @@ async function ask(multi: boolean, answer: 'cancel' | 'confirm' = 'cancel') {
   act(() => button.focus());
   return button;
 }
+/** Alt+/ on the element that has the focus opens the keyboard shortcuts sheet. */
+async function openShortcuts() {
+  fireEvent.keyDown(document.activeElement!, { altKey: true, code: 'Slash', key: '÷' });
+  expect(await screen.findByTestId('hotkeys-help-sheet')).not.toBeNull();
+}
 /** A button of the test's own on the page, focused and then removed. */
 async function loseOwnButton(testId: string) {
   const area = document.body.appendChild(document.createElement('div'));
@@ -210,6 +215,22 @@ test.each(BOTH)('$name: the pane takes nothing while the offline question is ope
   expect(focus).not.toHaveBeenCalled();
 }, 20_000);
 
+test('split: a focus outside the checkout stays where it is when the offline question closes', async () => {
+  const cancel = await ask(true);
+  // Disabled under the question, so the payment has lost the button that had the focus.
+  expect(take().matches(':disabled')).toBe(true);
+  const own = document.body.appendChild(document.createElement('button'));
+  act(() => own.focus());
+  expect(document.activeElement).toBe(own);
+  const focus = vi.spyOn(pane(), 'focus');
+  fireEvent.click(cancel);
+  await waitFor(() => expect(screen.queryByTestId('checkout-offline-dialog')).toBeNull());
+  await tick();
+  expect(document.activeElement).toBe(own);
+  expect(focus).not.toHaveBeenCalled();
+  own.remove();
+}, 20_000);
+
 test.each(BOTH)('$name: a Terminal reference field that goes does not hand its keys to the amount', async ({ multi }) => {
   await startTender(multi);
   const tile = `${multi ? 'tender' : 'checkout'}-method-pos_`;
@@ -259,4 +280,40 @@ test.each(BOTH)('$name: a save that fails leaves the focus on the pane, with the
   await screen.findAllByText(/disk full/);
   await paneHasFocus();
   expect(screen.getByTestId(multi ? 'tender-complete' : 'checkout-commit').matches(':disabled')).toBe(false);
+}, 20_000);
+
+test.each(BOTH)('$name: the shortcuts sheet opened on Take has the focus on its ×, and a digit stays off the amount', async ({ multi }) => {
+  await startTender(multi);
+  act(() => take().focus());
+  const before = amount();
+  await openShortcuts();
+  // Soft, so that the digit is tried also when the focus did not move.
+  expect.soft(document.activeElement).toBe(screen.getByTestId('hotkeys-help-x'));
+  expect.soft(document.activeElement).not.toBe(take());
+  type('5');
+  await tick();
+  expect(amount()).toBe(before);
+}, 20_000);
+
+test.each(BOTH.flatMap(row => ['×', 'Close', 'Escape'].map(way => ({ ...row, way }))))(
+  '$name: the shortcuts sheet closed with $way gives the focus back to Take', async ({ multi, way }) => {
+    await startTender(multi);
+    act(() => take().focus());
+    await openShortcuts();
+    if (way === 'Escape') fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    else press(screen.getByTestId(way === '×' ? 'hotkeys-help-x' : 'hotkeys-help-close'));
+    await waitFor(() => expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull());
+    await tick();
+    expect(document.activeElement).toBe(take());
+  }, 20_000);
+
+test.each(BOTH)('$name: the shortcuts sheet opened on the pane gives the keyboard back to the amount', async ({ multi }) => {
+  await startTender(multi);
+  await paneHasFocus();
+  await openShortcuts();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull());
+  await paneHasFocus();
+  type('5');
+  expect(amount()).toBe('$0.05');
 }, 20_000);
