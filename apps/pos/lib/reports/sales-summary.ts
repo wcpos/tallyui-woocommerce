@@ -17,8 +17,9 @@ export function salesSummary(period: Period, fmt: { money(minor: number): string
     ], subtotal: { key: 'total', cells: ['Total sales', '', money(period.totalMinor)] } },
     { key: 'payments', label: 'Payment Methods',
       rows: period.byMethod.map(row => ({ key: row.method, cells: [row.label, '', money(row.totalMinor)] })),
-      // v2 summary.ts:62-70: Taken is money taken; what an order still owes is not in it.
-      subtotal: { key: 'total', cells: ['Taken', '', money(period.byMethod.filter(row => row.method !== 'unpaid').reduce((sum, row) => sum + row.totalMinor, 0))] } },
+      // v2 summary.ts:62-70: Taken is money taken; what an order still owes is not in it, nor an order whose payments
+      // could not be read (`unknown`, room-orders.ts), as nobody knows that it was taken.
+      subtotal: { key: 'total', cells: ['Taken', '', money(period.byMethod.filter(row => row.method !== 'unpaid' && row.method !== 'unknown').reduce((sum, row) => sum + row.totalMinor, 0))] } },
   ];
   if (period.taxMinor !== 0) groups.push({ key: 'taxes', label: 'Taxes',
     rows: period.taxRates.map(row => ({ key: String(row.ratePpm), cells: [row.label || 'Tax', '', money(row.taxMinor)] })),

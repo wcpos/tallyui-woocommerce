@@ -191,8 +191,11 @@ const [openB, closedB] = [session('session-b', 'open'), session('session-b', 'cl
 const two = { ...cash, id: 'p-two', amountMinor: 200, tenderedMinor: 200, changeMinor: 0 };
 const card = { ...external, amountMinor: 400 };
 const [paidLater, paidSame] = ['2026-12-26T10:05:01.000Z', PAID_OUT].map(takenAt => ({ ...cash, takenAt }));
+// $20.00 taken for $12.00 by an old till that kept no tendered amount: with $8.00 change given, the library pays back $12.00.
+const { tenderedMinor: _tendered, changeMinor: _change, ...untendered } = cash;
+const gross = { ...untendered, amountMinor: 2000 };
 
-test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
+test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>, Record<string, unknown>?]>([
   ['P1 payout in the open session', [cash], [voided(cash)], { payouts: [payout(cash)] }],
   ['P2 payout in the closure of its session', [cash], [voided(cash)],
     { payouts: [payout(cash)], sessions: [closedB], closures: [closureOf('session-b', [payout(cash).id])] }],
@@ -204,8 +207,10 @@ test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
     { payouts: [payout(cash, { reason: `Cash given back, parked sale discarded, sale ${SALE}` })] }],
   ['P15 second payout after one no closure lists', [cash], [voided(cash)],
     { payouts: [payout(cash), payout(cash, { session_id: 'session-c' }, 1)], sessions: [closedB, session('session-c', 'open')], closures: [closureOf('session-b', [])] }],
-])('#939 %s: the payment is voided when the store opens again', async (_row, payments, expected, seed) => {
-  await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments), { parkedAt: TAKEN, customerName: 'Jamie', itemCount: 1, total: 1000 })] }, sale(expected));
+  ['P18 payout smaller than the payment, its change netted', [gross], [voided(gross)], { payouts: [payout(gross, { amountMinor: 1200 })] },
+    { totalMinor: 1200, balanceDueMinor: 0, changeDueMinor: 800 }],
+])('#939 %s: the payment is voided when the store opens again', async (_row, payments, expected, seed, totals = {}) => {
+  await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments, totals), { parkedAt: TAKEN, customerName: 'Jamie', itemCount: 1, total: 1000 })] }, sale(expected, totals));
 });
 
 test.each<[string, Leg, Omit<Seed, 'drafts'>]>([

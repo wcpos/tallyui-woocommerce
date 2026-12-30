@@ -517,6 +517,17 @@ test('the sorted head\'s chevron is text-foreground', async () => {
   expect(classesOf('customers-sort-chevron')).toContain('text-foreground');
 });
 
+test('the sortable heads tell their sort after each press; the avatar and billing heads have no aria-sort', async () => {
+  await findRows();
+  const sorts = () => screen.getAllByRole('columnheader').map(head => head.getAttribute('aria-sort'));
+  // Avatar, First Name, Last Name, Email, Billing Address, Date Created, and the head over the open button.
+  expect(sorts()).toEqual([null, 'none', 'ascending', 'none', null, 'none', null]);
+  fireEvent.click(screen.getByTestId('data-table-header-last_name'));
+  expect(sorts()).toEqual([null, 'none', 'descending', 'none', null, 'none', null]);
+  fireEvent.click(screen.getByTestId('data-table-header-first_name'));
+  expect(sorts()).toEqual([null, 'ascending', 'none', 'none', null, 'none', null]);
+});
+
 // v2 header.tsx:62-78 (`showIcon = hovered || isSorted`) and sort-icon: a hovered unsorted head shows a muted up chevron.
 test('hovering an unsorted sortable head shows a muted up chevron', async () => {
   await findRows();
