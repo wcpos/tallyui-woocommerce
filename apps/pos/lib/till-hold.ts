@@ -1,13 +1,16 @@
-let count = 0;
+/** Why the till stays in this tab. The first one that is held is the one that counts. */
+const REASONS = ['payment', 'reset', 'write'] as const;
+export type HoldReason = (typeof REASONS)[number];
+const counts: Record<HoldReason, number> = { payment: 0, reset: 0, write: 0 };
 
-/** Keeps the till in this tab while a write is on its way; the hand-over waits for the returned release. */
-export function holdTill(): () => void {
+/** Keeps the till in this tab until the returned release is called; the hand-over waits for it. */
+export function holdTill(reason: HoldReason): () => void {
   let held = true;
-  count += 1;
+  counts[reason] += 1;
   return () => {
-    if (held) count -= 1;
+    if (held) counts[reason] -= 1;
     held = false;
   };
 }
 
-export const isTillHeld = (): boolean => count > 0;
+export const heldFor = (): HoldReason | undefined => REASONS.find(reason => counts[reason] > 0);

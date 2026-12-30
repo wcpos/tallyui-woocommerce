@@ -1,6 +1,7 @@
 import type { RxStorage } from 'rxdb';
 import type { RxStorageSQLiteWasm } from '@tallyui/storage-sqlite/web';
 import { createStorage } from './storage';
+import { holdTill } from './till-hold';
 
 // One SQLite worker per page, ADR-061.
 let storage: RxStorageSQLiteWasm | undefined;
@@ -11,7 +12,22 @@ const openCloses = new Set<() => Promise<void>>();
 
 export function appStorage(): RxStorage<any, any> {
   if (closed) throw new Error('The till was taken over in another tab. Reload this page.');
-  return storage ??= createStorage();
+  return storage ??= holdingWrites(createStorage());
+}
+
+/** Another tab gets the till only between writes (v2 wrapped-error-handler-storage.ts). */
+function holdingWrites(real: RxStorageSQLiteWasm): RxStorageSQLiteWasm {
+  const create = real.createStorageInstance.bind(real) as RxStorageSQLiteWasm['createStorageInstance'];
+  real.createStorageInstance = async params => {
+    const instance = await create(params);
+    const write = instance.bulkWrite.bind(instance);
+    instance.bulkWrite = async (...args) => {
+      const release = holdTill('write');
+      try { return await write(...args); } finally { release(); }
+    };
+    return instance;
+  };
+  return real;
 }
 
 /** Registers an open database's close for the hand-over. The returned close runs the original at most once. */

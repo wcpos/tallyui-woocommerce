@@ -88,7 +88,7 @@ export function OutboxProvider({ children, transportFor, storage }: {
   });
   // An order on its way to the store gets its answer written down before another tab takes the till.
   const { sending } = outbox.state;
-  useEffect(() => sending ? holdTill() : undefined, [sending]);
+  useEffect(() => sending ? holdTill('write') : undefined, [sending]);
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
   const value: Outbox = transport ? { ...outbox, enabled: true, openFailed, ...(!online && { offline: true }) } : { enabled: false };
   if (value.enabled && version && waiting) {

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const terminate = vi.fn();
-vi.mock('../lib/storage', () => ({ createStorage: vi.fn(() => ({ terminate })) }));
+const createStorageInstance = vi.fn();
+vi.mock('../lib/storage', () => ({ createStorage: vi.fn(() => ({ terminate, createStorageInstance })) }));
 
 // The storage is one per page, so each test loads the module anew.
 let app: typeof import('../lib/app-storage');
@@ -67,5 +68,41 @@ test('a closed storage is never opened again, and closing twice is one close', a
   expect(vi.getTimerCount()).toBe(0);
   expect(() => app.appStorage()).toThrow('The till was taken over in another tab. Reload this page.');
   expect(createStorage).not.toHaveBeenCalled();
+  expect(terminate).toHaveBeenCalledTimes(1);
+});
+
+test('the till stays in this tab during each write to the storage', async () => {
+  const { heldFor } = await import('../lib/till-hold');
+  let answer!: (result: unknown) => void;
+  const seen: unknown[] = [];
+  const instance = {
+    bulkWrite(...args: unknown[]) {
+      seen.push(this, args);
+      return new Promise((resolve, reject) => { answer = result => result instanceof Error ? reject(result) : resolve(result); });
+    },
+  };
+  createStorageInstance.mockResolvedValue(instance);
+  const storage = app.appStorage();
+  expect(app.appStorage()).toBe(storage);
+  const params = { databaseName: 'till' } as Parameters<typeof storage.createStorageInstance>[0];
+  const opened = await storage.createStorageInstance(params);
+  expect(opened).toBe(instance);
+  expect(createStorageInstance).toHaveBeenCalledExactlyOnceWith(params);
+  expect(heldFor()).toBeUndefined();
+
+  const written = opened.bulkWrite([], 'sale');
+  expect(heldFor()).toBe('write');
+  expect(seen).toEqual([instance, [[], 'sale']]);
+  answer({ error: [] });
+  await expect(written).resolves.toEqual({ error: [] });
+  expect(heldFor()).toBeUndefined();
+
+  const refused = opened.bulkWrite([], 'sale');
+  expect(heldFor()).toBe('write');
+  answer(new Error('disk full'));
+  await expect(refused).rejects.toThrow('disk full');
+  expect(heldFor()).toBeUndefined();
+
+  await app.closeAppStorage();
   expect(terminate).toHaveBeenCalledTimes(1);
 });

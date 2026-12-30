@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { startLiveTab, type LiveTabHandle, type LiveTabOptions, type LiveTabState } from '@tallyui/database';
 import { closeAppStorage } from './app-storage';
-import { isTillHeld } from './till-hold';
+import { heldFor as tillHeldFor, type HoldReason } from './till-hold';
 
 export type TillTabState = 'checking' | 'held' | 'taking' | 'live' | 'leaving' | 'parked' | 'blocked';
 
@@ -9,17 +9,28 @@ export interface TillTab {
   start(): void;
   getState(): TillTabState;
   subscribe(listener: () => void): () => void;
+  /** What the tab with the till is still busy with, while this one is taking over. */
+  getWaitingFor(): 'payment' | 'write' | undefined;
   takeOver(): void;
 }
 
-export interface TillTabOptions extends Pick<LiveTabOptions, 'locks' | 'createChannel' | 'events' | 'isBusy'> {
+export interface TillTabOptions extends Pick<LiveTabOptions, 'locks' | 'createChannel' | 'events'> {
+  heldFor?: () => HoldReason | undefined;
   close?: () => Promise<void>;
   reload?: () => void;
 }
 
+type Channel = ReturnType<NonNullable<LiveTabOptions['createChannel']>>;
+
 const SCOPE = 'till';
-// v2's ceiling for a write that is still on its way.
+const LOCK = `tally-live-tab:${SCOPE}`;
+// v2's ceiling for a write that is still on its way. A payment and a reset have none.
 const MAX_DEFER_MS = 15_000;
+// The ceiling is ours (isBusy below), so the library's never comes. Not Infinity: the library adds 3 seconds to it for a
+// setTimeout, which fires at once above 2^31 ms.
+const LIBRARY_DEFER_MS = 1_000_000_000;
+// How long a tab waits for another one that is just opening the till.
+const START_WAIT_MS = 3_000;
 
 /**
  * One tab runs the till, with one database (ADR-061). The library takes over by itself when it starts, so this asks for
@@ -32,47 +43,112 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
   // Its databases were closed for good: only a page load opens the till here again.
   let retired = false;
   let reloading = false;
+  let waitingFor: HoldReason | undefined;
   let library: LiveTabHandle | undefined;
-  let startLibrary = () => {};
+  /** Resolves once the library has the till, or has said why not. */
+  let startLibrary = async () => {};
   const listeners = new Set<() => void>();
+  function tell() {
+    for (const listener of [...listeners]) listener();
+  }
   function set(next: TillTabState) {
     if (next === state) return;
     state = next;
-    for (const listener of [...listeners]) listener();
+    tell();
+  }
+  /** Asks no more, and leaves "Take over here" to be pressed again. A stopped library changes nothing here any more. */
+  function giveUp() {
+    const stopped = library;
+    library = undefined;
+    stopped?.stop();
+    set(retired ? 'parked' : 'held');
   }
 
   function start() {
     if (started) return;
     started = true;
     const {
-      locks = globalThis.navigator?.locks, createChannel, events = globalThis,
-      close = closeAppStorage, reload = () => globalThis.location?.reload(), isBusy = isTillHeld,
+      locks = globalThis.navigator?.locks, events = globalThis,
+      createChannel = (name: string) => new BroadcastChannel(name) as unknown as Channel,
+      close = closeAppStorage, reload = () => globalThis.location?.reload(), heldFor = tillHeldFor,
     } = options;
     // Native and jsdom have no Web Locks, and one window.
     if (!locks) { set('live'); return; }
 
-    startLibrary = () => {
+    const openAlone = (error: unknown) => {
+      console.warn('The till could not ask whether another tab has it open.', error);
+      set('live');
+    };
+    // The library's own messages carry no reason, and do not tell a waiting tab that another one won.
+    let channel: Channel;
+    try {
+      channel = createChannel(`${LOCK}:wait`);
+    } catch (error) {
+      openAlone(error);
+      return;
+    }
+    channel.onmessage = ({ data }) => {
+      if ((state !== 'taking' && state !== 'blocked') || reloading) return;
+      const { type, reason } = (data ?? {}) as { type?: unknown; reason?: unknown };
+      if (type === 'live') giveUp();
+      else if (type === 'waiting' && (reason === 'payment' || reason === 'write' || reason === 'reset')) {
+        const changed = reason !== waitingFor;
+        waitingFor = reason;
+        // It does answer after all.
+        if (state === 'blocked') set('taking');
+        else if (changed) tell();
+      }
+    };
+
+    let onlyWritesSince: number | undefined;
+    // The library asks this only during a hand-over, about every 100 ms.
+    const isBusy = () => {
+      const reason = heldFor();
+      if (reason === 'write') onlyWritesSince ??= Date.now();
+      else onlyWritesSince = undefined;
+      if (!reason || (onlyWritesSince !== undefined && Date.now() - onlyWritesSince >= MAX_DEFER_MS)) return false;
+      channel.postMessage({ type: 'waiting', reason });
+      return true;
+    };
+
+    // Before the library's own listener, which parks. The browser may keep this page to come back to, but not its files.
+    events.addEventListener('pagehide', event => {
+      // Without a library nothing would load the page anew when it comes back.
+      if (!(event as PageTransitionEvent).persisted || state !== 'live' || !library) return;
+      retired = true;
+      void close();
+    });
+
+    startLibrary = () => new Promise<void>(settled => {
       let held: LiveTabState = 'acquiring';
-      // Before the library's own listener, which parks. The browser may keep this page to come back to, but not its files.
-      events.addEventListener('pagehide', event => {
-        if (!(event as PageTransitionEvent).persisted || state !== 'live') return;
-        retired = true;
-        void close();
-      });
-      library = startLiveTab({
-        scope: SCOPE, maxDeferMs: MAX_DEFER_MS, locks, createChannel, events, isBusy,
+      let refused = false;
+      const own = startLiveTab({
+        scope: SCOPE, maxDeferMs: LIBRARY_DEFER_MS, createChannel, events, isBusy,
+        locks: {
+          request: (name: string, lockOptions: LockOptions, callback: LockGrantedCallback<unknown>) =>
+            locks.request(name, lockOptions, callback).catch((error: unknown) => {
+              // Noted only: stopping the library here would swallow its warning. It reports blocked next.
+              if ((error as Error | null)?.name !== 'AbortError') refused = true;
+              throw error;
+            }),
+        } as LiveTabOptions['locks'],
         async onPark() {
           // The library's pagehide call: ending the worker there could lose a write that is still on its way.
-          if (held !== 'live') return;
+          if (library !== own || held !== 'live') return;
           retired = true;
           // The till unmounts before its databases close.
           flushSync(() => set('leaving'));
           await close();
         },
       });
-      library.state$.subscribe(next => {
+      library = own;
+      own.state$.subscribe(next => {
+        if (next !== 'acquiring') settled();
+        if (library !== own) return;
         held = next;
-        if (next === 'acquiring') set(asked || retired ? 'taking' : 'checking');
+        if (next === 'live') channel.postMessage({ type: 'live' });
+        if (next === 'blocked' && refused) giveUp();
+        else if (next === 'acquiring') set(asked || retired ? 'taking' : 'checking');
         else if (next !== 'live' || !retired) set(next);
         else {
           set('taking');
@@ -80,21 +156,29 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
           reloading = true;
         }
       });
-    };
+    });
 
-    // No `signal` here: browsers refuse it together with `ifAvailable`.
-    locks.request(`tally-live-tab:${SCOPE}`, { ifAvailable: true }, lock => lock !== null).then(free => {
-      if (free) startLibrary();
+    // One tab at a time asks and opens: of two opened together, the second finds the till taken.
+    const wait = new AbortController();
+    const timer = setTimeout(() => wait.abort(), START_WAIT_MS);
+    locks.request(`${LOCK}:start`, { signal: wait.signal }, async () => {
+      clearTimeout(timer);
+      // No `signal` here: browsers refuse it together with `ifAvailable`.
+      const free = await locks.request(LOCK, { ifAvailable: true }, lock => lock !== null);
+      if (free) await startLibrary();
       else set('held');
-    }, (error: unknown) => {
-      console.warn('The till could not ask whether another tab has it open.', error);
-      set('live');
+    }).catch((error: unknown) => {
+      clearTimeout(timer);
+      // Another tab is still opening the till.
+      if ((error as Error | null)?.name === 'AbortError') set('held');
+      else openAlone(error);
     });
   }
 
   return {
     start,
     getState: () => state,
+    getWaitingFor: () => state === 'taking' && waitingFor !== 'reset' ? waitingFor : undefined,
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -102,10 +186,12 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
     takeOver() {
       if (state !== 'held' && state !== 'parked') return;
       asked = true;
+      waitingFor = undefined;
       set('taking');
-      if (!library) startLibrary();
-      // As the library's own start: a lock request that fails shows as blocked.
-      else library.takeOver().catch(() => set('blocked'));
+      const own = library;
+      if (!own) void startLibrary();
+      // A refused lock request: only a library that starts reports it as blocked.
+      else own.takeOver().catch(() => { if (library === own) giveUp(); });
     },
   };
 }
