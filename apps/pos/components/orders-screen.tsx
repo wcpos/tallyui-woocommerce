@@ -95,6 +95,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
+  const [list, setList] = useState<number>(); // The request that asked for the first page.
   // A later page repeated an order or changed the total: the list may have skipped one, and no count tells.
   const [unsure, setUnsure] = useState(false);
   const [sort, setSort] = useState(() => loadAreaSort('orders', sortableOrderFields(history?.sorts ?? []), DEFAULT_ORDERS_SORT));
@@ -162,6 +163,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setHasMore(false);
       setTotal(null);
       setPage(0);
+      setList(mine);
       setUnsure(false);
       setEarly(new Set());
     }
@@ -309,7 +311,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
               localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
-          : local.length === 0 && last.length === 0 && orders.length === 0 && !failed && !loading && !incomplete
+          : local.length === 0 && last.length === 0 && orders.length === 0 && !failed && !loading && !incomplete && !hasMore
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />
               : <EmptyState kind="empty" title="No orders yet" description="Sales you take will appear here." />
@@ -318,6 +320,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               placeholder={loading && local.length === 0 && orders.length === 0}
               // v2's guard (useGuardedExtendLimit): none while a page loads, when exhausted, or after a failure until Try again.
               onEndReached={() => { if (hasMore && !loading && !failed) void loadPage(page + 1, search); }}
+              list={list}
               resize={resize}
               sort={sort} sorts={history?.sorts} onSort={field => sortBy(nextSort(sort, field))}
               showPayment={areaDisplayShown(columns, 'total', 'payment_method')}

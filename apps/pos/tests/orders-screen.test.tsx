@@ -280,7 +280,7 @@ function measure(viewport: number, content: number) {
 }
 function scrollTo(offset: number, content: number, viewport = 600) {
   const scroll = screen.getByTestId('orders-scroll');
-  Object.defineProperties(scroll, { scrollTop: { value: offset, configurable: true },
+  Object.defineProperties(scroll, { scrollTop: { value: offset, configurable: true, writable: true },
     scrollHeight: { value: content, configurable: true }, offsetHeight: { value: viewport, configurable: true } });
   fireEvent.scroll(scroll);
 }
@@ -927,4 +927,92 @@ test.each<[string, () => Promise<StoreOrderPage>]>([
   expect(screen.getByText('Showing 2 of 2')).not.toBeNull();
   expect(note()).toBeUndefined();
   expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+});
+
+// A reload keeps the list mounted (a pressed head keeps the focus), so a new first page starts the list afresh.
+const deferredPage = () => {
+  let resolve!: (page: StoreOrderPage) => void;
+  return { promise: new Promise<StoreOrderPage>(r => { resolve = r; }), resolve: (page: StoreOrderPage) => act(async () => { resolve(page); }) };
+};
+const pressSync = () => fireEvent.click(screen.getByTestId('data-table-sync'));
+// RNW repeats the last scroll 100 ms late.
+const scrollEnds = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+
+// A low window. The placeholder rows are taller than the list (300) or fit it (210); page 1 is 1400 high both times.
+test.each<[string, number, boolean]>([
+  ['Sync by date', 300, false], ['a press on Total', 300, true], ['Sync by date', 210, false],
+])('after %s, with placeholder rows %i high, a first page as tall as the old one asks for page 2 at its end and not before', async (_, placeholder, byHead) => {
+  if (byHead) localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+  const first = { orders: storeOrders('901'), hasMore: true, total: 40 };
+  const again = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>().mockReturnValue(new Promise(() => {})).mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ ...first, orders: storeOrders('902') }).mockReturnValueOnce(again.promise);
+  const asked = () => list.mock.calls.map(([page]) => page);
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  measure(200, 1400);
+  scrollTo(1200, 1400, 200);
+  await screen.findByTestId('history-row-902');
+  measure(200, 2800);
+  await scrollEnds();
+  expect(asked()).toEqual([1, 2]);
+  if (byHead) press('total'); else pressSync();
+  expect(screen.getByTestId('orders-loading')).not.toBeNull();
+  measure(200, placeholder);
+  await again.resolve(first);
+  expect(rowIds()).toEqual(['history-row-901']);
+  measure(200, 1400);
+  expect(asked()).toEqual([1, 2, 1]);
+  scrollTo(1200, 1400, 200);
+  expect(asked()).toEqual([1, 2, 1, 2]);
+  if (byHead) expect(list.mock.calls).toEqual([byTotal('asc'), byTotal('asc', 2), byTotal('desc'), byTotal('desc', 2)]);
+});
+
+test('a reload takes the same list back to its top; a later page leaves it where it is', async () => {
+  const [second, again] = [deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValueOnce({ orders: storeOrders('901'), hasMore: true })
+    .mockReturnValueOnce(second.promise).mockReturnValueOnce(again.promise);
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  const scroll = screen.getByTestId('orders-scroll');
+  scrollTo(1400, 2000);
+  await second.resolve({ orders: storeOrders('902'), hasMore: false });
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902']);
+  expect(scroll.scrollTop).toBe(1400);
+  pressSync();
+  expect(screen.getByTestId('orders-loading')).not.toBeNull();
+  expect(scroll.scrollTop).toBe(0);
+  await again.resolve({ orders: storeOrders('901'), hasMore: false });
+  expect(rowIds()).toEqual(['history-row-901']);
+  expect(screen.getByTestId('orders-scroll')).toBe(scroll);
+  expect(list.mock.calls).toEqual([[1], [2], [1]]);
+});
+
+test.each<[string, boolean, string]>([
+  ['by date', false, ''], ['sorted by Total', true, ''], ['under a search', false, 'espresso'],
+])('%s a first page nobody can read is not the end: no empty state, and page 2 is asked for', async (_, byTotalSort, search) => {
+  if (byTotalSort) localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+  const list = vi.fn<OrderHistorySource['list']>(async (page, query) => (query ?? '') !== search ? { orders: storeOrders('901'), hasMore: false }
+    : page === 1 ? { orders: [], unreadable: 25, total: 26, hasMore: true } : { orders: storeOrders('902'), total: 26, hasMore: false });
+  await setup(sendApplied, { list, sorts }, false);
+  if (search) {
+    await screen.findByTestId('history-row-901');
+    fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: search } });
+    await vi.waitFor(() => expect(list.mock.lastCall).toEqual([1, search]));
+  }
+  await vi.waitFor(() => expect(screen.queryByTestId('orders-loading')).toBeNull());
+  expect(screen.queryByTestId('no-data-message')).toBeNull();
+  expect(screen.queryByText(search ? 'No orders match these filters' : 'No orders yet')).toBeNull();
+  const before = list.mock.calls.length;
+  measure(600, 57); // The table's header alone.
+  await screen.findByTestId('history-row-902');
+  expect(list.mock.calls.slice(before)).toEqual([byTotalSort ? byTotal('asc', 2) : search ? [2, search] : [2]]);
+});
+
+test('an empty first page with nothing after it shows the empty state', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], hasMore: false, total: 0 }));
+  await setup(sendApplied, { list, sorts }, false);
+  expect(await screen.findByText('No orders yet')).not.toBeNull();
+  expect(screen.queryByTestId('orders-table')).toBeNull();
+  expect(list.mock.calls).toEqual([[1]]);
 });

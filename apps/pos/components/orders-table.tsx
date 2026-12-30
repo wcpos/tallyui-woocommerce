@@ -1,4 +1,4 @@
-import type { JSX, KeyboardEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type JSX, type KeyboardEvent, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Path, Polyline } from 'react-native-svg';
 import { createSvgIcon, GlobeIcon, HelpIcon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, WordpressIcon } from '@tallyui/components';
@@ -218,7 +218,7 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
 }
 
 /** v2's orders table (screens/main/orders/index.tsx): grouped by day while it is sorted by date; the chevron opens the order. */
-export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, list, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
   resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
@@ -246,10 +246,13 @@ export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SOR
   onOpen(row: OrderTableRow): void;
   /** The list is within 10% of its end, or its rows do not fill it: once per content height. */
   onEndReached?(): void;
+  list?: number; // Names the store's first page: a new one starts at the top of the same mounted list.
   footer?: ReactNode;
   now?: () => Date;
 }) {
-  const scroll = useNearEnd(onEndReached);
+  const scroll = useRef<ScrollView>(null);
+  const nearEnd = useNearEnd(onEndReached, list);
+  useLayoutEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [list]);
   const { width } = useWindowDimensions();
   // v2 picks the row by pointer (list-frame/index.tsx:158): a touch tablet gets the touch rows; a narrow mouse window keeps them too.
   const pointer = usePointer();
@@ -275,7 +278,7 @@ export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SOR
   return (
     <View {...placeholder && { testID: 'orders-loading', 'aria-busy': true, accessibilityLabel: 'Loading…' }} className="min-h-0 flex-1">
       <TableSurface testID="orders-table-surface">
-        <ScrollView testID="orders-scroll" className="flex-1" {...scroll}>
+        <ScrollView ref={scroll} testID="orders-scroll" className="flex-1" {...nearEnd}>
           <View testID="orders-keyboard" {...webProps as ViewProps}>
           {touchRows ? <View testID="orders-rows">
             {placeholder && SKELETON_ROWS.map(i => (
