@@ -313,9 +313,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
           </View> : opened
           ? <View className="min-h-0 flex-1 px-4 pb-4">{opened.storeOrder && <NotPaidLine order={opened.storeOrder} />}
             {buyer.note && <Text testID="receipt-buyer-note" className="pb-2 text-sm text-warning-text">{buyer.note}</Text>}
-            <ReceiptTotalsNotice order={liveOpened} orders={localOrders} />
             {/* The order's own currency: the store's format only when it is the store's (a USD order on a EUR store reads $12.50). */}
-            <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
+            <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom
+              above={<ReceiptTotalsNotice order={liveOpened ?? behind?.sale} orders={localOrders} />}><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"

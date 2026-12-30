@@ -596,8 +596,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* v2's Template row sits above the paper, outside the zoom and the print (receipt-body.tsx:84-98). */}
           {storeHtml !== null && storeTemplates.status === 'ready' && shownTemplate ? <ReceiptTemplateRow
             templates={storeTemplates.templates} selectedId={shownTemplate.id} onSelect={id => setTemplatePick({ orderId, id })} /> : null}
-          <ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} />
-          <ReceiptZoom paperWidth={paperWidth}>
+          <ReceiptZoom paperWidth={paperWidth} above={<ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} />}>
           <ReceiptPrintSheet orderId={orderId} paperWidth={paperWidth} autoPrint={receiptSettings.autoPrint} printAgain={storeHtml === null}
             ready={storeTemplates.status !== 'loading' && (storeHtml === null || frameLoaded === orderId)}
             onAutoPrinted={receiptSettings.autoShow ? undefined : sale.newSale}>

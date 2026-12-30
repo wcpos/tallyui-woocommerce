@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommandTransport, createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { OrderCreateEnvelope } from '@tallyui/core';
+import type { OrderCreateEnvelope, StoreOrder } from '@tallyui/core';
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
@@ -13,6 +13,7 @@ import { canSyncOrder, isNeverStored, ReceiptSyncOrder } from '../components/rec
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import type { OrderHistorySource } from '../lib/orders/order-history';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { dismissToast, getToasts } from '../lib/toast/toast';
@@ -95,13 +96,13 @@ function refuseThenApply() {
   });
 }
 
-async function sellEspresso(send: Send, quantity = 1) {
+async function sellEspresso(send: Send, quantity = 1, history: OrderHistorySource | null = null) {
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
         <OrderStoreReady />
         <SaleScreen {...props} />
-        <OrdersScreen onBack={() => {}} history={null} storeName={props.storeName} cashierName={props.cashierName} />
+        <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName={props.cashierName} />
         <PortalHost />
       </OutboxProvider>
     </SessionProvider>,
@@ -236,12 +237,11 @@ const changedTotal = (envelope: OrderCreateEnvelope) => ({ ...applied(envelope),
   serverRefs: { orderId: '305', displayId: '305', totalMinor: 1210 },
   warnings: [{ code: 'total_mismatch' as const, expectedMinor: 1200, serverMinor: 1210 }] });
 
-// Beside the receipt: not on the customer's paper, and before the zoom that scales it.
+// Not on the customer's paper, but in the preview's scroll area: it takes the paper no room on a small screen.
 function expectNoticeOffPaper() {
-  const notice = screen.getByTestId(TOTALS), zoom = screen.getByTestId('receipt-preview');
+  const notice = screen.getByTestId(TOTALS);
   expect(screen.getByTestId('receipt-print-area').contains(notice)).toBe(false);
-  expect(zoom.contains(notice)).toBe(false);
-  expect(notice.compareDocumentPosition(zoom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByTestId('receipt-preview-scroll-area').contains(notice)).toBe(true);
 }
 
 test('the store changes the total while the receipt is open: the notice comes with the answer, and again on the Orders receipt', async () => {
@@ -273,6 +273,41 @@ test('the store refuses the sale over the total: the receipt says so, until the 
   fireEvent.click(screen.getByTestId(BUTTON));
   await vi.waitFor(() => expect(screen.queryByTestId(TOTALS)).toBeNull());
   expect(screen.getByTestId('receipt-store-line').textContent).toBe(AWAITING);
+}, 20_000);
+
+// The till's changed sale is stored; the store's list then brings order 305, and its receipt opens from that row.
+async function openStoreRowReceipt(clientOrderId: (saleId: string) => string) {
+  let answer!: (page: { orders: StoreOrder[]; hasMore: boolean }) => void;
+  const listed = new Promise<{ orders: StoreOrder[]; hasMore: boolean }>(resolve => { answer = resolve; });
+  await sellEspresso(vi.fn<Send>(async batch => ({ kind: 'results', results: batch.map(changedTotal) })), 4, { list: () => listed });
+  await screen.findByTestId(TOTALS);
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  const saleId = (await screen.findByTestId(/^order-row-/)).dataset.testid!.replace('order-row-', '');
+  await act(async () => answer({ hasMore: false, orders: [{
+    id: '305', reference: '305', clientOrderId: clientOrderId(saleId), status: 'completed', placedAt: '2026-10-15T10:00:00Z',
+    currency: 'USD', pricesIncludeTax: false, customer: null,
+    lines: [{ id: '1', name: 'Espresso', quantity: 4, subtotalMinor: 1210, subtotalTaxMinor: 0, totalMinor: 1210, taxMinor: 0 }],
+    fees: [], shipping: [], coupons: [], taxLines: [], refunds: [], payments: [{ method: 'pos_cash', title: 'Cash', kind: 'cash', amountMinor: 1210 }],
+    discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 1210,
+  }] }));
+  fireEvent.click(await screen.findByTestId('history-open-305'));
+  fireEvent.click(screen.getByTestId('order-modal-receipt'));
+  expect(screen.getByTestId('receipt-order').textContent).toBe('Order 305');
+}
+
+test("the till's changed sale opened from its store row shows the notice with both totals", async () => {
+  await openStoreRowReceipt(saleId => saleId);
+  expect((await screen.findByTestId(`${TOTALS}-text`)).textContent)
+    .toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
+  expectNoticeOffPaper();
+}, 20_000);
+
+test('a store order this till did not sell shows its receipt without the notice', async () => {
+  await openStoreRowReceipt(() => 'another-till');
+  // Time for the look-up of the sale behind the row, and for the notice's own read.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+  expect(screen.getByTestId('receipt-order')).not.toBeNull();
+  expect(screen.queryByTestId(TOTALS)).toBeNull();
 }, 20_000);
 
 const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', currency: 'USD', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });

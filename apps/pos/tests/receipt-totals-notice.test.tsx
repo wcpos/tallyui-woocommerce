@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -36,7 +37,7 @@ test.each([
   ['a changed sale marked Handled on the Orders screen', { attentionHandledFor: 'c1' }],
 ])('%s says both totals and whose count', (_name, extra) => {
   render(<ReceiptTotalsNotice order={sale({ ...CHANGED, ...extra })} orders={orders} />);
-  expect(screen.getByTestId(NOTICE).getAttribute('role')).toBe('alert');
+  expect(screen.getByTestId(NOTICE).contains(screen.getByRole('alert'))).toBe(true);
   expect(text(`${NOTICE}-title`)).toBe("Your store changed this order's totals");
   expect(text(`${NOTICE}-text`)).toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
   expect(text(`${NOTICE}-advice`)).toBe("The store's amounts are the ones that count. Check the total before handing over goods.");
@@ -45,7 +46,7 @@ test.each([
 
 test('a sale refused over the total says how to correct it, without the advice', () => {
   render(<ReceiptTotalsNotice order={sale(REFUSED)} orders={orders} />);
-  expect(screen.getByTestId(NOTICE).getAttribute('role')).toBe('alert');
+  expect(screen.getByTestId(NOTICE).contains(screen.getByRole('alert'))).toBe(true);
   expect(text(`${NOTICE}-title`)).toBe("Your store and this till disagree on this order's total");
   expect(text(`${NOTICE}-text`)).toBe('Order #305 comes to $12.10 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.');
   expect(screen.queryByTestId(`${NOTICE}-advice`)).toBeNull();
@@ -71,11 +72,65 @@ async function renderBeside(order: PosOrder, attention: string) {
   await waitFor(() => expect(text('orders-attention-title')).toBe(attention));
 }
 
-test('two sales apart say nothing about the store', async () => {
-  await orders.bulkInsert([sale(CHANGED), sale({ ...REFUSED, id: 's2' })]);
-  await renderBeside(sale(CHANGED), '2 sales need attention');
+test('when only two sales are left apart, the store is no longer named and the notice stays', async () => {
+  await orders.bulkInsert([sale(CHANGED), sale({ ...CHANGED, id: 's2' }), sale({ ...REFUSED, id: 's3' })]);
+  render(<ReceiptTotalsNotice order={sale(CHANGED)} orders={orders} />);
+  await screen.findByTestId(`${NOTICE}-store`);
+  await act(async () => { await (await orders.findOne('s3').exec())!.remove(); });
+  await waitFor(() => expect(screen.queryByTestId(`${NOTICE}-store`)).toBeNull());
   expect(screen.getByTestId(NOTICE)).not.toBeNull();
-  expect(screen.queryByTestId(`${NOTICE}-store`)).toBeNull();
+});
+
+test('the count of sales is in the box but not in the alert, so its arrival does not read the warning again', async () => {
+  await orders.bulkInsert([sale(CHANGED), sale({ ...CHANGED, id: 's2' }), sale({ ...REFUSED, id: 's3' })]);
+  render(<ReceiptTotalsNotice order={sale(CHANGED)} orders={orders} />);
+  const store = await screen.findByTestId(`${NOTICE}-store`), alert = screen.getByRole('alert');
+  for (const part of ['title', 'text', 'advice']) expect(alert.contains(screen.getByTestId(`${NOTICE}-${part}`))).toBe(true);
+  expect(alert.contains(store)).toBe(false);
+  expect(screen.getByTestId(NOTICE).contains(store)).toBe(true);
+  expect(alert.compareDocumentPosition(store) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// The receipt can hold a copy older than the stored sale: `outbox.recent` keeps only the newest sales.
+test('an old refused copy: the notice goes once the stored sale is sent again', async () => {
+  await orders.insert(sale(REFUSED));
+  await renderBeside(sale(REFUSED), '1 sale needs attention');
+  expect(screen.getByTestId(NOTICE)).not.toBeNull();
+  await act(async () => { await (await orders.findOne('s1').exec())!.incrementalPatch({ syncStatus: 'pending' }); });
+  await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+});
+
+test('an old pending copy: the notice comes once the store took the stored sale at another total', async () => {
+  await orders.insert(sale({}));
+  render(<ReceiptTotalsNotice order={sale({})} orders={orders} />);
+  expect(screen.queryByTestId(NOTICE)).toBeNull();
+  await act(async () => { await (await orders.findOne('s1').exec())!.incrementalPatch(CHANGED); });
+  expect((await screen.findByTestId(`${NOTICE}-text`)).textContent)
+    .toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
+});
+
+test('another sale never shows the earlier one\'s row, not in its first render either', async () => {
+  const other = sale({ id: 's2', syncStatus: 'applied' }), drawn: boolean[] = [];
+  await orders.bulkInsert([sale(CHANGED), other]);
+  // A layout effect sees each commit before the notice's own effects can clear anything.
+  function Beside({ order }: { order: PosOrder }) {
+    useLayoutEffect(() => { drawn.push(screen.queryByTestId(NOTICE) !== null); });
+    return <><ReceiptTotalsNotice order={order} orders={orders} /><RefusedOrdersNotice orders={orders} onOpen={vi.fn()} /></>;
+  }
+  const view = render(<Beside order={sale(CHANGED)} />);
+  await waitFor(() => expect(text('orders-attention-title')).toBe('1 sale needs attention'));
+  view.rerender(<Beside order={other} />);
+  expect(drawn).toEqual([true, false]);
+  expect(screen.queryByTestId(NOTICE)).toBeNull();
+});
+
+test('a sale that is not stored here, or no order store, is drawn from the copy', async () => {
+  await orders.insert(sale({ ...CHANGED, id: 's2' }));
+  await renderBeside(sale(CHANGED), '1 sale needs attention');
+  expect(screen.getByTestId(NOTICE)).not.toBeNull();
+  cleanup();
+  render(<ReceiptTotalsNotice order={sale(CHANGED)} orders={null} />);
+  expect(screen.getByTestId(NOTICE)).not.toBeNull();
 });
 
 test('three sales apart point at the store; a handled one and another refusal are not counted', async () => {
