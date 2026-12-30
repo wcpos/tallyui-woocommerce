@@ -3,8 +3,8 @@ process.env.TZ = 'America/Los_Angeles';
 
 import { afterAll, expect, test } from 'vitest';
 import type { StoreOrder } from '@tallyui/core';
-import type { PosOrder } from '@tallyui/pos';
-import { mergeRoomOrders } from '../lib/reports/room-orders';
+import { createOrderBuilder, finalizeOrder, type PosOrder } from '@tallyui/pos';
+import { mergeRoomOrders, roomOrdersFromLocal } from '../lib/reports/room-orders';
 import { salesRoom, salesRoomOf } from '../lib/reports/sales-room';
 
 afterAll(() => {
@@ -176,4 +176,37 @@ test("a store order carries its refunds under its number; one without refunds an
     reference: '1042', rows: [{ id: 'r1', amountMinor: 2000, reason: 'Broken' }, { id: 'r2', amountMinor: 100 }],
   });
   expect(orders.filter(order => 'refunds' in order).map(order => order.key)).toEqual(['L1']);
+});
+
+/** A sale the library builds and stores under WooCommerce rounding; a line is its price and, when typed in the other mode, that mode. */
+function sell(inclusive: boolean, percents: string[], lines: [amount: number, taxInclusive?: boolean][], feeMinor?: number): PosOrder {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: {
+    getTaxRates: () => percents.map((rate, i) =>
+      ({ id: i + 1, code: `TAX-${i + 1}`, label: `Tax ${i + 1}`, rate, priority: i + 1, compound: false, shipping: false })),
+    getTaxRatePpm: () => 0, pricesIncludeTax: inclusive, rounding: { granularity: 'woocommerce', roundAtSubtotal: false },
+  } });
+  lines.forEach(([amount, taxInclusive], i) => builder.addLine({ productId: String(i + 1), name: `Product ${i + 1}`, quantity: 1,
+    unitPrice: { amount, currency: 'USD', ...(taxInclusive !== undefined && { taxInclusive }) } }));
+  if (feeMinor !== undefined) builder.addFee({ name: 'Fee', amountMinor: feeMinor });
+  builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
+  return finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 16 } });
+}
+const typedWithoutTax = () => sell(true, ['10'], [[105, false], [105, false]]);
+
+test.each<[string, () => PosOrder, [number, number, number][]]>([
+  ['1: inclusive 10%, two lines typed without tax', typedWithoutTax, [[100000, 210, 20]]],
+  ['2: exclusive 20%, two lines typed with tax', () => sell(false, ['20'], [[63, true], [63, true]]), [[200000, 106, 22]]],
+  ['3: inclusive 5% and 10%, a line typed without tax', () => sell(true, ['5', '10'], [[30, false]]), [[50000, 30, 1], [100000, 30, 3]]],
+  ["4: inclusive 10%, two lines in the store's mode", () => sell(true, ['10'], [[105], [105]]), [[100000, 190, 20]]],
+  ['5: inclusive 10%, a line in each mode and a taxable fee', () => sell(true, ['10'], [[105, false], [105]], 105), [[100000, 295, 30]]],
+])("a sale's tax is split by rate in the store's mode (#975): %s", (_name, make, rates) => {
+  const order = make();
+  const [{ taxRates }] = roomOrdersFromLocal([order]);
+  expect(taxRates.map(({ ratePpm, netMinor, taxMinor }) => [ratePpm, netMinor, taxMinor])).toEqual(rates);
+  expect(taxRates.reduce((sum, rate) => sum + rate.taxMinor, 0)).toBe(order.taxMinor);
+});
+
+test('the sales room reads a sale typed in the other tax mode (#975)', () => {
+  const order: PosOrder = { ...typedWithoutTax(), createdAt: ts(9, 10), syncStatus: 'applied' };
+  expect(salesRoom([order], { now, currency: 'USD', ...day }).today).toMatchObject({ count: 1, taxMinor: 20 });
 });
