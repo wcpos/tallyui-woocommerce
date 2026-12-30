@@ -58,6 +58,22 @@ test.each(cases)('row %s: the amount is what the till charged for the line', (_n
   expect(amounts).toEqual(cart.lineItems.map(line => line.totalMinor));
 });
 
+test('row 12: the untaxed line is stored with no tax lines', () => {
+  expect(sell(cases[11]![1]).stored.lines[0]!.taxLines).toEqual([]);
+});
+
+test.each<[string, Line]>([
+  ['16: inclusive 20%, $1.23', { amount: 123 }],
+  ['17: inclusive 20%, 3 x $0.41', { amount: 41, quantity: 3 }],
+])('row %s: the amount is the sale total, a cent more than the builder says for the line', (_name, line) => {
+  const { cart, stored } = sell({ inclusive: true, rates: vat20, lines: [line] });
+  expect(stored.totalMinor).toBe(123);
+  // The library adds net and tax as decimals and loses a cent here. The day this fails, it is cured:
+  // move both rows into `cases`.
+  expect(cart.lineItems[0]!.totalMinor).toBe(122);
+  expect(stored.lines.map(row => lineGrossMinor(stored, row))).toEqual([123]);
+});
+
 test('row 10: the typed line is stored in its own price mode', () => {
   const { stored } = sell(cases[9]![1]);
   expect(stored.pricesIncludeTax).toBe(true);
@@ -74,8 +90,12 @@ test('row 13: a line stored without its 6-decimal net keeps the amount it had', 
 });
 
 const range = { from: '2026-10-06', to: '2026-10-06' };
-const twoSales = (): PosOrder[] => [9, 14].map(hour =>
-  ({ ...sell(twelveDollars).stored, createdAt: new Date(2026, 9, 6, hour).toISOString() }));
+// Two stored sales, each line's amount held against the line its own builder charged.
+const twoSales = (): PosOrder[] => [9, 14].map(hour => {
+  const { cart, stored } = sell(twelveDollars);
+  expect(stored.lines.map(line => lineGrossMinor(stored, line))).toEqual(cart.lineItems.map(line => line.totalMinor));
+  return { ...stored, createdAt: new Date(2026, 9, 6, hour).toISOString() };
+});
 
 test('row 14: Top products adds two inclusive sales up to what the customers paid', () => {
   const orders = twoSales();
