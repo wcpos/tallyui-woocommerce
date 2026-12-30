@@ -276,6 +276,16 @@ test('taxes table reads a dash for the net and gross a store rate does not carry
   ] }, money).rows.map(row => row.cells)).toEqual([['State', '—', '$20.00', '—']]);
 });
 
+test('two taxes of one percentage are two table rows with their own keys and cells (#981)', () => {
+  expect(taxesTable({ ...today, taxRates: [
+    { ratePpm: 50000, code: 'CA-BC-PST-2', label: 'PST', netMinor: 4000, taxMinor: 200, grossMinor: 4200 },
+    { ratePpm: 50000, code: 'CA-GST-1', label: 'GST', netMinor: 10000, taxMinor: 500, grossMinor: 10500 },
+  ] }, money).rows).toEqual([
+    { key: '50000-CA-BC-PST-2', cells: ['PST', '$40.00', '$2.00', '$42.00'] },
+    { key: '50000-CA-GST-1', cells: ['GST', '$100.00', '$5.00', '$105.00'] },
+  ]);
+});
+
 const storeOrder = (over: Partial<StoreOrder>): StoreOrder => ({
   id: '101', reference: '101', status: 'completed', placedAt: new Date(2026, 9, 6, 10).toISOString(), currency: 'USD', totalMinor: 5000,
   pricesIncludeTax: false, customer: null, lines: [], fees: [], shipping: [], coupons: [], taxLines: [], discountMinor: 0,

@@ -2,7 +2,7 @@ const savedTimezone = process.env.TZ;
 process.env.TZ = 'America/Los_Angeles';
 
 import { afterAll, expect, test } from 'vitest';
-import { comparisonRange, presetRange, type DatePreset, type PosOrder } from '@tallyui/pos';
+import { comparisonRange, createOrderBuilder, finalizeOrder, presetRange, type DatePreset, type PosOrder } from '@tallyui/pos';
 import { salesRoom } from '../lib/reports/sales-room';
 
 afterAll(() => {
@@ -342,4 +342,32 @@ test('rejectedCashMinor sums the cash of the unreplaced refused orders in each r
   const split: PosOrder = { ...refused('R2'), payments: [{ id: 'c', method: 'cash', amountMinor: 600 }, { id: 'k', method: 'external', amountMinor: 400 }] };
   expect(room([split]).today.rejectedCashMinor).toBe(600);
   expect(room([refused('R1', new Date(2026, 9, 5, 9, 15))]).yesterday.rejectedCashMinor).toBe(1000);
+}, 20_000);
+
+/** A sale without tax in its price that the library builds under WooCommerce rounding, as room-orders.test.ts does (#975). */
+function taxed(id: string, rates: [code: string, percent: string][], amount = 10000, feeMinor?: number): PosOrder {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: {
+    getTaxRates: () => rates.map(([code, rate], i) => ({ id: i + 1, code, label: code, rate, priority: i + 1, compound: false, shipping: false })),
+    getTaxRatePpm: () => 0, pricesIncludeTax: false, rounding: { granularity: 'woocommerce', roundAtSubtotal: false },
+  } });
+  builder.addLine({ productId: '1', name: 'Product 1', quantity: 1, unitPrice: { amount, currency: 'USD' } });
+  if (feeMinor !== undefined) builder.addFee({ name: 'Fee', amountMinor: feeMinor });
+  builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
+  return { ...finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 16 } }), id, createdAt: base.createdAt, syncStatus: 'applied' };
+}
+const gstPst: [string, string][] = [['CA-GST-1', '5'], ['CA-BC-PST-2', '5']];
+const [PST, GST] = ['Tax 5% (CA-BC-PST-2)', 'Tax 5% (CA-GST-1)'];
+
+test.each<[string, () => PosOrder[], [string, number, number, number][], { taxMinor: number; totalMinor: number }]>([
+  ['1: GST and PST of 5%', () => [taxed('A', gstPst)], [[PST, 10000, 500, 10500], [GST, 10000, 500, 10500]], { taxMinor: 1000, totalMinor: 11000 }],
+  ['2: with a taxable fee', () => [taxed('A', gstPst, 10000, 1000)], [[PST, 11000, 550, 11550], [GST, 11000, 550, 11550]], { taxMinor: 1100, totalMinor: 12100 }],
+  ['3: two such sales', () => [taxed('A', gstPst), taxed('B', gstPst)], [[PST, 20000, 1000, 21000], [GST, 20000, 1000, 21000]], { taxMinor: 2000, totalMinor: 22000 }],
+  ['4: two sales, each with its own state tax of 5%', () => [taxed('A', [['US-CA-TAX-1', '5']]), taxed('B', [['US-NY-TAX-1', '5']], 4000)],
+    [['Tax 5% (US-CA-TAX-1)', 10000, 500, 10500], ['Tax 5% (US-NY-TAX-1)', 4000, 200, 4200]], { taxMinor: 700, totalMinor: 14700 }],
+  ['5: GST and QST, no shared percentage', () => [taxed('A', [['CA-GST-1', '5'], ['CA-QC-QST-2', '9.975']])],
+    [['Tax 5%', 10000, 500, 10500], ['Tax 9.975%', 10000, 998, 10998]], { taxMinor: 1498, totalMinor: 11498 }],
+])('one row per tax, also when two taxes have the same percentage (#981): %s', (_name, make, rows, totals) => {
+  const { today } = salesRoom(make(), { now, currency: 'USD', ...day });
+  expect(today.taxRates.map(({ label, netMinor, taxMinor, grossMinor }) => [label, netMinor, taxMinor, grossMinor])).toEqual(rows);
+  expect(today).toMatchObject(totals);
 }, 20_000);
