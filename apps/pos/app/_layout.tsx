@@ -14,6 +14,7 @@ import { AppScanHub } from '../lib/scan/app-scan-hub';
 import { RegisterProvider } from '../lib/register/register-context';
 import { UnreadLogsProvider } from '../lib/logs/unread-errors';
 import { Toaster } from '../components/toaster';
+import { LiveTabGate } from '../components/live-tab-gate';
 import { LocalDataResetGate } from '../components/local-data-reset-gate';
 import { RootErrorBoundary } from '../components/root-error-screen';
 import { AppFrame } from '../components/app-rail';
@@ -45,6 +46,8 @@ export default function RootLayout() {
   return (
     // v2 apps/main/app/_layout.tsx:121: a root boundary round the whole tree, with Try again and a checked reset.
     <RootErrorBoundary>
+    {/* Only the tab that holds the till goes on: the reset below deletes databases, so it needs them to itself too. */}
+    <LiveTabGate>
     <LocalDataResetGate>
       {/* v2 contexts/scale: this device's Scale step (Settings > Theme), round the stack and the toaster. */}
       <ScaleSettingProvider>
@@ -80,6 +83,7 @@ export default function RootLayout() {
         </FontSettingProvider>
       </ScaleSettingProvider>
     </LocalDataResetGate>
+    </LiveTabGate>
     </RootErrorBoundary>
   );
 }

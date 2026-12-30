@@ -1,6 +1,6 @@
 import { createRxDatabase, type RxDatabase, type RxStorage } from 'rxdb';
 import { addPosOrderCollection, addRegisterSessionCollection, cashMovementSchema, closureSchema, replacedOrderIds, tenderVoidCollection } from '@tallyui/pos';
-import { appStorage } from './app-storage';
+import { appStorage, trackOpen } from './app-storage';
 import { localSessions } from './local-data-reset';
 import { ordersDatabaseName } from './sale/order-store';
 
@@ -19,7 +19,7 @@ export async function openOrdersForCheck(name: string, storage: RxStorage<any, a
     await db.close();
     throw error;
   }
-  return { db, async close() { await db.close(); } };
+  return { db, close: trackOpen(async () => { await db.close(); }) };
 }
 
 async function countDatabase(db: RxDatabase): Promise<{ unsent: number; localOnly: number }> {

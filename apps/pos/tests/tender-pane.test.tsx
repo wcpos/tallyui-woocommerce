@@ -23,6 +23,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
+import { isTillHeld } from '../lib/till-hold';
 import { DEFAULT_SCAN_SETTINGS, WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
@@ -449,6 +450,18 @@ function holdSave(): () => void {
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
   return release;
 }
+
+test('a save on its way keeps the till in this tab until it ends', async () => {
+  await startTender('Cash');
+  expect(isTillHeld()).toBe(false);
+  const release = holdSave();
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
+  expect(isTillHeld()).toBe(true);
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await waitFor(() => expect(isTillHeld()).toBe(false));
+}, 20_000);
 
 // WCPOS v2: tender-pane.tsx:1055-1072 (the commit is `loading` while it saves) and button/index.tsx:258-266 (a Loader before
 // the label); tender-pane.tsx:120-125, 437-449 (the keypad keeps the entry it had, so its change still reads while it saves).

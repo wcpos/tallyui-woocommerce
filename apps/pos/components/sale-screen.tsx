@@ -56,6 +56,7 @@ import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { unmetStock } from '../lib/stock/conditions';
+import { holdTill } from '../lib/till-hold';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -205,6 +206,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const saleRef = useRef(sale);
   saleRef.current = sale;
+  // Another tab gets the till only after the save.
+  useEffect(() => sale.saving ? holdTill() : undefined, [sale.saving]);
   const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
     canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
