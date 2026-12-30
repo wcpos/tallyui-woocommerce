@@ -963,6 +963,7 @@ test('the Store row shows Store and the store name, and is absent without one', 
 function askToHandOver(extra: Partial<Parameters<typeof CashierSheet>[0]> = {}) {
   const onSwitch = vi.fn();
   openSheet({ cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitch, ...extra });
+  for (const id of LEFT_BEHIND) expect(screen.queryByTestId(id)).toBeNull();
   fireEvent.click(screen.getByTestId('user-sheet-user-b'));
   return { onSwitch, dialog: screen.getByTestId('switch-confirm') };
 }
@@ -1016,6 +1017,7 @@ test('the hand-over says the drawer stays open only when given a register', () =
 
 // PARITY 5, v2 switch-confirm.tsx:141-176: the question shows what the leaving cashier leaves behind.
 const TILES = ['switch-confirm-sales-today', 'switch-confirm-drawer'];
+const LEFT_BEHIND = ['switch-confirm-left-behind', 'switch-confirm-waits', ...TILES];
 const waitsText = () => Array.from(screen.getByTestId('switch-confirm-waits').children, line => line.textContent);
 
 test.each([
@@ -1032,17 +1034,19 @@ test.each([
 
 test.each([['zero', { openCarts: 0, awaitingStore: 0 }], ['absent', {}]])('5: with both counts %s the hand-over has no notice and no tile', (_name, extra) => {
   const { dialog } = askToHandOver(extra);
-  for (const id of ['switch-confirm-waits', ...TILES]) expect(screen.queryByTestId(id)).toBeNull();
+  for (const id of LEFT_BEHIND) expect(screen.queryByTestId(id)).toBeNull();
   expect(dialog.textContent).toBe('Hand the till to Sam?The POS reloads as Sam.CancelHand over to Sam');
 });
 
 test('5: the hand-over shows the drawer that stays, with who opened it, and is no button', () => {
-  askToHandOver({ onOpenDrawer: () => {},
-    drawer: { figure: '$112.00', verbs: 'Pay in · Pay out · Close register', opener: 'opened 09:05 by', openerName: 'Bob Ross' } });
-  const tile = screen.getByTestId('switch-confirm-drawer');
-  expect(tile.textContent).toBe('Drawer stays at$112.00opened 09:05 byBR');
-  expect(within(tile).getByLabelText('Bob Ross').textContent).toBe('BR');
-  expect(tile.getAttribute('role')).toBeNull();
+  // Bob Ross is signed in and Sam takes the till: the opener is neither.
+  const { dialog } = askToHandOver({ onOpenDrawer: () => {},
+    drawer: { figure: '$112.00', verbs: 'Pay in · Pay out · Close register', opener: 'opened 09:05 by', openerName: 'Kim Lane' } });
+  const tile = within(dialog).getByTestId('switch-confirm-drawer');
+  expect(tile.textContent).toBe('Drawer stays at$112.00opened 09:05 byKL');
+  expect(within(tile).getByLabelText('Kim Lane').textContent).toBe('KL');
+  const pressable = 'button, a, [role="button"], [role="link"], [tabindex="0"]';
+  expect([tile.matches(pressable), tile.querySelector(pressable)]).toEqual([false, null]);
   // The door is still drawn behind the question, and keeps its test ids to itself.
   expect(within(screen.getByTestId('user-sheet-drawer')).getByTestId('user-sheet-drawer-opener')).not.toBeNull();
   expect(screen.getAllByTestId('user-sheet-drawer-opener')).toHaveLength(1);
@@ -1050,9 +1054,19 @@ test('5: the hand-over shows the drawer that stays, with who opened it, and is n
 });
 
 test('5: a closed register shows its last closure and no opener line', () => {
-  askToHandOver({ drawer: { figure: 'Register closed · last closure 12', verbs: 'Last closure · Open register' } });
-  expect(screen.getByTestId('switch-confirm-drawer').textContent).toBe('Drawer stays atRegister closed · last closure 12');
+  const { dialog } = askToHandOver({ drawer: { figure: 'Register closed · last closure 12', verbs: 'Last closure · Open register' } });
+  expect(within(dialog).getByTestId('switch-confirm-drawer').textContent).toBe('Drawer stays atRegister closed · last closure 12');
   expect(screen.queryByTestId('switch-confirm-drawer-opener')).toBeNull();
+});
+
+test.each([[320, 568, '128px'], [320, 400, '96px'], [1280, 800, '360px']])('5: on %d x %d what stays behind scrolls within %s, and the buttons stay out of it', (width, height, maxHeight) => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height, scale: 1, fontScale: 1.5 });
+  const orders = { find: () => ({ $: { subscribe: () => ({ unsubscribe() {} }) } }) } as never;
+  const { dialog } = askToHandOver({ openCarts: 1, sales: { orders, cashierRef: '2', currency: 'USD' }, drawer: { figure: '$112.00', verbs: '' } });
+  const area = within(dialog).getByTestId('switch-confirm-left-behind');
+  expect([area.style.maxHeight, area.style.flexGrow]).toEqual([maxHeight, '0']);
+  for (const id of ['switch-confirm-waits', ...TILES]) expect(within(area).getByTestId(id)).not.toBeNull();
+  for (const id of ['switch-confirm-cancel', 'switch-confirm-confirm']) expect(area.contains(within(dialog).getByTestId(id))).toBe(false);
 });
 
 test.each([

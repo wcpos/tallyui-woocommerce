@@ -300,9 +300,9 @@ test("the sheet opens on today's sales already counted, with no $0.00 first", as
 
 // PARITY 5, v2 switch-confirm.tsx:141-160: the tile's sum and count are the sheet row's own, live while the question is open.
 test.each([
-  ['two sales, signed in at 09:05', [300, 700], true, '$10.00', '2 sales · since 09:05'],
-  ['one sale, no sign-in time', [300], false, '$3.00', '1 sale'],
-])('the hand-over shows your sales today: %s', async (_name, mine, signedIn, sum, sub) => {
+  ['two sales, signed in at 09:05', [300, 700], true, '$10.00', '2 sales · since 09:05', ['$11.00', '3 sales · since 09:05']],
+  ['one sale, no sign-in time', [300], false, '$3.00', '1 sale', ['$4.00', '2 sales']],
+])('the hand-over shows your sales today: %s', async (_name, mine, signedIn, sum, sub, grown) => {
   startAtMidday();
   if (signedIn) saveSession({ ...loadSession()!, signedInAt: new Date().setHours(9, 5, 0, 0) });
   const app = await setup();
@@ -318,5 +318,5 @@ test.each([
   expect(screen.getByTestId('switch-confirm-sales-today-sub').textContent).toBe(sub);
   expect(screen.queryByTestId('switch-confirm-drawer')).toBeNull();
   await act(async () => { await app.orders.insert(sale('late', '2', 100)); });
-  await waitFor(() => expect(tile.textContent).toContain(`${mine.length + 1} sales`));
+  await waitFor(() => expect(tile.textContent).toBe(`Your sales today${grown.join('')}`));
 }, 20_000);

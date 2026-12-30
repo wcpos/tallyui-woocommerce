@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import type { PosOrder } from '@tallyui/pos';
 import { useStoreMoney } from '../lib/money/store-money';
@@ -81,8 +81,11 @@ function LeftBehind({ sheet, total }: { sheet: Parameters<typeof CashierSheet>[0
   const { sales, signedInAt, drawer, openCarts = 0, awaitingStore = 0 } = sheet;
   const storeMoney = useStoreMoney();
   const zone = useStoreZone();
+  const { height } = useWindowDimensions();
   const waits = [openCarts > 0 && counted(openCarts, 'open cart'), awaitingStore > 0 && counted(awaitingStore, 'unsent sale')].filter(Boolean).join(' · ');
-  return <>
+  if (!sales && !drawer && waits === '') return null;
+  // The library's AlertDialog does not scroll: 440 px keep its title, sentence, stacked buttons and paddings on a small phone at text scale 1.5.
+  return <ScrollView testID="switch-confirm-left-behind" style={{ flexGrow: 0, maxHeight: Math.max(96, height - 440) }} contentContainerClassName="gap-4">
     {(sales || drawer) && <View className="flex-row gap-2">
       {sales && <FigureTile testID="switch-confirm-sales-today" label="Your sales today" figure={sheetMoney(total.totalMinor, sales.currency, sales.locale, storeMoney)}>
         <Text testID="switch-confirm-sales-today-sub" className={KEY_LABEL}>{`${counted(total.count, 'sale')}${signedInAt !== undefined ? ` · since ${tillSinceTime(signedInAt, zone)}` : ''}`}</Text>
@@ -95,7 +98,7 @@ function LeftBehind({ sheet, total }: { sheet: Parameters<typeof CashierSheet>[0
       <Text className="font-medium text-foreground">Waits here for you</Text>
       <Text className="text-muted-foreground">{waits}</Text>
     </View>}
-  </>;
+  </ScrollView>;
 }
 
 /** v2's DrawerDoor (packages/core/src/screens/main/pos/cart/user-sheet.tsx): the drawer tile over a row of its verbs. */
