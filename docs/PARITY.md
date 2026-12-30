@@ -312,7 +312,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 177 | Report totals | reports/report/summary.ts (net = gross − refunded; status mode) | W/lib/reports/sales-room.ts:66-100, sales-summary.ts:7 | PARTIAL | money | M | Rejected sales are left out, and the store's orders count when completed or processing. Refunds have their own card (row 179), by the day of the order. Open: refunds by the day they were given (TallyUI#3567), and a choice of the statuses that count |
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands card: the product record has no brand. The Refunds card compares with all orders sold, including refunded and on-hold ones; v2 divides the refunds by the counted sales alone |
-| 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
+| 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No brands, registers, stores panels; the refunds table has no Time column (the order read does not say when a refund was made); six order columns |
 | 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
