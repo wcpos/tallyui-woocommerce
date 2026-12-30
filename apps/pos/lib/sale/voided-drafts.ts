@@ -28,6 +28,7 @@ const holds = (order: PosOrder, payment: Payment) => order.payments.some(({ id, 
 /**
  * Voids in the stored drafts what `tender_voids` says was cancelled before a draft write failed (#932). Runs only when the store
  * opens, not when the till remounts; a payment the till journalled but then kept (VOID_RECORDED_KEPT) follows its row too.
+ * Times are compared because settleEnteredPayment can take a payment again under the id that was cancelled.
  */
 export async function applyTenderVoids(
   drafts: RxCollection<{ id: string; data: string }>, tenderVoids: TenderVoidCollection, orders: RxCollection<PosOrder>,
@@ -40,12 +41,15 @@ export async function applyTenderVoids(
   if (!open.length) return;
   const voids = await tenderVoids.findByIds([...new Set(open.flatMap(({ payments }) => payments.map(({ id }) => id)))]).exec();
   for (const { doc, draft, payments } of open) {
-    const hits = payments.filter(({ id }) => voids.get(id)?.saleId === doc.id);
+    const hits = payments.filter(({ id, takenAt }) => {
+      const row = voids.get(id);
+      return row?.saleId === doc.id && !(takenAt && Date.parse(takenAt) > Date.parse(row.deviceTime));
+    });
     if (!hits.length) continue;
     const stored = await orders.find({ selector: { saleId: doc.id } }).exec();
     const left = hits.filter(payment => !stored.some(order => holds(order, payment)));
     if (!left.length) continue;
     for (const payment of left) payment.status = 'voided';
-    await doc.incrementalPatch({ data: JSON.stringify(draft) });
+    await doc.patch({ data: JSON.stringify(draft) });
   }
 }

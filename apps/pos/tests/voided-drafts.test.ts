@@ -72,6 +72,8 @@ async function expectUntouched(seed: Seed) {
 
 const { status: _status, takenAt: _takenAt, ...untimed } = cash;
 const old = { ...untimed, captureMode: 'manual' };
+const [atCancel, afterCancel, unreadable] = ['2026-12-26T10:05:00.000Z', '2026-12-26T10:09:00.000Z', 'x']
+  .map(takenAt => ({ ...cash, amountMinor: 1000, takenAt }));
 const parked = { live: undefined, parkedBy: '2' };
 test.each<[string, Leg[], Leg[], Leg[], Seed['orders']?, Partial<TenderVoid>?]>([
   ['S1 cash', [cash], [cash], [voided(cash)]],
@@ -82,6 +84,8 @@ test.each<[string, Leg[], Leg[], Leg[], Seed['orders']?, Partial<TenderVoid>?]>(
   ['S6 cash of an earlier session', [{ ...cash, sessionId: 'earlier' }], [cash], [voided({ ...cash, sessionId: 'earlier' })], [], { sessionId: 'session-2' }],
   ['S14 cash that the stored order lacks', [cash], [cash], [voided(cash)], [orderWith([
     { id: 'p-other', method: 'cash', amountMinor: 400, takenAt: '2026-12-26T10:09:00.000Z' }, { id: 'p-ext', method: 'external', amountMinor: 600, takenAt: TAKEN }])]],
+  ['S20 cash taken at the time of the cancel', [atCancel], [atCancel], [voided(atCancel)]],
+  ['S21 cash with an unreadable time', [unreadable], [unreadable], [voided(unreadable)]],
 ])('%s is voided when the store opens again', async (_row, payments, cancelled, expected, orders = [], more = {}) => {
   await expectCorrected({ drafts: [row(sale(payments))], voids: cancelled.map(leg => voidOf(leg, more)), orders }, sale(expected));
 });
@@ -107,6 +111,7 @@ test.each<[string, object, Leg[], PosOrder[]?]>([
   ['S12 in the stored order by id', sale([old]), [old], [orderWith([{ id: cash.id, method: 'cash', amountMinor: 400 }])]],
   ['S13 in the stored order under a new id', sale([cash]), [cash], [orderWith([{ id: 'p-new', method: 'cash', amountMinor: 400, takenAt: TAKEN }])]],
   ['S16 without a void row', sale([cash]), []],
+  ['S19 taken again after the cancel', sale([afterCancel]), [afterCancel]],
 ])('%s: the draft is not written', async (_row, draft, cancelled, orders) => {
   await expectUntouched({ drafts: [row(draft as { id: string })], voids: cancelled.map(leg => voidOf(leg)), orders });
 });
@@ -143,7 +148,8 @@ test('S17 without a candidate payment the voids and the orders are not read', as
   } finally { await store.close(); }
 });
 
-test('S18 a draft write that fails rejects the open; the next open corrects the draft', async () => {
+test.each([['S18', 'fails', false], ['S22', 'throws', true]] as const)(
+  '%s a draft write that %s rejects the open; the next open corrects the draft', async (_row, _how, throws) => {
   const [name, storage] = [newName(), getRxStorageMemory()];
   let failing = false;
   const create = storage.createStorageInstance.bind(storage);
@@ -151,8 +157,11 @@ test('S18 a draft write that fails rejects the open; the next open corrects the 
     const instance = await create(params);
     if (params.collectionName !== 'drafts') return instance;
     const write = instance.bulkWrite.bind(instance);
-    instance.bulkWrite = async (rows, context) => failing ? { error: rows.map(writeRow => ({ status: 510, isError: true,
+    instance.bulkWrite = async (rows, context) => {
+      if (failing && throws) throw new Error('storage gone');
+      return failing ? { error: rows.map(writeRow => ({ status: 510, isError: true,
       documentId: (writeRow.document as unknown as Row).id, writeRow, validationErrors: [] })) } as never : write(rows, context);
+    };
     return instance;
   };
   await leave(name, storage, { drafts: [row(sale([cash]))], voids: [voidOf(cash)] });
@@ -161,4 +170,4 @@ test('S18 a draft write that fails rejects the open; the next open corrects the 
   failing = false;
   const store = await openOrderStore(name, storage);
   try { expect(JSON.parse((await draftRows(store))[SALE].data)).toEqual(sale([voided(cash)])); } finally { await store.close(); }
-});
+}, 5_000);
