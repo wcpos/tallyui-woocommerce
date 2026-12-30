@@ -246,17 +246,15 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     finally { setSyncing(false); }
   }
 
-  function open(row: PosOrder | OrderHistoryRow) {
+  function open(row: PosOrder) {
     const config: ReceiptConfig = { storeName, cashier: cashierName };
-    if ('placedAt' in row) {
-      const storeOrder = orders.find(order => order.id === row.id)!;
-      setOpened({ data: buildReceiptDataFromStoreOrder(storeOrder, config), config, storeOrder });
-    } else setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
+    setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
   }
 
   function leave(action: 'close' | 'receipt', confirmed = false) {
     if (unsaved.length && !confirmed) return setAsking(action);
-    if (action === 'receipt' && viewing) open(toHistoryRow(viewing));
+    const config: ReceiptConfig = { storeName, cashier: cashierName };
+    if (action === 'receipt' && viewing) setOpened({ data: buildReceiptDataFromStoreOrder(viewing, config), config, storeOrder: viewing });
     else setViewing(null);
   }
 
