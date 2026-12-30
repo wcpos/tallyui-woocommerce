@@ -135,7 +135,7 @@ const caTax = { id: 1, code: 'US-CA-CA TAX-1', label: 'CA Tax', rate: '10.0000',
 const twoRates: StoreSettings = {
   ...noTaxSettings, taxBasedOn: 'base', baseTaxAddress: taxed.baseTaxAddress, taxRatesPpm: { default: 150000 },
   taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false }, // as the store; without it the two rates are one 15% row
-  taxRates: { standard: [caTax, { ...caTax, id: 3, code: 'US-CA-DISTRICT-1', label: 'District', rate: '5.0000' }] },
+  taxRates: { standard: [caTax, { ...caTax, id: 3, code: 'US-CA-DISTRICT-2', label: 'District', rate: '5.0000', priority: 2 }] },
 };
 // 3.00 with 10% inside it: 3.00 - 3.00 / 1.1 = 0.27.
 const inclusiveRate: StoreSettings = {
@@ -154,9 +154,8 @@ test.each<{ name: string; storeTax: SaleScreenProps['storeTax']; storeSettings: 
   renderSale({ storeSettings, storeTax });
   fireEvent.click(screen.getByText('Espresso'));
   const footer = within(screen.getByTestId('cart-footer'));
-  const shown = ['Total Tax', 'CA Tax', 'District'].flatMap(label => footer.queryAllByText(label));
-  // Each label's own row: the label, the tag beside it and the amount.
-  expect(shown.map(label => label.closest('[data-testid^="cart-total-tax-"]')?.textContent)).toEqual(rows.map(row => row.join('')));
+  // Every tax row in its order, whatever its label: the label, the tag beside it and the amount.
+  expect(footer.queryAllByTestId(/^cart-total-tax-\d+$/).map(row => row.textContent)).toEqual(rows.map(row => row.join('')));
   expect(screen.getByTestId('cart-checkout').textContent).toBe(`Checkout ${total}`);
 });
 
