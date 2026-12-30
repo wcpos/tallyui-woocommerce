@@ -1,14 +1,29 @@
+import { minorUnitDigits, woocommerceTax } from '@tallyui/core';
 import { roundMicrosToMinor, type DayRange, type PosOrder } from '@tallyui/pos';
 import { inStoreRange } from './sales-room';
 
 export type ProductFigure = { key: string; productId: string; name: string; quantity: number; amountMinor: number };
 
-/** A line's amount with its tax: an inclusive line's net already holds it; an exclusive line adds its rounded tax. */
+/**
+ * What the customer paid for a line, tax and all, to the cent its receipt shows.
+ * A WooCommerce sale stores every line without its tax, whatever the shop's prices hold and however the line was typed,
+ * so the tax is added back rate by rate, rounded the store's way in the ORDER's price mode. That case copies
+ * wooGrossMinor in @tallyui/pos src/receipt/woo-gross.ts, which the package does not export.
+ * In any other sale (or a line kept without its 6-decimal net) an inclusive line's net already holds the tax, and an
+ * exclusive line adds its rounded tax.
+ */
 export function lineGrossMinor(order: PosOrder, line: PosOrder['lines'][number]): number {
+  const rounding = order.taxRounding;
+  if (rounding?.granularity === 'woocommerce' && line.netMicros !== undefined) {
+    const dp = minorUnitDigits(order.currency), factor = 10 ** dp;
+    const tax = line.taxLines.reduce((sum, row) => sum + (rounding.roundAtSubtotal ? Number(row.taxMicros) / (factor * 1e6)
+      : woocommerceTax.roundTaxTotal(Number(row.taxMicros) / (factor * 1e6), dp, order.pricesIncludeTax)), 0);
+    return Math.round(woocommerceTax.roundHalfUp(Number(line.netMicros) / (factor * 1e6) + tax, dp) * factor);
+  }
   const inclusive = line.taxInclusive ?? order.pricesIncludeTax;
   return inclusive ? line.netMinor : line.netMinor + roundMicrosToMinor(
     line.taxLines.reduce((sum, tax) => sum + BigInt(tax.taxMicros), BigInt(0)),
-    order.taxRounding && 'mode' in order.taxRounding ? order.taxRounding.mode : undefined);
+    rounding && 'mode' in rounding ? rounding.mode : undefined);
 }
 
 /** v2 reports/cards/aggregate.ts topProducts: tax-inclusive amounts and units; productId is kept for the Categories card. */
