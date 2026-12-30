@@ -1076,7 +1076,7 @@ test.each([
     expect(parkedTabs()).toHaveLength(1);
   }],
   // The finished sale still has its lines on the receipt, and is not open.
-  ['a parked sale over the receipt of a paid one', '1 open cart', async () => {
+  ['a parked sale over the receipt of a paid one', '1 open cart · 1 unsent sale', async () => {
     fireEvent.click(screen.getByText('Cold Brew'));
     expect(parkedTabs()).toHaveLength(1);
     fireEvent.click(screen.getByTestId('cart-checkout'));
@@ -1088,14 +1088,17 @@ test.each([
     expect(parkedTabs()).toHaveLength(1);
   }],
 ])('5: the till counts its open sales for the hand-over: %s', async (_name, line, reach) => {
-  await withParkedCarts(async parkedCarts => {
-    render(<SaleScreen {...props} parkedCarts={parkedCarts} />);
-    fireEvent.click(screen.getByText('Espresso'));
+  await withTill('Espresso', async () => {
     await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
-    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    // The tab shows once the copy is stored; the cart is emptied after that.
+    await waitFor(() => {
+      expect(parkedTabs()).toHaveLength(1);
+      expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    });
     await reach();
     pressInSheet('user-sheet-user-b');
-    expect(waitsText()).toEqual(['Waits here for you', line]);
+    // The outbox counts the paid sale after its receipt is drawn.
+    await waitFor(() => expect(waitsText()).toEqual(['Waits here for you', line]));
   });
 }, 20_000);
 
