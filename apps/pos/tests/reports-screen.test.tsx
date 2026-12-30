@@ -80,7 +80,7 @@ afterEach(() => { cleanup(); broken.parts.clear(); dismissToast(); vi.restoreAll
 const text = (testID: string) => screen.getByTestId(testID).textContent;
 
 /** Opens a Reports menu chip and picks one of its rows. */
-async function choose(name: 'cashier' | 'compare' | 'scope', value: string) {
+async function choose(name: 'cashier' | 'compare' | 'scope' | 'status', value: string) {
   fireEvent.click(screen.getByTestId(`hero-chip-${name}`));
   fireEvent.click(within(await screen.findByTestId(`hero-${name}-menu`)).getByTestId(`hero-${name}-${value}`));
   expect(screen.queryByTestId(`hero-${name}-menu`)).toBeNull();
@@ -1961,6 +1961,95 @@ test("under Store, a chosen cashier's figures include orders from other tills", 
   expect(text('hero-orders')).toBe('1');
 }, 20_000);
 
+/** A completed order of $10.00, a pending one of $30.00 and a refunded one that gave $5.00 back. */
+const statusRead = () => vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [
+  storeOrder({ id: '900', totalMinor: 1000, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 1000 }] }),
+  storeOrder({ id: '901', status: 'pending', totalMinor: 3000 }),
+  storeOrder({ id: '902', status: 'refunded', totalMinor: 500, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 500 }], refunds: [{ id: 'r1', amountMinor: 500 }] }),
+], hasMore: false, total: 3 }));
+/** The scope line the summary would print now. */
+async function summaryLine() {
+  fireEvent.click(screen.getByTestId('reports-print-summary'));
+  await screen.findByTestId('sales-summary-print');
+  const [line, description] = [text('sales-summary-scope'), text('print-sheet-description')];
+  expect(description).toBe(line);
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('sales-summary-print')).toBeNull());
+  return line;
+}
+
+test('the status chip counts every status or, cleared, completed and processing again, with one store read', async () => {
+  const listOrders = statusRead();
+  await setup({ connector: storeConnector(listOrders) });
+  await waitFor(() => expect(text('hero-total')).toBe('$10.00'));
+  expect(text('hero-chip-status')).toBe('Completed & processing');
+  expect(screen.getByTestId('hero-chip-status-icon')).not.toBeNull();
+  expect(within(screen.getByTestId('hero-chips')).getAllByTestId(/^hero-chip-\w+$/).map(chip => chip.getAttribute('data-testid')))
+    .toEqual(['hero-chip-cashier', 'hero-chip-status', 'hero-chip-scope']);
+  fireEvent.click(screen.getByTestId('hero-chip-status'));
+  expect((await screen.findByTestId('hero-status-menu-hint')).textContent).toBe('Every status adds pending and on hold');
+  fireEvent.click(screen.getByTestId('hero-status-all'));
+  await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
+  expect(text('hero-chip-status')).toBe('Every status');
+  expect(text('hero-orders')).toBe('2');
+  expect(text('card-payments-donut-row-unpaid-value')).toBe('$30.00');
+  expect(text('card-refunds-figure')).toBe('$5.00');
+  fireEvent.click(screen.getByTestId('hero-chip-status-clear'));
+  await waitFor(() => expect(text('hero-total')).toBe('$10.00'));
+  expect(text('hero-chip-status')).toBe('Completed & processing');
+  expect(text('hero-orders')).toBe('1');
+  expect(screen.queryByTestId('card-payments-donut-row-unpaid-value')).toBeNull();
+  expect(text('card-refunds-figure')).toBe('$5.00');
+  expect(listOrders).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test('This till has no status chip, and back under Store the choice still stands', async () => {
+  const app = await setup({ connector: storeConnector(statusRead()) });
+  await choose('status', 'all');
+  await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
+  await choose('scope', 'till');
+  expect(screen.queryByTestId('hero-chip-status')).toBeNull();
+  await waitFor(() => expect(text('hero-total')).toBe('$0.00'));
+  expect(await summaryLine()).toBe(`Today · ${app.register.registerName} · Everyone`);
+  await choose('scope', 'store');
+  expect(text('hero-chip-status')).toBe('Every status');
+  await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
+}, 20_000);
+
+test("with every status chosen, a store read that fails keeps the till's figures and its summary scope", async () => {
+  const app = await setup({ connector: storeConnector(vi.fn(async () => { throw new Error('offline'); })) });
+  await choose('status', 'all');
+  await waitFor(() => expect(text('hero-store-line')).toBe("Store unreachable: this till's sales only"));
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
+  expect(await summaryLine()).toBe(`Today · ${app.register.registerName} · Everyone`);
+}, 20_000);
+
+test('the summary names every status at the end of its scope, and nothing more in the default mode', async () => {
+  await setup({ connector: storeConnector(statusRead()) });
+  await waitFor(() => expect(text('hero-total')).toBe('$10.00'));
+  expect(await summaryLine()).toBe(`Today · ${stores[0].name} · Everyone`);
+  await choose('status', 'all');
+  await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
+  expect(await summaryLine()).toBe(`Today · ${stores[0].name} · Everyone · Every status`);
+}, 20_000);
+
+test("every status counts yesterday's pending order in the comparison too", async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 9, 6, 14, 30));
+  try {
+    const order = (id: string, day: number, totalMinor: number, status = 'completed') =>
+      storeOrder({ id, status, totalMinor, placedAt: new Date(2026, 9, day, 10).toISOString() });
+    await setup({ connector: storeConnector(vi.fn(async () => ({
+      orders: [order('900', 6, 6000), order('901', 5, 1000), order('902', 5, 3000, 'pending')], hasMore: false, total: 3 }))) });
+    await waitFor(() => expect(text('hero-delta')).toBe('+500.0% vs yesterday'));
+    await choose('status', 'all');
+    await waitFor(() => expect(text('hero-delta')).toBe('+50.0% vs yesterday'));
+    expect(text('hero-orders-delta')).toBe('−1');
+    expect(screen.getByTestId('sales-hour-1000').getAttribute('aria-label')).toBe('10:00 — today $60.00, 1 order; yesterday $40.00');
+  } finally { vi.useRealTimers(); }
+}, 20_000);
+
 /** Presses `button` and checks its sheet: the document is shown and nothing prints, until the sheet's button prints that
  *  same document once. Returns the shown document's lines, less its Printed line. */
 async function checkSheet(button: HTMLElement, kind: 'closure' | 'sales-summary', want: { title: string; description: string; label: string }) {
@@ -2149,7 +2238,7 @@ const CARDS = ['orders', 'payments', 'where-sold', 'products', 'categories', 'ca
 const cardsShown = () => CARDS.filter(id => screen.queryByTestId(`card-${id}`));
 const bars = () => screen.queryAllByTestId('error-boundary-fallback-message').map(bar => bar.textContent);
 
-test('a broken card shows one bar in its place, and another cashier or scope draws it again', async () => {
+test('a broken card shows one bar in its place, and another cashier, scope or status choice draws it again', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await setup();
   broken.parts.add('card');
@@ -2168,6 +2257,12 @@ test('a broken card shows one bar in its place, and another cashier or scope dra
   await choose('scope', 'store');
   expect(bars()).toEqual([]);
   expect(text('card-cashiers-donut-row-2-value')).toBe('$3.00');
+  broken.parts.add('card');
+  await choose('status', 'all');
+  expect(bars()).toEqual(['broken card']);
+  broken.parts.clear();
+  await choose('status', 'done');
+  expect(bars()).toEqual([]);
 }, 20_000);
 
 test('a broken card keeps its own bar when the columns change', () => {

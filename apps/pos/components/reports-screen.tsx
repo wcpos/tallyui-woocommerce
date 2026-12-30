@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Path } from 'react-native-svg';
-import { createSvgIcon, IconButton, Text } from '@tallyui/components';
+import { createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import {
   replacedOrderIds,
@@ -20,6 +20,7 @@ import { categoryFigures, productCategoryChoices, productsInCategory } from '../
 import { productFigures } from '../lib/reports/product-figures';
 import { useLeftOut } from '../lib/reports/left-out';
 import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-scope';
+import type { ReportStatusMode } from '../lib/reports/room-orders';
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
 import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
@@ -82,6 +83,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const [compare, setCompare] = useState<Compare>('yesterday');
   const [cashierId, setCashierId] = useState<string | null>(null);
   const [scope, setScope] = useState<ReportScope>('store');
+  const [statusMode, setStatusMode] = useState<ReportStatusMode>('done');
   const { leftOut, include: includeOrders, clear: clearLeftOut } = useLeftOut();
   const now = useMinuteClock();
   const [sales, setSales] = useState<PosOrder[]>([]);
@@ -150,7 +152,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // #628: the replaced set comes from every loaded order and their successors, not the cashier-, untick- or period-filtered list.
   const replaced = useMemo(() => replacedOrderIds([...sales, ...successors]), [sales, successors]);
   // PARITY 176/177: joined orders use this till's cashier first, then the store's cashierId.
-  const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced) : { orders: null, line: null }, [scope, storeRead, sales, replaced]);
+  const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced, statusMode) : { orders: null, line: null }, [scope, storeRead, sales, replaced, statusMode]);
   const storeOrders = store.orders?.filter(order =>
     (cashierId === null || order.cashierRef === cashierId) && !leftOutNow.has(order.key));
   const roomOptions = { now, currency, range, preset, comparison, replaced, zone };
@@ -164,6 +166,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}`;
   const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
+    {/* v2 `SalesScopeChips`; a sale of this till has no store status, so the chip goes with the Store scope. */}
+    {scope === 'store' && <MenuChip name="status" icon={ShoppingCartCheckIcon} value={statusMode} defaultValue="done"
+      choices={[{ value: 'done', label: 'Completed & processing' }, { value: 'all', label: 'Every status' }]}
+      onChange={next => setStatusMode(next as ReportStatusMode)} hint="Every status adds pending and on hold" />}
     <MenuChip name="scope" value={scope} defaultValue="store"
       choices={[{ value: 'store', label: 'Store' }, { value: 'till', label: 'This till' }]}
       onChange={next => setScope(next as ReportScope)} />
@@ -183,7 +189,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
   const panelScope = categoryLabel ? `${tableScope} · ${categoryLabel}` : tableScope;
   // A card or hero that broke is tried again when a choice that changes its figures does.
-  const figuresKey = [range.from, range.to, cashierId, scope].join(':');
+  const figuresKey = [range.from, range.to, cashierId, scope, statusMode].join(':');
   const closeTable = () => { setOpenTable(null); setProductCategory('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
     : openTable === 'products' ? productsTable(tillPeriod, categoryLabel
@@ -194,7 +200,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
     : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money })
     : openTable === 'orders' ? ordersView : null;
-  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}`;
+  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${storeOrders && statusMode === 'all' ? ' · Every status' : ''}`;
   // The sheet and the print both take their document from here, so they cannot differ.
   const documentOf = (shown: Closure | 'x' | 'summary', preview = false) => {
     if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
