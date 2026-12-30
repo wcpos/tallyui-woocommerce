@@ -38,7 +38,7 @@ import { ClosurePanel } from './closure-panel';
 import { ClosurePrint } from './closure-print';
 import { ClosureStats } from './closure-stats';
 import { HourlyBars } from './hourly-bars';
-import { FolderIcon } from './icons';
+import { FolderIcon, TagIcon } from './icons';
 import { ListErrorBoundary } from './inline-error-boundary';
 import { MenuChip } from './menu-chip';
 import { ReportCards, type ReportTable } from './report-cards';
@@ -97,6 +97,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const [openClosureId, setOpenClosureId] = useState<string | null>(null);
   const [openTable, setOpenTable] = useState<ReportTable | null>(null);
   const [productCategory, setProductCategory] = useState('all');
+  const [productBrand, setProductBrand] = useState('all');
   const [printRequest, setPrintRequest] = useState(0);
   // The chart view is device state for the visit (v2 reports LEDGER 23): not persisted, in no query.
   const [chartView, setChartView] = useState<'hour' | 'run'>('hour');
@@ -168,7 +169,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // The other tables are this till's sales, or refunds, whose rows are the same in both modes.
   const tableNote = openTable === 'payments' || openTable === 'where-sold' || openTable === 'cashiers' || openTable === 'taxes' ? statusNote : '';
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
-  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}${tableNote}`;
+  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' || openTable === 'brands' ? tillName : figuresName}${tableNote}`;
   const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={day} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
     {/* v2 `SalesScopeChips`; a sale of this till has no store status, so the chip goes with the Store scope. */}
@@ -188,18 +189,24 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const sold = counted.filter(order => order.syncStatus !== 'rejected');
   const products = productFigures(sold, { currency, range, zone });
   const categories = categoryFigures(sold, catalogueProducts, { currency, range, zone });
-  // v2 panel.tsx:78-98: the Products panel's category filter, 'all' until a category is chosen; closing resets it.
+  const brands = categoryFigures(sold, catalogueProducts, { currency, range, zone, group: 'brands' });
+  // v2 panel.tsx:78-98: the Products panel's category and brand filters, 'all' until one is chosen, each offering all the period has; closing resets both.
   const categoryChoices = productCategoryChoices(products, catalogueProducts);
   const categoryLabel = openTable === 'products' && productCategory !== 'all'
     ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
-  const panelScope = categoryLabel ? `${tableScope} · ${categoryLabel}` : tableScope;
+  const brandChoices = productCategoryChoices(products, catalogueProducts, 'brands');
+  const brandLabel = openTable === 'products' && productBrand !== 'all'
+    ? brandChoices.find(row => row.value === productBrand)?.label ?? productBrand : undefined;
+  const panelScope = [tableScope, categoryLabel, brandLabel].filter(Boolean).join(' · ');
+  const inCategory = categoryLabel ? productsInCategory(products, catalogueProducts, productCategory) : products;
+  const shownProducts = brandLabel ? productsInCategory(inCategory, catalogueProducts, productBrand, 'brands') : inCategory;
   // A card or hero that broke is tried again when a choice that changes its figures does.
   const figuresKey = [range.from, range.to, cashierId, scope, statusMode].join(':');
-  const closeTable = () => { setOpenTable(null); setProductCategory('all'); setPrintRequest(0); };
+  const closeTable = () => { setOpenTable(null); setProductCategory('all'); setProductBrand('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
-    : openTable === 'products' ? productsTable(tillPeriod, categoryLabel
-      ? productsInCategory(products, catalogueProducts, productCategory) : products, money, !!categoryLabel)
+    : openTable === 'products' ? productsTable(tillPeriod, shownProducts, money, !!(categoryLabel || brandLabel))
     : openTable === 'categories' ? categoriesTable(tillPeriod, categories, money)
+    : openTable === 'brands' ? categoriesTable(tillPeriod, brands, money, 'brands')
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money)
     : openTable === 'taxes' ? taxesTable(room.today, money)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
@@ -312,9 +319,14 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       </> : <>
         {/* Above the room, so a broken table's bar is seen; Dismiss closes the table. */}
         {openTable && table && <ListErrorBoundary key={openTable} onDismiss={closeTable}>{() => <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => { setTablePrint(true); print(); }}
-          filters={openTable === 'products' && categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
+          filters={openTable === 'products' && categoryChoices.length + brandChoices.length > 0 && <>
+            {categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
             icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
+            {brandChoices.length > 0 && <MenuChip testID="detail-panel-brand" name="brand"
+            icon={TagIcon} value={productBrand} defaultValue="all" onChange={setProductBrand}
+            choices={[{ value: 'all', label: 'All brands' }, ...brandChoices]} />}
+          </>}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
           onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}${tableNote && '-every-status'}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
         <ScrollView key="sales" testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
@@ -354,7 +366,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           {room.today.count === 0 && <Text>{preset === 'today' ? 'No sales yet today.' : 'No sales in this period.'}</Text>}
         </ReportsHero>}</ListErrorBoundary>
         <ReportCards resetKey={figuresKey} period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
-          categories={categories} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} refundsRead={!!storeOrders} />
+          categories={categories} brands={brands} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} refundsRead={!!storeOrders} />
         </ScrollView>
       </>}
       {openClosure && <ListErrorBoundary key={openClosure.id} onDismiss={() => setOpenClosureId(null)}>

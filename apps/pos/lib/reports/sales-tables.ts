@@ -1,7 +1,7 @@
 import { orderReference } from '@tallyui/components';
 import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
-import type { CategoryFigures } from './category-figures';
+import type { CategoryFigures, FigureGroup } from './category-figures';
 import type { ProductFigure } from './product-figures';
 import type { RoomOrder } from './room-orders';
 import { zoneParts } from '../time/store-zone';
@@ -147,13 +147,13 @@ export function productsTable(period: Period, products: readonly ProductFigure[]
 }
 
 /** v2 panels/specs.ts:257-291: the card's category parts, each sharing the period total as the card's donut does. */
-export function categoriesTable(period: Period, categories: CategoryFigures, money: (minor: number) => string | undefined): SalesTable {
+export function categoriesTable(period: Period, categories: CategoryFigures, money: (minor: number) => string | undefined, group: FigureGroup = 'categories'): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   const { parts } = categories;
   return {
-    title: 'Sales by category',
+    title: group === 'brands' ? 'Sales by brand' : 'Sales by category',
     empty: 'No sales in this period',
-    head: ['Category', 'Qty', 'Amount', 'Share'],
+    head: [group === 'brands' ? 'Brand' : 'Category', 'Qty', 'Amount', 'Share'],
     align: ['left', 'right', 'right', 'right'],
     rows: parts.map(row => ({
       key: row.key, cells: [row.label, String(row.quantity), format(row.amountMinor), percentOf(row.amountMinor, period.totalMinor)],
