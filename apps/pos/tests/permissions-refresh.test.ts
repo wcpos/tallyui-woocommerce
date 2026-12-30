@@ -77,8 +77,8 @@ test('row 5: anything else is no signal, and a request that throws stays as it i
 test.each<[string, () => Promise<CashierCapabilities>]>([
   ['says no', async () => FAILED],
   ['throws', async () => { throw new Error('network'); }],
-  ['the store answers with HTTP 500', readOf(() => new Response('{}', { status: 500 }))],
-  ['the store answers with HTTP 403', readOf(() => new Response('{}', { status: 403 }))],
+  ['the store answers with HTTP 500', readOf(() => Response.json({ id: 2, capabilities: ['b', 'both'] }, { status: 500 }))],
+  ['the store answers with HTTP 403', readOf(() => Response.json({ id: 2, capabilities: ['b', 'both'] }, { status: 403 }))],
   ['the store answers without a list', readOf(() => Response.json({ id: 2 }))],
 ])('row 6: a read that %s keeps the list, and the next one waits 60 seconds', async (_, first) => {
   const { answer, read, seen, later } = watched(now(A), first(), B);
@@ -156,4 +156,17 @@ test.each<[string, CashierCapabilities, CashierCapabilities[], number]>([
   await answer(200, F1);
   expect(seen).toEqual([now(C), ...after]);
   expect(read).toHaveBeenCalledTimes(reads);
+});
+
+test('row 19: a failed read keeps the held fingerprint, so only the new one is read again', async () => {
+  const { answer, read, seen, later } = watched(now(C), A, FAILED, B);
+  await answer(200, F1);
+  await answer(200, F2);
+  expect(read).toHaveBeenCalledTimes(2);
+  later(60_000);
+  await answer(200, F1);
+  expect(read).toHaveBeenCalledTimes(2);
+  await answer(200, F2);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(seen).toEqual([now(C), now(A), now(B)]);
 });
