@@ -533,6 +533,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             notice={<>{stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} unmet={unmet} /> : null}<CartConditionsNotice unmet={unmet.filter(u => u.fix !== 'wait')}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} /></>}
             taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
+            taxDisplay={props.storeTax?.taxTotalDisplay} // v2 cart/totals/taxes.tsx: one Total Tax row for 'single'
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
             // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
             couponDiscountMinor={couponsOffered && props.couponCollections
