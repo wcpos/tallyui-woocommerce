@@ -1,7 +1,9 @@
 import { expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { Customer, StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
-import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, storeOrderSort, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
+import type { PosOrder } from '@tallyui/pos';
+import { ORDER_SORT_FIELDS, orderTableItems } from '../lib/orders/order-days';
 
 const order: StoreOrder = {
   id: '901', reference: '901', status: 'on-hold', placedAt: '2026-10-15T10:00:00Z',
@@ -162,4 +164,30 @@ test('laterCopy drops the incoming copy only when both are dated and it is stric
     const copies = { held: { ...order, modifiedAt: held }, incoming: { ...order, modifiedAt: incoming } };
     expect(laterCopy(copies.held, copies.incoming)).toBe(copies[kept]);
   }
+});
+
+test("the source passes a sort, and offers the connector's", async () => {
+  const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [order], hasMore: false }));
+  const connector = { ...createWooCommerceConnector(), listOrders };
+  const source = orderHistorySource(connector, () => context)!;
+  expect(source.sorts).toHaveLength(14);
+  expect(source.sorts).toEqual(connector.orderSorts);
+  expect(orderHistorySource({ ...connector, orderSorts: undefined }, () => context)!.sorts).toEqual([]);
+  await source.list(2, 'ada', { cashierId: '2' }, { key: 'total', direction: 'asc' });
+  expect(listOrders.mock.lastCall).toStrictEqual([context, { page: 2, perPage: 25, search: 'ada', cashierId: '2', sort: { key: 'total', direction: 'asc' } }]);
+  await source.list(2, 'ada', { cashierId: '2' });
+  expect(listOrders.mock.lastCall).toStrictEqual([context, { page: 2, perPage: 25, search: 'ada', cashierId: '2' }]);
+  expect(ORDER_SORT_FIELDS.map(field => [field, storeOrderSort({ field, direction: 'desc' })])).toEqual([
+    ['status', { key: 'status', direction: 'desc' }], ['number', { key: 'number', direction: 'desc' }],
+    ['customer_id', { key: 'customer', direction: 'desc' }], ['date_created_gmt', { key: 'date', direction: 'desc' }],
+    ['payment_method', { key: 'paymentMethod', direction: 'desc' }], ['total', { key: 'total', direction: 'desc' }],
+  ]);
+});
+
+test("orderTableItems puts `last` after the store's rows, newest first, without a sale the store lists", () => {
+  const sale = (id: string, createdAt: string) => ({ id, createdAt, syncStatus: 'applied' }) as PosOrder;
+  const last = [sale('older', '2026-10-14T10:00:00Z'), sale('newer', '2026-10-16T10:00:00Z'), sale('listed', '2026-10-15T10:00:00Z')];
+  const items = orderTableItems([sale('top', '2026-10-13T10:00:00Z')], [order, { ...order, id: '902', clientOrderId: 'listed' }],
+    new Date('2026-10-17T10:00:00Z'), 'UTC', { field: 'total', direction: 'desc' }, last);
+  expect(items.map(item => item.id)).toEqual(['local-top', 'store-901', 'store-902', 'local-newer', 'local-older']);
 });

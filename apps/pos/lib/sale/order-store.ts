@@ -2,7 +2,7 @@ import { createRxDatabase } from 'rxdb';
 import type { RxCollection, RxStorage } from 'rxdb';
 import { addPosOrderCollection, addRegisterSessionCollection, cashMovementSchema, closureSchema, ensureRegister, orderDraftSchema, tenderVoidCollection } from '@tallyui/pos';
 import type { PosOrder } from '@tallyui/pos';
-import { appStorage } from '../app-storage';
+import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
 import { databaseName } from '../catalogue/start-catalogue';
 import { REGISTER_ID } from '../register/register-id';
@@ -36,9 +36,9 @@ export async function openOrderStore(
     });
     guardTenderVoids(db.tender_voids);
     await ensureRegister(db.register_sessions, REGISTER_ID);
-    return { orders, async close() {
+    return { orders, close: trackOpen(async () => {
       try { await orders.database.close(); } finally { release(); }
-    } };
+    }) };
   } catch (error) {
     try { await db?.close(); } catch {}
     release();

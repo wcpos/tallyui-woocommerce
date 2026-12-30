@@ -15,9 +15,9 @@ export function SortHead({ id, label, sort, onSort, chevronTestID }: {
   return <Pressable testID={`data-table-header-${id}`} accessibilityRole="button" onPress={onSort}>
     {({ hovered }: { hovered?: boolean }) => <View testID={sort.field === id ? `data-table-sort-${id}-${sort.direction}` : undefined} className="max-w-full flex-row items-center gap-1">
       <Text numberOfLines={1} className="shrink">{label}</Text>
-      {sort.field === id ? (sort.direction === 'asc' ? <SortAscIcon testID={chevronTestID} size={12} className="text-foreground" />
-        : <SortDescIcon testID={chevronTestID} size={12} className="text-foreground" />)
-        : hovered ? <SortAscIcon testID={`data-table-sort-${id}-hover`} size={12} className="text-muted-foreground" /> : null}
+      {sort.field === id ? (sort.direction === 'asc' ? <SortAscIcon testID={chevronTestID} size={14} strokeWidth={1.5} className="text-foreground" />
+        : <SortDescIcon testID={chevronTestID} size={14} strokeWidth={1.5} className="text-foreground" />)
+        : hovered ? <SortAscIcon testID={`data-table-sort-${id}-hover`} size={14} strokeWidth={1.5} className="text-muted-foreground" /> : null}
     </View>}
   </Pressable>;
 }
