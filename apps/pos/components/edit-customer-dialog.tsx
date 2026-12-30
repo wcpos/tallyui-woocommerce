@@ -5,7 +5,8 @@ import { CustomerTaxIdsChangedError, type Customer, type CustomerAddress, type C
 import { shipsToBilling, toCustomerPatch, type CustomerEditValues } from '@tallyui/pos';
 import { Button, CustomerForm, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, Text } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
-import { hasTaxId, heldTaxIds } from '../lib/customers/save-sale-address';
+import type { CustomerSource } from '../lib/customers/customer-source';
+import { hasTaxId, heldTaxIds, sameTaxIds } from '../lib/customers/save-sale-address';
 import { useIsOnline } from '../lib/online/online-status';
 import { INVALID_EMAIL_MESSAGE, isValidEmail } from '../lib/receipts/receipt-emails';
 import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
@@ -14,15 +15,20 @@ import { complete, rowsOf, TaxIdRows, type Row } from './tax-id-rows';
 
 export interface EditCustomerDialogProps {
   customer: Customer;
+  /** Reads the customer again before tax ids are sent; without it only the connector's own check guards them. */
+  get?: CustomerSource['get'];
   update: (id: string, patch: CustomerPatch) => Promise<Customer>;
   defaultCountry?: string;
   onClose(): void;
   onSaved(customer: Customer): void;
 }
 
+/** Every row that holds a number, a repeat too: `complete` of the whole list leaves a repeat out, and the store may hold one. */
+const numbered = (rows: Row[]) => rows.flatMap(row => complete([row]));
+
 /** The library's CustomerEditor with the tax ids: it has no place for them, and does not save when only they changed.
  *  `onSaved` gets the tax ids that were sent, when any were. */
-function Editor({ customer, update, defaultCountry, onClose, onSaved }: Omit<EditCustomerDialogProps, 'onSaved'> & {
+function Editor({ customer, get, update, defaultCountry, onClose, onSaved }: Omit<EditCustomerDialogProps, 'onSaved'> & {
   onSaved(customer: Customer, sent?: CustomerTaxId[]): void;
 }): JSX.Element {
   // `shipping` undefined is "Same as billing".
@@ -50,13 +56,20 @@ function Editor({ customer, update, defaultCountry, onClose, onSaved }: Omit<Edi
     const trimmed = { ...values, firstName: values.firstName.trim(), lastName: values.lastName.trim(), email: values.email.trim(),
       phone: values.phone.trim(), company: values.company?.trim() };
     if (!isValidEmail(trimmed.email)) { setEmailError(INVALID_EMAIL_MESSAGE); return; }
-    const taxIds = complete(rows);
+    const taxIds = numbered(rows);
     // Against the rows as they were first drawn: `complete` writes a number and a country its own way.
-    const sent = JSON.stringify(taxIds) === JSON.stringify(complete(rowsOf(seen))) ? undefined : taxIds;
+    const sent = JSON.stringify(taxIds) === JSON.stringify(numbered(rowsOf(seen))) ? undefined : taxIds;
+    if (sent && sent.length > complete(rows).length) { setError('The same tax ID is in the list twice. Remove one of them, then save again.'); return; }
     const patch: CustomerPatch = { ...toCustomerPatch(customer, trimmed), ...(sent && { taxIds: sent, seenTaxIds: seen }) };
     if (!Object.keys(patch).length) { onSaved(customer); return; }
     savingRef.current = true; setSaving(true); clearErrors();
     try {
+      // The connector compares only the numbers with `seenTaxIds`: another type, country, label or count would be overwritten unseen.
+      if (sent && get) {
+        const fresh = await get(customer.id);
+        if (!mounted.current) return;
+        if (fresh && !sameTaxIds(heldTaxIds(fresh), seen)) throw new CustomerTaxIdsChangedError(heldTaxIds(fresh));
+      }
       const saved = await update(customer.id, patch);
       if (mounted.current) onSaved(saved, sent);
     } catch (cause) {
@@ -94,7 +107,7 @@ function Editor({ customer, update, defaultCountry, onClose, onSaved }: Omit<Edi
 
 // v2 customers/edit/edit-customer.tsx:28 titles the sheet "Edit {name}"; v2 autosaves and has Delete and Sync
 // in its footer; ours has an explicit Save, as @tallyui 4.2.0's editor does.
-export function EditCustomerDialog({ customer, update, defaultCountry, onClose, onSaved }: EditCustomerDialogProps): JSX.Element {
+export function EditCustomerDialog({ customer, get, update, defaultCountry, onClose, onSaved }: EditCustomerDialogProps): JSX.Element {
   // 4.2.0's address Remove may carry identity values toCustomerPatch copied from changed top-level fields.
   // The connector writes "" for every missing Woo address key (toWooAddress), including person fields.
   // v2 clears only address lines (address-rows.tsx:109-112), so an emptied address keeps its person fields.
@@ -126,11 +139,11 @@ export function EditCustomerDialog({ customer, update, defaultCountry, onClose, 
       {/* v2 record-dialog/index.tsx:63 uses size xl (560px), as the add customer sheet does. */}
       <DialogContent side="right" testID="edit-customer-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>{`Edit ${customer.name || customer.email}`}</DialogTitle></DialogHeader>
-        <Editor key={customer.id} customer={customer} update={save} defaultCountry={defaultCountry} onClose={onClose}
+        <Editor key={customer.id} customer={customer} get={get} update={save} defaultCountry={defaultCountry} onClose={onClose}
           onSaved={(saved, sent) => {
             const title = `${saved.name || saved.email} saved`, held = heldTaxIds(saved);
             const kept = !sent || (sent.every(id => hasTaxId(held, id)) && held.every(id => hasTaxId(sent, id)));
-            if (saved !== customer) toast(kept ? { type: 'success', title }
+            if (sent || saved !== customer) toast(kept ? { type: 'success', title }
               : { type: 'warning', title, description: "The store holds other tax IDs than the ones here. Check them in the store's admin." });
             onSaved(saved);
             onClose();

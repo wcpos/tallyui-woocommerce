@@ -1,8 +1,8 @@
-// The Edit customer dialog shows and saves tax IDs, drawn as in Add customer (PARITY 170). Rows 1 to 16 are the spec's.
+// The Edit customer dialog shows and saves tax IDs, drawn as in Add customer (PARITY 170). Rows 1 to 30 are the specs'; row 31 is in customers-screen.test.tsx.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ConnectorUnauthorizedError, CustomerTaxIdsChangedError, type Customer, type CustomerPatch } from '@tallyui/core';
+import { ConnectorUnauthorizedError, CustomerServiceError, CustomerTaxIdsChangedError, type Customer, type CustomerPatch, type CustomerTaxId } from '@tallyui/core';
 import { PortalHost } from '@tallyui/primitives';
 import { EditCustomerDialog } from '../components/edit-customer-dialog';
 import { Toaster } from '../components/toaster';
@@ -18,24 +18,26 @@ const bare: Customer = { id: '7', name: 'Hal Holder', firstName: 'Hal', lastName
 const holder: Customer = { ...bare, taxIds: [VAT], unlistedTaxIds: [PIVA] };
 
 const update = vi.fn<(id: string, patch: CustomerPatch) => Promise<Customer>>();
+const get = vi.fn<(id: string) => Promise<Customer | null>>();
 const onClose = vi.fn();
 const onSaved = vi.fn();
 beforeEach(() => {
   // A store that keeps what it is sent.
   update.mockReset().mockImplementation(async (_, { seenTaxIds, ...patch }) => ({ ...(seenTaxIds ? bare : holder), ...patch }));
+  get.mockReset().mockResolvedValue(holder);
   onClose.mockReset();
   onSaved.mockReset();
 });
 afterEach(() => { act(() => dismissToast()); cleanup(); });
 
 /** The dialog in a parent that takes it away on close, as the Customers screen does. */
-function Parent({ customer }: { customer: Customer }) {
+function Parent({ customer, read }: { customer: Customer; read?: typeof get }) {
   const [open, setOpen] = useState(true);
-  return open ? <EditCustomerDialog customer={customer} update={update} defaultCountry="DE" onSaved={onSaved}
+  return open ? <EditCustomerDialog customer={customer} get={read} update={update} defaultCountry="DE" onSaved={onSaved}
     onClose={() => { onClose(); setOpen(false); }} /> : null;
 }
-const mount = (customer = holder, status: OnlineStatus = 'online-website-available') => render(
-  <OnlineStatusContext.Provider value={{ status }}><Parent customer={customer} /><PortalHost /><Toaster /></OnlineStatusContext.Provider>);
+const mount = (customer = holder, status: OnlineStatus = 'online-website-available', read?: typeof get) => render(
+  <OnlineStatusContext.Provider value={{ status }}><Parent customer={customer} read={read} /><PortalHost /><Toaster /></OnlineStatusContext.Provider>);
 const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
 const field = (testID: string) => screen.getByTestId(testID) as HTMLInputElement;
 const row = (index: number, part: string) => `customer-tax-ids-${index}-${part}`;
@@ -245,4 +247,155 @@ test('row 16: a first tax ID starts with the type and country of the store', asy
   save();
   await closed();
   expect(update.mock.calls).toStrictEqual([['7', { taxIds: [VAT], seenTaxIds: [] }]]);
+});
+
+const CHANGED = "The store's tax IDs for this customer have changed. They are shown now, with the ones you added. Nothing was saved: check them, then save again.";
+const NEW_PIVA = { ...PIVA, value: '99999999999' };
+const OTHER = { type: 'other', value: '123456789' };
+const DK = { type: 'eu_vat', value: '12345678', country: 'DK' };
+const FI = { ...DK, country: 'FI' };
+const twins: Customer = { ...bare, taxIds: [DK, FI, PIVA] };
+const errorText = async () => (await screen.findByTestId('customer-editor-error')).textContent;
+/** The dialog with a source that reads: `stored` is what the store holds by the time of the save. */
+function mountReading(stored: CustomerTaxId[] = [VAT, PIVA], customer = holder) {
+  get.mockResolvedValue({ ...bare, taxIds: stored });
+  return mount(customer, undefined, get);
+}
+
+test.each([
+  ['row 17: an ID with the number of a shown one', [VAT, PIVA, OTHER]],
+  ['row 18: another label on a shown one', [{ ...VAT, label: 'Head office' }, PIVA]],
+])('%s, added at the store since, is shown before anything is sent', async (_, stored) => {
+  mountReading(stored);
+  type(1, NEW_PIVA.value);
+  save();
+  expect(await errorText()).toBe(CHANGED);
+  expect(update).not.toHaveBeenCalled();
+  expect(numbers()).toEqual([...stored, NEW_PIVA].map(id => id.value));
+  expect(onClose).not.toHaveBeenCalled();
+  save();
+  await closed();
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [...stored, NEW_PIVA], seenTaxIds: stored }]]);
+});
+
+test('row 19: the same IDs in another order are no change at the store', async () => {
+  mountReading([PIVA, VAT]);
+  type(1, NEW_PIVA.value);
+  save();
+  await closed();
+  expect(get.mock.calls).toEqual([['7']]);
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [VAT, NEW_PIVA], seenTaxIds: [VAT, PIVA] }]]);
+});
+
+test('row 20: a read that fails sends nothing and keeps what was typed', async () => {
+  mountReading();
+  get.mockRejectedValueOnce(new CustomerServiceError('network', 'offline'));
+  type(1, NEW_PIVA.value);
+  typeInto('Phone number', '456');
+  save();
+  expect(await errorText()).toBe("Could not reach the store's customers: offline");
+  expect(update).not.toHaveBeenCalled();
+  expect(numbers()).toEqual([VAT.value, NEW_PIVA.value]);
+  expect(input('Phone number').value).toBe('456');
+  save();
+  await closed();
+  expect(update).toHaveBeenCalledOnce();
+});
+
+test('row 21: the read locks the rows and Save, and after Cancel its answer sends nothing', async () => {
+  let answer!: (customer: Customer) => void;
+  mountReading();
+  get.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  type(1, NEW_PIVA.value);
+  save();
+  expect(field(row(1, 'value')).readOnly).toBe(true);
+  for (const button of [row(0, 'remove'), 'customer-editor-save']) expect(isDisabled(button), button).toBe(true);
+  press('customer-editor-cancel');
+  await closed();
+  await act(async () => { answer(holder); });
+  expect(get).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
+  noToast();
+});
+
+test('a customer the read does not find is left to the answer of the save', async () => {
+  mountReading();
+  get.mockResolvedValue(null);
+  update.mockRejectedValue(new CustomerServiceError('invalid', 'Unknown customer'));
+  type(1, NEW_PIVA.value);
+  save();
+  expect(await errorText()).toBe('The store refused: Unknown customer');
+  expect(get).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledOnce();
+});
+
+test.each([['row 22', holder], ['row 24: with a repeat at the store', twins]])('%s: the phone alone is saved without a read', async (_, customer) => {
+  mountReading([VAT, PIVA], customer);
+  typeInto('Phone number', '456');
+  save();
+  await closed();
+  expect(get).not.toHaveBeenCalled();
+  expect(update.mock.calls).toStrictEqual([['7', { phone: '456' }]]);
+});
+
+test('row 23: a repeat the store holds is not dropped by another edit: the cashier removes one', async () => {
+  mountReading(twins.taxIds, twins);
+  type(2, NEW_PIVA.value);
+  save();
+  expect(await errorText()).toBe('The same tax ID is in the list twice. Remove one of them, then save again.');
+  expect(get).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  press(row(1, 'remove'));
+  absent('customer-editor-error');
+  save();
+  await closed();
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [DK, NEW_PIVA], seenTaxIds: [DK, FI, PIVA] }]]);
+});
+
+test('row 25: removing a repeat the store holds is a change', async () => {
+  mountReading(twins.taxIds, twins);
+  press(row(1, 'remove'));
+  save();
+  await closed();
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [DK, PIVA], seenTaxIds: [DK, FI, PIVA] }]]);
+});
+
+test('row 26: another country is a change', async () => {
+  const us = { type: 'other', value: '77', country: 'US' };
+  mountReading([us], { ...bare, taxIds: [us] });
+  fireEvent.change(field(row(0, 'country')), { target: { value: 'CA' } });
+  save();
+  await closed();
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [{ ...us, country: 'CA' }], seenTaxIds: [us] }]]);
+});
+
+test('row 27: Save is disabled without an email', () => {
+  mount();
+  expect(isDisabled('customer-editor-save')).toBe(false);
+  typeInto('email@example.com', '  ');
+  expect(isDisabled('customer-editor-save')).toBe(true);
+});
+
+test('row 28: Save pressed twice at once reads and writes once', async () => {
+  mountReading();
+  type(1, NEW_PIVA.value);
+  act(() => { save(); save(); });
+  await closed();
+  expect(get).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ['row 29: a store that keeps only the first of two', { ...bare, taxIds: [NEW_VAT] }],
+  ['row 30: a store that answers with the customer as it was', holder],
+])('%s is reported', async (_, answer) => {
+  update.mockResolvedValue(answer);
+  mount();
+  type(0, NEW_VAT.value);
+  save();
+  await closed();
+  expect(update.mock.calls[0][1].taxIds).toEqual([NEW_VAT, PIVA]);
+  expect(screen.getByTestId('warning-toast').textContent).toContain('The store holds other tax IDs than the ones here.');
+  absent('success-toast');
 });
