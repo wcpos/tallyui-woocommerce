@@ -114,7 +114,9 @@ export function refundsTable(orders: readonly RoomOrder[],
   const format = (minor: number) => money(minor) ?? '';
   const refunds = orders.filter(order => order.currency === currency && inStoreRange(order.at, range, zone))
     .sort((a, b) => b.at.getTime() - a.at.getTime() || a.key.localeCompare(b.key))
-    .flatMap(({ key, refunds }) => refunds?.rows.map(row => ({ ...row, key: `${key}:${row.id}`, reference: refunds.reference })) ?? []);
+    .flatMap(({ key, refunds }) => refunds?.rows.map(row => ({ ...row, key: `${key}:${row.id}`, reference: refunds.reference })) ?? [])
+    // A refund of nothing (to put stock back, say) is no refund to the card (sales-room.ts), so it is no row here.
+    .filter(refund => refund.amountMinor !== 0);
   const sum = format(refunds.reduce((total, refund) => total + refund.amountMinor, 0));
   return {
     title: 'Refunds',

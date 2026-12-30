@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { formatMoney, type StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { mergeRoomOrders } from '../lib/reports/room-orders';
-import { salesRoom, salesRoomOf, type Period } from '../lib/reports/sales-room';
+import { inStoreRange, salesRoom, salesRoomOf, type Period } from '../lib/reports/sales-room';
 import { productFigures } from '../lib/reports/product-figures';
 import { cashierLabel, cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
@@ -347,7 +347,37 @@ test('refunds table 6: no refund anywhere is the empty line', () => {
   expect(table.status).toBe('0 refunds · $0.00');
 });
 
-test("refunds table lists a store order joined to the till's own sale once", () => {
-  const table = refundsOf([storeOrder({ clientOrderId: 'T1', refunds: [broken] })], orders);
+test('refunds table 7: a single refund of nothing is no row, as the card counts none', () => {
+  const table = refundsOf([storeOrder({ refunds: [{ id: 'r0', amountMinor: 0, reason: 'Back in stock' }] })]);
+  expect(table.rows).toEqual([]);
+  expect(table.empty).toBe('No refunds in this period');
+  expect(table.total[2]).toBe('$0.00');
+  expect(table.status).toBe('0 refunds · $0.00');
+});
+
+test('refunds table 8: a refund of nothing beside a real one leaves the real one alone', () => {
+  const table = refundsOf([storeOrder({ refunds: [{ id: 'r0', amountMinor: 0 }, broken] })]);
+  expect(table.rows).toEqual([{ key: 'store:101:r1', cells: ['#101', 'Broken', '$5.00'] }]);
+  expect(table.total[2]).toBe('$5.00');
+  expect(table.status).toBe('1 refund · $5.00');
+});
+
+test("refunds table 9: one order's refunds keep the store's order, sorted by neither id nor amount", () => {
+  const table = refundsOf([storeOrder({ refunds: [{ id: 'r2', amountMinor: 500 }, { id: 'r9', amountMinor: 700 }, { id: 'r1', amountMinor: 250 }] })]);
+  expect(table.rows.map(row => [row.key, row.cells[2]])).toEqual([['store:101:r2', '$5.00'], ['store:101:r9', '$7.00'], ['store:101:r1', '$2.50']]);
+  expect(table.total[2]).toBe('$14.50');
+  expect(table.status).toBe('3 refunds · $14.50');
+});
+
+test("refunds table lists a store order joined to the till's own sale once, on the sale's day", () => {
+  const sale = orders.find(order => order.id === 'T1')!;
+  const dayBefore = storeOrder({ clientOrderId: 'T1', placedAt: new Date(2026, 9, 5, 10).toISOString(), refunds: [broken] });
+  expect(inStoreRange(new Date(sale.createdAt), day.range)).toBe(true);
+  expect(inStoreRange(new Date(dayBefore.placedAt), day.range)).toBe(false);
+  const table = refundsOf([dayBefore], orders);
   expect(table.rows).toEqual([{ key: 'T1:r1', cells: ['#101', 'Broken', '$5.00'] }]);
+  expect(table.total[2]).toBe('$5.00');
+  const alone = refundsOf([dayBefore]);
+  expect(alone.rows).toEqual([]);
+  expect(alone.total[2]).toBe('$0.00');
 });
