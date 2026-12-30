@@ -597,6 +597,30 @@ test('81c row 6: without a typed address the blank sale takes the default custom
   expect(checkout()).toBe('Checkout $11.00');
 }, 20_000);
 
+test('#913 rows 13 and 14: a default customer that arrives while a sale without products has a note waits until the note is emptied', () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const view = render(<SaleScreen {...props} />);
+  const writeNote = (value: string) => {
+    fireEvent.change(screen.getByLabelText('Customer note'), { target: { value } });
+    fireEvent.click(screen.getByTestId('order-details-close'));
+  };
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  writeNote('Leave at the door');
+  removeLine('Espresso');
+  expect(queryCartItem('Espresso')).toBeNull();
+  expect(screen.getByTestId('cart-note-row').textContent).toBe('Leave at the door');
+  expect(customerChip()).toBe('Customer: Guest');
+  view.rerender(<SaleScreen {...props} defaultCustomer={american} />);
+  expect(screen.getByTestId('cart-note-row').textContent).toBe('Leave at the door');
+  expect(customerChip()).toBe('Customer: Guest');
+  fireEvent.click(screen.getByTestId('cart-note-row'));
+  writeNote('');
+  expect(screen.queryByTestId('cart-note-row')).toBeNull();
+  expect(customerChip()).toBe('Customer: Gee Four');
+}, 20_000);
+
 // France has no rate in the table, so a sale for Anna has no tax: neither the shop's nor the typed country's.
 const anna = { id: '3', name: 'Anna Bell', email: 'anna@example.invalid', billing: { country: 'FR' } };
 /** DE is typed on the blank sale, Gee Four arrives as the default, and the cashier picks Anna. */
