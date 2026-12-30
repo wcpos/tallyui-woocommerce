@@ -211,6 +211,42 @@ test('87b row 5: the refusal goes with Cancel, and with typing in the draft', ()
   expect(refusal()).toBeUndefined();
 });
 
+const REFUSED = 'The custom field was not changed on this sale.';
+const refusedText = () => screen.queryByTestId('order-custom-fields-refused')?.textContent;
+test.each<[string, () => void]>([
+  ['row 1: a refused Remove', () => fireEvent.click(screen.getByLabelText('Remove gift_wrap'))],
+  ['row 2: a refused change of a value', () => type('gift_wrap', 'Blue')],
+])('87c %s keeps its message while another field is drafted', (_, attempt) => {
+  mountFields(wrap);
+  expect(refusedText()).toBeUndefined();
+  for (const step of [attempt, () => press('order-custom-field-add'), () => type('Key', 'colour'), () => type('Value', 'Green'),
+    () => press('order-custom-field-cancel')]) {
+    step();
+    expect(refusedText()).toBe(REFUSED);
+  }
+  expect(screen.queryByTestId('order-custom-field-draft')).toBeNull();
+});
+
+test('87c row 3: a refused Add loses its message with typing in the key, and with Cancel', () => {
+  mountFields(wrap);
+  addField('colour', 'Green');
+  expect(refusedText()).toBe(REFUSED);
+  type('Key', 'color');
+  expect(refusedText()).toBeUndefined();
+  press('order-custom-field-save');
+  expect(refusedText()).toBe(REFUSED);
+  press('order-custom-field-cancel');
+  expect(refusedText()).toBeUndefined();
+});
+
+test('87c row 4: an accepted Add clears the message of a refused Remove', () => {
+  mountFields(wrap, { setMeta: (_: string, value: string | null) => value !== null });
+  fireEvent.click(screen.getByLabelText('Remove gift_wrap'));
+  expect(refusedText()).toBe(REFUSED);
+  addField('colour', 'Green');
+  expect(refusedText()).toBeUndefined();
+});
+
 const leg = (status: string) => [{ id: 'p', method: 'card', amountMinor: 100, status }];
 test.each<[string, boolean, object, object[]]>([
   ['the tender stage with no payment', true, { stage: { kind: 'tender' } }, []],

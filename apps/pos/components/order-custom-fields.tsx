@@ -18,7 +18,7 @@ export function OrderCustomFields({ sale, orderCreate }: {
 }): JSX.Element | null {
   const [draft, setDraft] = useState<{ key: string; value: string } | null>(null);
   const [problem, setProblem] = useState<string>();
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState<'draft' | 'held'>(); // What the last refusal was about: the draft, or a field the sale holds.
   const fields = sale.order.meta ?? [];
   const taken = orderCreate >= INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION;
   const locked = sale.stage.kind !== 'cart' || sale.settleOnly || !!sale.enteredPayment || hasPayment(sale.order);
@@ -26,11 +26,11 @@ export function OrderCustomFields({ sale, orderCreate }: {
 
   function set(key: string, value: string | null) {
     const accepted = sale.setMeta(key, value);
-    setRefused(!accepted);
+    setRefused(accepted ? undefined : fields.some(field => field.key === key) ? 'held' : 'draft'); // add() never sends a held key.
     return accepted;
   }
-  const edit = (part: Partial<NonNullable<typeof draft>>) => { setProblem(undefined); setRefused(false); setDraft(current => current && { ...current, ...part }); };
-  const close = () => { setProblem(undefined); setRefused(false); setDraft(null); };
+  const edit = (part: Partial<NonNullable<typeof draft>>) => { setProblem(undefined); setRefused(about => about === 'draft' ? undefined : about); setDraft(current => current && { ...current, ...part }); };
+  const close = () => { edit({}); setDraft(null); };
   function add({ key, value }: NonNullable<typeof draft>) {
     const name = key.trim();
     // The connector leaves both out of the order without a word.
