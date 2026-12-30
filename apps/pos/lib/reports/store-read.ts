@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { SyncContext, TallyConnector } from '@tallyui/core';
 import type { PosOrder, StoreOrdersInRange } from '@tallyui/pos';
 import type { Session } from '../auth/session';
-import { mergeRoomOrders, type RoomOrder } from './room-orders';
+import { mergeRoomOrders, type ReportStatusMode, type RoomOrder } from './room-orders';
 
 export type ReportScope = 'store' | 'till';
 
@@ -29,9 +29,9 @@ export type StoreRoom = { orders: RoomOrder[] | null; line: string | null };
  * The figures count the store's orders only when the whole read landed (reports-plan §4 Fallback);
  * until then, or when any order could not be read, the till's own figures stand.
  */
-export function storeRoom(read: StoreOrdersInRange, local: readonly PosOrder[], replaced?: ReadonlySet<string>): StoreRoom {
+export function storeRoom(read: StoreOrdersInRange, local: readonly PosOrder[], replaced?: ReadonlySet<string>, mode: ReportStatusMode = 'done'): StoreRoom {
   if (read.complete && read.error === null && read.unreadable === 0) {
-    return { orders: mergeRoomOrders(read.orders, local, 'done', replaced), line: null };
+    return { orders: mergeRoomOrders(read.orders, local, mode, replaced), line: null };
   }
   if (read.progress) {
     const { downloaded, total } = read.progress;
