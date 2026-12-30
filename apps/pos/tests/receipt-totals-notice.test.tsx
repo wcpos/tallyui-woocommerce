@@ -1,0 +1,99 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
+import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
+import { ReceiptTotalsNotice } from '../components/receipt-totals-notice';
+import { RefusedOrdersNotice } from '../components/refused-orders-notice';
+import { StoreMoneyContext } from '../lib/money/store-money';
+import { totalChangedText } from '../lib/orders/use-total-mismatch-orders';
+
+let db: RxDatabase;
+let orders: RxCollection<PosOrder>;
+beforeEach(async () => {
+  db = await createRxDatabase({ name: `receipt_totals_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  orders = await addPosOrderCollection(db);
+});
+afterEach(async () => { cleanup(); await db.close(); });
+
+const NOTICE = 'receipt-totals-notice';
+const text = (id: string) => screen.getByTestId(id).textContent;
+
+const sale = (extra: Partial<PosOrder>): PosOrder => ({ id: 's1', createdAt: '2026-12-30T09:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z',
+  currency: 'USD', pricesIncludeTax: false, lines: [], payments: [], customer: null,
+  subtotalMinor: 1200, discountMinor: 0, taxMinor: 0, totalMinor: 1200,
+  taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: 'c1', syncStatus: 'pending', ...extra } as PosOrder);
+const CHANGED: Partial<PosOrder> = { syncStatus: 'applied', serverRefs: { orderId: '305', displayId: '305', totalMinor: 1210 },
+  warnings: [{ code: 'total_mismatch', expectedMinor: 1200, serverMinor: 1210 }] };
+const REFUSED: Partial<PosOrder> = { syncStatus: 'rejected', error: { code: 'invalid_payload', message: 'No.',
+  data: { storeCode: 'total_mismatch', orderId: '305', displayId: '305', tillMinor: 1200, serverMinor: 1210 } } };
+const REOPENED = { reopenedAt: '2026-12-30T09:30:00.000Z' };
+
+test.each([
+  ['a changed sale', {}],
+  ['a changed sale marked Handled on the Orders screen', { attentionHandledFor: 'c1' }],
+])('%s says both totals and whose count', (_name, extra) => {
+  render(<ReceiptTotalsNotice order={sale({ ...CHANGED, ...extra })} orders={orders} />);
+  expect(screen.getByTestId(NOTICE).getAttribute('role')).toBe('alert');
+  expect(text(`${NOTICE}-title`)).toBe("Your store changed this order's totals");
+  expect(text(`${NOTICE}-text`)).toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
+  expect(text(`${NOTICE}-advice`)).toBe("The store's amounts are the ones that count. Check the total before handing over goods.");
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('a sale refused over the total says how to correct it, without the advice', () => {
+  render(<ReceiptTotalsNotice order={sale(REFUSED)} orders={orders} />);
+  expect(screen.getByTestId(NOTICE).getAttribute('role')).toBe('alert');
+  expect(text(`${NOTICE}-title`)).toBe("Your store and this till disagree on this order's total");
+  expect(text(`${NOTICE}-text`)).toBe('Order #305 comes to $12.10 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.');
+  expect(screen.queryByTestId(`${NOTICE}-advice`)).toBeNull();
+});
+
+test.each<[string, PosOrder | undefined]>([
+  ['no sale', undefined],
+  ['applied without warnings', sale({ ...CHANGED, warnings: undefined })],
+  ['applied with a broken warning', sale({ ...CHANGED, warnings: [{ code: 'total_mismatch', expectedMinor: 1200, serverMinor: '1210' } as never] })],
+  ['refused for another reason', sale({ syncStatus: 'rejected', error: { code: 'store_configuration', message: 'No.' } })],
+  ['pending with an older warning', sale({ ...CHANGED, syncStatus: 'pending' })],
+  ['pending with an older refusal', sale({ ...REFUSED, syncStatus: 'pending' })],
+  ['changed, then reopened', sale({ ...CHANGED, ...REOPENED })],
+  ['refused, then reopened', sale({ ...REFUSED, ...REOPENED })],
+])('draws nothing: %s', (_name, order) => {
+  const { container } = render(<ReceiptTotalsNotice order={order} orders={orders} />);
+  expect(container.innerHTML).toBe('');
+});
+
+// The Orders band beside it is the control: once it shows its count, the collection has been read.
+async function renderBeside(order: PosOrder, attention: string) {
+  render(<><ReceiptTotalsNotice order={order} orders={orders} /><RefusedOrdersNotice orders={orders} onOpen={vi.fn()} /></>);
+  await waitFor(() => expect(text('orders-attention-title')).toBe(attention));
+}
+
+test('two sales apart say nothing about the store', async () => {
+  await orders.bulkInsert([sale(CHANGED), sale({ ...REFUSED, id: 's2' })]);
+  await renderBeside(sale(CHANGED), '2 sales need attention');
+  expect(screen.getByTestId(NOTICE)).not.toBeNull();
+  expect(screen.queryByTestId(`${NOTICE}-store`)).toBeNull();
+});
+
+test('three sales apart point at the store; a handled one and another refusal are not counted', async () => {
+  await orders.bulkInsert([sale(CHANGED), sale({ ...CHANGED, id: 's2' }), sale({ ...REFUSED, id: 's3' }),
+    sale({ ...CHANGED, id: 's4', attentionHandledFor: 'c1' }),
+    sale({ id: 's5', syncStatus: 'rejected', error: { code: 'store_configuration', message: 'No.' } })]);
+  await renderBeside(sale(CHANGED), '4 sales need attention');
+  expect(text(`${NOTICE}-store`)).toBe('This has happened on 3 sales'
+    + 'Your store and the POS are calculating totals differently. Show this to whoever manages your store.');
+});
+
+test('a sale in another currency than the store\'s reads in its own', () => {
+  const store = { currency: 'USD', format: { symbol: '$', decimals: 2 } } as never;
+  const view = render(<StoreMoneyContext.Provider value={store}><ReceiptTotalsNotice order={sale({ ...CHANGED, currency: 'EUR' })} orders={orders} /></StoreMoneyContext.Provider>);
+  expect(text(`${NOTICE}-text`)).toBe('The store recorded €12.10 for this sale, but the till charged €12.00.');
+  view.rerender(<StoreMoneyContext.Provider value={store}><ReceiptTotalsNotice order={sale({ ...REFUSED, currency: 'EUR' })} orders={orders} /></StoreMoneyContext.Provider>);
+  expect(text(`${NOTICE}-text`)).toContain('comes to €12.10 in WooCommerce, but this till charged €12.00,');
+  // A currency Intl cannot format still reads as plain amounts.
+  expect(totalChangedText({ expectedMinor: 1200, serverMinor: 1210 }, 'EUR', () => undefined))
+    .toBe('The store recorded 12.10 for this sale, but the till charged 12.00.');
+});

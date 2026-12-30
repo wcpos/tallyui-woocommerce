@@ -230,6 +230,51 @@ test('no Save to store while the sale awaits the store, once it is saved, or whe
   expect(screen.queryByTestId(BUTTON)).toBeNull();
 }, 20_000);
 
+// PARITY 91: the store's answer about the total, on the open receipt. Four espressos: the till charges $12.00.
+const TOTALS = 'receipt-totals-notice';
+const changedTotal = (envelope: OrderCreateEnvelope) => ({ ...applied(envelope),
+  serverRefs: { orderId: '305', displayId: '305', totalMinor: 1210 },
+  warnings: [{ code: 'total_mismatch' as const, expectedMinor: 1200, serverMinor: 1210 }] });
+
+// Beside the receipt: not on the customer's paper, and before the zoom that scales it.
+function expectNoticeOffPaper() {
+  const notice = screen.getByTestId(TOTALS), zoom = screen.getByTestId('receipt-preview');
+  expect(screen.getByTestId('receipt-print-area').contains(notice)).toBe(false);
+  expect(zoom.contains(notice)).toBe(false);
+  expect(notice.compareDocumentPosition(zoom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
+
+test('the store changes the total while the receipt is open: the notice comes with the answer, and again on the Orders receipt', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await sellEspresso(vi.fn<Send>(async batch => { await gate; return { kind: 'results', results: batch.map(changedTotal) }; }), 4);
+  expect(screen.queryByTestId(TOTALS)).toBeNull();
+  release();
+  expect((await screen.findByTestId(`${TOTALS}-text`)).textContent)
+    .toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
+  expectNoticeOffPaper();
+
+  await openOrdersReceipt();
+  expect(screen.getByTestId(`${TOTALS}-title`).textContent).toBe("Your store changed this order's totals");
+  expectNoticeOffPaper();
+}, 20_000);
+
+test('the store refuses the sale over the total: the receipt says so, until the sale is sent again', async () => {
+  let calls = 0;
+  await sellEspresso(vi.fn<Send>(async batch => {
+    if (calls++ > 0) return new Promise<never>(() => {});
+    return { kind: 'results', results: batch.map(envelope => rejected(envelope, 'invalid_payload', 'No.',
+      { storeCode: 'total_mismatch', orderId: '305', displayId: '305', tillMinor: 1200, serverMinor: 1210 })) };
+  }), 4);
+  expect((await screen.findByTestId(`${TOTALS}-title`)).textContent).toBe("Your store and this till disagree on this order's total");
+  expect(screen.getByTestId(`${TOTALS}-text`).textContent).toContain('Order #305 comes to $12.10 in WooCommerce, but this till charged $12.00,');
+  expect(screen.queryByTestId(`${TOTALS}-advice`)).toBeNull();
+  expectNoticeOffPaper();
+  fireEvent.click(screen.getByTestId(BUTTON));
+  await vi.waitFor(() => expect(screen.queryByTestId(TOTALS)).toBeNull());
+  expect(screen.getByTestId('receipt-store-line').textContent).toBe(AWAITING);
+}, 20_000);
+
 const order = (extra: Partial<PosOrder> = {}) => ({ id: 'o1', commandId: 'c1', currency: 'USD', updatedAt: '2026-01-01T00:00:00.000Z', ...refused('store_configuration'), ...extra });
 
 // requeue() skips what isRequeueableOrder refuses (@tallyui/pos 6.19.0), so the button never offers it.

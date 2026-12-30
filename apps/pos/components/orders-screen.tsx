@@ -32,6 +32,7 @@ import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
+import { ReceiptTotalsNotice } from './receipt-totals-notice';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -312,6 +313,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
           </View> : opened
           ? <View className="min-h-0 flex-1 px-4 pb-4">{opened.storeOrder && <NotPaidLine order={opened.storeOrder} />}
             {buyer.note && <Text testID="receipt-buyer-note" className="pb-2 text-sm text-warning-text">{buyer.note}</Text>}
+            <ReceiptTotalsNotice order={liveOpened} orders={localOrders} />
             {/* The order's own currency: the store's format only when it is the store's (a USD order on a EUR store reads $12.50). */}
             <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
