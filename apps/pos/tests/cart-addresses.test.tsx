@@ -166,6 +166,25 @@ test('row 4: taxed by shipping, a different shipping address keeps the tax when 
   expect(till.sale.order.addresses?.shipping?.country).toBe('US');
 });
 
+test('157t: the billing state is picked from the list of its country, and the sale gets its code', () => {
+  const till = mount();
+  openDialog();
+  pick('cart-billing-country', 'US');
+  pick('cart-billing-state', 'CA');
+  expect(till.sale.order.addresses?.billing).toEqual({ country: 'US', state: 'CA' });
+  expect(field('cart-billing-state').textContent).toBe('California');
+});
+
+test('157t: a different shipping address has the state list of its own country, and billing gets no state', () => {
+  const till = mount();
+  openDialog();
+  pick('cart-billing-country', 'US');
+  press('cart-shipping-different');
+  pick('cart-shipping-fields-country', 'CA');
+  pick('cart-shipping-fields-state', 'ON');
+  expect(till.sale.order.addresses).toEqual({ billing: { country: 'US' }, shipping: { country: 'CA', state: 'ON' } });
+});
+
 test('row 5: a city without a country keeps the tax and gives no error', () => {
   const till = mount();
   openDialog();

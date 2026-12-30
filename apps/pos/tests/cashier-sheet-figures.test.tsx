@@ -109,6 +109,16 @@ test('drawerFigureText shows the last closure when the register is closed and no
   expect(drawerFigureText(null, money)).toBeUndefined();
 });
 
+test('a register open on another till reads so, with or without a last closure, and offers only a look at it', () => {
+  const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+  const conflict = { enabled: true, session: { status: 'conflict' }, expected: { cash: 10300 } };
+  expect(drawerFigureText({ ...conflict, lastClosure: { number: 4 } }, money)).toBe('Open on another till');
+  expect(drawerFigureText(conflict, money)).toBe('Open on another till');
+  expect(drawerFigureText({ ...conflict, enabled: false, lastClosure: { number: 4 } }, money)).toBeUndefined();
+  expect(drawerVerbs({ session: { status: 'conflict', opened_at_gmt: '2026-10-06T08:00:00Z', opened_by: '2' } }, () => 'Ann'))
+    .toEqual({ verbs: 'See the register' });
+});
+
 test("drawerVerbs offers v2's drawer verbs for an open session, with who opened it and when (local time)", () => {
   const openedAt = new Date(2026, 9, 6, 14, 40).toISOString();
   const nameOf = (id: string) => id === '2' ? 'Ann' : undefined;
