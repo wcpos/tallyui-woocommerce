@@ -2,11 +2,12 @@ const savedTimezone = process.env.TZ;
 process.env.TZ = 'America/Los_Angeles';
 
 import { afterAll, expect, test } from 'vitest';
-import { formatMoney } from '@tallyui/core';
+import { formatMoney, type StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
-import { salesRoom, type Period } from '../lib/reports/sales-room';
+import { mergeRoomOrders } from '../lib/reports/room-orders';
+import { salesRoom, salesRoomOf, type Period } from '../lib/reports/sales-room';
 import { productFigures } from '../lib/reports/product-figures';
-import { cashierLabel, cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
+import { cashierLabel, cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 
 afterAll(() => {
@@ -273,4 +274,80 @@ test('taxes table reads a dash for the net and gross a store rate does not carry
   expect(taxesTable({ ...today, taxRates: [
     { ratePpm: 100000, label: 'State', netMinor: null, taxMinor: 2000, grossMinor: null },
   ] }, money).rows.map(row => row.cells)).toEqual([['State', '—', '$20.00', '—']]);
+});
+
+const storeOrder = (over: Partial<StoreOrder>): StoreOrder => ({
+  id: '101', reference: '101', status: 'completed', placedAt: new Date(2026, 9, 6, 10).toISOString(), currency: 'USD', totalMinor: 5000,
+  pricesIncludeTax: false, customer: null, lines: [], fees: [], shipping: [], coupons: [], taxLines: [], discountMinor: 0,
+  discountTaxMinor: 0, taxMinor: 0, payments: [], refunds: [], ...over,
+});
+const broken = { id: 'r1', amountMinor: 500, reason: 'Broken' };
+/** The Refunds table and the card's figure (`salesRoomOf`) over one read; the two must agree. */
+const refundsOf = (store: StoreOrder[], local: PosOrder[] = [], zone?: string) => {
+  const read = mergeRoomOrders(store, local, 'done');
+  const table = refundsTable(read, { range: day.range, currency: 'USD', money, zone });
+  expect(table.total).toEqual(['Refunded', '', money(salesRoomOf(read, { now, currency: 'USD', ...day, zone }).today.refundedMinor)]);
+  return table;
+};
+const cells = (table: ReturnType<typeof refundsTable>) => table.rows.map(row => row.cells);
+
+test('refunds table 1: one refund is one row with its reason', () => {
+  const table = refundsOf([storeOrder({ refunds: [broken] })]);
+  expect(table.title).toBe('Refunds');
+  expect(table.head).toEqual(['Order', 'Reason', 'Amount']);
+  expect(table.align).toEqual(['left', 'left', 'right']);
+  expect(table.rows).toEqual([{ key: 'store:101:r1', cells: ['#101', 'Broken', '$5.00'] }]);
+  expect(table.total).toEqual(['Refunded', '', '$5.00']);
+  expect(table.status).toBe('1 refund · $5.00');
+});
+
+test('refunds table 2: two refunds of one order are two rows in the store\'s order, a dash for no reason', () => {
+  const table = refundsOf([storeOrder({ refunds: [broken, { id: 'r2', amountMinor: 250 }] })]);
+  expect(cells(table)).toEqual([['#101', 'Broken', '$5.00'], ['#101', '—', '$2.50']]);
+  expect(table.total[2]).toBe('$7.50');
+  expect(table.status).toBe('2 refunds · $7.50');
+});
+
+test('refunds table 3: a later order given back whole comes first', () => {
+  // Both refunds carry one id, as only a broken store would: the keys still differ.
+  const table = refundsOf([storeOrder({ refunds: [broken] }), storeOrder({ id: '102', reference: '102', status: 'refunded',
+    placedAt: new Date(2026, 9, 6, 12).toISOString(), totalMinor: 4000, refunds: [{ id: 'r1', amountMinor: 4000 }] })]);
+  expect(table.rows).toEqual([
+    { key: 'store:102:r1', cells: ['#102', '—', '$40.00'] }, { key: 'store:101:r1', cells: ['#101', 'Broken', '$5.00'] },
+  ]);
+  expect(table.total[2]).toBe('$45.00');
+});
+
+test('refunds table 4: orders on hold and cancelled are listed too', () => {
+  const table = refundsOf([
+    storeOrder({ id: '103', reference: '103', status: 'on-hold', placedAt: new Date(2026, 9, 6, 11).toISOString(), refunds: [{ id: 'rh', amountMinor: 300 }] }),
+    storeOrder({ id: '104', reference: '104', status: 'cancelled', refunds: [{ id: 'rc', amountMinor: 700 }] }),
+  ]);
+  expect(cells(table)).toEqual([['#103', '—', '$3.00'], ['#104', '—', '$7.00']]);
+  expect(table.total[2]).toBe('$10.00');
+});
+
+test('refunds table 5: another currency and the day before are not listed, the day read in the store\'s zone', () => {
+  const table = refundsOf([storeOrder({ currency: 'EUR', refunds: [broken] }),
+    storeOrder({ id: '105', placedAt: new Date(2026, 9, 5, 12).toISOString(), refunds: [broken] })]);
+  expect(table.rows).toEqual([]);
+  expect(table.total[2]).toBe('$0.00');
+  expect(table.empty).toBe('No refunds in this period');
+  // 22:30 on 6 Oct on this device is 01:30 on 7 Oct in New York.
+  const late = storeOrder({ placedAt: new Date(2026, 9, 6, 22, 30).toISOString(), refunds: [broken] });
+  expect(refundsOf([late]).rows).toHaveLength(1);
+  expect(refundsOf([late], [], 'America/New_York').rows).toEqual([]);
+});
+
+test('refunds table 6: no refund anywhere is the empty line', () => {
+  const table = refundsOf([storeOrder({})], orders);
+  expect(table.rows).toEqual([]);
+  expect(table.empty).toBe('No refunds in this period');
+  expect(table.total[2]).toBe('$0.00');
+  expect(table.status).toBe('0 refunds · $0.00');
+});
+
+test("refunds table lists a store order joined to the till's own sale once", () => {
+  const table = refundsOf([storeOrder({ clientOrderId: 'T1', refunds: [broken] })], orders);
+  expect(table.rows).toEqual([{ key: 'T1:r1', cells: ['#101', 'Broken', '$5.00'] }]);
 });

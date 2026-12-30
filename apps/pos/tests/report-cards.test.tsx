@@ -423,8 +423,8 @@ test.each([
   expect(['kept', 'refunded'].map(id => text(`card-refunds-legend-${id}`))).toEqual([`Kept${kept}`, `Refunded${refunded}`]);
 });
 
-test('the Refunds card names its figures and its two colours, and opens nothing', () => {
-  refunds({ totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 });
+test('the Refunds card names its figures and its two colours, and opens the Refunds table', () => {
+  const onOpenTable = refunds({ totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 });
   const card = within(screen.getByTestId('card-refunds'));
   for (const label of ['Refunds', 'Orders']) expect(card.getAllByText(label)).not.toHaveLength(0);
   // Each once over its figure and once in the legend.
@@ -434,8 +434,9 @@ test('the Refunds card names its figures and its two colours, and opens nothing'
   for (const id of ['bar-refunded', 'legend-refunded-swatch']) expect(classesOf(`card-refunds-${id}`)).toContain('bg-destructive');
   expect(text('card-refunds-basis')).toBe("Counted on each order's day");
   expect(screen.queryByTestId('card-refunds-none')).toBeNull();
-  expect(screen.queryByTestId('card-refunds-open')).toBeNull();
-  expect(card.queryByText('›')).toBeNull();
+  expect(card.getByText('›')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('card-refunds-open'));
+  expect(onOpenTable).toHaveBeenCalledExactlyOnceWith('refunds');
 });
 
 test('the Refunds card reads a period with nothing refunded', () => {
