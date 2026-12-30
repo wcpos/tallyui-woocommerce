@@ -550,7 +550,6 @@ test.each([
   const filed = new Map<string, object>();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  let firstAnswer: Response | undefined;
   const fetchStub = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
@@ -563,7 +562,7 @@ test.each([
     const answer = Response.json({ document, currentRevision: 'r1' }, { status: known ? 200 : 201 });
     if (pushes().length > 1) return answer;
     await held;
-    return firstAnswer = answer;
+    return answer;
   });
   vi.stubGlobal('fetch', fetchStub);
   const pushes = () => fetchStub.mock.calls.filter(([input]) => String(input).endsWith('/push/orders'))
@@ -594,6 +593,10 @@ test.each([
     await act(async () => { await box.record(order); });
     await waitFor(() => expect(filed.size).toBe(1));
     const { database } = box.orders!;
+    // Joins the run that waits for the held answer. It never rejects: a run catches its own errors, a closed database's too.
+    const firstRun = box.flush();
+    expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('pending');
+    expect(pushes()).toHaveLength(1);
     first.unmount();
 
     mount();
@@ -606,9 +609,8 @@ test.each([
     await expectOneOrder();
     if (!late) return;
     release();
-    await waitFor(() => expect(firstAnswer?.bodyUsed).toBe(true));
-    // Whatever the late answer had set off would be sent by the end of this.
-    await act(async () => { await box.flush(); });
+    // The first till has read the late answer, and done all it does with it, by the end of this.
+    await firstRun;
     await expectOneOrder();
   } finally {
     release();
