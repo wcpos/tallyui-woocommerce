@@ -538,3 +538,81 @@ test('a split sale waits on a /status that rejects, and the cash sale behind it 
   expect((await till.box().orders!.findOne(cash.id).exec())?.syncStatus).toBe('applied');
   expect((await till.box().orders!.findOne(split.id).exec())?.syncStatus).toBe('pending');
 });
+
+test.each([
+  { answer: 'never comes', late: false },
+  { answer: 'comes after the second one', late: true },
+])('a sale on its way when the till moves goes out again as the same order; the first answer $answer', async ({ late }) => {
+  signIn();
+  const capabilities = { orderCreate: 7 };
+  const order = sale({}, { capabilities });
+  // The store files one order per mutationId, and answers a repeated one with the order it has.
+  const filed = new Map<string, object>();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const fetchStub = vi.fn<typeof fetch>(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/site')) return Response.json({ wcpos_version: '1.10.20' });
+    if (url.endsWith('/status')) return Response.json({ capabilities: [] });
+    if (!url.endsWith('/push/orders')) throw new Error(`Unexpected request: ${url}`);
+    const { mutationId } = JSON.parse(init!.body as string);
+    const known = filed.get(mutationId);
+    const document = known ?? { id: 115 + filed.size, status: 'completed', total: '12.000000' };
+    filed.set(mutationId, document);
+    const answer = Response.json({ document, currentRevision: 'r1' }, { status: known ? 200 : 201 });
+    if (pushes().length > 1) return answer;
+    await held;
+    return answer;
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  const pushes = () => fetchStub.mock.calls.filter(([input]) => String(input).endsWith('/push/orders'))
+    .map(([, init]) => JSON.parse(init!.body as string));
+  const storage = getRxStorageMemory();
+  let box!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  function Probe() {
+    const outbox = useOutbox();
+    if (outbox.enabled) box = outbox;
+    return null;
+  }
+  const mount = () => render(
+    <SessionProvider>
+      <CatalogueContext.Provider value={{ catalogue: { capabilities } as Catalogue, products: [], productsLoaded: true, status: 'ready' }}>
+        <OutboxProvider storage={storage}><Probe /></OutboxProvider>
+      </CatalogueContext.Provider>
+    </SessionProvider>,
+  );
+  const expectOneOrder = async () => {
+    expect(pushes()).toHaveLength(2);
+    expect(filed.size).toBe(1);
+    expect((await box.orders!.find().exec()).map(({ id, syncStatus, serverRefs }) => [id, syncStatus, serverRefs?.orderId]))
+      .toEqual([[order.id, 'applied', '115']]);
+  };
+  try {
+    const first = mount();
+    await waitFor(() => expect(box.orders).not.toBeNull());
+    await act(async () => { await box.record(order); });
+    await waitFor(() => expect(filed.size).toBe(1));
+    const { database } = box.orders!;
+    // Joins the run that waits for the held answer. It never rejects: a run catches its own errors, a closed database's too.
+    const firstRun = box.flush();
+    expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('pending');
+    expect(pushes()).toHaveLength(1);
+    first.unmount();
+
+    mount();
+    await waitFor(() => expect(box.orders && box.orders.database !== database).toBe(true));
+    await waitFor(async () => expect((await box.orders!.findOne(order.id).exec())?.syncStatus).toBe('applied'));
+    const [sent, again] = pushes();
+    expect(sent.mutationId).toBe(order.commandId);
+    expect(again.mutationId).toBe(sent.mutationId);
+    expect(again.payload).toEqual(sent.payload);
+    await expectOneOrder();
+    if (!late) return;
+    release();
+    // The first till has read the late answer, and done all it does with it, by the end of this.
+    await firstRun;
+    await expectOneOrder();
+  } finally {
+    release();
+  }
+});
