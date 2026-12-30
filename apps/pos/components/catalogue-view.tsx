@@ -110,6 +110,8 @@ export interface CatalogueViewProps {
   /** The catalogue claims the wedge only while this is not false: the till route shows (v2 use-barcode.ts:115-117
    *  "The POS section owns scans", isActive: inPos), so a remount under a pushed screen cannot take scans back. */
   scanActive?: boolean;
+  /** Whether products and cart stand side by side; going to false, the phone tabs, closes the camera scanner. */
+  twoPane?: boolean;
 }
 
 export type PosBarProps = Pick<CatalogueViewProps, 'storeName' | 'cashierName' | 'cashierControl' | 'onSignOut'
@@ -134,7 +136,7 @@ export function CatalogueView({
   onOpenDatabaseHealth,
   connector, currency, products, storeName, cashierName, cashierControl, status, notice, onSignOut, onOpenProducts, onOpenOrders, onOpenCoupons, onOpenCustomers, onOpenReports, onOpenHealth, onOpenSettings, onOpenSupport, onSelect, onAddEntry, onScan, message, locked = null,
   viewState: controlledViewState, onViewStateChange,
-  tax, captionStart, inCartCounts, onSync, onClearAndSync, hideBar, searchChord, onRevealSearch, scanActive,
+  tax, captionStart, inCartCounts, onSync, onClearAndSync, hideBar, searchChord, onRevealSearch, scanActive, twoPane,
 }: CatalogueViewProps): JSX.Element {
   const [quickFilters, setQuickFilters] = useQuickFilters();
   const [savedBarOrder, setBarOrder] = useFilterBarOrder();
@@ -158,6 +160,8 @@ export function CatalogueView({
   const ownsScan = useWedgeScanner(scan, Boolean(onScan) && scanActive !== false);
   // v2 pos/products/index.tsx:331: the inline camera scanner; its decodes take the wedge's scan path.
   const [scannerOpen, setScannerOpen] = useState(false);
+  // #907: this pane outlives the change to tabs, where the Cart tab may hide it: the camera must not scan on behind it.
+  useEffect(() => { if (twoPane === false) setScannerOpen(false); }, [twoPane]);
   const camera = useCameraScan(scan, ownsScan);
   // v2 products/index.tsx:203-216: a hidden phone pane is shown first, and the input focuses once it is. TallyUI's
   // SearchInput types no ref, so the web-only chord finds its input by testID.

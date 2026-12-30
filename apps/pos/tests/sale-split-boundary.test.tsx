@@ -123,12 +123,15 @@ test.each(sides)('907: the focus stays in the search field (cart on the $cart)',
   }
 });
 
+// Without an outbox the checkout's own way back is this button. Hidden included: the Products tab hides the cart pane.
+const backToCart = { name: 'Back to cart', hidden: true };
+
 async function checkoutInColumns() {
   store('left');
   const resize = till();
   fireEvent.click(screen.getByTestId('product-tile-80'));
   fireEvent.click(await screen.findByTestId('cart-checkout'));
-  await screen.findByTestId('checkout-close');
+  await screen.findByRole('button', backToCart);
   return resize;
 }
 
@@ -136,17 +139,19 @@ test('907: a checkout opened in two columns shows the Cart tab when the columns 
   const resize = await checkoutInColumns();
   resize(880);
   expect([paneShown('cart'), paneShown('products')]).toEqual([true, false]);
-  expect(screen.getByTestId('pos-pane-cart').contains(screen.getByTestId('checkout-close'))).toBe(true);
+  expect(screen.getByTestId('pos-pane-cart').contains(screen.getByRole('button', backToCart))).toBe(true);
 });
 
 test('907: Products pressed during a checkout stays, also over a change to two columns and back', async () => {
   const resize = await checkoutInColumns();
   resize(880);
+  expect([paneShown('cart'), paneShown('products')]).toEqual([true, false]);
   openProductsTab();
   expect([paneShown('cart'), paneShown('products')]).toEqual([false, true]);
   resize(1000);
   resize(880);
   expect([paneShown('cart'), paneShown('products')]).toEqual([false, true]);
+  expect(screen.getByRole('button', backToCart)).toBeTruthy();
 });
 
 test('907: text typed in the cart pane survives', async () => {

@@ -105,7 +105,7 @@ import { PosPhoneTabBar } from './pos-phone-tab-bar';
 // The connector gives customerTaxIdsCopied for every store, read or not; without it removed tax IDs lose their mark.
 const DEFAULT_CAPABILITIES = { orderCreate: 3, customerTaxIdsCopied: true } as const;
 
-export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
+export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut' | 'twoPane'> {
   storeTax?: StoreReceiptTax;
   productsLoaded?: boolean;
   productsDownloaded?: boolean;
@@ -478,7 +478,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       <VariantChooser entries={variants} currency={currency} traits={connector.traits.product} onSelect={onAdd} onClose={() => setVariants(undefined)} />
     </>
   ) : <CatalogueView {...props} onSelect={onSelect} onAddEntry={onAdd} onScan={onScan} message={messageLine}
-    tax={tax} locked={lock} inCartCounts={inCart} hideBar
+    tax={tax} locked={lock} inCartCounts={inCart} hideBar twoPane={split}
     // v2 pos/products/footer.tsx:53, gated on calcTaxes: the connector sets taxBasedOn only when calc_taxes is yes. Below
     // order.create 8 the sale is taxed on the shop base whoever the customer is, so the panel shows the shop address.
     // An address typed for a guest is on the order too.
