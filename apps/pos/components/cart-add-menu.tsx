@@ -108,8 +108,7 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
           onApply={({ kind: chargeKind, name, amountMinor, taxStatus, taxClass, amountIncludesTax, methodId, percent, sku, virtual, downloadable }) => {
             const result = chargeKind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass, sku, virtual, downloadable })
               : chargeKind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, percent })
-                // No method picked goes as local pickup, as v2 does (pos/cart/add-shipping.tsx:76).
-                : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, methodId: methodId || 'local_pickup' });
+                : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, ...(methodId ? { methodId } : {}) });
             if (typeof result !== 'string') cartLogger.info(chargeKind === 'fee' ? `Fee added: ${name}` : chargeKind === 'shipping' ? `Shipping added: ${name}` : `${name} added to cart`);
             return typeof result === 'string' ? result : null;
           }} />
