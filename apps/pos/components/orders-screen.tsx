@@ -252,10 +252,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
   }
 
+  function openStoreReceipt(order: StoreOrder) {
+    const config: ReceiptConfig = { storeName, cashier: cashierName };
+    setOpened({ data: buildReceiptDataFromStoreOrder(order, config), config, storeOrder: order });
+  }
+
   function leave(action: 'close' | 'receipt', confirmed = false) {
     if (unsaved.length && !confirmed) return setAsking(action);
-    const config: ReceiptConfig = { storeName, cashier: cashierName };
-    if (action === 'receipt' && viewing) setOpened({ data: buildReceiptDataFromStoreOrder(viewing, config), config, storeOrder: viewing });
+    if (action === 'receipt' && viewing) openStoreReceipt(viewing);
     else setViewing(null);
   }
 
@@ -354,6 +358,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
                 // The Cashier chip names the cashier from its options.
                 if (id !== cashierId) setPicked(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
               } : undefined}
+              onReceipt={row => { if (row.kind === 'store') openStoreReceipt(row.order); else open(row.order); }}
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => leave('receipt')} onClose={() => leave('close')}

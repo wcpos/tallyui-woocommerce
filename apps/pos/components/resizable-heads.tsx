@@ -6,7 +6,11 @@ export function useResizableHeads(ids: readonly string[]) {
   const [dragging, setDragging] = useState(false);
   // Keep the table's own flex classes until the first resize freezes the measured widths.
   const resized = Object.keys(columns.widths).length > 0;
-  const style = (id: string) => resized && ids.includes(id) ? columns.style(id, 1) : undefined;
+  const style = (id: string) => {
+    if (!resized || !ids.includes(id)) return undefined;
+    // The library's 64 px minimum pushes the right edge out of view in a narrow table; only the last column keeps it.
+    return id === ids[ids.length - 1] ? columns.style(id, 1) : { ...columns.style(id, 1), minWidth: 0 };
+  };
   return {
     className: dragging ? 'web:select-none' : undefined,
     style,

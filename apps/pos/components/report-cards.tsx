@@ -6,7 +6,7 @@ import { Progress, Text } from '@tallyui/components';
 import type { CategoryFigures } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
 import { cashierLabel } from '../lib/reports/sales-tables';
-import type { Period } from '../lib/reports/sales-room';
+import { taxRowKey, type Period } from '../lib/reports/sales-room';
 import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
 
@@ -247,13 +247,13 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
       <View testID="card-taxes-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
         {period.taxRates.some(row => row.taxMinor > 0)
           ? period.taxRates.map((row, index) => row.taxMinor > 0 &&
-            <View key={row.ratePpm} testID={`card-taxes-bar-${row.ratePpm}`} className={TAX_COLORS[index % 5]} style={{ flex: row.taxMinor }} />)
+            <View key={taxRowKey(row)} testID={`card-taxes-bar-${taxRowKey(row)}`} className={TAX_COLORS[index % 5]} style={{ flex: row.taxMinor }} />)
           : <View className="bg-muted" style={{ flex: 1 }} />}
       </View>
       {period.taxRates.length > 0 && <View className="flex-row flex-wrap gap-x-4 gap-y-1">
         {period.taxRates.map((row, index) => (
-          <View key={row.ratePpm} testID={`card-taxes-rate-${row.ratePpm}`} className="flex-row items-center gap-2">
-            <View testID={`card-taxes-rate-${row.ratePpm}-swatch`} className={`size-2.5 ${TAX_COLORS[index % 5]}`} />
+          <View key={taxRowKey(row)} testID={`card-taxes-rate-${taxRowKey(row)}`} className="flex-row items-center gap-2">
+            <View testID={`card-taxes-rate-${taxRowKey(row)}-swatch`} className={`size-2.5 ${TAX_COLORS[index % 5]}`} />
             <Text>{row.label}</Text>
             <Text className="font-semibold tabular-nums">{money(row.taxMinor)}</Text>
             {row.netMinor !== null && <Text className="text-sm text-muted-foreground">{`on ${money(row.netMinor)}`}</Text>}

@@ -1,5 +1,5 @@
-import type { OrderSort, StoreOrder } from '@tallyui/core';
-import { orderReference } from '@tallyui/components';
+import type { CustomerAddress, OrderSort, StoreOrder } from '@tallyui/core';
+import { addressLines, orderReference } from '@tallyui/components';
 import type { PosOrder } from '@tallyui/pos';
 import { formatStoreMoney, type StoreMoney } from '../money/store-money';
 import type { TableSort } from '../table-sort';
@@ -125,9 +125,17 @@ export interface OrderRowCells {
   refunds: string;
   /** When the store was paid, as `date`; '' for an unpaid order and for a till sale, which has no store paid date. */
   datePaid: string;
+  /** As `date`; absent when the store gives none, and for a till sale. */
+  dateModified?: string; dateCompleted?: string;
+  /** The addresses' lines without the name; absent when the order has none. */
+  billing?: string[]; shipping?: string[];
+  /** The order's note for its customer, as written. */
+  note?: string;
 }
 
-/** The v2 columns this connector can fill: Status, Order Number, Customer, Date Created, Date paid, Payment Method, Total; money in the store's format when given and the order is in the store's currency (else the order's own, as v2). */
+const address = (of: CustomerAddress | undefined) => of && addressLines(of, { showName: false });
+
+/** The texts of an order's cells; money in the store's format when given and the order is in the store's currency (else the order's own, as v2). */
 export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney, zone?: string): OrderRowCells {
   // v2 orders/row.tsx:47 names the customer with the same fallback as the order detail.
   const customer = orderCustomerName(row.order.customer);
@@ -138,6 +146,9 @@ export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney,
     return { statusLabel: wooStatusLabel(row.order.status), tone: storeTone(row.order.status), number: row.order.reference,
       day: dayLabel(row.order.placedAt, now, zone),
       datePaid: row.order.paidAt ? dateTimeLabel(row.order.paidAt, now, zone) : '',
+      dateModified: row.order.modifiedAt && dateTimeLabel(row.order.modifiedAt, now, zone),
+      dateCompleted: row.order.completedAt && dateTimeLabel(row.order.completedAt, now, zone),
+      billing: address(row.order.billingAddress), shipping: address(row.order.shippingAddress), note: row.order.customerNote,
       customer, date: dateTimeLabel(row.order.placedAt, now, zone), payment: row.order.payments[0]?.title ?? '', total, refunds };
   }
   const status = LOCAL_STATUS[row.order.syncStatus];
@@ -147,5 +158,6 @@ export function orderRowCells(row: OrderTableRow, now: Date, store?: StoreMoney,
   return { statusLabel: status.label, tone: status.tone, number: orderReference(row.order), customer,
     day: dayLabel(row.order.createdAt, now, zone),
     datePaid: '',
+    billing: address(row.order.customer?.billing), shipping: address(row.order.customer?.shipping), note: row.order.note,
     date: dateTimeLabel(row.order.createdAt, now, zone), payment: primary ? (primary.method === 'cash' ? 'Cash' : 'Card') : '', total, refunds: '' };
 }
