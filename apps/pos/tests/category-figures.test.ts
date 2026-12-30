@@ -116,6 +116,19 @@ test('a brand reads as the shop owner typed it, not as HTML', () => {
     .toBe('Black & Decker');
 });
 
+test('by brand, the sales of every day in the period add up and one outside it is not counted', () => {
+  const on = (day: number): PosOrder => ({ ...brandedOrders[0], id: `day-${day}`, createdAt: new Date(2026, 9, day, 9, 15).toISOString() });
+  const days = { from: '2026-10-05', to: '2026-10-06' };
+  expect(categoryFigures([on(4), on(5), on(6)], branded, { currency: 'USD', range: days, group: 'brands' })).toEqual({
+    parts: [
+      { key: '52', label: 'Zeta', amountMinor: 2100, quantity: 6 },
+      { key: '51', label: 'Acme', amountMinor: 1000, quantity: 4 },
+      { key: 'nobrand', label: 'No brand', amountMinor: 800, quantity: 2 },
+      { key: 'unknown', label: 'Unknown product', amountMinor: 400, quantity: 2 },
+    ], unknownLines: 2, totalLines: 8,
+  });
+});
+
 test('with no group given, products that carry brands are still counted by category', () => {
   expect(categoryFigures(brandedOrders, branded, { currency: 'USD', range })).toEqual({
     parts: [

@@ -191,20 +191,19 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const categories = categoryFigures(sold, catalogueProducts, { currency, range, zone });
   const brands = categoryFigures(sold, catalogueProducts, { currency, range, zone, group: 'brands' });
   // v2 panel.tsx:78-98: the Products panel's category and brand filters, 'all' until one is chosen, each offering all the period has; closing resets both.
+  // A chosen one whose last sale has gone is no longer offered and counts as 'all'; the choice is kept for when the sale comes back.
   const categoryChoices = productCategoryChoices(products, catalogueProducts);
-  const categoryLabel = openTable === 'products' && productCategory !== 'all'
-    ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
+  const category = openTable === 'products' ? categoryChoices.find(row => row.value === productCategory) : undefined;
   const brandChoices = productCategoryChoices(products, catalogueProducts, 'brands');
-  const brandLabel = openTable === 'products' && productBrand !== 'all'
-    ? brandChoices.find(row => row.value === productBrand)?.label ?? productBrand : undefined;
-  const panelScope = [tableScope, categoryLabel, brandLabel].filter(Boolean).join(' · ');
-  const inCategory = categoryLabel ? productsInCategory(products, catalogueProducts, productCategory) : products;
-  const shownProducts = brandLabel ? productsInCategory(inCategory, catalogueProducts, productBrand, 'brands') : inCategory;
+  const brand = openTable === 'products' ? brandChoices.find(row => row.value === productBrand) : undefined;
+  const panelScope = [tableScope, category?.label, brand?.label].filter(Boolean).join(' · ');
+  const inCategory = category ? productsInCategory(products, catalogueProducts, category.value) : products;
+  const shownProducts = brand ? productsInCategory(inCategory, catalogueProducts, brand.value, 'brands') : inCategory;
   // A card or hero that broke is tried again when a choice that changes its figures does.
   const figuresKey = [range.from, range.to, cashierId, scope, statusMode].join(':');
   const closeTable = () => { setOpenTable(null); setProductCategory('all'); setProductBrand('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
-    : openTable === 'products' ? productsTable(tillPeriod, shownProducts, money, !!(categoryLabel || brandLabel))
+    : openTable === 'products' ? productsTable(tillPeriod, shownProducts, money, !!(category || brand))
     : openTable === 'categories' ? categoriesTable(tillPeriod, categories, money)
     : openTable === 'brands' ? categoriesTable(tillPeriod, brands, money, 'brands')
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money)
@@ -321,10 +320,10 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         {openTable && table && <ListErrorBoundary key={openTable} onDismiss={closeTable}>{() => <SalesTable table={table} scope={panelScope} onClose={closeTable} onPrint={() => { setTablePrint(true); print(); }}
           filters={openTable === 'products' && categoryChoices.length + brandChoices.length > 0 && <>
             {categoryChoices.length > 0 && <MenuChip testID="detail-panel-category" name="category"
-            icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
+            icon={FolderIcon} value={category?.value ?? 'all'} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
             {brandChoices.length > 0 && <MenuChip testID="detail-panel-brand" name="brand"
-            icon={TagIcon} value={productBrand} defaultValue="all" onChange={setProductBrand}
+            icon={TagIcon} value={brand?.value ?? 'all'} defaultValue="all" onChange={setProductBrand}
             choices={[{ value: 'all', label: 'All brands' }, ...brandChoices]} />}
           </>}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
