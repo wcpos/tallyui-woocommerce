@@ -1,8 +1,10 @@
 import { noTaxSettings } from './fixtures/store-settings';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { of } from 'rxjs';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport, PosOrder } from '@tallyui/pos';
@@ -12,7 +14,7 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
-import { cashierSalesTotal, drawerFigureText, drawerVerbs } from '../lib/cashier/sheet-figures';
+import { cashierSalesTotal, drawerFigureText, drawerVerbs, useCashierSalesToday } from '../lib/cashier/sheet-figures';
 import { CashierSheet } from '../components/cashier-sheet';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -320,3 +322,77 @@ test.each([
   await act(async () => { await app.orders.insert(sale('late', '2', 100)); });
   await waitFor(() => expect(tile.textContent).toBe(`Your sales today${grown.join('')}`));
 }, 20_000);
+
+// #962: a till left open overnight moves on to the store's new day.
+function mountSalesToday(now: Date | string, zone?: string) {
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  const timersBefore = vi.getTimerCount();
+  const sale = (id: string, createdAt: string, totalMinor: number, cashierRef = '2'): PosOrder =>
+    ({ ...base, id, createdAt, cashierRef, totalMinor, syncStatus: 'applied', payments: [] });
+  const sales = [sale('A', '2026-12-30T12:00:00.000Z', 300), sale('B', '2026-12-30T23:30:00.000Z', 500),
+    sale('C', '2026-12-31T10:00:00.000Z', 700), sale('other', '2026-12-31T11:00:00.000Z', 900, '9')];
+  const bounds: [string, string][] = [];
+  const find = ({ selector: { createdAt: { $gte, $lt } } }: { selector: { createdAt: { $gte: string; $lt: string } } }) => {
+    bounds.push([$gte, $lt]);
+    return { $: of(sales.filter(({ createdAt }) => $gte <= createdAt && createdAt < $lt).map(order => ({ toMutableJSON: () => order }))) };
+  };
+  const orders = { find } as unknown as RxCollection<PosOrder>;
+  let renders = 0;
+  const hook = renderHook((props: { zone?: string }) => { renders += 1; return useCashierSalesToday(orders, '2', 'USD', props.zone); },
+    { initialProps: { zone } });
+  return { ...hook, bounds, timersBefore, renders: () => renders };
+}
+const pass = (minutes: number) => act(() => { vi.advanceTimersByTime(minutes * 60_000); });
+const berlin30 = ['2026-12-29T23:00:00.000Z', '2026-12-30T23:00:00.000Z'];
+const berlin31 = ['2026-12-30T23:00:00.000Z', '2026-12-31T23:00:00.000Z'];
+const newYork30 = ['2026-12-30T05:00:00.000Z', '2026-12-31T05:00:00.000Z'];
+
+test("sales today move on at the store's midnight, and read the orders once per day", () => {
+  const { result, bounds, renders } = mountSalesToday('2026-12-30T22:58:00Z', 'Europe/Berlin');
+  expect(result.current).toEqual({ count: 1, totalMinor: 300 });
+  expect(bounds).toEqual([berlin30]);
+  pass(2.5);
+  expect(bounds).toEqual([berlin30, berlin31]);
+  expect(result.current).toEqual({ count: 2, totalMinor: 1200 });
+  const rendered = renders();
+  pass(10);
+  expect(bounds).toHaveLength(2);
+  expect(renders()).toBe(rendered);
+});
+
+test("a minute before the store's midnight the orders are not read again", () => {
+  const { result, bounds } = mountSalesToday('2026-12-30T22:58:00Z', 'Europe/Berlin');
+  expect(bounds).toEqual([berlin30]);
+  pass(1);
+  expect(bounds).toHaveLength(1);
+  expect(result.current).toEqual({ count: 1, totalMinor: 300 });
+});
+
+test("sales today keep to the store's day after midnight UTC", () => {
+  const { bounds } = mountSalesToday('2026-12-31T00:30:00Z', 'America/New_York');
+  expect(bounds).toEqual([newYork30]);
+  pass(10);
+  expect(bounds).toEqual([newYork30]);
+});
+
+test("sales today take a new zone's day at once", () => {
+  const { rerender, bounds } = mountSalesToday('2026-12-30T23:30:00Z', 'Europe/Berlin');
+  expect(bounds).toEqual([berlin31]);
+  rerender({ zone: 'America/New_York' });
+  expect(bounds).toEqual([berlin31, newYork30]);
+});
+
+test("without a zone sales today move on at the device's midnight", () => {
+  const { bounds } = mountSalesToday(new Date(2026, 11, 30, 23, 59));
+  expect(bounds.map(([start]) => start)).toEqual([new Date(2026, 11, 30).toISOString()]);
+  pass(2);
+  expect(bounds.map(([start]) => start)).toEqual([new Date(2026, 11, 30).toISOString(), new Date(2026, 11, 31).toISOString()]);
+});
+
+test('sales today leave no timer behind', () => {
+  const { unmount, timersBefore } = mountSalesToday('2026-12-30T22:58:00Z', 'Europe/Berlin');
+  expect(vi.getTimerCount()).toBe(timersBefore + 1);
+  unmount();
+  expect(vi.getTimerCount()).toBe(timersBefore);
+});
