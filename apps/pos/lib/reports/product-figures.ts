@@ -5,7 +5,7 @@ import { inStoreRange } from './sales-room';
 export type ProductFigure = { key: string; productId: string; name: string; quantity: number; amountMinor: number };
 
 /**
- * What the customer paid for a line, tax and all, to the cent its receipt shows. Every WooCommerce line is stored
+ * What the customer paid for a line, tax and all, to the cent it was sold for. Every WooCommerce line is stored
  * without its tax, so the tax is added back rate by rate, rounded the store's way in the ORDER's price mode; in whole
  * micros, because the library's wooGrossMinor adds decimals and loses a cent on some prices ($1.23 at 20 % gives $1.22,
  * #973). In other sales an inclusive line's net already holds the tax, and an exclusive line adds its rounded tax.
