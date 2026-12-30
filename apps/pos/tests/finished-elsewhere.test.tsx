@@ -10,7 +10,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import { legStatus, type CommandTransport, type Order, type useSale } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
-import { SaleScreen } from '../components/sale-screen';
+import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -74,7 +74,7 @@ type Pane = (typeof panes)[number];
 const ids = { single: { pane: 'checkout-tender', keys: 'checkout', take: 'checkout-commit' }, split: { pane: 'split-tender', keys: 'tender', take: 'tender-take' } };
 
 /** Four Espresso ($12.00) at checkout, or still in the cart, with the toasts drawn, when `checkout` is false. `held`, one payment or a list, is taken in cash in the split pane first, since the single pane takes no part payment. */
-async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available', checkout = true, sold = 1200 }: { held?: number | number[]; before?: Partial<Sale>; status?: OnlineStatus; checkout?: boolean; sold?: number } = {}) {
+async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-website-available', checkout = true, sold = 1200, handOver }: { held?: number | number[]; before?: Partial<Sale>; status?: OnlineStatus; checkout?: boolean; sold?: number; handOver?: Pick<SaleScreenProps, 'cashiers' | 'onSwitchCashier'> } = {}) {
   const legs = [held].flat().filter(minor => minor > 0);
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: sold } })),
@@ -85,7 +85,7 @@ async function openTill(pane: Pane, { held = 0, before = {}, status = 'online-we
       <OutboxProvider transportFor={transportFor} storage={storage}>
         <OrderStoreReady />
         <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
-          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={split} />
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={split} {...handOver} />
         <PortalHost />
         {checkout ? null : <Toaster />}
       </OutboxProvider>
@@ -298,6 +298,20 @@ test.each([
   await screen.findByTestId('checkout-tender');
   await tryTake('single', 300);
   await expectSold(send, 300);
+}, 20_000);
+
+// PARITY 5: a hand-over clears this sale and keeps no copy, so the question does not promise it.
+test('5: the hand-over question does not count a sale finished elsewhere as an open cart', async () => {
+  await openTill('single', { before: { finishedElsewhere: FINISHED }, checkout: false,
+    handOver: { cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: async () => null } });
+  expect(till.real!.order.lineItems).toHaveLength(1);
+  expect(parkedTabs()).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+  expect(screen.getByTestId('switch-confirm').textContent).toContain('Hand the till to Sam?');
+  expect(screen.queryByText('Waits here for you')).toBeNull();
+  lay({ finishedElsewhere: null });
+  expect(screen.getByTestId('switch-confirm-waits').textContent).toBe('Waits here for you1 open cart');
 }, 20_000);
 
 /** The open question: its title, whether it says that money has to go back, its lines, and the confirm and the other button. */

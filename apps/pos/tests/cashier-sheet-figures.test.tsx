@@ -9,7 +9,7 @@ import type { CommandTransport, PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { loadSession, saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { cashierSalesTotal, drawerFigureText, drawerVerbs } from '../lib/cashier/sheet-figures';
@@ -58,7 +58,7 @@ async function setup() {
           <Probe />
           <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-            onSwitchCashier={async () => null} cashiers={[]} adminUrl="https://shop.example/admin-test/wp-admin" />
+            onSwitchCashier={async () => null} cashiers={[{ uuid: 'b', name: 'Sam' }]} adminUrl="https://shop.example/admin-test/wp-admin" />
           <PortalHost />
         </RegisterProvider>
       </OutboxProvider>
@@ -296,4 +296,27 @@ test("the sheet opens on today's sales already counted, with no $0.00 first", as
   const row = within(screen.getByTestId('user-sheet-sales-today'));
   expect(row.getByText('$3.00')).not.toBeNull();
   expect(row.queryByText('$0.00')).toBeNull();
+}, 20_000);
+
+// PARITY 5, v2 switch-confirm.tsx:141-160: the tile's sum and count are the sheet row's own, live while the question is open.
+test.each([
+  ['two sales, signed in at 09:05', [300, 700], true, '$10.00', '2 sales · since 09:05', ['$11.00', '3 sales · since 09:05']],
+  ['one sale, no sign-in time', [300], false, '$3.00', '1 sale', ['$4.00', '2 sales']],
+])('the hand-over shows your sales today: %s', async (_name, mine, signedIn, sum, sub, grown) => {
+  startAtMidday();
+  if (signedIn) saveSession({ ...loadSession()!, signedInAt: new Date().setHours(9, 5, 0, 0) });
+  const app = await setup();
+  const now = new Date().toISOString();
+  const sale = (id: string, cashierRef: string, totalMinor: number): PosOrder => ({ ...base, createdAt: now, updatedAt: now, id, cashierRef,
+    totalMinor, subtotalMinor: totalMinor, syncStatus: 'applied', payments: [{ id: `p-${id}`, method: 'cash', amountMinor: totalMinor }] });
+  await act(async () => { await app.orders.bulkInsert([...mine.map((minor, at) => sale(`mine-${at}`, '2', minor)), sale('other', '3', 500)]); });
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  expect(await within(screen.getByTestId('user-sheet-sales-today')).findByText(sum)).not.toBeNull();
+  fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+  const tile = screen.getByTestId('switch-confirm-sales-today');
+  expect(tile.textContent).toBe(`Your sales today${sum}${sub}`);
+  expect(screen.getByTestId('switch-confirm-sales-today-sub').textContent).toBe(sub);
+  expect(screen.queryByTestId('switch-confirm-drawer')).toBeNull();
+  await act(async () => { await app.orders.insert(sale('late', '2', 100)); });
+  await waitFor(() => expect(tile.textContent).toBe(`Your sales today${grown.join('')}`));
 }, 20_000);
