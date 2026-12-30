@@ -179,10 +179,10 @@ test("a store order carries its refunds under its number; one without refunds an
 });
 
 /** A sale the library builds and stores under WooCommerce rounding; a line is its price and, when typed in the other mode, that mode. */
-function sell(inclusive: boolean, percents: string[], lines: [amount: number, taxInclusive?: boolean][], feeMinor?: number): PosOrder {
+function sell(inclusive: boolean, percents: string[], lines: [amount: number, taxInclusive?: boolean][], feeMinor?: number, codes: string[] = []): PosOrder {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: {
     getTaxRates: () => percents.map((rate, i) =>
-      ({ id: i + 1, code: `TAX-${i + 1}`, label: `Tax ${i + 1}`, rate, priority: i + 1, compound: false, shipping: false })),
+      ({ id: i + 1, code: codes[i] ?? `TAX-${i + 1}`, label: `Tax ${i + 1}`, rate, priority: i + 1, compound: false, shipping: false })),
     getTaxRatePpm: () => 0, pricesIncludeTax: inclusive, rounding: { granularity: 'woocommerce', roundAtSubtotal: false },
   } });
   lines.forEach(([amount, taxInclusive], i) => builder.addLine({ productId: String(i + 1), name: `Product ${i + 1}`, quantity: 1,
@@ -209,4 +209,26 @@ test.each<[string, () => PosOrder, [number, number, number][]]>([
 test('the sales room reads a sale typed in the other tax mode (#975)', () => {
   const order: PosOrder = { ...typedWithoutTax(), createdAt: ts(9, 10), syncStatus: 'applied' };
   expect(salesRoom([order], { now, currency: 'USD', ...day }).today).toMatchObject({ count: 1, taxMinor: 20 });
+});
+
+/** A store sale of two taxes of 5 %, GST first; the rows as [label, net, tax]. */
+const twoTaxes = (gst: string, pst: string): StoreOrder => ({
+  ...storeBase, id: 'TT', status: 'completed', placedAt: ts(13, 0), totalMinor: 11000, taxMinor: 1000,
+  taxLines: [{ label: gst, code: 'CA-GST-1', ratePpm: 50000, amountMinor: 500 }, { label: pst, code: 'CA-BC-PST-2', ratePpm: 50000, amountMinor: 500 }],
+});
+const taxRowsOf = (order: StoreOrder, own: PosOrder[] = []) =>
+  salesRoomOf(mergeRoomOrders([order], own, 'done'), { now, currency: 'USD', ...day }).today.taxRates
+    .map(({ label, netMinor, taxMinor }) => [label, netMinor, taxMinor]);
+
+test("two store taxes of one percentage are two rows under the store's names, sorted by code (#981)", () => {
+  expect(taxRowsOf(twoTaxes('GST', 'PST'))).toEqual([['PST', null, 500], ['GST', null, 500]]);
+});
+
+test("a till sale not yet at the store joins the store's two rows by code (#981)", () => {
+  const own: PosOrder = { ...sell(false, ['5', '5'], [[10000]], undefined, ['CA-GST-1', 'CA-BC-PST-2']), createdAt: ts(9, 10), syncStatus: 'pending' };
+  expect(taxRowsOf(twoTaxes('GST', 'PST'), [own])).toEqual([['PST', null, 1000], ['GST', null, 1000]]);
+});
+
+test('two store taxes of one percentage without a name take their codes (#981)', () => {
+  expect(taxRowsOf(twoTaxes('', ''))).toEqual([['Tax 5% (CA-BC-PST-2)', null, 500], ['Tax 5% (CA-GST-1)', null, 500]]);
 });

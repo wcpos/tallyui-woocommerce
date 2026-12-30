@@ -1,4 +1,4 @@
-import type { Period } from './sales-room';
+import { taxRowKey, type Period } from './sales-room';
 
 export type SummaryRow = { key: string; cells: [string, string, string] };
 export type SummaryGroup = { key: string; label: string; rows: SummaryRow[]; subtotal: SummaryRow | null };
@@ -22,7 +22,7 @@ export function salesSummary(period: Period, fmt: { money(minor: number): string
       subtotal: { key: 'total', cells: ['Taken', '', money(period.byMethod.filter(row => row.method !== 'unpaid' && row.method !== 'unknown').reduce((sum, row) => sum + row.totalMinor, 0))] } },
   ];
   if (period.taxMinor !== 0) groups.push({ key: 'taxes', label: 'Taxes',
-    rows: period.taxRates.map(row => ({ key: String(row.ratePpm), cells: [row.label || 'Tax', '', money(row.taxMinor)] })),
+    rows: period.taxRates.map(row => ({ key: taxRowKey(row), cells: [row.label || 'Tax', '', money(row.taxMinor)] })),
     subtotal: { key: 'total', cells: ['Tax collected', '', money(period.taxRates.reduce((sum, row) => sum + row.taxMinor, 0))] },
   });
   if (period.byCashier.length > 1) groups.push({ key: 'cashiers', label: 'Sales by cashier',
