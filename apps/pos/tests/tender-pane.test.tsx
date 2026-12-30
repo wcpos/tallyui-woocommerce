@@ -12,7 +12,8 @@ import { SaleScreen } from '../components/sale-screen';
 import { SplitTenderPane, TAKE_CONFIRM_TIMEOUT_MS } from '../components/split-tender-pane';
 import { TenderPane, useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { loadSession, saveSession } from '../lib/auth/session';
+import { orderTransport } from '../lib/sale/order-transport';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { useSplitTender } from '../lib/sale/use-split-tender';
@@ -1104,6 +1105,40 @@ test('split, order.create 14: cod is offered, and the store is told that it was 
   fireEvent.click(screen.getByTestId('tender-method-cod'));
   await pressTake(true);
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', methodId: 'cod', amountMinor: 300 })]);
+}, 20_000);
+
+// Today's behaviour, not wanted: the till drops the method id `external` and any id over 64 characters, and the
+// connector then records Card. When TallyUI#3550 is cured, rows 1 and 2 change.
+test.each([
+  { row: 'cod (control)', id: 'cod', sent: { methodId: 'cod' }, method_id: 'cod' },
+  { row: '1 external', id: 'external', sent: {}, method_id: 'pos_card' },
+  { row: '2 an id of 65 characters', id: 'x'.repeat(65), sent: {}, method_id: 'pos_card' },
+])('TallyUI#3550, a limit: a payment by $row reaches the store as $method_id', async ({ id, sent, method_id }) => {
+  const rows = [cashRow, cardRow, { ...cod, id, title: 'Shop credit' }];
+  const { send } = await splitWith(rows, 14);
+  fireEvent.click(await screen.findByTestId(`tender-method-${id}`));
+  await pressTake(true);
+  const payments = await sentPayments(send);
+  expect(payments).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300, ...sent })]);
+  expect('methodId' in payments[0]).toBe('methodId' in sent);
+
+  // The same send again, through the app's real transport to a WCPOS 2.0.11 store.
+  const [batch, context] = send.mock.calls[0];
+  const posted: unknown[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = `${init?.method} ${String(input).replace(`${home}/wp-json/wcpos/v2`, '')}`;
+    if (request === 'GET /site') return Response.json({ wcpos_version: '2.0.11' });
+    if (request === 'GET /payment-methods') return Response.json({ ...forkList, methods: rows });
+    if (request === 'POST /push/orders') {
+      return Response.json({ document: { id: 410, number: '410', total: '3.00' }, currentRevision: 'r1' }, { status: 201 });
+    }
+    if (request !== 'POST /orders/410/payments') throw new Error(`unexpected fetch ${request}`);
+    posted.push(JSON.parse(String(init?.body)));
+    return Response.json({ revision: 'r2' }, { status: 201 });
+  });
+  expect(await orderTransport(loadSession()!, () => 'test').send(batch, context)).toEqual({ kind: 'results',
+    results: [{ id: batch[0].id, status: 'applied', serverRefs: { orderId: '410', displayId: '410', totalMinor: 300 } }] });
+  expect(posted).toEqual([{ revision: 'r1', payment: expect.objectContaining({ method_id, amount: '3.00' }) }]);
 }, 20_000);
 
 test('split, order.create 6 with only cod on: a message in place of the pane, until Try again brings Card', async () => {
