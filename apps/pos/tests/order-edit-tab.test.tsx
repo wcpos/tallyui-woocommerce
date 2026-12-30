@@ -295,6 +295,10 @@ const NOT_READ = 'Saved, but this order could not be read again. What you see ma
 type AddressRow = 'billing' | 'shipping';
 const field = (row: AddressRow, part: string) => screen.getByTestId(`order-edit-form-${row}-fields-${part}`) as HTMLInputElement;
 const type = (row: AddressRow, part: string, value: string) => fireEvent.change(field(row, part), { target: { value } });
+function pick(row: AddressRow, part: 'country' | 'state', value: string) {
+  fireEvent.click(field(row, part));
+  fireEvent.click(screen.getByTestId(`order-edit-form-${row}-fields-${part}-${value}`));
+}
 const saveOf = (row: AddressRow) => screen.getByTestId(`order-edit-form-${row}-save`);
 const pressSaveOf = (row: AddressRow) => act(async () => { fireEvent.click(saveOf(row)); });
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -332,11 +336,76 @@ test('a pending order the store calculated again shows its new total in the shee
   getOrders.mockResolvedValue([{ ...pending, taxMinor: 120, totalMinor: 720 }]);
   await openAddresses(pending);
   expect(text('history-901-total')).toContain('$6.00');
-  type('billing', 'country', 'FR');
+  pick('billing', 'country', 'FR');
   await pressSaveOf('billing');
   expect(text('order-modal-total-tax')).toBe('Tax$1.20');
   expect(text('order-modal-total-total')).toBe('Total$7.20');
   expect(text('history-901-total')).toContain('$7.20');
+});
+
+type Address = NonNullable<OrderEditSnapshot['billingAddress']>;
+const { country: _country, ...noCountry } = billing;
+test.each<[string, AddressRow, Address, ['country' | 'state', string][], Address]>([
+  ['another country is picked', 'billing', billing, [['country', 'FR']], { ...billing, country: 'FR' }],
+  ['another country drops the state it does not have', 'billing', { ...billing, country: 'US', state: 'CA' },
+    [['country', 'CA']], { ...billing, country: 'CA' }],
+  ['a country and then its state are picked', 'shipping', shipping, [['country', 'US'], ['state', 'CA']],
+    { ...shipping, country: 'US', state: 'CA' }],
+  ['No country empties the country', 'billing', billing, [['country', '']], noCountry],
+])('157p %s', async (_, row, from, picks, to) => {
+  const name = row === 'billing' ? 'billingAddress' : 'shippingAddress';
+  read.mockResolvedValue({ ...snapshot, [name]: from });
+  willSave({ [name]: to });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  for (const [part, value] of picks) pick(row, part, value);
+  await pressSaveOf(row);
+  // Strict: a key left as undefined is not a key left out.
+  expect(updates()).toStrictEqual([{ field: name, from, to }]);
+});
+
+test('157p codes the list does not have are shown and kept', async () => {
+  const from = { ...billing, country: 'ZZ', state: 'Q1' };
+  read.mockResolvedValue({ ...snapshot, billingAddress: from });
+  willSave({ billingAddress: { ...from, city: 'Paris' } });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'country').textContent).toBe('ZZ');
+  expect(field('billing', 'state').value).toBe('Q1');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(updates()).toStrictEqual([{ field: 'billingAddress', from, to: { ...from, city: 'Paris' } }]);
+});
+
+test("157p a state its country's list does not have is shown in the picker and kept", async () => {
+  const from = { ...billing, country: 'US', state: 'Q1' };
+  read.mockResolvedValue({ ...snapshot, billingAddress: from });
+  willSave({ billingAddress: { ...from, city: 'Paris' } });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'country').textContent).toBe('United States (US)');
+  expect(field('billing', 'state').textContent).toBe('Q1');
+  // The picker, not a text input: it opens a list, and Q1 is not in it.
+  expect(field('billing', 'state').tagName).not.toBe('INPUT');
+  fireEvent.click(field('billing', 'state'));
+  expect(screen.getByTestId('order-edit-form-billing-fields-state-CA')).toBeTruthy();
+  expect(screen.queryByTestId('order-edit-form-billing-fields-state-Q1')).toBeNull();
+  fireEvent.click(field('billing', 'state'));
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(updates()).toStrictEqual([{ field: 'billingAddress', from, to: { ...from, city: 'Paris' } }]);
+});
+
+test('157p offline the country list does not open', async () => {
+  const redraw = await openAddresses();
+  redraw('offline');
+  expect(field('billing', 'country').textContent).toBe('United Kingdom (UK)');
+  expect(field('billing', 'country').getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(field('billing', 'country'));
+  expect(screen.queryByTestId('order-edit-form-billing-fields-country-FR')).toBeNull();
+  redraw();
+  fireEvent.click(field('billing', 'country'));
+  expect(screen.getByTestId('order-edit-form-billing-fields-country-FR')).toBeTruthy();
 });
 
 test('a shipping address is saved without an email', async () => {
@@ -1569,4 +1638,135 @@ test.each([
   await press(customerSelect);
   expect(await screen.findByText(message)).not.toBeNull();
   expect(screen.queryByText(/Private error detail/)).toBeNull();
+});
+
+// An order's shipping address that follows its billing address. The copy is billing without the email.
+const { email: _email, ...copy } = billing;
+const parisCopy = { ...copy, city: 'Paris' };
+const billingToParis = { field: 'billingAddress', from: billing, to: paris };
+const shippingToParis = { field: 'shippingAddress', from: copy, to: parisCopy };
+const shippingRow = 'order-edit-form-shipping';
+const linkedText = () => screen.queryByTestId(`${shippingRow}-linked`)?.textContent;
+const shippingFields = () => screen.queryAllByTestId(new RegExp(`^${shippingRow}-fields-`));
+
+async function openWithShipping(shippingAddress: Address) {
+  read.mockResolvedValue({ ...snapshot, shippingAddress });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+}
+
+test.each<[string, Address]>([['equal to billing', copy], ['empty', {}]])(
+  '157r a billing change takes a shipping address that is %s with it', async (_, from) => {
+    willSave({ billingAddress: paris, shippingAddress: from });
+    willSave({ billingAddress: paris, shippingAddress: parisCopy });
+    await openWithShipping(from);
+    expect(linkedText()).toBe('Same as billing');
+    expect(shippingFields()).toHaveLength(0);
+    await saveCity('Paris');
+    // Strict: the copy has no email key, not even an undefined one.
+    expect(updates()).toStrictEqual([billingToParis, { field: 'shippingAddress', from, to: parisCopy }]);
+    expect(linkedText()).toBe('Same as billing');
+    expect(disabled('order-edit-form-billing-save')).toBe(true);
+    expect(toasts()).toEqual([]);
+  });
+
+test('157r a billing change leaves a shipping address of its own alone', async () => {
+  willSave({ billingAddress: paris });
+  await openWithShipping(shipping);
+  expect(linkedText()).toBeUndefined();
+  await saveCity('Paris');
+  expect(updates()).toStrictEqual([billingToParis]);
+  expect(field('shipping', 'city').value).toBe('Leeds');
+});
+
+test('157r after Use a different address a billing change leaves shipping alone', async () => {
+  willSave({ billingAddress: paris, shippingAddress: copy });
+  await openWithShipping(copy);
+  await press(`${shippingRow}-different`);
+  await saveCity('Paris');
+  expect(updates()).toStrictEqual([billingToParis]);
+  expect(linkedText()).toBeUndefined();
+  expect(['firstName', 'lastName', 'city'].map(part => field('shipping', part).value)).toEqual(['Ada', 'Byron', 'London']);
+});
+
+test('157r Same as billing saves the copy over a shipping address of its own', async () => {
+  willSave({ shippingAddress: copy });
+  await openWithShipping(shipping);
+  await press(`${shippingRow}-same`);
+  expect(update).not.toHaveBeenCalled();
+  await pressSaveOf('shipping');
+  expect(updates()).toStrictEqual([{ field: 'shippingAddress', from: shipping, to: copy }]);
+  expect(linkedText()).toBe('Same as billing');
+});
+
+test('157r a refused copy says so at the shipping address and billing stays saved', async () => {
+  willSave({ billingAddress: paris, shippingAddress: copy });
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'Shipping is closed' });
+  await openWithShipping(copy);
+  await saveCity('Paris');
+  expect(updates()).toStrictEqual([billingToParis, shippingToParis]);
+  expect(field('billing', 'city').value).toBe('Paris');
+  expect(disabled('order-edit-form-billing-save')).toBe(true);
+  expect(screen.queryByTestId('order-edit-form-billing-error')).toBeNull();
+  expect(text(`${shippingRow}-error`)).toBe('Shipping is closed');
+  expect(linkedText()).toBeUndefined();
+  expect(disabled(`${shippingRow}-save`)).toBe(false);
+  await press('dialog-footer-close');
+  expect(text('order-unsaved')).toContain('Not saved yet: shipping address.');
+});
+
+test('157r a refused billing change sends no copy and keeps what was typed', async () => {
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'This order is closed' });
+  await openWithShipping(copy);
+  await saveCity('Paris');
+  expect(updates()).toStrictEqual([billingToParis]);
+  expect(text('order-edit-form-billing-error')).toBe('This order is closed');
+  expect(field('billing', 'city').value).toBe('Paris');
+  expect(screen.queryByTestId(`${shippingRow}-error`)).toBeNull();
+});
+
+test('157r a copy refused after the order was closed is told in a toast', async () => {
+  const answerBilling = hold(update);
+  update.mockResolvedValueOnce({ status: 'refused', code: 'order_state', message: 'Shipping is closed' });
+  await openWithShipping(copy);
+  await saveCity('Paris');
+  await press('dialog-footer-close');
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+  expect(updates()).toStrictEqual([billingToParis]);
+  await answerBilling({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris, shippingAddress: copy } });
+  expect(updates()).toStrictEqual([billingToParis, shippingToParis]);
+  expect(toasts()).toEqual([{ type: 'error', title: 'Order #901: the shipping address was not saved.' }]);
+});
+
+test('157r a picked customer without a shipping address still empties the one that followed billing', async () => {
+  read.mockResolvedValueOnce({ ...customerSnapshot, shippingAddress: copy });
+  await openCustomer([{ ...grace, shipping: undefined }]);
+  await pickCustomer();
+  await press(customerSave);
+  expect(updates()).toStrictEqual([{
+    field: 'customer', from: originalCustomer, to: nextCustomer, billingAddress: { from: billing, to: grace.billing },
+    shippingAddress: { from: copy, to: {} }, taxIds: { from: [], to: grace.taxIds },
+  }]);
+});
+
+test('157r addresses locked by an unsent sale are text without a choice for shipping', async () => {
+  read.mockResolvedValueOnce({ ...customerSnapshot, shippingAddress: copy, status: { ...pending, options } });
+  await openOrder(true, pendingOrder, undefined, true, [sale]);
+  await screen.findByText(unsentAddress, { selector: '[data-testid="order-edit-form-billing-reason"]' });
+  expectUnsentRows();
+  for (const row of ['billing', 'shipping']) expect(text(`order-edit-form-${row}-value`)).toBe('London, GB');
+  for (const choice of ['linked', 'different', 'same']) expect(screen.queryByTestId(`${shippingRow}-${choice}`)).toBeNull();
+});
+
+test('157r Receipt and Sync wait for the billing address and its copy', async () => {
+  const [answerBilling, answerShipping] = [hold(update), hold(update)];
+  const waiting = () => ['order-modal-receipt', 'order-modal-sync'].map(disabled);
+  await openWithShipping(copy);
+  await saveCity('Paris');
+  expect(waiting()).toEqual([true, true]);
+  await answerBilling({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris, shippingAddress: copy } });
+  expect(updates()).toStrictEqual([billingToParis, shippingToParis]);
+  expect(waiting()).toEqual([true, true]);
+  await answerShipping({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris, shippingAddress: parisCopy } });
+  expect(waiting()).toEqual([false, false]);
 });
