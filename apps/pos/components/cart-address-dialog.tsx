@@ -23,6 +23,10 @@ const COUNTRIES = [{ value: '', label: 'No country' }, ...WOO_COUNTRY_OPTIONS];
 const sameAsBilling = ({ billing, shipping }: ReturnType<typeof shownAddresses>) =>
   !PARTS.some(part => shipping?.[part]) || PARTS.every(part => (shipping?.[part] ?? '') === (billing?.[part] ?? ''));
 
+// Email is left out, as above.
+const textOf = ({ billing, shipping }: ReturnType<typeof shownAddresses>) =>
+  JSON.stringify([billing, shipping].map(address => PARTS.map(part => address?.[part] ?? '')));
+
 const filled = (address: CustomerAddress | undefined) => address && Object.values(address).some(Boolean) ? address : undefined;
 
 // The library cuts each part at 255 when the sale is finished, after the tax: cut here, the sale is taxed as it is sent.
@@ -44,6 +48,14 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
   // The sentence is read at render: `sale.error` changes one render after the refused call.
   const [refused, setRefused] = useState(false);
   const [mounts, setMounts] = useState(0);
+  const now = textOf(shown);
+  // The dialog's portal passes the sale on one render late, so what this form wrote is kept apart from what it last showed.
+  const [known, setKnown] = useState<{ shown: string; written?: string }>({ shown: now });
+  if (now !== known.shown) {
+    setKnown({ shown: now });
+    // Not this form's write: a parked sale's own addresses arrive one render after its customer, so the link is read again.
+    if (now !== known.written && sameAsBilling(shown) !== linked) { setLinked(!linked); setMounts(count => count + 1); }
+  }
   const locked = lockReason(sale, orderCreate);
   const addressUsed = sale.taxLocation?.addressUsed;
   const untaxed = !locked && addressUsed !== 'billing' && addressUsed !== 'shipping';
@@ -55,11 +67,13 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
     // A country list opened before the lock still picks.
     if (locked) return;
     const { email: _email, ...copy } = billing ?? {};
-    const accepted = sale.setAddresses(filled(limited(billing)), filled(limited(link ? copy : shipping)));
+    const next = { billing: filled(limited(billing)), shipping: filled(limited(link ? copy : shipping)) };
+    const accepted = sale.setAddresses(next.billing, next.shipping);
     setRefused(!accepted);
     setLinked(accepted ? link : sameAsBilling(shown));
+    if (accepted) setKnown(({ shown }) => ({ shown, written: textOf(next) }));
     // The shipping block reads its link only when it mounts.
-    if (!accepted) setMounts(count => count + 1);
+    else setMounts(count => count + 1);
   }
 
   const regions = { countries: COUNTRIES, statesFor: wooStatesFor, disabled: locked !== null };
@@ -94,7 +108,7 @@ export function CartAddressDialog({ sale, orderCreate, storeCountry, onClose, sa
     <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent side="right" testID="customer-address-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>Edit Customer Address</DialogTitle></DialogHeader>
-        {/* Per sale and customer: both "Same as billing" links are read only when the form mounts. */}
+        {/* Per sale and customer: a refused change and the "Same as billing" link never carry over to the next. */}
         <AddressForm key={`${sale.order.id}|${sale.order.customer?.id ?? ''}`} sale={sale} orderCreate={orderCreate} storeCountry={storeCountry} />
         <DialogFooter className="gap-2 sm:flex-wrap sm:items-center">
           <Text testID="cart-address-autosaves" className="text-sm text-muted-foreground sm:mr-auto">Changes save to this order</Text>
