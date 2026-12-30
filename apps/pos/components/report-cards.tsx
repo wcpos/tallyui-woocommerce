@@ -271,20 +271,34 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
 
 /** v2 reports/cards/refunds.tsx: the money given back, the orders with a refund and the share of the sales kept. */
 export function RefundsCard({ period, money }: Omit<CardProps, 'moneyWhole'>) {
-  const { count, totalMinor, refundedMinor, refundedOrders } = period;
-  const kept = totalMinor - refundedMinor;
+  const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedMinor, uncountedRefundedOrders } = period;
+  // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
+  // sides: a sale kept whole beside a refunded order does not read as given back.
+  const kept = totalMinor - (refundedMinor - uncountedRefundedMinor);
+  const sold = totalMinor + uncountedRefundedMinor;
   return (
     <ReportCard testID="card-refunds" name="Refunds" figure={money(refundedMinor)}>
       {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
         <StatGrid items={[
           { label: 'Refunded', value: money(refundedMinor), testID: 'card-refunds-refunded' },
-          // A fully refunded order is not a counted sale, so there can be more refunded orders than sales.
-          { label: 'Orders', value: refundedOrders > count ? String(refundedOrders) : `${refundedOrders} of ${count}`, testID: 'card-refunds-orders' },
-          { label: 'Kept', value: totalMinor === 0 ? '—' : shareText(kept, totalMinor), testID: 'card-refunds-kept' },
+          { label: 'Orders', value: `${refundedOrders} of ${count + uncountedRefundedOrders}`, testID: 'card-refunds-orders' },
+          { label: 'Kept', value: sold === 0 ? '—' : shareText(kept, sold), testID: 'card-refunds-kept' },
         ]} />
         <View testID="card-refunds-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
           {kept > 0 && <View testID="card-refunds-bar-kept" className="bg-c1" style={{ flex: kept }} />}
           {refundedMinor > 0 && <View testID="card-refunds-bar-refunded" className="bg-destructive" style={{ flex: refundedMinor }} />}
+        </View>
+        <View className="flex-row flex-wrap gap-x-4 gap-y-1">
+          <View testID="card-refunds-legend-kept" className="flex-row items-center gap-2">
+            <View testID="card-refunds-legend-kept-swatch" className="size-2.5 bg-c1" />
+            <Text>Kept</Text>
+            <Text className="font-semibold tabular-nums">{money(kept)}</Text>
+          </View>
+          <View testID="card-refunds-legend-refunded" className="flex-row items-center gap-2">
+            <View testID="card-refunds-legend-refunded-swatch" className="size-2.5 bg-destructive" />
+            <Text>Refunded</Text>
+            <Text className="font-semibold tabular-nums">{money(refundedMinor)}</Text>
+          </View>
         </View>
         <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>
       </>}

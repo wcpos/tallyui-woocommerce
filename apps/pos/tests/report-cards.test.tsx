@@ -17,7 +17,7 @@ const empty: Period = {
   count: 0, totalMinor: 0, taxMinor: 0, averageMinor: 0, items: 0, medianMinor: 0, largestMinor: null, discountMinor: 0,
   pending: 0, rejected: 0, splitCount: 0, byMethod: [], taxRates: [],
   rejectedCashMinor: 0,
-  refundedMinor: 0, refundedOrders: 0,
+  refundedMinor: 0, refundedOrders: 0, uncountedRefundedMinor: 0, uncountedRefundedOrders: 0,
   byCashier: [],
 };
 const period: Period = {
@@ -393,18 +393,37 @@ test('the Taxes card leaves out "on net" for a rate whose net the store does not
 
 // v2 reports/cards/refunds.tsx, the last card (cards/index.tsx:35).
 const refunds = (figures: Partial<Period>) => cards({ refundsRead: true, period: { ...empty, ...figures } });
-const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').children).map(part => part.getAttribute('data-testid'));
+const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').children, part =>
+  [part.getAttribute('data-testid')!.replace('card-refunds-bar-', ''), (part as HTMLElement).style.flexGrow]);
 
-test('the Refunds card reads the money given back, the orders refunded and the share kept, and opens nothing', () => {
+// Period figures, then: refunded, orders, share kept, amount kept, bar. `uncounted` belongs to refunded or cancelled orders.
+test.each([
+  ['A: one of four sales partly refunded', { totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 },
+    '$25.00', '1 of 4', '75%', '$75.00', [['kept', '7500'], ['refunded', '2500']]],
+  ['B: a whole sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 10000, refundedOrders: 1,
+    uncountedRefundedMinor: 10000, uncountedRefundedOrders: 1 },
+    '$100.00', '1 of 2', '50%', '$100.00', [['kept', '10000'], ['refunded', '10000']]],
+  ['C: a partly refunded sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 7000, refundedOrders: 2,
+    uncountedRefundedMinor: 5000, uncountedRefundedOrders: 1 },
+    '$70.00', '2 of 2', '53.3%', '$80.00', [['kept', '8000'], ['refunded', '7000']]],
+  ['D: no counted sale', { refundedMinor: 1200, refundedOrders: 2, uncountedRefundedMinor: 1200, uncountedRefundedOrders: 2 },
+    '$12.00', '2 of 2', '0%', '$0.00', [['refunded', '1200']]],
+  ['E: more given back than sold', { totalMinor: 1000, count: 1, refundedMinor: 1500, refundedOrders: 1 },
+    '$15.00', '1 of 1', '-50%', '$-5.00', [['refunded', '1500']]],
+])('the Refunds card, %s', (_, figures, refunded, orders, share, kept, bar) => {
+  refunds(figures);
+  expect(text('card-refunds-figure')).toBe(refunded);
+  expect(['refunded', 'orders', 'kept'].map(id => text(`card-refunds-${id}`))).toEqual([refunded, orders, share]);
+  expect(barParts()).toEqual(bar);
+  expect(['kept', 'refunded'].map(id => text(`card-refunds-legend-${id}`))).toEqual([`Kept${kept}`, `Refunded${refunded}`]);
+});
+
+test('the Refunds card names its figures and its two colours, and opens nothing', () => {
   refunds({ totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 });
-  expect(text('card-refunds-figure')).toBe('$25.00');
-  expect(['refunded', 'orders', 'kept'].map(id => text(`card-refunds-${id}`))).toEqual(['$25.00', '1 of 4', '75%']);
   const card = within(screen.getByTestId('card-refunds'));
-  for (const label of ['Refunds', 'Refunded', 'Orders', 'Kept']) expect(card.getByText(label)).not.toBeNull();
-  expect(barParts()).toEqual(['card-refunds-bar-kept', 'card-refunds-bar-refunded']);
-  expect(['kept', 'refunded'].map(id => screen.getByTestId(`card-refunds-bar-${id}`).style.flexGrow)).toEqual(['7500', '2500']);
-  expect(classesOf('card-refunds-bar-kept')).toContain('bg-c1');
-  expect(classesOf('card-refunds-bar-refunded')).toContain('bg-destructive');
+  for (const label of ['Refunds', 'Refunded', 'Orders', 'Kept']) expect(card.getAllByText(label)).not.toHaveLength(0);
+  for (const id of ['bar-kept', 'legend-kept-swatch']) expect(classesOf(`card-refunds-${id}`)).toContain('bg-c1');
+  for (const id of ['bar-refunded', 'legend-refunded-swatch']) expect(classesOf(`card-refunds-${id}`)).toContain('bg-destructive');
   expect(text('card-refunds-basis')).toBe("Counted on each order's day");
   expect(screen.queryByTestId('card-refunds-none')).toBeNull();
   expect(screen.queryByTestId('card-refunds-open')).toBeNull();
@@ -415,20 +434,7 @@ test('the Refunds card reads a period with nothing refunded', () => {
   refunds({ totalMinor: 10000, count: 4 });
   expect(text('card-refunds-figure')).toBe('$0.00');
   expect(text('card-refunds-none')).toBe('No refunds in this period');
-  for (const id of ['refunded', 'orders', 'kept', 'bar', 'basis']) expect(screen.queryByTestId(`card-refunds-${id}`)).toBeNull();
-});
-
-test('the Refunds card with no counted sale reads the orders alone and a dash for the share kept', () => {
-  refunds({ refundedMinor: 1200, refundedOrders: 2 });
-  expect(text('card-refunds-orders')).toBe('2');
-  expect(text('card-refunds-kept')).toBe('—');
-  expect(barParts()).toEqual(['card-refunds-bar-refunded']);
-});
-
-test('more given back than sold reads a share kept below zero', () => {
-  refunds({ totalMinor: 1000, count: 1, refundedMinor: 1500, refundedOrders: 1 });
-  expect(text('card-refunds-kept')).toBe('-50%');
-  expect(barParts()).toEqual(['card-refunds-bar-refunded']);
+  for (const id of ['refunded', 'orders', 'kept', 'bar', 'legend-kept', 'legend-refunded', 'basis']) expect(screen.queryByTestId(`card-refunds-${id}`)).toBeNull();
 });
 
 test("a till's own figures show no Refunds card", () => {

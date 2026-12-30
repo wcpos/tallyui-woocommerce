@@ -41,6 +41,8 @@ export type Period = {
   /** The sum of the orders' discountMinor. */
   discountMinor: number;
   refundedMinor: number; refundedOrders: number;
+  /** The part of refundedMinor / refundedOrders that belongs to orders not counted as sales (refunded, cancelled). */
+  uncountedRefundedMinor: number; uncountedRefundedOrders: number;
   pending: number; rejected: number; splitCount: number;
   /** The cash payments of the refused orders `rejected` counts (unreplaced only): money the drawer still holds. */
   rejectedCashMinor: number;
@@ -99,7 +101,7 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
     const period: Period = {
       count: 0, totalMinor: 0, taxMinor: 0, averageMinor: 0, items: 0,
       medianMinor: 0, largestMinor: null, discountMinor: 0,
-      refundedMinor: 0, refundedOrders: 0,
+      refundedMinor: 0, refundedOrders: 0, uncountedRefundedMinor: 0, uncountedRefundedOrders: 0,
       pending: 0, rejected: 0, rejectedCashMinor: 0, splitCount: 0, byMethod: [], taxRates: [],
       byCashier: [],
     };
@@ -114,6 +116,10 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
       }
       period.refundedMinor += order.refundedMinor;
       if (order.refundedMinor > 0) period.refundedOrders++;
+      if (!order.counted && order.refundedMinor > 0) {
+        period.uncountedRefundedMinor += order.refundedMinor;
+        period.uncountedRefundedOrders++;
+      }
       if (!order.counted) continue;
       const items = order.items;
       period.count++;

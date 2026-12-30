@@ -57,7 +57,7 @@ test('done mode joins store and local sales, retaining local time and cashier an
   const room = salesRoomOf(mergeRoomOrders(store, local, 'done'), { now, currency: 'USD', ...day });
   expect(room.today).toMatchObject({
     count: 4, totalMinor: 21500, taxMinor: 2000,
-    refundedMinor: 6000, refundedOrders: 2,
+    refundedMinor: 6000, refundedOrders: 2, uncountedRefundedMinor: 4000, uncountedRefundedOrders: 1,
     pending: 1, rejected: 1, rejectedCashMinor: 1200,
   });
   expect(room.today.byMethod).toEqual(expect.arrayContaining([
@@ -144,10 +144,10 @@ test("an on-hold or cancelled store order's refund counts in both modes, though 
   };
   const options = { now, currency: 'USD', ...day };
   expect(salesRoomOf(mergeRoomOrders([H, C], [], 'done'), options).today).toMatchObject({
-    count: 0, totalMinor: 0, refundedMinor: 1200, refundedOrders: 2,
+    count: 0, totalMinor: 0, refundedMinor: 1200, refundedOrders: 2, uncountedRefundedMinor: 1200, uncountedRefundedOrders: 2,
   });
   expect(salesRoomOf(mergeRoomOrders([H, C], [], 'all'), options).today).toMatchObject({
-    count: 1, totalMinor: 3000, refundedMinor: 1200, refundedOrders: 2,
+    count: 1, totalMinor: 3000, refundedMinor: 1200, refundedOrders: 2, uncountedRefundedMinor: 700, uncountedRefundedOrders: 1,
   });
 });
 
