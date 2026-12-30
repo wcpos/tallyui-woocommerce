@@ -17,6 +17,8 @@ export type RoomOrder = {
   counted: boolean;
   payments: RoomPayment[]; taxRates: RoomTaxRate[];
   refundedMinor: number;
+  /** The refunds behind refundedMinor, under the store's order number; absent when the order has none. */
+  refunds?: { reference: string; rows: { id: string; amountMinor: number; reason?: string }[] };
 };
 
 export function roomOrdersFromLocal(orders: readonly PosOrder[], replaced: ReadonlySet<string> = replacedOrderIds(orders)): RoomOrder[] {
@@ -64,6 +66,9 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
     })),
     // v2 counts every refund in the period, whatever its order's status (report/sales-figures.ts:63-89).
     refundedMinor: order.refunds.reduce((sum, refund) => sum + refund.amountMinor, 0),
+    ...(order.refunds.length > 0 && { refunds: {
+      reference: order.reference, rows: order.refunds.map(({ id, amountMinor, reason }) => ({ id, amountMinor, reason })),
+    } }),
   };
 }
 

@@ -11,32 +11,32 @@ against TallyUI 3.10 to 3.19 and the monorepo's old `next` lane. Those versions 
 - **How it was read:** from code. Nothing was run and no pixels were compared. Structure, columns, breakpoints and
   controls were read; spacing, colour and motion were not. The last pixel round (12 Nov, TallyUI 3.19.0) scored 8 of
   45 screens as matching, so "looks like" is lower than the figure below.
-- **The pin:** the till pins `@tallyui/*` 4.2.0. The library has moved on since (cash rounding ADR-094, cart hover
-  peek, later removal undo rules); none of that is in the till until a release is bumped.
+- **Since then** rows are updated one by one, each in the PR that changes it; v2 is then read at the monorepo's `next`.
+- **The pin:** the till pins `@tallyui/*` 6.62.0 (30 Dec 2026).
 
-**Where it stands (counted from the table, 30 Dec 2026): 71 of 173 judged rows match (41%); 71 partial, 31 missing, 5 not reached, 3 not planned.** The frame is v2's:
+**Where it stands (counted from the table, 30 Dec 2026): 74 of 175 judged rows match (42%); 71 partial, 30 missing, 3 not reached, 3 not planned.** The frame is v2's:
 rail, sale screen, cash tender, register and browse screens. Most of what a v2 cashier does beyond a plain cash sale
 is not there yet.
 
 ## The ten gaps that most stop it
 
-1. **Payment:** only Cash and a typed card reference. No store gateways, no order-pay webview, no card readers, and
-   the order status is hard-coded.
-2. **No refunds in the till.**
-3. **No real printing:** every print is the browser dialog, saved printers are never used, no drawer kick.
-4. **Every management write is absent:** order edit, re-open and delete; product price and stock edit; customer open
-   and edit; coupon add and edit.
-5. **Orders and customers are fetched online, page by page** (v2 is local-first). Reports cover this device only,
-   count rejected and pending sales, and ignore refunds.
-6. **Tax fidelity:** the cart ignores `tax_display_cart`, itemises the tax by rate (an exempt sale shows one
-   "Tax exempt" row instead), labels a rate by its store name
-   ("Tax n%" when it has none, or shares its percentage with another name); the till's tax and number-format overrides are locked.
-7. **Cart depth:** no line edit dialog, decimal quantities, stock guard, customer address edit, order meta or
-   remove-undo; thin fee, shipping and custom-item forms.
-8. **No store pick, no store switch, no manager approval at close.**
-9. **English is hard-coded; no translations.**
-10. **Safety nets and online legs:** no root reset screen, no plugin-too-old gate, no tab take-over, no online product
-    lookup on search or scan, and carts are never saved to the server.
+Brought up to date from the table on 30 Dec 2026.
+
+1. **Payment:** the tiles follow the store's list, but a card is a typed reference: no per-method fields, no order-pay
+   webview, no card readers, and the order status after payment is hard-coded (rows 95, 96, 102 to 104, 114).
+2. **No refunds in the till** (rows 131, 132); an order refunded in the store shows as refunded.
+3. **No real printing:** every print is the browser dialog, saved printers are never used, no drawer kick (rows 118, 126,
+   128, 129).
+4. **Management writes:** orders and customers can be edited. Missing: re-open and delete an order, product price and
+   the product dialog, coupon add and edit (rows 154, 155, 160, 162, 174, 175).
+5. **Orders and customers are fetched online, page by page** (v2 is local-first).
+6. **Tax fidelity:** what is still open in rows 82 to 84; the till's tax and number-format overrides are locked on purpose
+   (rows 39, 41).
+7. **Cart depth:** no decimal quantities (row 66); line edit without tax status, tax class and the virtual and downloadable
+   switches (row 70).
+8. **No store pick, no store switch, no manager approval at close** (rows 4, 6, 139).
+9. **English is hard-coded; no translations** (row 21).
+10. **Online legs:** no online product lookup on search or scan, and carts are never saved to the server (rows 53, 88).
 
 The order they close in: A, the wiring pass (mount what `@tallyui/*` already has, and bump the pin when a release
 carries cash rounding); B, money correctness; C, refunds; D, payment from the store's descriptors, then readers;
@@ -71,7 +71,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 |---|---|---|---|---|---|---|---|
 | 1 | Connect a store: URL, staged checks, demo button | core/../auth (url input) | W/components/connect-form.tsx | MATCH | – | – | |
 | 2 | Saved sites and WordPress users, re-authenticate, remove | auth sites list | W/components/saved-sites.tsx | MATCH | – | – | |
-| 3 | Cloudflare bot-challenge handling | auth/hooks/bot-challenge.ts | none | MISSING | behaviour | S | A store behind a challenge just fails to connect |
+| 3 | Cloudflare bot-challenge handling | auth/hooks/bot-challenge.ts | W/lib/auth/site.ts:53 | MATCH | – | – | The same `cf-mitigated` header is read; the message names the cause and links to its page. Not tried against a real challenge |
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker. Sites with several Pro stores are not supported yet: orders do not say which store they were sold in, so WCPOS taxes them at the site's base address and they are missing from every store's reports (TallyUI/tallyui#3339; read in the code of plugin 2.0.11, not yet seen on a store). Sites with one store are not affected |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
 | 6 | User sheet: switch store, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store and desktop app are still missing. |
@@ -152,7 +152,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 61 | Scan: local lookup, not found, several matches | use-barcode.ts | L scan/lookup.ts, sale-scan.ts | MATCH | – | – | |
 | 62 | Scan of a variable parent goes to search | use-barcode.ts | L sale-scan.ts | MATCH | – | – | |
 | 63 | Scan of an out-of-stock item | use-barcode.ts | L scanOutcome | MATCH | – | – | Refused only when out-of-stock is hidden and the item cannot be sold; backorder is sellable (#642) |
-| 64 | Scan while a dialog is open | `posSectionActive` | – | UNVISITED | – | – | |
+| 64 | Scan while a dialog is open | `posSectionActive` | W/lib/scan/use-wedge-scanner.ts | MATCH | – | – | As in v2, a scan goes to the till while the till is the open area, a dialog of its own included; a screen that opens over it takes the scans |
 
 ### Cart: lines, fees, shipping, discounts, customer, tax, park
 
@@ -160,18 +160,18 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 |---|---|---|---|---|---|---|---|
 | 65 | Add: increment or new line, split line | pos hooks | L use-sale.ts | MATCH | – | – | |
 | 66 | Decimal quantities | quantity keypad | L/pos/src/order/order-builder.ts:600 | MISSING | money | M | Throws "Quantity must be an integer >= 1" |
-| 67 | Stock guard (overselling) | hooks/stock-guard | W sale-screen.tsx addEntry, setQuantityChecked; lib/stock/conditions.ts | PARTIAL | behaviour | M | Add (tap, chooser, scan) and a quantity raise in the cart guarded with v2's rules and toasts, a missing stock record refused as not loaded; unmet lines listed in a notice (Reduce/Remove) and Checkout refused while any are unmet. Gaps: no line marks, Checkout does not scroll to the first unmet line, the notice sits under the cart head (no slot above the totals), Reduce sets what fits (the line popover cannot be opened from outside), no re-check at tender commit, lines of a reopened store order not judged (the till does not reopen store orders yet) |
-| 68 | Cart columns | cart/cells | W/components/cart-settings.tsx:130 | PARTIAL | look | S | No Subtotal or Actions column and no tax displays on Price, Subtotal or Total (not in the library). Regular price, On sale and column order (Move up / Move down for v2's drag) are mounted since #635 |
+| 67 | Stock guard (overselling) | hooks/stock-guard | W sale-screen.tsx addEntry, setQuantityChecked; lib/stock/conditions.ts | PARTIAL | behaviour | M | Add (tap, chooser, scan) and a quantity raise in the cart guarded with v2's rules and toasts, a missing stock record refused as not loaded; unmet lines listed in a notice (Reduce/Remove) and Checkout refused while any are unmet; the first payment is refused too when the stock has run out since checkout opened, in both payment panes, with the way back to the cart named. Different from v2 on purpose: once the sale holds a payment, later payments are not stopped, because the money already taken must be finished or given back from checkout. Gaps: no line marks, Checkout does not scroll to the first unmet line, the notice sits under the cart head (no slot above the totals), Reduce sets what fits (the line popover cannot be opened from outside), a sale with nothing to pay is not checked again at checkout, lines of a reopened store order not judged (the till does not reopen store orders yet) |
+| 68 | Cart columns | cart/cells | W/components/cart-settings.tsx:130 | PARTIAL | look | S | No Actions column and no tax displays on Price, Subtotal or Total (not in the library). Subtotal, Regular price, On sale and column order (Move up / Move down for v2's drag) are mounted since #635 |
 | 69 | Quantity and price keypads, quick-discount keys | quantity-keypad, quick-discount-keys.tsx | L cart.tsx LinePopover | MATCH | – | – | |
 | 70 | Line edit dialog (name, SKU, regular price, tax status and class, meta) | cells/edit-line-item/form.tsx | L/components/src/sale/line-record-editor.tsx, opened by "Edit" on a cart line | PARTIAL | money | M | Name, SKU and regular price. Tax status, tax class and virtual/downloadable wait for the library's `updateLine`. Meta, categories and the JSON tab are ruled out (30 Nov 2026) |
 | 71 | Line attributes, meta, notes | product-name | L CartLine | PARTIAL | look | S | Attributes and SKU show; meta and line notes not verified |
 | 72 | Remove line with Undo | use-remove-line-item | W/lib/toast/removed-from-cart-toast.ts | PARTIAL | behaviour | S | Undo is mounted since wiring pass 3 (`useSale().removal/restore`, 4.2.0) for product, fee and shipping lines. Once the sale is parked, finished or replaced, Undo says "This item can no longer be put back. Add it again."; v2 puts the line back into the order it left (use-remove-line-item.ts:36-40). v2 re-adds the line at the end through `cart.line.add`, so its stock guard runs again (:75-78); TallyUI puts it back at its old index with no stock check, and a second Undo is refused where v2 quietly replaces the line |
 | 73 | Miscellaneous product | cart/add-misc-product.tsx | W/components/cart-add-menu.tsx | PARTIAL | money | S | No categories: deferred, because a coupon limited to categories would give another discount at the till than in the store (2 Dec 2026). "+ SKU" is mounted since wiring pass 2; "+ Virtual" and "+ Downloadable" show when the store records them (orderCreate 14 and `customLineFacts`) |
 | 74 | Fee: fixed or percent, includes tax, tax class | cart/add-fee.tsx | cart-add-menu.tsx ChargeForm | PARTIAL | money | S | Amount Includes Tax starts in the store's tax mode (v2: on; Desk Q4, ADR-075) and is hidden on a percent fee, which then follows the store's mode (v2 shows it). The % toggle and the switch are mounted since wiring pass 2 |
-| 75 | Shipping: method, amount, tax | cart/add-shipping.tsx | cart-add-menu.tsx | PARTIAL | money | S | Cashiers can pick the store's shipping methods, and a line without a method is sent as `pos` where v2 sends `local_pickup`. Amount Includes Tax starts in the store's tax mode (v2: on). The switch and "No tax" (orderCreate 6) are mounted since wiring pass 2 |
+| 75 | Shipping: method, amount, tax | cart/add-shipping.tsx | cart-add-menu.tsx | PARTIAL | money | S | Cashiers can pick the store's shipping methods, and a line added without a method goes as `local_pickup`, as in v2 (one on a sale parked before 30 Dec 2026 still goes as `pos`). Left: Amount Includes Tax starts in the store's tax mode (v2: on; Desk Q4, ADR-075). The switch and "No tax" (orderCreate 6) are mounted since wiring pass 2 |
 | 76 | Order-level discount | cart/add-discount-sheet.tsx (pos-discount coupon line) | cart-add-menu.tsx | PARTIAL | money | M | A library discount, not v2's server coupon line; reconciliation with Woo totals not traced |
 | 77 | Coupons: apply, validate, remove | cart/add-coupon.tsx | W/components/coupon-entry.tsx | PARTIAL | money | S | Picking from the synced coupons only is v2's own way. Missing: the "New coupon" button beside the picker (needs row 175), and the plugin coupon types the store declares it calculates, which v2 applies online; here every such type is refused. Needs orderCreate 6 |
-| 78 | Per-line coupon discount display | cells/subtotal | – | UNVISITED | – | – | |
+| 78 | Per-line coupon discount display | cells/subtotal | W/lib/sale/cart-settings.ts | MATCH | – | – | v2 draws no discount of its own on a line: its Subtotal column shows the amount before the coupon. Ours does the same (off by default). Its tax display is under row 68 |
 | 79 | Customer search and pick, guest | cart/cart-header.tsx | W/components/customer-picker.tsx | PARTIAL | behaviour | M | Online search only, no local customers: cannot pick offline |
 | 80 | Add customer from the cart | cart/add-customer.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | S | Name, email, phone, company, billing and shipping; no username, password, tax IDs or custom fields. An address typed on a guest's sale is not put in the form, and creating the customer replaces it, as in v2 |
 | 81 | Edit the cart customer's billing and shipping | cart/edit-cart-customer.tsx | W/components/cart-address-dialog.tsx | PARTIAL | money | M | Address of the sale: done, saved as typed, up to 255 characters a part. Tax IDs of the sale: done, added, changed and removed by hand, for a picked customer. Missing: the billing email, tax IDs for a guest. "Also save to customer" writes the profile only while the store still holds the address the till showed; a change made in the same moment on another till can still be overwritten. It writes the tax IDs only when every ID the store holds was seen on this sale. |
@@ -180,7 +180,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 84 | Cart prices incl or excl tax per `tax_display_cart` | product-total.tsx:25, subtotal.tsx:27 | L order-builder.ts:71,233 | PARTIAL | money | M | The store receipt takes `tax_display_cart` since #646. The cart and the built-in receipt show prices in the mode they are entered in, so a store entering excl and displaying incl shows different figures there (`@tallyui/pos` has no display mode apart from the entry mode) |
 | 85 | Tax exempt | edit-order-meta/tax-exempt-row | W/components/order-tax-exempt-row.tsx | MATCH | money | M | A switch in Order details, for a cashier who may edit taxes; it stays on the sale when it is parked. A store whose prices include tax, or whose plugin does not take it, shows no row, except on a sale that is exempt already, so it can be switched off. A press that cannot be taken is refused with the reason, where v2 disables the switch with the reason beforehand. A coupon and an exemption never go together (no store reports that it takes both). The order screens do not show the mark |
 | 86 | Order note | cart/note-row.tsx | W/components/cart-note-row.tsx | MATCH | – | – | |
-| 87 | Order details sheet (hand-over, cashier, currency, custom fields) | cart/order-sheet.tsx | W/components/order-details-sheet.tsx | PARTIAL | behaviour | M | Note, Void, Print, Close only; library `setMeta` unwired |
+| 87 | Order details sheet (hand-over, cashier, currency, custom fields) | cart/order-sheet.tsx | W/components/order-details-sheet.tsx | PARTIAL | behaviour | M | Note, custom fields, Void, Print, Close. Custom fields are locked once a payment has started, and go to stores that take order.create 12. Open: hand-over, cashier, currency |
 | 88 | Save the open order to the server | order-sheet save-to-server | none | MISSING | behaviour | M | Carts are local until checkout |
 | 89 | Park and resume: open-order tabs | cart/tabs.tsx, open-orders-list.tsx | W/components/open-order-tabs.tsx, parked-carts | PARTIAL | behaviour | M | Tabs, ages, new order are there; local to this device, no server pos-open orders |
 | 90 | Void with Undo | use-void-order | W use-void-sale.ts | MATCH | – | – | |
@@ -273,13 +273,13 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No register pill; the cashier pill offers the signed-in cashier, those signed in on this device and any whose chip was pressed in the table; every cashier of the store waits for TallyUI#3568 |
 | 149 | Tap status or customer to filter | cells | orders-table.tsx | MATCH | – | – | |
 | 150 | Open an order | cells/actions.tsx | orders-table.tsx | MATCH | – | – | |
-| 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx:295 | PARTIAL | look | M | View only |
+| 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx | MATCH | – | – | |
 | 152 | Identity line and status badge | orders/edit/view.tsx | order-detail.tsx; order-identity.ts | MATCH | look | S | When, store, cashier and created via. Created via is written as its word, where v2 draws an icon with the word in a tooltip |
-| 153 | View: items, totals, payments, refunds, customer | view.tsx | order-detail.tsx | MATCH | – | – | |
+| 153 | View: items, totals, payments, refunds, customer | view.tsx | order-detail.tsx; order-customer.ts | PARTIAL | money | M | The customer part has the order's own phone, note and addresses, as v2. Missing: the order's tax IDs (the connector does not read them) and v2's Change tender on a payment (`view/sections/change-tender.tsx`; the released plugin 2.0.11 has it, the connector does not) |
 | 154 | Re-open an order into the cart | orders/use-reopen-order.ts | none (refused-order reopen only) | MISSING | behaviour | M | |
 | 155 | Delete an order | view.tsx | none | MISSING | behaviour | S | |
 | 156 | Invoice actions (cancel, send again) | view.tsx | none | MISSING | behaviour | S | |
-| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | order-detail.tsx, order-edit-tab.tsx | PARTIAL | behaviour | L | The status, customer, note, billing and shipping rows are built. The customer and both addresses on unpaid orders are read-only while the sale queue blocks status changes. The order's tax IDs follow the customer. Missing editing tax IDs by hand, currency, cashier, store, sale day and meta. Country and state are typed as codes and there is no "Same as billing": the library's form has neither yet. After such a change the receipt in Orders names the current customer. Limits (#850): a guest's name the till had and did not send, typed again in the Edit tab and then cleared, may still print, and so may any name typed and cleared for a registered customer whose account could not be read; a guest without an email whose addresses were not sent loses the name, possibly with the tax IDs, once an email or company is added. A registered customer without a billing name shows in the till's own Orders row as the shipping recipient (v2's order: billing, shipping, account name). |
+| 157 | Edit an order (status, customer, addresses, note, meta) | orders/edit/form.tsx | order-detail.tsx, order-edit-tab.tsx | PARTIAL | behaviour | L | The status, customer, note, billing and shipping rows are built. The customer and both addresses on unpaid orders are read-only while the sale queue blocks status changes. The order's tax IDs follow the customer. Missing editing tax IDs by hand, currency, cashier, store, sale day and meta. Country and state are picked from a list, as v2; a state the country's list does not have is shown and kept, but picking the same country again clears it (the library's rule). A shipping address that is empty or the same as billing follows it ("Same as billing", "Use a different address"), as v2; one of its own that a billing change makes equal follows from then on (the library's rule). After such a change the receipt in Orders names the current customer. Limits (#850): a guest's name the till had and did not send, typed again in the Edit tab and then cleared, may still print, and so may any name typed and cleared for a registered customer whose account could not be read; a guest without an email whose addresses were not sent loses the name, possibly with the tax IDs, once an email or company is added. A registered customer without a billing name shows in the till's own Orders row as the shipping recipient (v2's order: billing, shipping, account name). |
 | 158 | Per-order sync | view.tsx | order-detail.tsx | MATCH | – | – | |
 
 ### Products, customers, coupons screens
@@ -294,10 +294,10 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 164 | Products variations | display-options.tsx | products-screen.tsx | MATCH | behaviour | S | The strip sits above the table's labels; v2's is under them |
 | 165 | Products filter chips | filter bar | products-screen.tsx | MATCH | – | – | The same pills as the till |
 | 166 | Products search, scan, count | products.tsx | products-screen.tsx | MATCH | – | – | |
-| 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | PARTIAL | look | S | Role, username and date modified remain open because the connector's `Customer` does not carry them. |
+| 167 | Customers columns | initial-settings.json | W/components/customers-screen.tsx | MATCH | – | – | All eleven columns, with v2's defaults |
 | 168 | Customers paging | data-table | customers-screen.tsx; C/customers.ts:120-136 | MATCH | – | – | Loads 20 more near the end of the list; the store's count shows from the first page |
 | 169 | Customers search | local query | customers-screen.tsx | PARTIAL | behaviour | S | Server search; the store sorts by First Name, Last Name, Email and Date Created; ID sorts the loaded rows only (the connector has no sort by ID) |
-| 170 | Open and edit a customer | core/customers/edit/form.tsx | W/components/edit-customer-dialog.tsx | PARTIAL | behaviour | L | Since wiring pass 6 the caret (table) or the row (phone) opens "Edit {name}" in a right sheet with name, email, phone, company, billing and shipping (CustomerEditor, 4.2.0), gated on edit_users. v2 autosaves and has Delete and Sync in the footer; here an explicit Save. No username, role, password, tax ID or custom-field rows, and no permission tooltip on the disabled caret |
+| 170 | Open and edit a customer | core/customers/edit/form.tsx | W/components/edit-customer-dialog.tsx | PARTIAL | behaviour | L | Since wiring pass 6 the caret (table) or the row (phone) opens "Edit {name}" in a right sheet with name, email, phone, company, billing and shipping (CustomerEditor, 4.2.0), gated on edit_users. v2 autosaves and has Delete and Sync in the footer; here an explicit Save. No username, role, password, tax ID or custom-field rows |
 | 171 | Add customer (full form) | core/customers/add.tsx | W/components/add-customer-dialog.tsx | PARTIAL | behaviour | M | Name, email, phone, company, billing and shipping; no username, password, tax IDs or custom fields (v2's add form has no Role) |
 | 172 | Coupons list, columns, sort | core/coupons | W/components/coupons-screen.tsx | MATCH | – | – | |
 | 173 | Coupons filters | coupons/filter-bar.tsx | coupons-screen.tsx | MATCH | – | – | |
@@ -309,10 +309,10 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
 | 176 | Report scope: store, register, cashier | core/reports/scope.tsx | W/components/reports-screen.tsx | PARTIAL | behaviour | L | This device's local sales only |
-| 177 | Report totals | reports/report/summary.ts (net = gross − refunded; status mode) | W/lib/reports/sales-room.ts:66-100, sales-summary.ts:7 | PARTIAL | money | M | Rejected sales are left out, and the store's orders count when completed or processing. Refunds have their own card (row 179), by the day of the order. Open: refunds by the day they were given (TallyUI#3567), and a choice of the statuses that count |
+| 177 | Report totals | reports/report/summary.ts (net = gross − refunded; status mode) | W/lib/reports/sales-room.ts:66-100, sales-summary.ts:7 | PARTIAL | money | M | Rejected sales are left out, and the store's orders count when completed or processing; the Store scope's status chip adds pending and on hold, as v2, and the summary, the tables it changes and their CSV names say so (past v2). Refunds have their own card (row 179), by the day of the order. Open: refunds by the day they were given (TallyUI#3567) |
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands card: the product record has no brand. The Refunds card compares with all orders sold, including refunded and on-hold ones; v2 divides the refunds by the counted sales alone |
-| 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No refunds, brands, registers, stores panels; six order columns |
+| 180 | Report detail tables, CSV, print | reports/panels (11) | W/lib/reports/sales-tables.ts | PARTIAL | behaviour | M | No brands, registers, stores panels; the refunds table has no Time column (the order read does not say when a refund was made); six order columns |
 | 181 | Tax rates viewer | core/tax-rates/rate-table.tsx | W/components/settings/tax-rates-dialog.tsx | MATCH | – | – | the Sync button re-reads the rates; during a sale the new rates wait for the next one |
 
 ## Recorded rulings
@@ -343,7 +343,7 @@ it until the ruling changes.
 ## What the read could not settle
 
 - Look. Structure, columns, breakpoints and controls were read; spacing, colour and motion were not. The only pixel evidence is DEMO-PARITY round 15, eleven days and two major library versions old. A fresh capture round is the only way to put a number on "looks like".
-- Rows 16, 64, 78, 91, 94 were not reached.
+- Rows 16, 91, 94 were not reached.
 - Whether v2's typed product search has a server leg (row 53), and whether v2's till-level tax and currency overrides are per device or synced (rows 39, 41).
 - Whether the library discount reconciles with WooCommerce's server totals (row 76), and whether counting rejected and pending sales in reports is intended (row 177).
 - The arithmetic in row 115 was read, not run: no suite was run for this document.
@@ -351,7 +351,7 @@ it until the ruling changes.
 
 ## Counts
 
-- Counted from the table on 30 Dec 2026. 181 rows: 71 MATCH, 71 PARTIAL, 31 MISSING, 5 UNVISITED, 3 NOT PLANNED. MATCH is 71 of 173 judged, 41%.
-- The 102 open rows by kind: 56 behaviour, 27 money, 19 look (look is under-counted: code shows structure, not pixels).
-- By size: 43 S, 42 M, 17 L.
+- Counted from the table on 30 Dec 2026. 181 rows: 74 MATCH, 71 PARTIAL, 30 MISSING, 3 UNVISITED, 3 NOT PLANNED. MATCH is 74 of 175 judged, 42%.
+- The 101 open rows by kind: 55 behaviour, 28 money, 18 look (look is under-counted: code shows structure, not pixels).
+- By size: 42 S, 42 M, 17 L.
 - The 17 L rows: translations (21), health database (32), mini-apps (36), customer display (43), store gateway tiles (95), order-pay webview (96), smart readers (103), on-device readers (104), real printer output (126), refunds (131), orders on the device (142), order edit (157), product price edit (160), product edit dialog (162), customer open and edit (170), coupon add and edit (175), report scope (176).

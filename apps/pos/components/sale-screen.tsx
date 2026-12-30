@@ -55,7 +55,7 @@ import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
-import { unmetStock } from '../lib/stock/conditions';
+import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
@@ -477,6 +477,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       storeName={props.storeName}
       register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
+      // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
+      openCarts={sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
         ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined, zone) } : undefined}
@@ -510,6 +512,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
+    stockStop={stockStopText(unmet)}
     methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   const syncLine = outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
@@ -543,7 +546,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
             customer={props.customers ? <CartCustomer sale={sale} source={props.customers} onChange={customer => { lateDefault.chose(); assignCustomer(customer); }} orderCreate={orderCreate} storeCountry={storeCountry} save={saveToCustomer} /> : null}
             customers={props.customers ?? null} createCustomersBlockedReason={createCustomersBlockedReason(effective, props.siteHome)}
-            checkout={checkout} chords={cartChords} note={<CartNoteRow note={sale.order.note} onPress={() => setDetailsOpen(true)} />}
+            checkout={checkout} chords={cartChords} note={<CartNoteRow order={sale.order} onPress={() => setDetailsOpen(true)} />}
             position={viewState.position} onPositionChange={position => setViewState({ ...viewState, position })}
             // v2 cart/tabs.tsx: the count toggles the list (:352); a tab press (:280-284) and + (:438-445) close it.
             openOrders={<OpenOrderTabs parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
@@ -554,7 +557,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}
             note={sale.order.note} onNoteChange={sale.setNote} onVoid={voidOffered ? voiding.voidSale : undefined}
             onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined}
-            taxExempt={{ sale, canEdit: selling.canEditTaxes }} />
+            taxExempt={{ sale, canEdit: selling.canEditTaxes }} customFields={{ sale, orderCreate }} />
           <OpenSaleReceipt open={billOpen} onClose={() => setBillOpen(false)} side={viewState.position} order={sale.order}
             config={{ storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined }} />
         </>

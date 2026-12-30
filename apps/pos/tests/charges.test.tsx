@@ -120,7 +120,7 @@ test('sells a fee, a shipping charge and a custom item and pushes them to WooCom
       meta_data: [{ key: '_woocommerce_pos_data', value: JSON.stringify({ price: '3.00', regular_price: '3.00', tax_status: 'none' }) }] },
   ]);
   expect(payload.fee_lines).toEqual([{ name: 'Bag', total: '0.20', tax_status: 'taxable', tax_class: '' }]);
-  expect(payload.shipping_lines).toEqual([{ method_id: 'pos', method_title: 'Delivery', total: '5.00' }]);
+  expect(payload.shipping_lines).toEqual([{ method_id: 'local_pickup', method_title: 'Delivery', total: '5.00' }]);
 }, 20_000);
 
 test('pushes a percent fee and a custom item SKU to WooCommerce', async () => {
@@ -251,7 +251,7 @@ test('pushes inclusive shipping as net and includes its tax in the receipt total
   await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
   expect(posts()).toHaveLength(1);
   const payload = JSON.parse(String(posts()[0][1]?.body)).payload;
-  expect(payload.shipping_lines).toEqual([{ method_id: 'pos', method_title: 'Delivery', total: '5.00' }]);
+  expect(payload.shipping_lines).toEqual([{ method_id: 'local_pickup', method_title: 'Delivery', total: '5.00' }]);
 }, 20_000);
 
 test('a store without order_create_v5 sells on the v3 fallback: no charges, one cash payment, no fee or shipping lines', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RxCollection } from 'rxdb';
 import type { PosOrder } from '@tallyui/pos';
 import { formatStoreMoney, plainMoney, type StoreMoney } from '../money/store-money';
@@ -28,15 +28,18 @@ export function cashierSalesTotal(
   return { count: sales.length, totalMinor: sales.reduce((sum, order) => sum + order.totalMinor, 0) };
 }
 
-/** Live total of this cashier's sales today (the store's day, or the device's without a zone: fixed at mount, made again only when the zone changes).
+const eachMinute = (onTick: () => void) => {
+  const id = setInterval(onTick, 60_000);
+  return () => clearInterval(id);
+};
+
+/** Live total of this cashier's sales today: the store's day, or the device's without a zone, read again once a minute and when the zone changes,
+ * so the figures move on at midnight. Only a new day or zone reads the orders again.
  * Called at the sheet's top level so sales are counted while closed (v2 user-sheet.tsx:496). */
 export function useCashierSalesToday(orders: RxCollection<PosOrder> | null | undefined, cashierRef: string, currency: string, zone?: string): SalesTotal {
-  const range = useMemo(() => {
-    const now = new Date();
-    if (!zone) return dayRange(now);
-    const day = storeDay(now, zone);
-    return rangeBounds({ from: day, to: day }, zone);
-  }, [zone]);
+  const readDay = () => storeDay(new Date(), zone);
+  const day = useSyncExternalStore(eachMinute, readDay, readDay);
+  const range = useMemo(() => zone ? rangeBounds({ from: day, to: day }, zone) : dayRange(new Date()), [day, zone]);
   const [total, setTotal] = useState<SalesTotal>({ count: 0, totalMinor: 0 });
   useEffect(() => {
     if (!orders) return;

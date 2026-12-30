@@ -225,9 +225,11 @@ test('row 4: reload after payout', async () => {
   await openPage({ multiplePayments: true });
   await screen.findByTestId('cart-restored');
   click('cart-checkout');
-  await screen.findByTestId(/^checkout-remove-leg-/);
-  remove();
-  await check(400, [400]);
+  fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
+  expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
+  expect(screen.queryByTestId(/^checkout-remove-leg-/)).toBeNull();
+  // The payout is the record: no void row (#939).
+  await check(400, [400], false, true);
 });
 
 test.each([[5, 'write failure', EARLIER_CASH_NOT_RECORDED], [6, 'still open', EARLIER_CASH_STILL_OPEN],
