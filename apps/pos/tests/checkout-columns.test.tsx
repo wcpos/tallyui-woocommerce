@@ -1,4 +1,5 @@
 import { setLineQuantity } from './cart-line-helpers';
+import { classesOf } from './classes-of';
 import { noTaxSettings } from './fixtures/store-settings';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -153,6 +154,17 @@ test.each([true, false])('3. the cart column shows No payments yet and the Total
   expect(cart().getByTestId('checkout-ledger-empty').textContent).toBe('No payments yet');
   expect(cart().getByTestId('checkout-order-total').textContent).toBe('$10.00');
   expect(follows(cart().getByTestId('checkout-order-lines'), cart().getByTestId('checkout-ledger-pane'))).toBe(true);
+}, 20_000);
+
+test("907: the ledger scrolls in its own area under the order's lines, which keep a least height", async () => {
+  await checkout();
+  const scroll = cart().getByTestId('checkout-ledger-scroll');
+  expect(within(scroll).getByTestId('checkout-ledger-pane')).not.toBeNull();
+  expect(within(scroll).queryByTestId('checkout-order-lines')).toBeNull();
+  // jsdom has no layout, so only the rules that make the heights are read here; the heights are measured in a browser.
+  expect(classesOf('checkout-order-lines')).toContain('min-h-40');
+  const { flexGrow, flexShrink } = getComputedStyle(scroll);
+  expect([flexGrow, flexShrink]).toEqual(['0', '1']);
 }, 20_000);
 
 test('3. after one leg the cart column shows the leg, then Total, Paid and Remaining', async () => {

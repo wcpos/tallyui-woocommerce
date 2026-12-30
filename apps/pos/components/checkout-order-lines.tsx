@@ -60,7 +60,7 @@ export function CheckoutOrderLines({ order, picker, methods }: {
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? '';
-  return <ScrollView testID="checkout-order-lines" className="min-h-0 flex-1">
+  return <ScrollView testID="checkout-order-lines" className="min-h-40 flex-1">
     {order.lineItems.map((line, index) => {
       const units = pickableUnits(picker, line, order.display.lines.find(entry => entry.lineId === line.id)?.amountMinor ?? 0);
       const picked = units > 0 && (picker?.picked[line.id] ?? 0) > 0;
