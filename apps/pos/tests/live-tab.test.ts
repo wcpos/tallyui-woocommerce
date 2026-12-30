@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { createTillTab, type TillTabOptions } from '../lib/live-tab';
-import type { HoldReason } from '../lib/till-hold';
+import { holdTill, type HoldReason } from '../lib/till-hold';
 
 const LOCK = 'tally-live-tab:till';
 type Waiting = { grant(): void };
@@ -87,7 +87,9 @@ function browser() {
     const log: string[] = [];
     const close = vi.fn(async () => { log.push('close'); });
     const reload = vi.fn();
-    const tab = createTillTab({ locks, createChannel, events, close, reload, heldFor: () => undefined, ...options });
+    const tab = createTillTab({
+      locks, createChannel, events, close, reload, heldFor: () => undefined, onPaymentHold: () => {}, ...options,
+    });
     tab.subscribe(() => { log.push(tab.getState()); });
     const page = (type: 'pagehide' | 'pageshow' | 'visibilitychange', persisted = false) => {
       events.dispatchEvent(Object.defineProperty(new Event(type), 'persisted', { value: persisted }));
@@ -122,18 +124,51 @@ async function threeTabs(optionsFor: (createChannel: CreateChannel) => TillTabOp
 
 const statesOf = (tabs: readonly { getState(): string }[]) => tabs.map(tab => tab.getState());
 
-/** The first tab's page is hidden or shown once for each of `holds`. Then it falls silent, and the second one asks. */
-async function askASilentTab(holds: (HoldReason | undefined)[]) {
+type Tab = ReturnType<ReturnType<typeof browser>['openTab']>;
+
+/** The first tab does `before`. Then it falls silent for good, and the second one asks. */
+async function askSilentAfter(before: (one: Tab) => void | Promise<void>, first: TillTabOptions) {
   const { createChannel, openTab } = browser();
-  let held: HoldReason | undefined;
   let silent = false;
-  const one = openTab({ heldFor: () => held, createChannel: through(createChannel, { lost: () => silent }) });
+  const one = openTab({ ...first, createChannel: through(createChannel, { lost: () => silent }) });
   const two = openTab();
   for (const tab of [one, two]) { tab.start(); await settle(); }
-  for (const reason of holds) { held = reason; one.page('visibilitychange'); await settle(); }
+  await before(one);
+  await settle();
   silent = true;
   two.takeOver();
   return { one, two };
+}
+
+/** The first tab is held for each of `holds` in turn before it falls silent. */
+function askASilentTab(holds: (HoldReason | undefined)[]) {
+  let held: HoldReason | undefined;
+  let changed = () => {};
+  return askSilentAfter(async () => {
+    for (const reason of holds) { held = reason; changed(); await settle(); }
+  }, { heldFor: () => held, onPaymentHold: listener => { changed = listener; } });
+}
+
+/** Leaves both options out: the tab listens to the holds of till-hold.ts itself. */
+const REAL_HOLDS: TillTabOptions = { heldFor: undefined, onPaymentHold: undefined };
+
+/** A hold of till-hold.ts, which ends with the test at the latest. */
+function hold(reason: HoldReason) {
+  const release = holdTill(reason);
+  onTestFinished(release);
+  return release;
+}
+
+/** Locks for a tab that finds the till free when it starts, and taken by `take` when its library asks. */
+function takenMeanwhile(locks: NonNullable<TillTabOptions['locks']>, take: () => Promise<void>) {
+  let first = true;
+  return {
+    async request(name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) {
+      const answer = await locks.request(name, options, callback);
+      if (name === LOCK && first) { first = false; await take(); }
+      return answer;
+    },
+  } as TillTabOptions['locks'];
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -556,19 +591,87 @@ test.each<[string, (HoldReason | undefined)[]]>([
   expect(two.getState()).toBe('blocked');
 });
 
-test('a page hidden and shown at once during a payment leaves no lock behind', async () => {
+test.each<[string, (one: Tab) => void]>([
+  ['in a tab that stays visible', () => { hold('payment'); }],
+  ['in a tab that is hidden already', one => { one.page('visibilitychange'); hold('payment'); }],
+  ['next to one that has ended', () => { const end = hold('payment'); hold('payment'); end(); }],
+])('a payment %s is waited for when the tab falls silent', async (_name, pay) => {
+  const { two } = await askSilentAfter(pay, REAL_HOLDS);
+  for (const ms of [10_000, 50_000]) {
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(two.log).not.toContain('blocked');
+    expect(two.getState()).toBe('taking');
+    expect(two.getWaitingFor()).toBe('payment');
+  }
+});
+
+test.each<[string, () => Promise<void>]>([
+  ['a payment that ended', async () => { const end = hold('payment'); await settle(); end(); }],
+  ['only a write', async () => { hold('write'); }],
+])('a tab that falls silent after %s is called silent after 3 seconds', async (_name, before) => {
+  const { two } = await askSilentAfter(before, REAL_HOLDS);
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(two.log).toEqual(['held', 'taking']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(two.getState()).toBe('blocked');
+});
+
+test.each<[string, () => Promise<void>]>([
+  ['begins and ends twice in one go', async () => { hold('payment')(); hold('payment')(); }],
+  ['is held twice at once', async () => {
+    const ends = [hold('payment'), hold('payment')];
+    await settle();
+    for (const end of ends) end();
+  }],
+])('a payment that %s leaves no lock behind', async (_name, pay) => {
   const { locks, openTab } = browser();
-  let held: HoldReason | undefined = 'payment';
-  const tab = openTab({ heldFor: () => held });
+  const tab = openTab(REAL_HOLDS);
   tab.start();
   await settle();
-  tab.page('visibilitychange');
-  tab.page('visibilitychange');
-  await settle();
-  held = undefined;
-  tab.page('visibilitychange');
+  await pay();
   await settle();
   expect(await locks.request(`${LOCK}:payment`, { ifAvailable: true }, lock => lock !== null)).toBe(true);
+});
+
+test('a tab that loses the till while it opens asks the cashier, and may take it over', async () => {
+  const { locks, openTab } = browser();
+  const [closing, other] = [openTab(), openTab()];
+  for (const tab of [closing, other]) { tab.start(); await settle(); }
+  closing.page('pagehide');
+  await settle();
+  const tab = openTab({ locks: takenMeanwhile(locks!, () => new Promise(done => {
+    other.subscribe(() => { if (other.getState() === 'live') done(); });
+    other.takeOver();
+  })) });
+  tab.start();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(tab.log).toEqual(['held']);
+  expect(other.log).toEqual(['held', 'taking', 'live']);
+  expect(other.close).not.toHaveBeenCalled();
+  tab.takeOver();
+  await settle();
+  expect(tab.log).toEqual(['held', 'taking', 'live']);
+  expect(other.getState()).toBe('parked');
+});
+
+test('an answer meant for another tab changes nothing while this one opens', async () => {
+  const { locks, createChannel, openTab } = browser();
+  const tab = openTab({ locks: takenMeanwhile(locks!, () => new Promise(done => {
+    void locks!.request(LOCK, {}, () => { done(); return new Promise(() => {}); });
+  })) });
+  tab.start();
+  await settle();
+  const other = createChannel(`${LOCK}:wait`);
+  const heard = vi.fn();
+  other.onmessage = heard;
+  other.postMessage({ type: 'still', id: 'of another tab', holder: 1 });
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(tab.getState()).toBe('checking');
+  expect(tab.log).toEqual([]);
+  expect(heard).not.toHaveBeenCalled();
+  // It still asks: nobody answers it.
+  await vi.advanceTimersByTimeAsync(1);
+  expect(tab.log).toEqual(['blocked']);
 });
 
 test.each(['held', 'parked'] as const)('a channel the browser refuses leaves a %s tab free to ask again', async before => {

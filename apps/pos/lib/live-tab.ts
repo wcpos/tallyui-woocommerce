@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { startLiveTab, type LiveTabHandle, type LiveTabOptions, type LiveTabState } from '@tallyui/database';
 import { closeAppStorage } from './app-storage';
-import { heldFor as tillHeldFor, type HoldReason } from './till-hold';
+import { heldFor as tillHeldFor, onPaymentHold as onTillPaymentHold, type HoldReason } from './till-hold';
 
 export type TillTabState = 'checking' | 'held' | 'taking' | 'live' | 'leaving' | 'parked' | 'blocked';
 
@@ -16,6 +16,7 @@ export interface TillTab {
 
 export interface TillTabOptions extends Pick<LiveTabOptions, 'locks' | 'createChannel' | 'events'> {
   heldFor?: () => HoldReason | undefined;
+  onPaymentHold?: (changed: () => void) => void;
   close?: () => Promise<void>;
   reload?: () => void;
 }
@@ -71,6 +72,7 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
       locks = globalThis.navigator?.locks, events = globalThis,
       createChannel = (name: string) => new BroadcastChannel(name) as unknown as Channel,
       close = closeAppStorage, reload = () => globalThis.location?.reload(), heldFor = tillHeldFor,
+      onPaymentHold = onTillPaymentHold,
     } = options;
     // Native and jsdom have no Web Locks, and one window.
     if (!locks) { set('live'); return; }
@@ -94,6 +96,8 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
     channel.onmessage = ({ data }) => {
       const { type, reason, id, holder: to } = (data ?? {}) as Record<string, unknown>;
       if (type === 'yes' && to === holder) wire?.onmessage?.({ data: { type: 'handover-request', id } });
+      // Another tab got the till while this one was still opening.
+      if (state === 'checking' && type === 'still' && id === askedId) giveUp();
       if ((state !== 'taking' && state !== 'blocked') || reloading) return;
       if (type === 'live') giveUp();
       else if (type === 'still' && id === askedId) channel.postMessage({ type: 'yes', id, holder: to });
@@ -125,9 +129,9 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
       void close();
     });
 
-    // A hidden page may stop running in the middle of a payment. Its lock still tells the others.
+    // A tab may stop answering in the middle of a payment. Its lock still tells the others.
     let endPayment = () => {};
-    events.addEventListener('visibilitychange', () => {
+    onPaymentHold(() => {
       endPayment();
       if (heldFor() !== 'payment') return;
       const ended = new Promise<void>(resolve => { endPayment = resolve; });
