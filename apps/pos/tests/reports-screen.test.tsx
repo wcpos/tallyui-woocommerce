@@ -1827,6 +1827,34 @@ test("Store scope counts the store's POS orders once the read lands, as v2 does"
   await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
 }, 20_000);
 
+test('the Refunds card opens its table from the store orders, exports it, and closes it when the scope leaves the store', async () => {
+  const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [storeOrder({
+    id: '900', reference: '1042', totalMinor: 2500, refunds: [{ id: 'r1', amountMinor: 500, reason: 'Broken' }],
+  })], hasMore: false, total: 1 }));
+  await setup({ connector: storeConnector(listOrders) });
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:refunds-test');
+    static revokeObjectURL = vi.fn();
+  });
+  const anchors: HTMLAnchorElement[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { anchors.push(this); });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  const table = within(await screen.findByTestId('sales-table'));
+  expect(text('sales-table-scope')).toBe(`Today · ${stores[0].name}`);
+  for (const cell of ['#1042', 'Broken', '$5.00']) expect(table.getByTestId('sales-table-row-store:900:r1').textContent).toContain(cell);
+  expect(text('sales-table-total')).toContain(text('card-refunds-figure'));
+  fireEvent.click(table.getByTestId('sales-table-export'));
+  const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+  expect(await blob.text()).toBe('"Order","Reason","Amount"\r\n"#1042","Broken","$5.00"\r\n"Refunded","","$5.00"');
+  expect(anchors[0].download).toMatch(/^sales-refunds-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+  // A till's own sales know no refunds: the table goes with its card, and does not come back with it.
+  await choose('scope', 'till');
+  await waitFor(() => expect(screen.queryByTestId('sales-table')).toBeNull());
+  await choose('scope', 'store');
+  await screen.findByTestId('card-refunds-open');
+  expect(screen.queryByTestId('sales-table')).toBeNull();
+}, 20_000);
+
 test('under Store scope a refused sale replaced after the shown period is not "Not accepted" in that period', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 9, 6, 14, 30));

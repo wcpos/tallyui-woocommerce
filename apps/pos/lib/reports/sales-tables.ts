@@ -3,6 +3,7 @@ import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
 import type { CategoryFigures } from './category-figures';
 import type { ProductFigure } from './product-figures';
+import type { RoomOrder } from './room-orders';
 import { zoneParts } from '../time/store-zone';
 import { inStoreRange, type Period } from './sales-room';
 
@@ -103,6 +104,28 @@ export function ordersTable(
     total: ['Counted', '', '', '', format(sum), ''],
     // v2 panel.tsx:254-259 `reports.orders_counted`, and `reports.orders_counted_left_out` when any is left out.
     status: `${counted.length} of ${today.length} counted${counted.length < today.length ? ' · the numbers follow' : ''}`,
+  };
+}
+
+/** v2 panels/specs.ts:380: a row per refund the Refunds card counts, whatever its order's status. v2's Time is left out:
+ *  the store's order read does not say when a refund was made. */
+export function refundsTable(orders: readonly RoomOrder[],
+  { range, currency, money, zone }: { range: DayRange; currency: string; money: (minor: number) => string | undefined; zone?: string }): SalesTable {
+  const format = (minor: number) => money(minor) ?? '';
+  const refunds = orders.filter(order => order.currency === currency && inStoreRange(order.at, range, zone))
+    .sort((a, b) => b.at.getTime() - a.at.getTime() || a.key.localeCompare(b.key))
+    .flatMap(({ key, refunds }) => refunds?.rows.map(row => ({ ...row, key: `${key}:${row.id}`, reference: refunds.reference })) ?? [])
+    // A refund of nothing (to put stock back, say) is no refund to the card (sales-room.ts), so it is no row here.
+    .filter(refund => refund.amountMinor !== 0);
+  const sum = format(refunds.reduce((total, refund) => total + refund.amountMinor, 0));
+  return {
+    title: 'Refunds',
+    empty: 'No refunds in this period',
+    head: ['Order', 'Reason', 'Amount'],
+    align: ['left', 'left', 'right'],
+    rows: refunds.map(({ key, reference, reason, amountMinor }) => ({ key, cells: [`#${reference}`, reason || '—', format(amountMinor)] })),
+    total: ['Refunded', '', sum],
+    status: `${refunds.length} ${refunds.length === 1 ? 'refund' : 'refunds'} · ${sum}`,
   };
 }
 
