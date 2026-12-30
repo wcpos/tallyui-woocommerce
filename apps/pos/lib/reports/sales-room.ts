@@ -41,7 +41,7 @@ export type Period = {
   /** The sum of the orders' discountMinor. */
   discountMinor: number;
   refundedMinor: number; refundedOrders: number;
-  /** The part of refundedMinor / refundedOrders that belongs to orders not counted as sales (refunded, cancelled). */
+  /** The part of refundedMinor / refundedOrders that belongs to orders not counted as sales (refunded, cancelled, on hold). */
   uncountedRefundedMinor: number; uncountedRefundedOrders: number;
   pending: number; rejected: number; splitCount: number;
   /** The cash payments of the refused orders `rejected` counts (unreplaced only): money the drawer still holds. */
