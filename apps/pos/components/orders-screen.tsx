@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@tallyui/components';
-import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
+import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text } from '@tallyui/components';
 import { type PaymentMethodDescriptor, type StoreOrder, type SyncContext } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
@@ -12,7 +12,7 @@ import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
-import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, storeOrderSort, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, storeOrderSort, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
 import { DEFAULT_ORDERS_SORT, sortableOrderFields, type OrdersSort } from '../lib/orders/order-days';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { refreshBuyer } from '../lib/orders/store-buyer';
