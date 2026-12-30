@@ -56,6 +56,7 @@ import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { unmetStock } from '../lib/stock/conditions';
+import { holdTill } from '../lib/till-hold';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -211,6 +212,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   });
   const saleRef = useRef(sale);
   saleRef.current = sale;
+  // Another tab gets the till only after the payment: money taken may be stored nowhere yet. A layout effect, so that no
+  // other tab's request comes between the render and the hold. A cancelled payment stays on the order as voided: it holds nothing.
+  const paying = sale.saving || sale.stage.kind === 'tender' || (sale.stage.kind === 'cart' && sale.order.payments.some(p => legStatus(p) !== 'voided'));
+  useLayoutEffect(() => paying ? holdTill('payment') : undefined, [paying]);
   const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
     canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
   const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
