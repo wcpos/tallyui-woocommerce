@@ -183,7 +183,9 @@ test('S8: without edit_product a variation is text with the reason, and its pare
   expect(cell(104).queryByTestId('product-manage-stock')).toBeNull();
   expect(cell(104).getByTestId('product-stock-quantity-104').textContent).toBe('10');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-  fireEvent.pointerEnter(cell(104).getByTestId('product-stock-trigger-104'));
+  const trigger = cell(104).getByTestId('product-stock-trigger-104');
+  expect(trigger.getAttribute('tabindex')).toBe('-1');
+  fireEvent.pointerEnter(trigger);
   act(() => { vi.advanceTimersByTime(700); });
   expect(screen.getByRole('tooltip').textContent).toBe(EDIT_PRODUCTS_DENIED);
 });

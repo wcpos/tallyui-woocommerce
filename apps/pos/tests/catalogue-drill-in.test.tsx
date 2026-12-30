@@ -365,7 +365,10 @@ test('while drilled in, a dimmed chip shows v2\'s tooltip on hover; an undimmed 
   const chips = ['filter-pill-on_sale', 'filter-pill-categories', 'filter-pill-tags', 'quick-filter-sale'];
   for (const chip of chips) expect(hovered(chip)).toBeNull();
   drillIn();
-  for (const chip of chips) expect(hovered(chip)).toBe('A product filter; not used inside a product’s variations.');
+  for (const chip of chips) {
+    expect(screen.getByTestId(chip).parentElement!.getAttribute('tabindex')).toBe('-1');
+    expect(hovered(chip)).toBe('A product filter; not used inside a product’s variations.');
+  }
   expect(hovered('filter-pill-stock_status')).toBeNull();
   fireEvent.click(screen.getByTestId('drill-back'));
   for (const chip of chips) expect(hovered(chip)).toBeNull();

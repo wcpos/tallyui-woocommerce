@@ -504,6 +504,21 @@ test('six heads can be pressed, Date Paid cannot', () => {
   expect(screen.getByTestId('orders-head-date_created_gmt').contains(screen.getByTestId('orders-resize-date_created_gmt'))).toBe(true);
 });
 
+// Each head by its label with its own attribute; the last one, over the open button, has no label.
+const headSorts = () => screen.getAllByRole('columnheader').map(head => [head.getAttribute('aria-label') ?? head.textContent, head.getAttribute('aria-sort')]);
+
+test('each head that can be pressed tells its sort, and no other head has aria-sort', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts} sort={{ field: 'total', direction: 'desc' }} onSort={vi.fn()} onOpen={vi.fn()}
+    now={() => now} visible={['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total']} />);
+  expect(headSorts()).toEqual([['Status', 'none'], ['Order Number', 'none'], ['Customer', 'none'], ['Date Created', 'none'], ['Date paid', null],
+    ['Created Via', null], ['Cashier', null], ['Payment Method', 'none'], ['Total', 'descending'], ['', null]]);
+});
+
+test('where the store does not sort by date, the Date Created head reads descending', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} now={() => now} visible={['number', 'date_created_gmt', 'total']} />);
+  expect(headSorts()).toEqual([['Order Number', null], ['Date Created', 'descending'], ['Total', null], ['', null]]);
+});
+
 test.each(['asc', 'desc'])('a head with only one direction stays plain (%s)', only => {
   render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key, direction }) => key !== 'total' || direction === only)}
     onSort={vi.fn()} onOpen={vi.fn()} now={() => now} />);
