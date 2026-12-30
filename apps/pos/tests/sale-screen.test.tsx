@@ -599,7 +599,7 @@ test('81c row 6: without a typed address the blank sale takes the default custom
 
 test('#913 rows 13 and 14: a default customer that arrives while a sale without products has a note waits until the note is emptied', () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
-  const view = render(<SaleScreen {...props} />);
+  const view = render(<SaleScreen {...props} {...taxed} />);
   const writeNote = (value: string) => {
     fireEvent.change(screen.getByLabelText('Customer note'), { target: { value } });
     fireEvent.click(screen.getByTestId('order-details-close'));
@@ -612,7 +612,7 @@ test('#913 rows 13 and 14: a default customer that arrives while a sale without 
   expect(queryCartItem('Espresso')).toBeNull();
   expect(screen.getByTestId('cart-note-row').textContent).toBe('Leave at the door');
   expect(customerChip()).toBe('Customer: Guest');
-  view.rerender(<SaleScreen {...props} defaultCustomer={american} />);
+  view.rerender(<SaleScreen {...props} {...taxed} defaultCustomer={american} />);
   expect(screen.getByTestId('cart-note-row').textContent).toBe('Leave at the door');
   expect(customerChip()).toBe('Customer: Guest');
   fireEvent.click(screen.getByTestId('cart-note-row'));
