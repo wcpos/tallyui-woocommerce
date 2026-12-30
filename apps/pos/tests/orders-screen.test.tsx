@@ -1098,6 +1098,39 @@ test('five pages in a row without a new order stop the list, and Try again asks 
   expect(screen.getByTestId('orders-history-retry')).not.toBeNull();
 });
 
+test('a page with a new order starts the count of five again', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 5 ? { orders: storeOrders('901'), total: 26, hasMore: true }
+    : page === 10 ? lastPage : blankPage());
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5]);
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  measure(600, 300); // The new row does not fill the list, so its end is reached.
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902']);
+});
+
+// Typed after three blank pages, not after five: a count carried on from five stops at ten, the search's fifth page all the same.
+test('a new search counts its own pages without a new order', async () => {
+  const fifth = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>(async (page, query) => !query && page === 4 ? new Promise<StoreOrderPage>(() => {})
+    : query && page === 5 ? fifth.promise : blankPage());
+  await setup(sendApplied, { list }, false);
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([[1], [2], [3], [4]]));
+  fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: 'q' } });
+  const searched = [[1, 'q'], [2, 'q'], [3, 'q'], [4, 'q'], [5, 'q']];
+  await vi.waitFor(() => expect(list.mock.calls.slice(4)).toEqual(searched));
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  await fifth.resolve(blankPage());
+  expect(await screen.findByText("Store orders couldn't be loaded.")).not.toBeNull();
+  await scrollEnds();
+  expect(list.mock.calls.slice(4)).toEqual(searched);
+});
+
 test('a page nobody can read inside a sorted list whose total holds does not bring the note', async () => {
   saveTotalSort();
   const list = vi.fn<OrderHistorySource['list']>(async page => page === 1 ? { orders: storeOrders('901'), total: 1, hasMore: true }
