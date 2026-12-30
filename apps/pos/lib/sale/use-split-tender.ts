@@ -13,7 +13,7 @@ export const paymentTitle = (methods: readonly PaymentMethodDescriptor[], leg: P
 
 /**
  * The amount on the line of cash nobody typed, of a method the pane offers; it can differ from the one held. Else undefined. As in
- * @tallyui/components 6.61.0 src/sale/tender-pane.tsx:430-457, for its `sendKey` (:689-696). The till's cash rounding is off.
+ * @tallyui/components 6.62.0 src/sale/tender-pane.tsx:477-504, for its `sendKey` (:741-747). The till's cash rounding is off.
  */
 export function untouchedCashMinor(order: ReturnType<typeof useSale>['order'], state: TenderState, methods: readonly PaymentMethodDescriptor[]): number | undefined {
   const method = methods.find(m => m.id === state.methodId && m.capture.mode === 'manual' && !m.unavailable);

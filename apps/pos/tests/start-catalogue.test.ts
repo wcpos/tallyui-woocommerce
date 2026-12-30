@@ -151,6 +151,7 @@ test.each([
 });
 
 // TallyUI 3.10.0: order.create 5 needs order_create_v5 in /status; 6 also needs /site to report WCPOS 1.9.0 or later, which gates coupons; order_payments_list alone gives split payments.
+// 6.62.0: a WCPOS 2.0 store gives them by its version, while it keeps as many price decimals as its currency has.
 test.each([
   { advertised: [], site: '404', siteResponse: new Response(null, { status: 404 }), orderCreate: 3, multiplePayments: false, coupons: false },
   { advertised: [], site: '1.10.19', siteResponse: Response.json({ wcpos_version: '1.10.19' }), orderCreate: 3, multiplePayments: false, coupons: true },
@@ -160,6 +161,7 @@ test.each([
   { advertised: ['order_create_v5', 'order_payments_list'], site: 'none', orderCreate: 5, multiplePayments: true, coupons: false },
   { advertised: ['order_create_v5'], site: '1.10.20', siteResponse: Response.json({ wcpos_version: '1.10.20' }), orderCreate: 8, multiplePayments: false, coupons: true },
   { advertised: ['order_create_v5'], site: '1.8.9', siteResponse: Response.json({ wcpos_version: '1.8.9' }), orderCreate: 5, multiplePayments: false, coupons: false },
+  { advertised: [], site: '2.0.11', siteResponse: Response.json({ wcpos_version: '2.0.11' }), orderCreate: 14, multiplePayments: true, coupons: true },
 ])('reads order.create $orderCreate and coupons $coupons from status $advertised and site $site', async ({ advertised, siteResponse, orderCreate, multiplePayments, coupons }) => {
   vi.stubGlobal('fetch', fakeStore({ advertised, site: siteResponse }));
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });

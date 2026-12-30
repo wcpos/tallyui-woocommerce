@@ -42,7 +42,7 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
     const replaced = filledId.current !== undefined ? filledId.current !== sale.order.id
       : !!restoreSteps.current && sale.order.lineItems.length > 0 && steppedId.current !== sale.order.id;
     if (!restoreSteps.current && sale.order.lineItems.length) {
-      // newSale() was refused, which it says only in sale.error: the open sale still has its lines and must get no others.
+      // newSale() was refused, with the sentence it returns and sale.error holds: the open sale still has its lines and must get no others.
       end();
       restoreResolve.current?.({ restored: false, message: `The sale could not be resumed: ${sale.error ?? 'the open sale could not be left.'}` });
       return;

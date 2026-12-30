@@ -139,6 +139,10 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
               })}
             </Fragment>)}
           </>}
+          {/* Information only: no sum above reads these. */}
+          {'taken_outside_session' in report && report.taken_outside_session?.map(row => term(`outside-session-${row.payment_id}`, row.name, row.amount_display, {
+            suffix: `${row.method_name} · ${row.taken_at.datetime} · ${row.note}`,
+          }))}
           <Text className="border-b border-border px-2.5 pb-1 pt-3 text-xs font-medium text-muted-foreground">Session</Text>
           {report.breakdowns.cashiers.length > 0 && term('term-cashiers', 'Cashiers', report.breakdowns.cashiers.map(c => String(c.name)).join(' · '), { nonMoney: true })}
           {typeof transaction_count === 'number' && term('term-sales', 'Sales', String(transaction_count) + (blind ? '' : ` · ${money(settled.period_sales_total_minor)}`), { nonMoney: true })}
