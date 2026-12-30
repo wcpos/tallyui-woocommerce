@@ -32,6 +32,7 @@ import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
+import { useCorrectedDrafts } from '../lib/sale/use-corrected-drafts';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
@@ -194,7 +195,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // Adding or removing a coupon also takes the cashier's permission; an applied one shows and counts without it.
   const couponsAllowed = couponsOffered && selling.canApplyCoupons;
   // The library keeps the open sale here through a page change or a reload.
-  const draftCollection = outboxOrders?.database.collections.drafts;
+  const draftCollection = useCorrectedDrafts(outboxOrders);
   // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
   const [filling, setFilling] = useState(false);
   const lateDefault = useLateDefault(props.defaultCustomer);

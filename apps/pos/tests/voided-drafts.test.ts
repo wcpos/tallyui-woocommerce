@@ -272,3 +272,50 @@ test('#939 P17 a payout read that throws rejects the open; the next open voids t
   const store = await openOrderStore(name, storage);
   try { expect(JSON.parse((await draftRows(store))[SALE].data)).toEqual(sale([voided(cash)])); } finally { await store.close(); }
 }, 5_000);
+
+// #965: the sessions tell whether a payment was taken again after its cancel; the clock only where they do not.
+const takenIn = (leg: Leg, sessionId: string | undefined, clock: 'before' | 'after'): Leg =>
+  ({ ...leg, sessionId, takenAt: clock === 'before' ? TAKEN : '2026-12-26T10:09:00.000Z' });
+const closed = (letter: string, number: number, movements: string[] = [], register = 'web'): Closure =>
+  ({ ...closureOf(`session-${letter}`, movements), number, register_id: register });
+const listed = [payout(cash).id];
+const inB = { sessionId: 'session-b' };
+const openC = session('session-c', 'open');
+const [aBefore, aAfter, bBefore, cBefore] = [takenIn(cash, 'session-a', 'before'), takenIn(cash, 'session-a', 'after'),
+  takenIn(cash, 'session-b', 'before'), takenIn(cash, 'session-c', 'before')];
+const [cardA, cardC] = [takenIn(external, 'session-a', 'after'), takenIn(external, 'session-c', 'before')];
+const [cardBefore, cardAfter] = [takenIn(external, 'session-b', 'before'), takenIn(external, 'session-b', 'after')];
+const [noneBefore, noneAfter] = [takenIn(cash, undefined, 'before'), takenIn(cash, undefined, 'after')];
+const twoA = takenIn(two, 'session-a', 'before');
+
+test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
+  ['B-2 closure 1, payout in the open session, clock after', [aAfter], [voided(aAfter)], { payouts: [payout(cash)], closures: [closed('a', 1)] }],
+  ['B-2 the same while that session is counted', [aAfter], [voided(aAfter)],
+    { payouts: [payout(cash)], sessions: [session('session-b', 'counting')], closures: [closed('a', 1)] }],
+  ['B-3 closure 1, payout in closure 2, clock after', [aAfter], [voided(aAfter)],
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 1), closed('b', 2, listed)] }],
+  ['B-7 no session, clock before', [noneBefore], [voided(noneBefore)], { payouts: [payout(cash)] }],
+  ['B-9 external of closure 1, void row in the open session, clock after', [cardA], [voided(cardA)], { voids: [voidOf(external, inB)], closures: [closed('a', 1)] }],
+  ['B-11 void row of its own session, clock before', [cardBefore], [voided(cardBefore)], { voids: [voidOf(external, inB)] }],
+  ['B-12 of two paid out, the one taken again in that session stays', [bBefore, twoA], [bBefore, voided(twoA)],
+    { payouts: [payout(cash), payout(two)], closures: [closed('a', 1)] }],
+])('#965 %s: the payment is voided', async (_row, payments, expected, seed) => {
+  await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments))] }, sale(expected));
+});
+
+test.each<[string, Leg, Omit<Seed, 'drafts'>]>([
+  ['B-1 payout in the session of the payment, clock before', bBefore, { payouts: [payout(cash)] }],
+  ['B-4 open session, payout in closure 2, clock before', cBefore, { payouts: [payout(cash)], sessions: [closedB, openC], closures: [closed('b', 2, listed)] }],
+  ['B-5 closure 3, payout in closure 2, clock before', cBefore,
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('b', 2, listed), closed('c', 3)] }],
+  ['B-6 closure 1 of another register, clock after', aAfter, { payouts: [payout(cash)], closures: [closed('a', 1, [], 'other')] }],
+  ['B-7 no session, clock after', noneAfter, { payouts: [payout(cash)] }],
+  ['B-8 closed without a closure, clock after', aAfter, { payouts: [payout(cash)], sessions: [openB, session('session-a', 'closed')] }],
+  ['B-10 external of the open session, void row in closure 2, clock before', cardC,
+    { voids: [voidOf(external, inB)], sessions: [closedB, openC], closures: [closed('b', 2)] }],
+  ['B-11 void row of its own session, clock after', cardAfter, { voids: [voidOf(external, inB)] }],
+  ['B-13 closure 10, payout in closure 9, clock before', aBefore,
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 10), closed('b', 9, listed)] }],
+])('#965 %s: the draft is not written', async (_row, payment, seed) => {
+  await expectUntouched({ sessions: [openB], ...seed, drafts: [row(sale([payment]))] });
+});

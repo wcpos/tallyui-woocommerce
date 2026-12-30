@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { cashReturnId, createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -1256,4 +1256,74 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   expect({ asked, finished, orders: await storedOrders(), paidOut, voidRows: await voids() })
     .toEqual({ asked: 'Take $10.00 in Cash', finished: true, orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
   if (row === 'T2') await waitFor(() => expect(register.expected.cash).toBe(10600));
+});
+
+const draftRows = async () => (await orders().database.collections.drafts.find().exec()).map((doc: any) => doc.toJSON(true));
+/** #964: the split till took $4 of the $10 and the cashier left the sale screen. The order store stays open; the page's last write has ended. */
+async function leaveWithFourHeld() {
+  const page = await openPage({ multiplePayments: true });
+  await ringTen();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  page.show(null);
+  let last: unknown;
+  await waitFor(async () => {
+    const [before, now] = [last, await draftRows()];
+    last = now;
+    expect(now).toEqual(before);
+  }, { interval: 100 });
+  return page;
+}
+/** The sale is back on the sale screen: what the split till asks for, and the status of the stored $4. */
+async function askedOnReturn() {
+  await screen.findByTestId('cart-restored');
+  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  const [{ payments }] = await drafts();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
+  return [screen.getByTestId('tender-take').textContent, payments.map(p => [p.amountMinor, p.status === 'voided'])];
+}
+const cancelledFour = ['Take $10.00 in Cash', [[400, true]]];
+
+/** The $4 of an earlier session was paid out in a later one, which is closed and lists the payout. */
+async function paidOutOnly(draft: any) {
+  const books = orders().database.collections;
+  const [{ id: paymentId }] = draft.payments;
+  const [id, at, movement] = ['later', new Date().toISOString(), cashReturnId(paymentId, 0)];
+  draft.payments[0].sessionId = 'earlier';
+  await books.register_sessions.insert({ id, register_id: 'web', status: 'closed', opened_at_gmt: at, counted_float_minor: 0 });
+  await books.cash_movements.insert({ id: movement, session_id: id, type: 'paid_out', amountMinor: 400, reason: `Cash given back, sale ${draft.id}`, created_at_gmt: at });
+  await books.closures.insert({ id, session_id: id, register_id: 'web', number: 99, opened_at: at, closed_at: at, till_expected: {}, expected: {}, counted: {}, variance: {},
+    period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0, unsynced_count: 0,
+    unsynced_total_minor: 0, software_version: 'test', breakdowns: {}, order_ids: [], movement_ids: [movement], print_count: 0 });
+}
+
+test.each<[string, ((draft: any) => Promise<void>) | undefined, unknown[]]>([
+  ['A-1 a void row', voidRowOnly, cancelledFour],
+  ['A-2 a payout', paidOutOnly, cancelledFour],
+  ['A-3 no cancel', undefined, ['Take $6.00 in Cash', [[400, false]]]],
+])('#964 %s of the held $4 is on the sale when the cashier comes back to the sale screen', async (_row, cancel, expected) => {
+  const page = await leaveWithFourHeld();
+  if (cancel) await editDraft(cancel);
+  page.show({ multiplePayments: true });
+  expect(await askedOnReturn()).toEqual(expected);
+});
+
+test('#964 A-4 until the correction has ended no sale is put back and no draft is written', async () => {
+  const page = await leaveWithFourHeld();
+  await editDraft(voidRowOnly);
+  const before = await draftRows();
+  const journal = orders().database.collections.tender_voids;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const find = journal.findByIds.bind(journal);
+  const read = vi.spyOn(journal, 'findByIds').mockImplementationOnce((ids: string[]) => ({ exec: () => gate.then(() => find(ids).exec()) }) as any);
+  page.show({ multiplePayments: true });
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 500); }));
+  expect(read).toHaveBeenCalledOnce();
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(await draftRows()).toEqual(before);
+  await act(async () => { release(); });
+  expect(await askedOnReturn()).toEqual(cancelledFour);
 });
