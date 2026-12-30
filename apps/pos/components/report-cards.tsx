@@ -271,11 +271,11 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
 
 /** v2 reports/cards/refunds.tsx: the money given back, the orders with a refund and the share of the sales kept. */
 export function RefundsCard({ period, money }: Omit<CardProps, 'moneyWhole'>) {
-  const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedMinor, uncountedRefundedOrders } = period;
+  const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedTotalMinor, uncountedRefundedOrders } = period;
   // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
-  // sides: a sale kept whole beside a refunded order does not read as given back.
-  const kept = totalMinor - (refundedMinor - uncountedRefundedMinor);
-  const sold = totalMinor + uncountedRefundedMinor;
+  // sides at its full total: what the shop still holds of it is kept, and a whole sale beside it stays kept.
+  const sold = totalMinor + uncountedRefundedTotalMinor;
+  const kept = sold - refundedMinor;
   return (
     <ReportCard testID="card-refunds" name="Refunds" figure={money(refundedMinor)}>
       {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
