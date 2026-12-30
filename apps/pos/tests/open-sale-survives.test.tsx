@@ -22,6 +22,7 @@ import { runBeforeLeave } from '../lib/sale/before-leave';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { heldFor } from '../lib/till-hold';
 import { dismissToast } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
@@ -213,6 +214,21 @@ test('row 3: a reload brings back the $10 sale with the $4 the split till took',
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $6.00 in Cash');
 });
 
+test('a restored $4 keeps the till in this tab at the cart, until the payment is cancelled', async () => {
+  await reloadWithFourHeld({ multiplePayments: true });
+  await screen.findByTestId('cart-restored');
+  expect(screen.queryByTestId('checkout-close')).toBeNull();
+  expect(heldFor()).toBe('payment');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-close');
+  leave.Close();
+  fireEvent.click(await screen.findByTestId('checkout-cancel-confirm'));
+  await screen.findByTestId('cart-checkout');
+  await waitFor(async () => expect((await drafts())[0].payments).toMatchObject([{ status: 'voided', amountMinor: 400 }]));
+  await waitFor(() => expect(heldFor()).toBeUndefined());
+  expect(screen.queryByTestId('checkout-close')).toBeNull();
+});
+
 test.each([['row 4', 'pos_cash', 'Cash', 'cash'], ['row 5', 'pos_card', 'Card', 'external']] as const)(
   '%s: the single pane takes what is left with %s beside the held payment', async (_row, tile, title, method) => {
     await reloadWithFourHeld();
@@ -234,6 +250,21 @@ test('row 6: a sale paid in full before the reload completes without another pay
   fireEvent.click(commit());
   await receipt();
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+});
+
+// Today's behaviour, not a wish: a pending payment is not paid, so the tiles stay, and it is in motion, so nothing more can be taken.
+test('split: a restored sale whose pending payment covers the total shows it as Pending with the tiles; Take and Complete sale are disabled', async () => {
+  await reloadWithFourHeld({ multiplePayments: true }, draft => { Object.assign(draft.payments[0], { amountMinor: 1000, tenderedMinor: 1000, status: 'pending' }); });
+  await screen.findByTestId('cart-restored');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('split-tender');
+  expect(screen.getAllByTestId(/^checkout-status-leg-/).map(status => status.textContent)).toEqual(['Pending']);
+  expect(screen.getByTestId('tender-method-pos_card')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('tender-method-pos_cash'));
+  expect(screen.getByTestId('tender-method-pos_cash').getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByTestId('tender-take').getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).toBe('true');
+  expect(await storedOrders()).toEqual([]);
 });
 
 test.each(['Close', 'Escape'] as const)('row 7: %s with $4 held asks first; Keep keeps it, Cancel voids it', async key => {

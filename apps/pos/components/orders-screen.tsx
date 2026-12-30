@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@tallyui/components';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
@@ -8,7 +8,7 @@ import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig, type UseOrderEditOptions } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { useStoreZone } from '../lib/sale/store-settings-context';
-import type { CashierName } from '../lib/auth/cashier-name';
+import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
@@ -46,6 +46,9 @@ import { toast } from '../lib/toast/toast';
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
 
+// The pages without a new order asked for in a row before the cashier is asked.
+const BLANK_PAGES = 5;
+
 export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
@@ -69,13 +72,17 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
   const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
-  // Cashiers picked from a row's chip: the bar's Cashier options start with the signed-in one alone.
+  // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
   const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
-  // They go with the right to see others' sales, and so does a filter on one of them: no name or list outlives the right.
+  // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
   if (!canViewOthersSales && picked.length > 0) {
     setPicked([]);
-    if (picked.some(o => o.value === value.cashierId)) setValue({ ...value, cashierId: initial.cashierId });
   }
+  if (!canViewOthersSales && value.cashierId !== undefined && value.cashierId !== cashierId) setValue({ ...value, cashierId: initial.cashierId });
+  const offered: CashierName[] = [...(cashierId !== undefined ? [{ id: cashierId, name: cashierName }] : []),
+    ...(canViewOthersSales ? [...(cashiers ?? []), ...picked.map(o => ({ id: o.value, name: o.label })),
+      // The filter's own cashier may have left this device: offered by number while the filter is on them.
+      ...(value.cashierId !== undefined ? [{ id: value.cashierId, name: '' }] : [])] : [])];
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
@@ -98,6 +105,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [list, setList] = useState<number>(); // The request that asked for the first page.
   // A later page repeated an order or changed the total: the list may have skipped one, and no count tells.
   const [unsure, setUnsure] = useState(false);
+  const [blank, setBlank] = useState(0); // Pages in a row that brought no new order.
   const [sort, setSort] = useState(() => loadAreaSort('orders', sortableOrderFields(history?.sorts ?? []), DEFAULT_ORDERS_SORT));
   const byDate = sort.field === 'date_created_gmt';
   // This till's sales seen unsynced since page 1 was asked for: the store's list may not know them, so they stay at the top.
@@ -165,6 +173,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setPage(0);
       setList(mine);
       setUnsure(false);
+      setBlank(0);
       setEarly(new Set());
     }
     setLoading(true);
@@ -181,6 +190,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setHasMore(result.hasMore);
       setTotal(result.total ?? null);
       if (nextPage > 1 && ((result.total ?? null) !== total || result.orders.some(({ id }) => orders.some(order => order.id === id)))) setUnsure(true);
+      const grew = result.orders.some(({ id }) => nextPage === 1 || !orders.some(order => order.id === id));
+      setBlank(count => grew ? 0 : count + 1);
       setPage(nextPage);
     } catch {
       if (mine !== request.current) return;
@@ -189,6 +200,11 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       if (mine === request.current) setLoading(false);
     }
   }
+
+  // Such a page leaves the list's height as it was, so the list asks for nothing. Before paint: `onEndReached` finds it loading.
+  useLayoutEffect(() => {
+    if (blank > 0 && hasMore) { if (blank % BLANK_PAGES) void loadPage(page + 1, search); else setFailed(true); }
+  }, [blank]);
 
   useEffect(() => {
     if (outbox.enabled && history) void loadPage(1, search);
@@ -281,7 +297,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
               paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
               customer: [{ value: '0', label: 'Guest' }, ...found],
-              cashier: [...(cashierId !== undefined ? [{ value: cashierId, label: cashierName }] : []), ...picked], createdVia: WOO_CREATED_VIA_OPTIONS }}
+              cashier: [...new Set(offered.map(o => o.id))].map(id => ({ value: id, label: cashierNameFor(offered, id) })), createdVia: WOO_CREATED_VIA_OPTIONS }}
             onCustomerSearch={onCustomerSearch ? async text => {
               const mine = ++customerRequest.current;
               try {

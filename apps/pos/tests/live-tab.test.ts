@@ -704,6 +704,33 @@ test('an answer meant for another tab changes nothing while this one opens', asy
   expect(tab.log).toEqual(['blocked']);
 });
 
+test('a tab that waits for the till answers only a holder that heard its own request', async () => {
+  const { createChannel, openTab } = browser();
+  const [one, two] = [openTab({ heldFor: () => 'payment' }), openTab()];
+  for (const tab of [one, two]) { tab.start(); await settle(); }
+  let ownId: unknown;
+  createChannel(LOCK).onmessage = ({ data }) => {
+    const { type, id } = data as Record<string, unknown>;
+    if (type === 'handover-request') ownId = id;
+  };
+  const other = createChannel(`${LOCK}:wait`);
+  let answers: unknown[] = [];
+  other.onmessage = ({ data }) => { if ((data as { type?: unknown }).type === 'yes') answers.push(data); };
+  two.takeOver();
+  await settle();
+  expect(two.getState()).toBe('taking');
+  expect(ownId).toEqual(expect.any(String));
+  // The real holder asked as well, and got its answer.
+  answers = [];
+  other.postMessage({ type: 'still', id: 'of another tab', holder: 1 });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(answers).toEqual([]);
+  other.postMessage({ type: 'still', id: ownId, holder: 2 });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(answers).toEqual([{ type: 'yes', id: ownId, holder: 2 }]);
+  expect(two.getState()).toBe('taking');
+});
+
 test.each(['held', 'parked'] as const)('a channel the browser refuses leaves a %s tab free to ask again', async before => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   let refuse = false;

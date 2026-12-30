@@ -993,21 +993,23 @@ test.each<[string, boolean, string]>([
   ['by date', false, ''], ['sorted by Total', true, ''], ['under a search', false, 'espresso'],
 ])('%s a first page nobody can read is not the end: no empty state, and page 2 is asked for', async (_, byTotalSort, search) => {
   if (byTotalSort) localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+  const second = deferredPage();
   const list = vi.fn<OrderHistorySource['list']>(async (page, query) => (query ?? '') !== search ? { orders: storeOrders('901'), hasMore: false }
-    : page === 1 ? { orders: [], unreadable: 25, total: 26, hasMore: true } : { orders: storeOrders('902'), total: 26, hasMore: false });
+    : page === 1 ? { orders: [], unreadable: 25, total: 26, hasMore: true } : second.promise);
   await setup(sendApplied, { list, sorts }, false);
   if (search) {
     await screen.findByTestId('history-row-901');
     fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: search } });
-    await vi.waitFor(() => expect(list.mock.lastCall).toEqual([1, search]));
   }
-  await vi.waitFor(() => expect(screen.queryByTestId('orders-loading')).toBeNull());
+  const asked = byTotalSort ? [byTotal('asc'), byTotal('asc', 2)] : search ? [[1], [1, search], [2, search]] : [[1], [2]];
+  await vi.waitFor(() => expect(list.mock.calls).toEqual(asked));
   expect(screen.queryByTestId('no-data-message')).toBeNull();
-  expect(screen.queryByText(search ? 'No orders match these filters' : 'No orders yet')).toBeNull();
-  const before = list.mock.calls.length;
-  measure(600, 57); // The table's header alone.
-  await screen.findByTestId('history-row-902');
-  expect(list.mock.calls.slice(before)).toEqual([byTotalSort ? byTotal('asc', 2) : search ? [2, search] : [2]]);
+  expect(screen.queryByText(/^No orders (yet|match these filters)$/)).toBeNull();
+  measure(600, 57); // The table's header alone, while page 2 is on its way.
+  expect(list.mock.calls).toEqual(asked);
+  await second.resolve({ orders: storeOrders('902'), total: 26, hasMore: false });
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+  expect(list.mock.calls).toEqual(asked);
 });
 
 test('an empty first page with nothing after it shows the empty state', async () => {
@@ -1034,9 +1036,258 @@ test('touch rows: a first page nobody can read keeps a height, so page 2 is aske
   expect(list.mock.calls).toEqual([[1], [2]]);
 });
 
+// A page that adds no new order (#936): the list keeps its height and asks for nothing, so the screen asks for the next one.
+const blankPage = (total = 26): StoreOrderPage => ({ orders: [], unreadable: 25, total, hasMore: true });
+const lastPage: StoreOrderPage = { orders: storeOrders('902'), total: 26, hasMore: false };
+const pagesOf = (list: { mock: { calls: unknown[][] } }) => list.mock.calls.map(([page]) => page);
+const saveTotalSort = () => localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+
+test("under this till's sale a first page nobody can read asks for page 2, although the height stays", async () => {
+  const first = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>().mockReturnValueOnce(first.promise).mockResolvedValue(lastPage);
+  await setup(sendApplied, { list });
+  await payCash();
+  await vi.waitFor(() => expect(tillRow()).not.toBeNull());
+  measure(600, 120);
+  expect(pagesOf(list)).toEqual([1]);
+  await first.resolve(blankPage());
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2]));
+  expect(await screen.findByTestId('history-row-902')).not.toBeNull();
+  expect(tillRow()).not.toBeNull();
+}, 20_000);
+
+test('a first page nobody can read asks for page 2 before the list is measured, and never says No orders yet', async () => {
+  const [first, second] = [deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await setup(sendApplied, { list }, false);
+  expect(screen.queryByText('No orders yet')).toBeNull();
+  await first.resolve(blankPage());
+  expect(pagesOf(list)).toEqual([1, 2]);
+  expect(screen.queryByText('No orders yet')).toBeNull();
+  await second.resolve(lastPage);
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+  expect(pagesOf(list)).toEqual([1, 2]);
+});
+
+test.each<[string, number[]]>([
+  ['no height', []], ['the same height', [1, 1, 1]], ['a new height', [1, 2, 3]],
+])('two pages nobody can read are passed, each asked for once (the list reports %s after each)', async (_, heights) => {
+  const pages = [deferredPage(), deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>(page => pages[page - 1].promise);
+  await setup(sendApplied, { list }, false);
+  for (const [index, answer] of [blankPage(), blankPage(), lastPage].entries()) {
+    await pages[index].resolve(answer);
+    // A height asks once: in the shop it stays the same, and a new one asks beside the screen.
+    if (heights[index]) measure(600, heights[index]);
+  }
+  expect(pagesOf(list)).toEqual([1, 2, 3]);
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+});
+
+test('five pages in a row without a new order stop the list, and Try again asks for five more', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => blankPage(500));
+  await setup(sendApplied, { list }, false);
+  for (const pages of [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]) {
+    await vi.waitFor(() => expect(pagesOf(list)).toEqual(pages));
+    expect(await screen.findByText("Store orders couldn't be loaded.")).not.toBeNull();
+    await scrollEnds();
+    expect(pagesOf(list)).toEqual(pages);
+    expect(screen.queryByText('No orders yet')).toBeNull();
+    if (pages.length === 5) fireEvent.click(screen.getByTestId('orders-history-retry'));
+  }
+  expect(screen.getByTestId('orders-history-retry')).not.toBeNull();
+});
+
+test('a page with a new order starts the count of five again', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 5 ? { orders: storeOrders('901'), total: 26, hasMore: true }
+    : page === 10 ? lastPage : blankPage());
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5]);
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  measure(600, 300); // The new row does not fill the list, so its end is reached.
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902']);
+});
+
+// Typed after three blank pages, not after five: a count carried on from five stops at ten, the search's fifth page all the same.
+test('a new search counts its own pages without a new order', async () => {
+  const fifth = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>(async (page, query) => !query && page === 4 ? new Promise<StoreOrderPage>(() => {})
+    : query && page === 5 ? fifth.promise : blankPage());
+  await setup(sendApplied, { list }, false);
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([[1], [2], [3], [4]]));
+  fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: 'q' } });
+  const searched = [[1, 'q'], [2, 'q'], [3, 'q'], [4, 'q'], [5, 'q']];
+  await vi.waitFor(() => expect(list.mock.calls.slice(4)).toEqual(searched));
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  await fifth.resolve(blankPage());
+  expect(await screen.findByText("Store orders couldn't be loaded.")).not.toBeNull();
+  await scrollEnds();
+  expect(list.mock.calls.slice(4)).toEqual(searched);
+});
+
+test('a page nobody can read inside a sorted list whose total holds does not bring the note', async () => {
+  saveTotalSort();
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 1 ? { orders: storeOrders('901'), total: 1, hasMore: true }
+    : page === 2 ? blankPage(1) : { orders: [], total: 1, hasMore: false });
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  measure(600, 300);
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2, 3]));
+  await scrollEnds();
+  expect(screen.queryByTestId('orders-page-spinner')).toBeNull();
+  expect(note()).toBeUndefined();
+  expect(pagesOf(list)).toEqual([1, 2, 3]);
+});
+
+test('a late page of the old search that nobody can read asks for nothing', async () => {
+  const [old, next] = [deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValueOnce({ orders: storeOrders('901'), hasMore: false })
+    .mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  for (const value of ['old', 'new']) {
+    fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value } });
+    await vi.waitFor(() => expect(list.mock.lastCall).toEqual([1, value]));
+  }
+  await old.resolve(blankPage());
+  await next.resolve(lastPage);
+  expect(rowIds()).toEqual(['history-row-902']);
+  expect(list.mock.calls).toEqual([[1], [1, 'old'], [1, 'new']]);
+});
+
+test.each([1, 2])('sorted by Total, %i page(s) of orders already listed do not stop the list', async repeats => {
+  saveTotalSort();
+  const end = repeats + 2;
+  const list = vi.fn<OrderHistorySource['list']>(async page =>
+    ({ orders: page === end ? storeOrders('903') : storeOrders('901', '902'), total: 3, hasMore: page < end }));
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-902');
+  measure(600, 600);
+  scrollTo(0, 600);
+  await screen.findByTestId('history-row-903');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4].slice(0, end));
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902', 'history-row-903']);
+  expect(note()).toBe(NOTE);
+});
+
+test("a sorted list that ends short of the store's count never looks complete", async () => {
+  saveTotalSort();
+  const second = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValueOnce({ orders: storeOrders('901', '902'), total: 3, hasMore: true })
+    .mockReturnValueOnce(second.promise);
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-902');
+  const count = () => screen.getByTestId('data-table-count').textContent;
+  expect(count()).toBe('Showing 2 of 3');
+  measure(600, 600);
+  expect(count()).toBe('Showing 2 of 3');
+  await second.resolve({ orders: storeOrders('902'), total: 3, hasMore: false });
+  expect(count()).toBe('Showing 2 of 3');
+  expect(note()).toBe(NOTE);
+  expect(pagesOf(list)).toEqual([1, 2]);
+});
+
+test('after Sync the same first page counts as new: page 2 waits for the scroll', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async page =>
+    ({ orders: page === 1 ? storeOrders('901', '902') : storeOrders('903'), total: 40, hasMore: page === 1 }));
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-902');
+  pressSync();
+  await screen.findByTestId('history-row-902');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 1]);
+  measure(600, 2000);
+  expect(pagesOf(list)).toEqual([1, 1]);
+  scrollTo(1400, 2000);
+  await screen.findByTestId('history-row-903');
+  expect(pagesOf(list)).toEqual([1, 1, 2]);
+});
+
 test('a first page nobody can read with nothing after it shows the empty state and asks for no page 2', async () => {
   const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], unreadable: 25, total: 25, hasMore: false }));
   await setup(sendApplied, { list }, false);
   expect(await screen.findByText('No orders yet')).not.toBeNull();
   expect(list.mock.calls).toEqual([[1]]);
+});
+
+// v2's Cashier pill (filter-bar/cashier-pill.tsx) offers every cashier of the store; ours those signed in on this device.
+const cashierScope = (cashierId: string) => [1, undefined, { cashierId, createdVia: 'woocommerce-pos' }];
+const BEA = { id: '8', name: 'Bea' };
+async function setupCashiers(allowed: boolean, cashiers: Array<{ id: string; name: string }>, row = storeOrder) {
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
+  // The same history and providers for every render, so a rerender changes the right and the cashiers alone.
+  const history: OrderHistorySource = { fields: ['cashierId', 'createdVia'], list };
+  const storage = getRxStorageMemory(), transportFor = () => ({ send: sendApplied });
+  const ui = (right: boolean, signedIn: typeof cashiers) => <SessionProvider><OutboxProvider transportFor={transportFor} storage={storage}>
+    <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName="Me" cashierId="7" cashiers={signedIn} canViewOthersSales={right} />
+    <PortalHost />
+  </OutboxProvider></SessionProvider>;
+  const { rerender } = render(ui(allowed, cashiers));
+  await screen.findByTestId('history-row-901');
+  return { list, show: (right: boolean, signedIn: typeof cashiers) => rerender(ui(right, signedIn)) };
+}
+const cashierPill = () => screen.getByTestId('order-filter-cashier');
+async function offeredCashiers() {
+  fireEvent.click(cashierPill());
+  await screen.findByTestId('order-filter-cashier-7');
+  return screen.getAllByTestId(/^order-filter-cashier-\d+$/).map(option => [option.dataset.testid!.replace('order-filter-cashier-', ''), option.textContent]);
+}
+
+test('the Cashier pill offers each cashier of this device once, and a pick filters to them by name', async () => {
+  const { list } = await setupCashiers(true, [{ id: '7', name: 'Me' }, BEA, { id: '7', name: 'Me' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Bea']]);
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8')]));
+  expect(cashierPill().textContent).toContain('Bea');
+});
+
+test('a cashier picked from a row who then signs in on this device is offered once, by name', async () => {
+  const { list, show } = await setupCashiers(true, [], { ...storeOrder, cashierId: '9' });
+  fireEvent.click(screen.getByTestId('history-901-cashier-chip'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('9')));
+  expect(cashierPill().textContent).toContain('Cashier #9');
+  show(true, [{ id: '9', name: 'Nia' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['9', 'Nia']]);
+});
+
+test("without the right to see others' sales the pill offers the signed-in cashier alone", async () => {
+  await setupCashiers(false, [{ id: '7', name: 'Me' }, BEA]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
+});
+
+test("a filter picked from the pill goes with the right to see others' sales", async () => {
+  const { list, show } = await setupCashiers(true, [BEA]);
+  await offeredCashiers();
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('8')));
+  show(false, [BEA]);
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8'), cashierScope('7')]));
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
+test('a cashier without a name is offered by number', async () => {
+  await setupCashiers(true, [{ id: '8', name: '' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Cashier #8']]);
+});
+
+test('a picked cashier who leaves this device keeps the filter by number, until another is picked', async () => {
+  const { list, show } = await setupCashiers(true, [BEA]);
+  await offeredCashiers();
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('8')));
+  show(true, []);
+  expect(cashierPill().textContent).toContain('Cashier #8');
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Cashier #8']]);
+  expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8')]);
+  fireEvent.click(screen.getByTestId('order-filter-cashier-7'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('7')));
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
 });

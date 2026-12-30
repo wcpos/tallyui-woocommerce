@@ -641,7 +641,7 @@ test.each([
   { row: 'a code-only coupon', orderCreate: 14, coupons: [coupon], sent: false },
   { row: 'a coupon with its lines', orderCreate: 14, coupons: [{ ...coupon, lines: [] }], sent: true },
   { row: 'a coupon with its lines beside a code-only one', orderCreate: 14, coupons: [{ ...coupon, lines: [] }, coupon], sent: false },
-  { row: 'a carried coupon', orderCreate: 14, coupons: [{ ...coupon, carried: true as const }], sent: true },
+  { row: 'a carried coupon', orderCreate: 14, coupons: [{ ...coupon, carried: true as const, lines: [{ lineId: 'line-1', discountMinor: 100, discountTaxMinor: 0, amountMinor: 100 }] }], sent: true },
 ])('the store gets the method ids with $row: $sent, and the split pane offers cod only then', ({ orderCreate, coupons, sent }) => {
   expect(sendsMethodIds(orderCreate, { coupons })).toBe(sent);
   expect(recordedMethods(splitList(appCash, appCod), sendsMethodIds(orderCreate, { coupons })).methods).toEqual(sent ? [appCash, appCod] : [appCash]);
@@ -949,7 +949,7 @@ test('held list: when the store can no longer record it, the newest list takes i
   expect(till.list()).toEqual(COD_CARD);
 });
 
-test('held list: a list the store cannot record is never held', async () => {
+test('held list: a list with only cod makes way for the next answer when the store gets no method ids', async () => {
   const till = await openOnCod(false);
   await till.readAgain();
   expect(till.list()).toEqual(COD_CARD);
@@ -993,4 +993,14 @@ test('R9: a read that fails after another reader found no rows is asked again on
   await advance(1);
   expect(reads()).toBe(3);
   expect(till.tiles()).toEqual([CASH, CASH]);
+});
+
+test.each([{ id: 'pos_card' }, { id: 'stripe_terminal' }])('a reader with the id $id stays a reader in the split pane\'s list, and is no tile of the single pane', ({ id }) => {
+  const reader = { ...readerCard, id };
+  // The split pane keeps it as the reader it is, also when the store gets no method ids.
+  for (const idsSent of [true, false]) {
+    expect(recordedMethods(splitList(appCash, reader), idsSent)).toEqual(splitList(appCash, reader));
+  }
+  expect(mountSingle(answered(appCash, reader), false).result.current).toEqual([appCash]);
+  expect(mountSingle(answered(reader), false).result.current).toEqual([]);
 });

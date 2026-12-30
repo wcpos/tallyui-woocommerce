@@ -13,6 +13,7 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
+import * as TenderStart from '../lib/sale/use-tender-start';
 import { sessionsOff } from './cart-head-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
@@ -40,6 +41,7 @@ function windowOf(width: number, height: number) {
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   status = 'online-website-available';
+  extra = {};
 });
 
 afterEach(() => {
@@ -164,6 +166,7 @@ let register: ReturnType<typeof useRegister>;
 let outbox: ReturnType<typeof useOutbox>;
 /** Read at each draw of `storeTill`: set it, then draw again. */
 let status: OnlineStatus;
+let extra: Partial<SaleScreenProps>;
 function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
 
 /** A till with an order store. Register sessions are on by default, so the cart pane starts with the opening amount. */
@@ -177,7 +180,7 @@ function storeTill(width = 1000, multiplePayments = false) {
   const transport = { send: async () => ({ kind: 'results' as const, results: [] }) };
   const connector = { ...createWooCommerceConnector(), paymentMethods: async () => [...APP_PAYMENT_METHODS] };
   return till(() => <OnlineStatusContext.Provider value={{ status }}><SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}><RegisterProvider>
-    <Probe /><SaleScreen {...props} connector={connector} multiplePayments={multiplePayments} /><PortalHost />
+    <Probe /><SaleScreen {...props} connector={connector} multiplePayments={multiplePayments} {...extra} /><PortalHost />
   </RegisterProvider></OutboxProvider></SessionProvider></OnlineStatusContext.Provider>, width);
 }
 
@@ -319,6 +322,8 @@ test.each(sides)('907: with the tabs the register count ends the payment pane, w
 
 test.each(['split', 'single'] as const)('907: with the tabs the register count closes the offline question with nothing taken, %s pane', async kind => {
   const { pane, amount } = PANES[kind];
+  // Called with the live sale at each draw of the till.
+  const drawnWith = vi.spyOn(TenderStart, 'useTenderStart');
   const resize = await openPayment(kind, 'left', 880, true);
   status = 'offline';
   resize(880);
@@ -336,6 +341,7 @@ test.each(['split', 'single'] as const)('907: with the tabs the register count c
   await expectNothingAskedOrTaken();
   await resume();
   await expectNothingAskedOrTaken();
+  expect(drawnWith.mock.lastCall![0].order).toMatchObject({ totalMinor: 300, balanceDueMinor: 300, payments: [] });
   expect(drawn(screen.getByTestId(pane))).toBe(true);
   expect(screen.getByTestId(PANES[kind].take).textContent).toBe('Take $3.00 in Cash');
 }, 20_000);
@@ -351,4 +357,50 @@ test.each(sides)("907: the phone's pick list gives way to the keypad in two colu
   expect(screen.queryByTestId('tender-pick-list')).toBeNull();
   fireEvent.keyDown(screen.getByTestId('split-tender'), { key: '2' });
   expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$0.02');
+}, 20_000);
+
+/** The panes of the till's row, by its children in the document's order; a hidden pane is one of them. */
+const rowOf = (row: Element) => Array.from(row.children, child => {
+  const holds = (id: string) => child.matches(`[data-testid="${id}"]`) || child.querySelector(`[data-testid="${id}"]`) !== null;
+  return holds('pos-resize-handle') ? 'handle' : holds('split-tender') ? 'checkout' : holds('catalogue-search') ? 'products' : 'cart';
+});
+
+test.each([
+  { cart: 'right', position: 'left', selling: ['products', 'handle', 'cart'], paying: ['checkout', 'handle', 'cart'], tabs: ['products', 'checkout', 'cart'] },
+  { cart: 'left', position: 'right', selling: ['cart', 'handle', 'products'], paying: ['cart', 'handle', 'checkout'], tabs: ['cart', 'products', 'checkout'] },
+] as const)('the order of the panes in the row: paying in two columns, paying with the tabs, selling in two columns (cart on the $cart)', async ({ position, selling, paying, tabs }) => {
+  const resize = await openPayment('split', position, 1000);
+  const row = screen.getByTestId('pos-resize-handle').parentElement!;
+  expect(rowOf(row)).toEqual(paying);
+  // Only with the tabs are the products and the checkout both in the row.
+  resize(880);
+  expect(rowOf(row)).toEqual(tabs);
+  resize(1000);
+  press('checkout-close');
+  await screen.findByTestId('cart-checkout');
+  expect(rowOf(row)).toEqual(selling);
+}, 20_000);
+
+test.each(sides)('with the tabs a payment is drawn without the cart, with one message line and one sync line (cart on the $cart)', async ({ position }) => {
+  extra = { cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: () => new Promise(() => {}) };
+  await openPayment('split', position, 880);
+  // The first sale waits for the store, which gives the sync line.
+  press('tender-take');
+  await screen.findByTestId('receipt-order');
+  fireEvent.click(screen.getByText('New sale'));
+  await screen.findByTestId('sync-status');
+  press('register-bar-avatar');
+  press('user-sheet-user-b');
+  await act(async () => { press('switch-confirm-confirm'); });
+  fireEvent.click(await screen.findByTestId('product-tile-80'));
+  openCartTab();
+  fireEvent.click(await screen.findByTestId('cart-checkout'));
+  const pane = await screen.findByTestId('split-tender');
+  const panes = Array.from(screen.getByTestId('pos-pane-products').parentElement!.children);
+  expect(panes).toHaveLength(3);
+  expect(panes.filter(drawn)).toEqual([screen.getByTestId('pos-pane-cart')]);
+  expect(screen.getByTestId('pos-pane-cart').contains(pane)).toBe(true);
+  // The hidden products pane has a message line of its own.
+  expect(screen.getAllByText('Switching cashier…').filter(drawn)).toHaveLength(1);
+  expect(screen.getAllByTestId('sync-status').map(drawn)).toEqual([true]);
 }, 20_000);
