@@ -4,9 +4,9 @@ import { Pressable, View } from 'react-native';
 import { Path } from 'react-native-svg';
 import { createSvgIcon, Text, usePointer } from '@tallyui/components';
 import type { useSale } from '@tallyui/pos';
+import { NoteIcon } from './icons';
 
-// v2's tabler `note` and `edit` glyphs (monorepo packages/components/src/icon/svg/tabler/note.svg, edit.svg).
-const NoteIcon = createSvgIcon('NoteIcon', () => <Path d="m13 20l7-7m-7 7v-6a1 1 0 0 1 1-1h6V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z" />);
+// v2's tabler `edit` glyph (monorepo packages/components/src/icon/svg/tabler/edit.svg).
 const EditIcon = createSvgIcon('EditIcon', () => <><Path d="M7 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1" />
   <Path d="M20.385 6.585a2.1 2.1 0 0 0-2.97-2.97L9 12v3h3zM16 5l3 3" /></>);
 
