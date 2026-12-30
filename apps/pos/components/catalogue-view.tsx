@@ -478,7 +478,7 @@ export function CatalogueView({
   // `p-1` plus the cell's `p-1`), 4 apart, so on a phone the search and the crumb stand above the grid in the app's
   // own `px-4` head and the grid takes `px-2` (8 + 8). A window's tiles stand a gutter in, under the search's left
   // edge (lib/ground.ts:46-58 WINDOW `tiles: 'px-gutter'`), so the window head is `px-3` and the grid takes `px-1` (4 + 8).
-  const tileGrid = Boolean(drilled) || (!atRoot && viewState.view === 'grid');
+  const tileGrid = drilled ? viewState.view !== 'table' : !atRoot && viewState.view === 'grid';
   const gridGutter = wide ? 'px-1' : 'px-2';
   // v2's crumb row (breadcrumb/index.tsx:49 `min-h-ctl ... pr-2`, term-grid.tsx:300-306): 44 px under the chip row's
   // 12, the tiles right under it. The grid's own 8 over its tiles is the last 8 of v2's 12, so the row starts 8 sooner

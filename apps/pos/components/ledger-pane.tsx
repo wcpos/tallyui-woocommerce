@@ -53,20 +53,23 @@ export function LedgerPane({ order, onRemove, closing = false, recordedOffline }
     </View>
     <View testID="checkout-ledger" className="gap-2">
       {order.payments.length === 0 ? <Text testID="checkout-ledger-empty" className="text-muted-foreground">No payments yet</Text>
-        : order.payments.map(leg => ({ ...leg, ...figures.get(leg.id) })).map(p => <View key={p.id} testID={`checkout-leg-${p.id}`} className="flex-row items-center gap-2 border-b border-border py-2">
-          <View className="flex-1 gap-1">
-            <Text className="text-foreground">{p.method === 'cash' ? 'Cash' : 'Card'}</Text>
-            {p.reference ? <Text className="text-sm text-muted-foreground">{p.reference}</Text> : null}
-            {p.method === 'cash' && p.tenderedMinor ? <Text testID={`checkout-tendered-leg-${p.id}`} className="text-sm text-muted-foreground">
-              {`Tendered ${fmt(p.tenderedMinor)} · change ${fmt(p.changeMinor ?? 0)}`}</Text> : null}
-            {p.status !== 'voided' && recordedOffline?.has(p.id) ? <Text testID={`checkout-offline-leg-${p.id}`} className="text-sm text-muted-foreground">Recorded offline</Text> : null}
+        : order.payments.map(leg => ({ ...leg, ...figures.get(leg.id) })).map(p => <View key={p.id} testID={`checkout-leg-${p.id}`} className="gap-1 border-b border-border py-2">
+          {/* v2 (ledger-pane.tsx:286-352): the small texts and the action stand under the name's row, readable in a narrow column. */}
+          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+            <Text className="min-w-16 flex-1 text-foreground">{p.method === 'cash' ? 'Cash' : 'Card'}</Text>
+            <Text className="tabular-nums text-foreground">{fmt(p.amountMinor)}</Text>
+            <LegStatus payment={p} />
           </View>
-          <Text className="tabular-nums text-foreground">{fmt(p.amountMinor)}</Text>
-          <LegStatus payment={p} />
-          {p.status !== 'voided' && onRemove ? <Pressable testID={`checkout-remove-leg-${p.id}`} accessibilityRole="button" accessibilityLabel="Remove tender"
-            onPress={() => onRemove(p.id)} className="rounded-md border border-border bg-card px-3 py-2">
-            <Text className="text-foreground">Remove</Text>
-          </Pressable> : null}
+          {p.reference ? <Text className="text-sm text-muted-foreground">{p.reference}</Text> : null}
+          {p.method === 'cash' && p.tenderedMinor ? <Text testID={`checkout-tendered-leg-${p.id}`} className="text-sm text-muted-foreground">
+            {`Tendered ${fmt(p.tenderedMinor)} · change ${fmt(p.changeMinor ?? 0)}`}</Text> : null}
+          {p.status !== 'voided' && recordedOffline?.has(p.id) ? <Text testID={`checkout-offline-leg-${p.id}`} className="text-sm text-muted-foreground">Recorded offline</Text> : null}
+          {p.status !== 'voided' && onRemove ? <View className="flex-row justify-end">
+            <Pressable testID={`checkout-remove-leg-${p.id}`} accessibilityRole="button" accessibilityLabel="Remove tender"
+              onPress={() => onRemove(p.id)} className="rounded-md border border-border bg-card px-3 py-2">
+              <Text className="text-foreground">Remove</Text>
+            </Pressable>
+          </View> : null}
         </View>)}
       {paidInFull && !closing ? <Text testID="checkout-ledger-paid-in-full" className="text-sm text-success">Paid in full</Text> : null}
     </View>

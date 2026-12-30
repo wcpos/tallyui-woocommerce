@@ -52,7 +52,7 @@ const BOTH = [{ name: 'single', multi: false }, { name: 'split', multi: true }];
 let split = false;
 
 /** One Espresso ($3.00) in the cart and the checkout open on Cash. */
-async function startTender(multi: boolean, status: OnlineStatus = 'online-website-available') {
+async function startTender(multi: boolean, status: OnlineStatus = 'online-website-available', shown = `${multi ? 'tender' : 'checkout'}-keypad`) {
   split = multi;
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results',
@@ -75,7 +75,7 @@ async function startTender(multi: boolean, status: OnlineStatus = 'online-websit
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId(`${split ? 'tender' : 'checkout'}-keypad`);
+  await screen.findByTestId(shown);
 }
 
 const pane = () => screen.getByTestId(split ? 'split-tender' : 'checkout-tender');
@@ -316,4 +316,131 @@ test.each(BOTH)('$name: the shortcuts sheet opened on the pane gives the keyboar
   await paneHasFocus();
   type('5');
   expect(amount()).toBe('$0.05');
+}, 20_000);
+
+/** Split checkout before the store has answered `/payment-methods`; the result lets the answer in and waits for the pane. */
+async function startBeforeMethods() {
+  let letIn!: () => void;
+  const hold = new Promise<void>(resolve => { letIn = resolve; });
+  const { fetch } = globalThis;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('/payment-methods')) await hold;
+    return fetch(input);
+  });
+  await startTender(true, undefined, 'tender-methods-loading');
+  expect(screen.queryByTestId('split-tender')).toBeNull();
+  return async () => {
+    letIn();
+    await screen.findByTestId('split-tender');
+    await tick();
+  };
+}
+
+test('918: the pane that appears behind the open shortcuts sheet leaves the focus and a digit to the sheet', async () => {
+  const answer = await startBeforeMethods();
+  await openShortcuts();
+  const x = screen.getByTestId('hotkeys-help-x');
+  expect(document.activeElement).toBe(x);
+  await answer();
+  // Soft, so that the digit is tried also when the focus did move.
+  expect.soft(document.activeElement).toBe(x);
+  const before = amount();
+  type('7');
+  expect(amount()).toBe(before);
+}, 20_000);
+
+test.each(['×', 'Close', 'Escape'])('918: the pane that appeared behind the sheet has the keyboard once %s closes it', async way => {
+  const answer = await startBeforeMethods();
+  await openShortcuts();
+  await answer();
+  expect(document.activeElement).toBe(screen.getByTestId('hotkeys-help-x'));
+  if (way === 'Escape') fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  else {
+    const button = screen.getByTestId(way === '×' ? 'hotkeys-help-x' : 'hotkeys-help-close');
+    fireEvent.pointerDown(button);
+    press(button);
+  }
+  await waitFor(() => expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull());
+  await paneHasFocus();
+  type('7');
+  expect(amount()).toBe('$0.07');
+}, 20_000);
+
+test('918: without a sheet the pane has the focus as soon as it is drawn', async () => {
+  const answer = await startBeforeMethods();
+  await answer();
+  expect(document.activeElement).toBe(pane());
+}, 20_000);
+
+test('918: a focus moved to Close inside the sheet stays there, and Escape then gives the pane the keyboard', async () => {
+  const answer = await startBeforeMethods();
+  await openShortcuts();
+  const close = screen.getByTestId('hotkeys-help-close');
+  act(() => close.focus());
+  await answer();
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull());
+  await paneHasFocus();
+}, 20_000);
+
+test('918: a control that kept the focus when the sheet closed ends the late focus: its later removal gives the pane nothing', async () => {
+  const answer = await startBeforeMethods();
+  const button = document.body.appendChild(document.createElement('button'));
+  const modal = document.body.appendChild(document.createElement('div'));
+  modal.setAttribute('aria-modal', 'true');
+  try {
+    act(() => button.focus());
+    await answer();
+    expect(document.activeElement).toBe(button);
+    const before = amount();
+    modal.remove();
+    await tick();
+    button.remove();
+    await tick();
+    // Soft, so that the digit is tried also when the pane did take the focus.
+    expect.soft(document.activeElement).toBe(document.body);
+    type('7');
+    expect(amount()).toBe(before);
+  } finally {
+    button.remove();
+    modal.remove();
+  }
+}, 20_000);
+
+// jsdom does not turn an Enter into a click: a keydown that returns `false` is one the browser does not click on.
+const enter = (repeat: boolean) => fireEvent.keyDown(document.activeElement!, { key: 'Enter', repeat });
+
+test.each(BOTH)('918c: $name: the first Enter on Take presses it, a repeated one does not', async ({ multi }) => {
+  await startTender(multi);
+  act(() => take().focus());
+  expect(take().matches(':disabled')).toBe(false);
+  expect(document.activeElement).toBe(take());
+  expect(enter(false)).toBe(true);
+  expect(enter(true)).toBe(false);
+}, 20_000);
+
+test('918c: single: an Enter held on the × of the shortcuts sheet does not go on to press Take', async () => {
+  await startTender(false);
+  act(() => take().focus());
+  await openShortcuts();
+  const x = screen.getByTestId('hotkeys-help-x');
+  act(() => x.focus());
+  expect(document.activeElement).toBe(x);
+  expect(enter(false)).toBe(true);
+  fireEvent.click(x);
+  await waitFor(() => {
+    expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull();
+    expect(document.activeElement).toBe(take());
+  });
+  expect(enter(true)).toBe(false);
+}, 20_000);
+
+test('918c: single: a repeated Enter in the Terminal reference field is left alone', async () => {
+  await startTender(false);
+  fireEvent.click(await screen.findByTestId('checkout-method-pos_card'));
+  const field = screen.getByLabelText('Terminal reference');
+  act(() => field.focus());
+  expect(document.activeElement).toBe(field);
+  expect(enter(true)).toBe(true);
 }, 20_000);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Receipt, SyncStatus, Text } from '@tallyui/components';
 import { catalogueEntries, legStatus, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
@@ -536,8 +536,11 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
         <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker} />
-        <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
-          onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
+        {/* As tall as its content, scrolling when a short window has less room (v2 tender-checkout.tsx); only `style` beats the web ScrollView's own grow. */}
+        <ScrollView testID="checkout-ledger-scroll" style={{ flexGrow: 0, flexShrink: 1 }}>
+          <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
+            onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
+        </ScrollView>
       </> : checkoutColumn(false) : sale.stage.kind === 'receipt' ? (() => {
         const orderId = sale.stage.posOrder.id;
         const receiptOrder = (outbox.enabled && outbox.recent.find(o => o.id === orderId)) || sale.stage.posOrder;
