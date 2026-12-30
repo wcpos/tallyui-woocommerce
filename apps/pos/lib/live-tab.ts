@@ -87,10 +87,16 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
       openAlone(error);
       return;
     }
+    // A `yes` meant for the tab that had the till before must not take it from this one.
+    const holder = Math.random();
+    let askedId: unknown;
+    let wire: Channel | undefined;
     channel.onmessage = ({ data }) => {
+      const { type, reason, id, holder: to } = (data ?? {}) as Record<string, unknown>;
+      if (type === 'yes' && to === holder) wire?.onmessage?.({ data: { type: 'handover-request', id } });
       if ((state !== 'taking' && state !== 'blocked') || reloading) return;
-      const { type, reason } = (data ?? {}) as { type?: unknown; reason?: unknown };
       if (type === 'live') giveUp();
+      else if (type === 'still' && id === askedId) channel.postMessage({ type: 'yes', id, holder: to });
       else if (type === 'waiting' && (reason === 'payment' || reason === 'write' || reason === 'reset')) {
         const changed = reason !== waitingFor;
         waitingFor = reason;
@@ -119,11 +125,36 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
       void close();
     });
 
+    // A hidden page may stop running in the middle of a payment. Its lock still tells the others.
+    let endPayment = () => {};
+    events.addEventListener('visibilitychange', () => {
+      endPayment();
+      if (heldFor() !== 'payment') return;
+      const ended = new Promise<void>(resolve => { endPayment = resolve; });
+      locks.request(`${LOCK}:payment`, {}, () => ended).catch(() => {});
+    });
+
     startLibrary = () => new Promise<void>(settled => {
       let held: LiveTabState = 'acquiring';
       let refused = false;
       const own = startLiveTab({
-        scope: SCOPE, maxDeferMs: LIBRARY_DEFER_MS, createChannel, events, isBusy,
+        scope: SCOPE, maxDeferMs: LIBRARY_DEFER_MS, events, isBusy,
+        createChannel(name) {
+          const real = createChannel(name);
+          real.onmessage = ({ data }) => {
+            const { type, id } = (data ?? {}) as Record<string, unknown>;
+            if (type !== 'handover-request') wire?.onmessage?.({ data });
+            else if (held === 'live') {
+              // The library answers only the first tab that asks.
+              real.postMessage({ type: 'handover-ack', id });
+              channel.postMessage({ type: 'still', id, holder });
+            }
+          };
+          return wire = {
+            onmessage: null, close: () => real.close(),
+            postMessage(data) { if (data.type === 'handover-request') askedId = data.id; real.postMessage(data); },
+          };
+        },
         locks: {
           request: (name: string, lockOptions: LockOptions, callback: LockGrantedCallback<unknown>) =>
             locks.request(name, lockOptions, callback).catch((error: unknown) => {
@@ -148,6 +179,10 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
         held = next;
         if (next === 'live') channel.postMessage({ type: 'live' });
         if (next === 'blocked' && refused) giveUp();
+        else if (next === 'blocked') locks.request(`${LOCK}:payment`, { ifAvailable: true }, lock => !lock).catch(() => false).then(paying => {
+          if (library !== own || held !== 'blocked') return;
+          if (paying) { state = 'taking'; waitingFor = 'payment'; tell(); } else set('blocked');
+        });
         else if (next === 'acquiring') set(asked || retired ? 'taking' : 'checking');
         else if (next !== 'live' || !retired) set(next);
         else {
@@ -189,7 +224,8 @@ export function createTillTab(options: TillTabOptions = {}): TillTab {
       waitingFor = undefined;
       set('taking');
       const own = library;
-      if (!own) void startLibrary();
+      if (!own) startLibrary()
+        .catch((error: unknown) => { console.warn('The till could not be taken over here.', error); giveUp(); });
       // A refused lock request: only a library that starts reports it as blocked.
       else own.takeOver().catch(() => { if (library === own) giveUp(); });
     },

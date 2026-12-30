@@ -58,6 +58,26 @@ function fakeChannels(): NonNullable<TillTabOptions['createChannel']> {
   };
 }
 
+type CreateChannel = NonNullable<TillTabOptions['createChannel']>;
+
+/** One tab's channels: all it sends or hears comes `sendMs` or `hearMs` late, in order, and what is `lost` never comes. */
+function through(createChannel: CreateChannel, { sendMs = 0, hearMs = 0, lost = () => false }: {
+  sendMs?: number; hearMs?: number; lost?: (data: unknown) => boolean;
+}): CreateChannel {
+  const later = (ms: number, run: () => void) => { if (ms) setTimeout(run, ms); else run(); };
+  return name => {
+    const real = createChannel(name);
+    const channel: ReturnType<CreateChannel> = {
+      onmessage: null,
+      postMessage(data) { if (!lost(data)) later(sendMs, () => real.postMessage(data)); },
+      // It hears nothing more, but what it sent before still arrives.
+      close() { channel.onmessage = null; real.onmessage = null; later(sendMs, () => real.close()); },
+    };
+    real.onmessage = event => { if (!lost(event.data)) later(hearMs, () => channel.onmessage?.(event)); };
+    return channel;
+  };
+}
+
 function browser() {
   const locks = fakeLocks();
   const createChannel = fakeChannels();
@@ -69,7 +89,7 @@ function browser() {
     const reload = vi.fn();
     const tab = createTillTab({ locks, createChannel, events, close, reload, heldFor: () => undefined, ...options });
     tab.subscribe(() => { log.push(tab.getState()); });
-    const page = (type: 'pagehide' | 'pageshow', persisted: boolean) => {
+    const page = (type: 'pagehide' | 'pageshow' | 'visibilitychange', persisted = false) => {
       events.dispatchEvent(Object.defineProperty(new Event(type), 'persisted', { value: persisted }));
     };
     return { ...tab, log, close, reload, page };
@@ -92,11 +112,28 @@ async function twoTabs(first: TillTabOptions = {}) {
 }
 
 /** One tab that runs the till, and two that were opened after it. */
-async function threeTabs() {
-  const { openTab } = browser();
-  const tabs = [openTab(), openTab(), openTab()] as const;
+async function threeTabs(optionsFor: (createChannel: CreateChannel) => TillTabOptions[] = () => []) {
+  const { createChannel, openTab } = browser();
+  const [one, two, three] = optionsFor(createChannel);
+  const tabs = [openTab(one), openTab(two), openTab(three)] as const;
   for (const tab of tabs) { tab.start(); await settle(); }
   return tabs;
+}
+
+const statesOf = (tabs: readonly { getState(): string }[]) => tabs.map(tab => tab.getState());
+
+/** The first tab's page is hidden or shown once for each of `holds`. Then it falls silent, and the second one asks. */
+async function askASilentTab(holds: (HoldReason | undefined)[]) {
+  const { createChannel, openTab } = browser();
+  let held: HoldReason | undefined;
+  let silent = false;
+  const one = openTab({ heldFor: () => held, createChannel: through(createChannel, { lost: () => silent }) });
+  const two = openTab();
+  for (const tab of [one, two]) { tab.start(); await settle(); }
+  for (const reason of holds) { held = reason; one.page('visibilitychange'); await settle(); }
+  silent = true;
+  two.takeOver();
+  return { one, two };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -417,4 +454,154 @@ test('without channels the till opens here, and says so once', async () => {
   await settle();
   expect(tab.log).toEqual(['live']);
   expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test('a request that reaches the winner late does not take the till from it', async () => {
+  const tabs = await threeTabs(createChannel => [{}, {}, { createChannel: through(createChannel, { sendMs: 500 }) }]);
+  const [, two, three] = tabs;
+  two.takeOver();
+  three.takeOver();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(statesOf(tabs)).toEqual(['parked', 'live', 'held']);
+  expect(two.close).not.toHaveBeenCalled();
+  three.takeOver();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(statesOf(tabs)).toEqual(['parked', 'parked', 'live']);
+});
+
+test('of two tabs that ask during a payment one gets the till, also when the first is heard late', async () => {
+  let held: HoldReason | undefined = 'payment';
+  const tabs = await threeTabs(createChannel => [
+    { heldFor: () => held }, {}, { createChannel: through(createChannel, { sendMs: 500 }) },
+  ]);
+  const [one, two, three] = tabs;
+  three.takeOver();
+  two.takeOver();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(one.close).not.toHaveBeenCalled();
+  held = undefined;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(statesOf(tabs).sort()).toEqual(['held', 'live', 'parked']);
+  const loser = two.getState() === 'held' ? two : three;
+  loser.takeOver();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(loser.getState()).toBe('live');
+  expect(statesOf(tabs).filter(state => state === 'live')).toHaveLength(1);
+});
+
+test('an answer meant for the tab before does not take the till from this one', async () => {
+  const { createChannel, openTab } = browser();
+  const ids: string[] = [];
+  createChannel(LOCK).onmessage = ({ data }) => {
+    const { type, id } = data as { type: string; id: string };
+    if (type === 'handover-request') ids.push(id);
+  };
+  const tabs = [openTab(), openTab()];
+  for (const tab of tabs) { tab.start(); await settle(); }
+  tabs[1].takeOver();
+  await settle();
+  expect(statesOf(tabs)).toEqual(['parked', 'live']);
+  expect(ids).toHaveLength(1);
+  createChannel(`${LOCK}:wait`).postMessage({ type: 'yes', id: ids[0], holder: 'the tab before' });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(tabs[1].log).toEqual(['held', 'taking', 'live']);
+});
+
+test('a winner that hears everything late keeps the till', async () => {
+  const tabs = await threeTabs(createChannel => [{}, { createChannel: through(createChannel, { hearMs: 500 }) }, {}]);
+  tabs[1].takeOver();
+  tabs[2].takeOver();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(statesOf(tabs)).toEqual(['parked', 'live', 'held']);
+});
+
+test.each<HoldReason>(['payment', 'reset'])('no tab that asks during a %s is told that the other one is silent', async reason => {
+  let held: HoldReason | undefined = reason;
+  let waitingSent = 0;
+  const lost = (data: unknown) => (data as { type?: unknown }).type === 'waiting' && ++waitingSent > 1;
+  const tabs = await threeTabs(createChannel => [{ heldFor: () => held, createChannel: through(createChannel, { lost }) }]);
+  const [one, two, three] = tabs;
+  two.takeOver();
+  await settle();
+  three.takeOver();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(two.log).not.toContain('blocked');
+  expect(three.log).not.toContain('blocked');
+  expect(one.close).not.toHaveBeenCalled();
+  held = undefined;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(statesOf(tabs)).toEqual(['parked', 'live', 'held']);
+});
+
+test('a tab whose page stopped during a payment is waited for, not called silent', async () => {
+  const { one, two } = await askASilentTab(['payment']);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(two.log).not.toContain('blocked');
+  expect(two.getState()).toBe('taking');
+  expect(two.getWaitingFor()).toBe('payment');
+  // It is closed: the browser frees its locks.
+  one.page('pagehide');
+  await settle();
+  expect(two.getState()).toBe('live');
+});
+
+test.each<[string, (HoldReason | undefined)[]]>([
+  ['had no payment', [undefined]],
+  ['had finished its payment', ['payment', undefined]],
+])('a tab whose page stopped when it %s is called silent after 3 seconds', async (_name, holds) => {
+  const { two } = await askASilentTab(holds);
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(two.getState()).toBe('taking');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(two.getState()).toBe('blocked');
+});
+
+test('a page hidden and shown at once during a payment leaves no lock behind', async () => {
+  const { locks, openTab } = browser();
+  let held: HoldReason | undefined = 'payment';
+  const tab = openTab({ heldFor: () => held });
+  tab.start();
+  await settle();
+  tab.page('visibilitychange');
+  tab.page('visibilitychange');
+  await settle();
+  held = undefined;
+  tab.page('visibilitychange');
+  await settle();
+  expect(await locks.request(`${LOCK}:payment`, { ifAvailable: true }, lock => lock !== null)).toBe(true);
+});
+
+test.each(['held', 'parked'] as const)('a channel the browser refuses leaves a %s tab free to ask again', async before => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let refuse = false;
+  const tabs = await threeTabs(createChannel => {
+    const refusable: CreateChannel = name => {
+      if (refuse && name === LOCK) throw new Error('No more channels');
+      return createChannel(name);
+    };
+    return before === 'held' ? [{}, { createChannel: refusable }] : [{ createChannel: refusable }];
+  });
+  const [one, two, three] = tabs;
+  const tab = before === 'held' ? two : one;
+  if (before === 'parked') {
+    // It asks once and loses, so it has no library any more.
+    two.takeOver();
+    await settle();
+    three.takeOver();
+    await settle();
+    two.takeOver();
+    one.takeOver();
+    await vi.advanceTimersByTimeAsync(5_000);
+  }
+  expect(tab.getState()).toBe(before);
+  refuse = true;
+  tab.takeOver();
+  await settle();
+  expect(tab.getState()).toBe(before);
+  expect(warn).toHaveBeenCalledTimes(1);
+  refuse = false;
+  tab.takeOver();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(tab.getState()).toBe(before === 'held' ? 'live' : 'taking');
+  expect(tab.reload).toHaveBeenCalledTimes(before === 'held' ? 0 : 1);
 });
