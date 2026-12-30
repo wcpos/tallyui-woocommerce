@@ -1069,17 +1069,19 @@ test('a first page nobody can read asks for page 2 before the list is measured, 
   expect(pagesOf(list)).toEqual([1, 2]);
 });
 
-test.each([false, true])('two pages nobody can read are passed, each asked for once (the list reports its height after each: %s)', async measured => {
+test.each<[string, number[]]>([
+  ['no height', []], ['the same height', [1, 1, 1]], ['a new height', [1, 2, 3]],
+])('two pages nobody can read are passed, each asked for once (the list reports %s after each)', async (_, heights) => {
   const pages = [deferredPage(), deferredPage(), deferredPage()];
   const list = vi.fn<OrderHistorySource['list']>(page => pages[page - 1].promise);
   await setup(sendApplied, { list }, false);
   for (const [index, answer] of [blankPage(), blankPage(), lastPage].entries()) {
     await pages[index].resolve(answer);
-    // A height that asked once never asks again, so each report is a new one.
-    if (measured) measure(600, index + 1);
+    // A height asks once: in the shop it stays the same, and a new one asks beside the screen.
+    if (heights[index]) measure(600, heights[index]);
   }
-  expect(screen.getByTestId('history-row-902')).not.toBeNull();
   expect(pagesOf(list)).toEqual([1, 2, 3]);
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
 });
 
 test('five pages in a row without a new order stop the list, and Try again asks for five more', async () => {
@@ -1160,13 +1162,19 @@ test("a sorted list that ends short of the store's count never looks complete", 
 });
 
 test('after Sync the same first page counts as new: page 2 waits for the scroll', async () => {
-  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: storeOrders('901', '902'), total: 40, hasMore: true }));
+  const list = vi.fn<OrderHistorySource['list']>(async page =>
+    ({ orders: page === 1 ? storeOrders('901', '902') : storeOrders('903'), total: 40, hasMore: page === 1 }));
   await setup(sendApplied, { list }, false);
   await screen.findByTestId('history-row-902');
   pressSync();
   await screen.findByTestId('history-row-902');
   await scrollEnds();
   expect(pagesOf(list)).toEqual([1, 1]);
+  measure(600, 2000);
+  expect(pagesOf(list)).toEqual([1, 1]);
+  scrollTo(1400, 2000);
+  await screen.findByTestId('history-row-903');
+  expect(pagesOf(list)).toEqual([1, 1, 2]);
 });
 
 test('a first page nobody can read with nothing after it shows the empty state and asks for no page 2', async () => {
