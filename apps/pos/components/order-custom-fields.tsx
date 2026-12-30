@@ -29,8 +29,8 @@ export function OrderCustomFields({ sale, orderCreate }: {
     setRefused(!accepted);
     return accepted;
   }
-  const edit = (part: Partial<NonNullable<typeof draft>>) => { setProblem(undefined); setDraft(current => current && { ...current, ...part }); };
-  const close = () => { setProblem(undefined); setDraft(null); };
+  const edit = (part: Partial<NonNullable<typeof draft>>) => { setProblem(undefined); setRefused(false); setDraft(current => current && { ...current, ...part }); };
+  const close = () => { setProblem(undefined); setRefused(false); setDraft(null); };
   function add({ key, value }: NonNullable<typeof draft>) {
     const name = key.trim();
     // The connector leaves both out of the order without a word.

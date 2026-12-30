@@ -661,20 +661,33 @@ function removeFee() {
   expect(screen.queryByTestId('cart-fee-0')).toBeNull();
 }
 
-test.each<[string, () => void, string, string, () => Promise<void>]>([
+/** A custom field left on the sale by a product that went in for it and out again. */
+function addCustomField() {
+  addTile(80);
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.click(screen.getByTestId('order-custom-field-add'));
+  fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'gift_wrap' } });
+  fireEvent.click(screen.getByTestId('order-custom-field-save'));
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  removeLine('Espresso');
+}
+
+test.each<[string, () => void, string, string, () => Promise<void>, string?]>([
   ['1: a parked sale does not take the place of a fee', addFee, 'cart-fee-0', 'a fee', pressParked],
   ['2: + does not clear a fee', addFee, 'cart-fee-0', 'a fee', plus],
   ['3: Alt+N does not clear a fee', addFee, 'cart-fee-0', 'a fee', altN],
   ['2: + does not clear a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', plus],
   ['2: + does not clear a note', addNote, 'cart-note-row', 'a note', plus],
+  ['2: + does not clear a custom field', addCustomField, 'cart-note-row', 'a custom field', plus, 'Custom field: gift_wrap'],
   ['4: a parked sale does not take the place of a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', pressParked],
   ['5: a parked sale does not take the place of a note', addNote, 'cart-note-row', 'a note', pressParked],
-])('885 row %s, and says so', async (_, add, entry, what, press) => {
+])('885 row %s, and says so', async (_, add, entry, what, press, shown = 'Extra') => {
   await parkedTill();
   add();
   act(() => dismissToast());
   const expectKept = () => {
-    expect(within(screen.getByTestId(entry)).getByText('Extra')).toBeTruthy();
+    expect(within(screen.getByTestId(entry)).getByText(shown)).toBeTruthy();
     expectBlankCart();
     expect(parkedTabs()).toHaveLength(1);
   };

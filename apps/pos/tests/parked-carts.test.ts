@@ -1641,6 +1641,7 @@ test('87: a v10 cart migrates to v11 unchanged and restores without custom field
     parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
   });
   const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
+  expect(parked_carts.schema.version).toBe(11);
   await db.remove();
   expect(cart).toStrictEqual(parked);
   const { order, problems } = restore(cart, products, 14, undefined, undefined, exemptStore);

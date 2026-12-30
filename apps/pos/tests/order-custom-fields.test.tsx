@@ -4,15 +4,17 @@ import { useMemo } from 'react';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { OrderCreateEnvelope, StoreSettings } from '@tallyui/core';
+import { ORDER_META_MAX, type OrderCreateEnvelope, type StoreSettings } from '@tallyui/core';
 import { catalogueEntries, saleTaxContexts, TaxProvider, taxProviderProps, useSale, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { OrderCustomFields } from '../components/order-custom-fields';
 import { OrderDetailsSheet } from '../components/order-details-sheet';
 import { SaleScreen } from '../components/sale-screen';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { removeLine } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { takeCash } from './tender-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -167,3 +169,78 @@ test('87 row 7: the finished sale goes to the store at order.create 12 with its 
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   expect(send.mock.calls[0][0][0]).toMatchObject({ version: 12, payload: { meta: wrap } });
 }, 20_000);
+
+test('87b row 1: a field left on a sale without products is named in the cart, and taken off from there', () => {
+  render(<>
+    <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products} capabilities={{ orderCreate: 12 }}
+      storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
+    <PortalHost />
+  </>);
+  press('product-tile-80');
+  press('cart-foot-more');
+  fireEvent.click(screen.getByText('Order details'));
+  addField('gift_wrap', 'Red');
+  press('order-details-close');
+  removeLine('Espresso');
+  expect(screen.queryByTestId('cart-foot-more')).toBeNull();
+  expect(screen.getByTestId('cart-note-row').textContent).toBe('Custom field: gift_wrap');
+  press('cart-note-row');
+  expect(screen.getByLabelText<HTMLInputElement>('gift_wrap').value).toBe('Red');
+  fireEvent.click(screen.getByLabelText('Remove gift_wrap'));
+  press('order-details-close');
+  expect(screen.queryByTestId('cart-note-row')).toBeNull();
+});
+
+type FieldsSale = Parameters<typeof OrderCustomFields>[0]['sale'];
+/** The section over a hand-made sale. */
+function mountFields(meta: { key: string; value: string }[], over: object = {}, payments: object[] = []) {
+  const sale = { order: { meta, payments }, stage: { kind: 'cart' }, settleOnly: false, enteredPayment: null, setMeta: () => false, ...over };
+  render(<OrderCustomFields sale={sale as unknown as FieldsSale} orderCreate={12} />);
+}
+
+test('87b row 5: the refusal goes with Cancel, and with typing in the draft', () => {
+  mountFields([]);
+  const refusal = () => screen.queryByTestId('order-custom-fields-refused')?.textContent;
+  addField('gift_wrap', 'Red');
+  expect(refusal()).toBe('The custom field was not changed on this sale.');
+  press('order-custom-field-cancel');
+  expect(refusal()).toBeUndefined();
+  addField('gift_wrap', 'Red');
+  expect(refusal()).toBe('The custom field was not changed on this sale.');
+  type('Value', 'Blue');
+  expect(refusal()).toBeUndefined();
+});
+
+const leg = (status: string) => [{ id: 'p', method: 'card', amountMinor: 100, status }];
+test.each<[string, boolean, object, object[]]>([
+  ['the tender stage with no payment', true, { stage: { kind: 'tender' } }, []],
+  ['a settle-only sale', true, { settleOnly: true }, []],
+  ['an entered payment', true, { enteredPayment: { method: 'cash', amountMinor: 100 } }, []],
+  ['a captured payment', true, {}, leg('captured')],
+  ['a pending payment', true, {}, leg('pending')],
+  ['a voided payment', false, {}, leg('voided')],
+  ['a failed payment', false, {}, leg('failed')],
+])('87b row 6: %s: locked %s', (_, locked, over, payments) => {
+  mountFields(wrap, over, payments);
+  expect(screen.getByTestId('order-custom-field-gift_wrap').textContent).toBe(locked ? 'gift_wrapRed' : 'gift_wrapRemove');
+  for (const drawn of [screen.queryByLabelText('gift_wrap'), screen.queryByLabelText('Remove gift_wrap'), screen.queryByTestId('order-custom-field-add')])
+    expect(drawn === null).toBe(locked);
+});
+
+test('87b row 7: a sale with all the fields it can hold offers no more', () => {
+  for (const [held, offered] of [[ORDER_META_MAX, false], [ORDER_META_MAX - 1, true]] as const) {
+    mountFields(Array.from({ length: held }, (_, index) => ({ key: `field_${index}`, value: '' })));
+    expect(screen.queryByTestId('order-custom-field-add') !== null).toBe(offered);
+    cleanup();
+  }
+});
+
+test('87b row 8: a cleared value leaves the field and its box', () => {
+  const till = mount();
+  addField('gift_wrap', 'Red');
+  const box = screen.getByLabelText<HTMLInputElement>('gift_wrap');
+  type('gift_wrap', '');
+  expect(till.sale.order.meta).toEqual([{ key: 'gift_wrap', value: '' }]);
+  expect(screen.getByLabelText('gift_wrap')).toBe(box);
+  expect(box.value).toBe('');
+});
