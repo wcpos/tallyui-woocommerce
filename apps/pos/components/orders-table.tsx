@@ -14,6 +14,7 @@ import { useNearEnd } from '../lib/near-end';
 import { DEFAULT_ORDERS_SORT, orderRowCells, orderTableItems, sortableOrderFields, type OrderRowCells, type OrderSortField, type OrdersSort, type OrderTableItem, type OrderTableRow, type OrderTone } from '../lib/orders/order-days';
 import { createdViaLabel } from '../lib/orders/order-identity';
 import { useRowKeyboard } from '../lib/orders/use-row-keyboard';
+import { ariaSort } from '../lib/table-sort';
 import { BAR } from './customers-screen';
 import { RegisterIcon } from './icons';
 import { useResizableHeads } from './resizable-heads';
@@ -203,12 +204,12 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
   if (id === 'created_via') return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
   const pressed = onSort && sortable(id) ? () => onSort(id) : undefined;
   if (pressed || id !== 'date_created_gmt' || sort.field !== id) {
-    return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
+    return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...(pressed && ariaSort(sort, id))} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
       {pressed ? <SortHead id={id} label={label} sort={sort} onSort={pressed} chevronTestID="orders-sort-chevron" /> : <Text>{label}</Text>}
       {resize.handle('orders', id, label)}
     </TableHead>;
   }
-  return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)}>
+  return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...ariaSort({ field: id, direction: 'desc' }, id)}>
     <View testID={`data-table-sort-${id}-desc`} className="max-w-full flex-row items-center gap-1">
       <Text numberOfLines={1} className="shrink">{label}</Text>
       <SortDownIcon testID="orders-sort-chevron" size={14} strokeWidth={1.5} className="text-foreground" />

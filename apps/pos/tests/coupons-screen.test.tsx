@@ -600,6 +600,27 @@ test('with Date Modified shown, tapping its head orders by date_modified_gmt asc
   }
 });
 
+test('the sortable heads tell their sort after each press; the Amount head has no aria-sort', async () => {
+  // Date Created, the column sorted at first, is off by default.
+  const shown = JSON.stringify([{ id: 'date_created_gmt', visible: true }]);
+  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === areaColumnsKey('coupons') ? shown : null), setItem: () => {} });
+  try {
+    await withCoupons();
+    const sorts = () => ['code', 'date_created_gmt', 'amount'].map(id => {
+      const head = screen.getByTestId(`coupons-head-${id}`);
+      return [head.getAttribute('role'), head.getAttribute('aria-sort')];
+    });
+    const heads = (...values: (string | null)[]) => values.map(value => ['columnheader', value]);
+    expect(sorts()).toEqual(heads('none', 'descending', null));
+    fireEvent.click(screen.getByTestId('data-table-header-date_created_gmt'));
+    expect(sorts()).toEqual(heads('none', 'ascending', null));
+    fireEvent.click(screen.getByTestId('data-table-header-code'));
+    expect(sorts()).toEqual(heads('ascending', 'none', null));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test('the Amount, Type and Active heads are plain: no sort head', async () => {
   await withCoupons();
   for (const id of ['amount', 'discount_type', 'active', 'description', 'usage_count', 'date_expires_gmt']) {

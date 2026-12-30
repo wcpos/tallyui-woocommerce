@@ -69,6 +69,8 @@ export function drawerFigureText(
   if (register.session?.status === 'open' || register.session?.status === 'counting') {
     return money(register.expected.cash ?? 0);
   }
+  // The register is open, though not on this till (RegisterSessionConflictError in @tallyui/pos).
+  if (register.session?.status === 'conflict') return 'Open on another till';
   if (register.lastClosure) return `Register closed · last closure ${register.lastClosure.number}`;
   return undefined;
 }
@@ -103,5 +105,7 @@ export function drawerVerbs(
     return name ? { verbs: 'Pay in · Pay out · Close register', opener: `${opened} by`, openerName: name }
       : { verbs: 'Pay in · Pay out · Close register', opener: opened };
   }
+  // The till refuses to open a register that is open on another till.
+  if (session?.status === 'conflict') return { verbs: 'See the register' };
   return { verbs: 'Last closure · Open register' };
 }
