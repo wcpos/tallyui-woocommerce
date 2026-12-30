@@ -32,7 +32,7 @@ import { sessionsOff } from './cart-head-helpers';
 import { EMPTY_CART_TEXT, setLineQuantity } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { parkedRow, parkedTabs } from './open-orders-helpers';
-import { takeLeg } from './tender-helpers';
+import { takeCash, takeLeg } from './tender-helpers';
 
 configure({ asyncUtilTimeout: 5_000 });
 vi.setConfig({ testTimeout: 30_000 });
@@ -164,7 +164,7 @@ const storedOrders = async () => (await orders().find().exec()).map(order => ({ 
 async function editDraft(change: (draft: any) => void) {
   const [doc] = await orders().database.collections.drafts.find().exec();
   const draft = JSON.parse(doc.data);
-  change(draft);
+  await change(draft);
   await doc.incrementalPatch({ data: JSON.stringify(draft) });
 }
 /** The split till took $4 cash of the $10 (`change` edits what it kept); then the page reloads into a till with `props`. */
@@ -1158,3 +1158,37 @@ test.each([['failed', espressoMissing, 'remove: Espresso.'], ['failed', stockUnk
       expect(screen.getByTestId('cart-checkout')).not.toBeNull();
     } else await waitFor(() => expect(screen.queryByTestId('cart-checkout')).toBeNull());
   });
+
+/** #932: Cancel wrote the void row of the $4, but the draft that no longer counts it was never saved. */
+async function voidRowOnly({ id: sale, payments: [{ id, method, amountMinor, sessionId }] }: any) {
+  await orders().database.collections.tender_voids.insert({ paymentId: id, saleId: sale, type: 'void', method, amountMinor, sessionId,
+    currency: stores[0].currency, reason: 'cancelled', deviceTime: new Date().toISOString(), deviceTz: 'Europe/Madrid', registerId: 'web', cashierRef });
+}
+
+test('#932 T1: a cancelled $4 whose draft was not saved stays cancelled after a reload: the split till takes $10', async () => {
+  await reloadWithFourHeld({ multiplePayments: true }, voidRowOnly);
+  await screen.findByTestId('cart-restored');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
+  expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
+  await takeLeg(2000);
+  await receipt();
+  const payments = [{ method: 'cash', amountMinor: 1000, tenderedMinor: 2000, changeMinor: 1000 }];
+  expect(await orders().find().exec()).toMatchObject([{ totalMinor: 1000, payments }]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toMatchObject([payments]);
+});
+
+test('#932 T2: the cancelled $4 is not expected in the drawer, and the closing report counts the $10 once', async () => {
+  await reloadWithFourHeld({}, voidRowOnly);
+  await openCheckout();
+  await act(async () => {});
+  await waitFor(() => expect(register.expected.cash).toBe(10000));
+  await takeCash(1000);
+  await receipt();
+  await waitFor(() => expect(register.expected.cash).toBe(11000));
+  await act(async () => { await register.actions.startCounting(); });
+  await act(async () => { await register.actions.closeSession({ counted: { cash: 11000 } }); });
+  const closures = await orders().database.collections.closures.find().exec();
+  expect(closures.map(row => row.expected.cash)).toEqual([11000]);
+});
