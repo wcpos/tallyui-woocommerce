@@ -86,6 +86,8 @@ test.each<[string, Leg[], Leg[], Leg[], Seed['orders']?, Partial<TenderVoid>?]>(
     { id: 'p-other', method: 'cash', amountMinor: 400, takenAt: '2026-12-26T10:09:00.000Z' }, { id: 'p-ext', method: 'external', amountMinor: 600, takenAt: TAKEN }])]],
   ['S20 cash taken at the time of the cancel', [atCancel], [atCancel], [voided(atCancel)]],
   ['S21 cash with an unreadable time', [unreadable], [unreadable], [voided(unreadable)]],
+  ['S23 external beside cash the stored order holds', [cash, external], [cash, external], [cash, voided(external)],
+    [orderWith([{ id: cash.id, method: 'cash', amountMinor: 400 }])]],
 ])('%s is voided when the store opens again', async (_row, payments, cancelled, expected, orders = [], more = {}) => {
   await expectCorrected({ drafts: [row(sale(payments))], voids: cancelled.map(leg => voidOf(leg, more)), orders }, sale(expected));
 });
@@ -108,6 +110,7 @@ test.each<[string, object, Leg[], PosOrder[]?]>([
   ['S10 counted after the close', sale([cash], { afterClose: { sessionId: 's0', createdAt: TAKEN, payments: [{ id: cash.id, method: 'cash', amountMinor: 400 }] } }), [cash]],
   ['S10 server capture', sale([server]), [server]],
   ['S10 pending', sale([{ ...external, status: 'pending' }]), [external]],
+  ['S10 another method', sale([{ ...cash, method: 'gateway' }]), [cash]],
   ['S12 in the stored order by id', sale([old]), [old], [orderWith([{ id: cash.id, method: 'cash', amountMinor: 400 }])]],
   ['S13 in the stored order under a new id', sale([cash]), [cash], [orderWith([{ id: 'p-new', method: 'cash', amountMinor: 400, takenAt: TAKEN }])]],
   ['S16 without a void row', sale([cash]), []],
