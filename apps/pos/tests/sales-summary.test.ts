@@ -101,3 +101,20 @@ test('Taken leaves out what orders still owe', () => {
   ]);
   expect(payments.subtotal?.cells).toEqual(['Taken', '', '$4.00']);
 });
+
+test('Taken leaves out an order whose payments could not be read, and still lists it', () => {
+  const unread = { method: 'unknown', label: 'Not read', count: 1, totalMinor: 300 };
+  const payments = salesSummary({ ...period, byMethod: [
+    { method: 'cash', label: 'Cash', count: 1, totalMinor: 400 }, unread,
+    { method: 'unpaid', label: 'Unpaid', count: 1, totalMinor: 200 },
+  ] }, fmt).groups[1];
+  expect(payments.rows).toEqual([
+    { key: 'cash', cells: ['Cash', '', '$4.00'] },
+    { key: 'unknown', cells: ['Not read', '', '$3.00'] },
+    { key: 'unpaid', cells: ['Unpaid', '', '$2.00'] },
+  ]);
+  expect(payments.subtotal?.cells).toEqual(['Taken', '', '$4.00']);
+  const alone = salesSummary({ ...period, byMethod: [unread] }, fmt).groups[1];
+  expect(alone.rows).toEqual([{ key: 'unknown', cells: ['Not read', '', '$3.00'] }]);
+  expect(alone.subtotal?.cells).toEqual(['Taken', '', '$0.00']);
+});
