@@ -2,7 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { RxStorage } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
-import type { PosOrder, TenderVoid } from '@tallyui/pos';
+import { cashReturnId } from '@tallyui/pos';
+import type { CashMovement, Closure, PosOrder, RegisterSession, TenderVoid } from '@tallyui/pos';
 import { openOrderStore } from '../lib/sale/order-store';
 import { applyTenderVoids } from '../lib/sale/voided-drafts';
 
@@ -13,7 +14,7 @@ const external = { id: 'p-card', method: 'external', amountMinor: 300, reference
 
 type Leg = { id: string } & Record<string, unknown>;
 type Row = { id: string; data: string } & Record<string, unknown>;
-interface Seed { drafts: Row[]; voids?: TenderVoid[]; orders?: PosOrder[] }
+interface Seed { drafts: Row[]; voids?: TenderVoid[]; orders?: PosOrder[]; payouts?: CashMovement[]; sessions?: RegisterSession[]; closures?: Closure[] }
 
 const sale = (payments: Leg[], more: Record<string, unknown> = {}) => ({ id: SALE, currency: 'USD', totalMinor: 1000,
   balanceDueMinor: 600, lineItems: [{ id: 'l1', name: 'Espresso', quantity: 1 }], payments, live: { sessionId: 'session-1', at: TAKEN }, ...more });
@@ -38,10 +39,11 @@ async function draftRows(store: Store): Promise<Record<string, Row>> {
   return Object.fromEntries(docs.map(doc => [doc.primary, doc.toJSON(true) as unknown as Row]));
 }
 /** Writes `seed` into a new store and closes it: what a page leaves behind. */
-async function leave(name: string, storage: RxStorage<any, any>, { drafts, voids = [], orders = [] }: Seed) {
+async function leave(name: string, storage: RxStorage<any, any>, { drafts, voids = [], orders = [], payouts = [], sessions = [], closures = [] }: Seed) {
   const store = await openOrderStore(name, storage);
   const { collections } = store.orders.database;
-  for (const [collection, rows] of [[collections.drafts, drafts], [collections.tender_voids, voids], [store.orders, orders]] as const) {
+  for (const [collection, rows] of [[collections.drafts, drafts], [collections.tender_voids, voids], [store.orders, orders],
+    [collections.cash_movements, payouts], [collections.register_sessions, sessions], [collections.closures, closures]] as const) {
     expect((await collection.bulkInsert(rows as never[])).error).toEqual([]);
   }
   const before = await draftRows(store);
@@ -138,15 +140,16 @@ test('S15 an unreadable and a discarded draft are left alone and do not stop the
 test('S17 without a candidate payment the voids and the orders are not read', async () => {
   const store = await openOrderStore(newName(), getRxStorageMemory());
   try {
-    const { drafts, tender_voids: tenderVoids } = store.orders.database.collections;
+    const books = store.orders.database.collections as any;
+    const { drafts, tender_voids: tenderVoids } = books;
     const reads = [vi.spyOn(tenderVoids, 'findByIds'), vi.spyOn(store.orders, 'find')];
     const { payments: _payments, ...noPayments } = sale([]);
     await drafts.bulkInsert([row(sale([voided(cash)])), row({ ...noPayments, id: 'sale-2' })]);
-    await applyTenderVoids(drafts, tenderVoids, store.orders);
+    await applyTenderVoids(drafts, tenderVoids, store.orders, books);
     expect(reads.map(read => read.mock.calls.length)).toEqual([0, 0]);
     // The spy does see a read once there is a candidate.
     await drafts.insert(row({ ...sale([external]), id: 'sale-3' }));
-    await applyTenderVoids(drafts, tenderVoids, store.orders);
+    await applyTenderVoids(drafts, tenderVoids, store.orders, books);
     expect(reads.map(read => read.mock.calls.length)).toEqual([1, 0]);
   } finally { await store.close(); }
 });
@@ -170,6 +173,96 @@ test.each([['S18', 'fails', false], ['S22', 'throws', true]] as const)(
   await leave(name, storage, { drafts: [row(sale([cash]))], voids: [voidOf(cash)] });
   failing = true;
   await expect(openOrderStore(name, storage)).rejects.toThrow();
+  failing = false;
+  const store = await openOrderStore(name, storage);
+  try { expect(JSON.parse((await draftRows(store))[SALE].data)).toEqual(sale([voided(cash)])); } finally { await store.close(); }
+}, 5_000);
+
+// #939: the payout of an earlier session's cash cancels its payment too.
+const PAID_OUT = '2026-12-26T10:05:00.000Z';
+const payout = (leg: Leg, more: Partial<CashMovement> = {}, attempt = 0): CashMovement => ({ id: cashReturnId(leg.id, attempt), session_id: 'session-b',
+  type: 'paid_out', amountMinor: leg.amountMinor as number, reason: `Cash given back, sale ${SALE}`, created_at_gmt: PAID_OUT, created_by: '2', ...more });
+const session = (id: string, status: RegisterSession['status']) => ({ id, register_id: 'web', status, opened_at_gmt: TAKEN, counted_float_minor: 10000 }) as RegisterSession;
+const closureOf = (id: string, movements: string[]): Closure => ({ id, session_id: id, register_id: 'web', number: 1, opened_at: TAKEN, closed_at: PAID_OUT,
+  till_expected: {}, expected: {}, counted: {}, variance: {}, period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0,
+  perpetual_refunds_total_minor: 0, unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test', breakdowns: {}, order_ids: [],
+  movement_ids: movements, print_count: 0 });
+const [openB, closedB] = [session('session-b', 'open'), session('session-b', 'closed')];
+const two = { ...cash, id: 'p-two', amountMinor: 200, tenderedMinor: 200, changeMinor: 0 };
+const card = { ...external, amountMinor: 400 };
+const [paidLater, paidSame] = ['2026-12-26T10:05:01.000Z', PAID_OUT].map(takenAt => ({ ...cash, takenAt }));
+
+test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
+  ['P1 payout in the open session', [cash], [voided(cash)], { payouts: [payout(cash)] }],
+  ['P2 payout in the closure of its session', [cash], [voided(cash)],
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closureOf('session-b', [payout(cash).id])] }],
+  ['P8 taken at the time of the payout', [paidSame], [voided(paidSame)], { payouts: [payout(cash)] }],
+  ['P8 without a time', [old], [voided(old)], { payouts: [payout(cash)] }],
+  ['P10 payout for one of two', [cash, two], [cash, voided(two)], { payouts: [payout(two)] }],
+  ['P13 payout and void row', [cash], [voided(cash)], { payouts: [payout(cash)], voids: [voidOf(cash)] }],
+  ['P14 payout of a parked sale being discarded', [cash], [voided(cash)],
+    { payouts: [payout(cash, { reason: `Cash given back, parked sale discarded, sale ${SALE}` })] }],
+  ['P15 second payout after one no closure lists', [cash], [voided(cash)],
+    { payouts: [payout(cash), payout(cash, { session_id: 'session-c' }, 1)], sessions: [closedB, session('session-c', 'open')], closures: [closureOf('session-b', [])] }],
+])('#939 %s: the payment is voided when the store opens again', async (_row, payments, expected, seed) => {
+  await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments), { parkedAt: TAKEN, customerName: 'Jamie', itemCount: 1, total: 1000 })] }, sale(expected));
+});
+
+test.each<[string, Leg, Omit<Seed, 'drafts'>]>([
+  ['P3 not in the closure of its session', cash, { payouts: [payout(cash)], sessions: [closedB], closures: [closureOf('session-b', [])] }],
+  ['P4 closed session without a closure', cash, { payouts: [payout(cash)], sessions: [closedB] }],
+  ['P5 the same amount and text under an ordinary id', cash, { payouts: [payout(cash, { id: crypto.randomUUID() })] }],
+  ['P6 names another payment', cash, { payouts: [payout(two, { amountMinor: 400 })] }],
+  ['P7 names another sale', cash, { payouts: [payout(cash, { reason: 'Cash given back, sale sale-2' })] }],
+  ['P8 taken one second after the payout', paidLater, { payouts: [payout(cash)] }],
+  ['P9 held by a stored order', cash, { payouts: [payout(cash)], orders: [orderWith([{ id: cash.id, method: 'cash', amountMinor: 400 }])] }],
+  ['P11 external', card, { payouts: [payout(card)] }],
+])('#939 %s: the draft is not written', async (_row, payment, seed) => {
+  await expectUntouched({ sessions: [openB], ...seed, drafts: [row(sale([payment]))] });
+});
+
+test('#939 P12 an exempt sale is corrected in its taxed copy too', async () => {
+  const exempt = (leg: Leg) => sale([leg], { taxExempt: true, exemptedFrom: sale([leg], { totalMinor: 1100 }) });
+  await expectCorrected({ drafts: [row(exempt(cash))], payouts: [payout(cash)], sessions: [openB] }, exempt(voided(cash)));
+});
+
+test('#939 P16 payouts are read only for a cash candidate that no void row decides', async () => {
+  const store = await openOrderStore(newName(), getRxStorageMemory());
+  try {
+    const books = store.orders.database.collections as any;
+    const read = vi.spyOn(books.cash_movements.storageInstance, 'findDocumentsById');
+    const apply = async () => { await applyTenderVoids(books.drafts, books.tender_voids, store.orders, books); return read.mock.calls.length; };
+    await books.cash_movements.insert(payout(cash));
+    await books.drafts.insert(row(sale([voided(cash)])));
+    read.mockClear();
+    expect(await apply()).toBe(0);
+    // A void row that decides needs no payout.
+    await books.tender_voids.insert(voidOf(two, { saleId: 'sale-2' }));
+    await books.drafts.insert(row({ ...sale([two]), id: 'sale-2' }));
+    expect(await apply()).toBe(0);
+    // The spy does see a read once a payout can decide.
+    await books.drafts.insert(row({ ...sale([{ ...cash, id: 'p-three' }]), id: 'sale-3' }));
+    expect(await apply()).toBe(1);
+  } finally { await store.close(); }
+});
+
+test('#939 P17 a payout read that throws rejects the open; the next open voids the payment', async () => {
+  const [name, storage] = [newName(), getRxStorageMemory()];
+  let failing = false;
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => {
+    const instance = await create(params);
+    if (params.collectionName !== 'cash_movements') return instance;
+    const read = instance.findDocumentsById.bind(instance);
+    instance.findDocumentsById = async (ids, deleted) => {
+      if (failing) throw new Error('storage gone');
+      return read(ids, deleted);
+    };
+    return instance;
+  };
+  await leave(name, storage, { drafts: [row(sale([cash]))], payouts: [payout(cash)], sessions: [openB] });
+  failing = true;
+  await expect(openOrderStore(name, storage)).rejects.toThrow('storage gone');
   failing = false;
   const store = await openOrderStore(name, storage);
   try { expect(JSON.parse((await draftRows(store))[SALE].data)).toEqual(sale([voided(cash)])); } finally { await store.close(); }
