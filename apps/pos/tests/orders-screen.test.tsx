@@ -1291,3 +1291,32 @@ test('a picked cashier who leaves this device keeps the filter by number, until 
   await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('7')));
   expect(await offeredCashiers()).toEqual([['7', 'Me']]);
 });
+
+test("the receipt of another cashier's open order shows after the right goes and the list reloads without it", async () => {
+  const { list, show } = await setupCashiers(true, [BEA]);
+  const theirs: StoreOrder = { ...storeOrder, id: '902', reference: '902', cashierId: '8', totalMinor: 750 };
+  list.mockImplementation(async (_page, _query, filters) => ({ orders: [filters?.cashierId === '8' ? theirs : storeOrder], hasMore: false }));
+  await offeredCashiers();
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  fireEvent.click(await screen.findByTestId('history-open-902'));
+  show(false, [BEA]);
+  await screen.findByTestId('history-row-901');
+  expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8'), cashierScope('7')]);
+  expect(screen.queryByTestId('history-row-902')).toBeNull();
+  expect(screen.getByTestId('order-modal-title').textContent).toBe('Order #902');
+  fireEvent.click(screen.getByTestId('order-modal-receipt'));
+  expect(screen.getByTestId('receipt-order').textContent).toBe('Order 902');
+  expect(screen.getByTestId('receipt-print-area').textContent).toContain('$7.50');
+});
+
+test("the receipt of an open order shows the newer total its Sync brought", async () => {
+  const held: StoreOrder = { ...storeOrder, modifiedAt: '2026-10-15T10:00:00.000Z' };
+  const get = vi.fn(async () => ({ ...held, modifiedAt: '2026-10-15T10:10:00.000Z', totalMinor: 750 }));
+  await setup(sendApplied, { list: async () => ({ orders: [held], hasMore: false }), get }, false);
+  fireEvent.click(await screen.findByTestId('history-open-901'));
+  fireEvent.click(screen.getByTestId('order-modal-sync'));
+  await vi.waitFor(() => expect(screen.getByTestId('order-modal-total-total').textContent).toContain('$7.50'));
+  fireEvent.click(screen.getByTestId('order-modal-receipt'));
+  expect(screen.getByTestId('receipt-order').textContent).toBe('Order 901');
+  expect(screen.getByTestId('receipt-print-area').textContent).toContain('$7.50');
+});
