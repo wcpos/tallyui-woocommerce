@@ -236,6 +236,21 @@ test('row 6: a sale paid in full before the reload completes without another pay
   expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
 });
 
+// Today's behaviour, not a wish: a pending payment is not paid, so the tiles stay, and it is in motion, so nothing more can be taken.
+test('split: a restored sale whose pending payment covers the total shows it as Pending with the tiles; Take and Complete sale are disabled', async () => {
+  await reloadWithFourHeld({ multiplePayments: true }, draft => { Object.assign(draft.payments[0], { amountMinor: 1000, tenderedMinor: 1000, status: 'pending' }); });
+  await screen.findByTestId('cart-restored');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('split-tender');
+  expect(screen.getAllByTestId(/^checkout-status-leg-/).map(status => status.textContent)).toEqual(['Pending']);
+  expect(screen.getByTestId('tender-method-pos_card')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('tender-method-pos_cash'));
+  expect(screen.getByTestId('tender-method-pos_cash').getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByTestId('tender-take').getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).toBe('true');
+  expect(await storedOrders()).toEqual([]);
+});
+
 test.each(['Close', 'Escape'] as const)('row 7: %s with $4 held asks first; Keep keeps it, Cancel voids it', async key => {
   await reloadWithFourHeld();
   await screen.findByTestId('cart-restored');
