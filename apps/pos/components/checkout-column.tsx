@@ -37,6 +37,7 @@ function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none
 /**
  * WCPOS v2's checkout column (checkout-column.tsx): the title bar and the tender. Wide, it fills the products column and
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
+ * Down to the payment pane the tree is the same for both, so a width change does not draw the pane anew (#907).
  */
 export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, scanEnds, singleMethods, tender, methodsReady, problem, reading, retry }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
@@ -63,7 +64,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const error = voidError || (paneShowsError ? null : sale.error);
   const voidLine = error ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
-  const body = outbox ? (
+  return outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
     // a height (checkout/LEDGER.md:49), so on a phone a tall pane scrolls to the commit button.
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
@@ -95,6 +96,4 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
     <Text>Taking payment arrives in the next update</Text>
     <Button onPress={() => sale.cancelTender()}><Text>Back to cart</Text></Button>
   </>;
-  // Wide, the column paints the surface the cart pane gave the tender before (`bg-card p-2`).
-  return wide ? <View className="flex-1 bg-card p-2">{body}</View> : body;
 }

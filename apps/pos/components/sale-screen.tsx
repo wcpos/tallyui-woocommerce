@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
@@ -144,6 +144,12 @@ export function syncLineShown(state: OutboxState): boolean {
   return state.pending > 0 || !!state.rejected || !!state.backendMissing;
 }
 
+/** Draws nothing. With the cart pane it comes and goes: the register draws its card, count or loading rows in the pane's place. */
+function CartDrawn({ onChange }: { onChange: (drawn: boolean) => void }): null {
+  useLayoutEffect(() => { onChange(true); return () => onChange(false); }, [onChange]);
+  return null;
+}
+
 export function SaleScreen(props: SaleScreenProps): JSX.Element {
   return <TaxProvider {...taxProviderProps(props.storeSettings)}><SaleScreenInner {...props} /></TaxProvider>;
 }
@@ -225,6 +231,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [receiptSettings] = useReceiptSettings();
   const split = useIsSaleSplit();
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartDrawn, setCartDrawn] = useState(false);
   // v2 (columns)/index.tsx:25-37: a checkout brings the Cart tab forward, also while the window is wide.
   useEffect(() => { if (sale.stage.kind === 'tender') setCartOpen(true); }, [sale.stage.kind]);
   // The register panel lives in RegisterControls (the cart side); the cashier sheet's drawer door, on the bar over the
@@ -488,16 +495,27 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     // v2's `onTill`: Alt+F only on the till's own route, never at checkout; the phone till brings Products forward.
     searchChord={chords} onRevealSearch={phoneLayout ? () => setCartOpen(false) : undefined}
     viewState={viewState} onViewStateChange={setViewState} cashierControl={cashierControl} />;
+  const tendering = sale.stage.kind === 'tender';
+  // With the tabs a payment is what the Cart tab shows, unless the register draws something in the cart's place.
+  const payTab = !split && tendering;
+  const payShown = payTab && cartDrawn;
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
-  const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
-    wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
+  const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
+    wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
     methodsReady={splitMethodsReady} problem={tillMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
+  const syncLine = outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
+    <SyncStatus state={outbox.state} />
+    {outbox.storeUnread && <Text testID="sync-status-store-unread" className="px-4 pb-2 text-xs text-muted-foreground">
+      {outbox.storeStuck ? storeStuckText('new sales')
+        : "This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers."}
+    </Text>}
+  </View> : null;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
   const cartPane = (
-    <View testID="cart-pane" className="flex-1 bg-card p-2">
-      {!split && messageLine ? <Text>{messageLine}</Text> : null}
+    <View testID={payTab ? undefined : 'cart-pane'} className="flex-1 bg-card p-2">
+      {!split && !tendering && messageLine ? <Text>{messageLine}</Text> : null}
       {sale.stage.kind === 'cart' ? (
         <>
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
@@ -539,7 +557,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
             onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
         </ScrollView>
-      </> : checkoutColumn(false) : sale.stage.kind === 'receipt' ? (() => {
+      </> : null : sale.stage.kind === 'receipt' ? (() => {
         const orderId = sale.stage.posOrder.id;
         const receiptOrder = (outbox.enabled && outbox.recent.find(o => o.id === orderId)) || sale.stage.posOrder;
         const { addresses, ...finished } = sale.stage.order;
@@ -602,13 +620,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
         );
       })() : null}
-      {outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
-        <SyncStatus state={outbox.state} />
-        {outbox.storeUnread && <Text testID="sync-status-store-unread" className="px-4 pb-2 text-xs text-muted-foreground">
-          {outbox.storeStuck ? storeStuckText('new sales')
-            : "This till could not read the store's settings, so new sales wait here. It keeps trying and sends them once the store answers."}
-        </Text>}
-      </View> : null}
+      {payTab ? null : syncLine}
+      <CartDrawn onChange={setCartDrawn} />
     </View>
   );
 
@@ -630,16 +643,26 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // one is display none, so the products pane's barcode scanning keeps working on the Cart tab (v2 #1438). Parked
   // carts are reached through the cart's open-order strip.
   const active = cartOpen ? 'cart' : 'products';
+  const hidden = { display: 'none' as const };
   const paneStyle = (pane: 'products' | 'cart') => split
     ? { flexGrow: pane === 'products' ? shown : 100 - shown, flexShrink: 1, flexBasis: 0 }
-    : active === pane ? undefined : { display: 'none' as const };
+    : active === pane ? undefined : hidden;
   // v2 keeps no inset on the products column's edge facing the cart (pos-columns.tsx `GroundInnerEdge`, lib/ground.ts:
   // 84-110 INNER_RIGHT/INNER_LEFT `pr-0`/`pl-0`): the handle is that gutter, so the column's 12 px bleeds under it.
-  const productsPanel = <View key="products" testID={split ? 'pos-products-panel' : 'pos-pane-products'}
-    className={split ? undefined : 'flex-1'} style={paneStyle('products')}>{split && sale.stage.kind === 'tender' ? checkoutColumn(true)
-      : <View testID={split ? 'pos-products-bleed' : undefined} className={!split ? 'flex-1' : `flex-1 ${cartFirst ? '-ml-3' : '-mr-3'}`}>{browse}</View>}</View>;
+  const productsPanel = split && tendering ? null : <View key="products" testID={split ? 'pos-products-panel' : 'pos-pane-products'}
+    className={split ? undefined : 'flex-1'} style={paneStyle('products')}>
+    <View testID={split ? 'pos-products-bleed' : undefined} className={!split ? 'flex-1' : `flex-1 ${cartFirst ? '-ml-3' : '-mr-3'}`}>{browse}</View></View>;
+  // The checkout has its own place in both layouts, so a width change keeps the payment being typed and its focus (#907).
+  const checkoutPanel = tendering ? <View key="checkout" testID={split ? 'pos-products-panel' : payShown ? 'pos-pane-cart' : undefined}
+    className={split ? undefined : 'flex-1'} style={split ? paneStyle('products') : payShown ? paneStyle('cart') : hidden}>
+    <View testID={payShown ? 'cart-pane' : undefined} className="flex-1 bg-card p-2">
+      {payTab && messageLine ? <Text>{messageLine}</Text> : null}
+      {checkoutColumn}
+      {payTab ? syncLine : null}
+    </View>
+  </View> : null;
   // In two columns the bar heads the cart column on whichever side the cart sits, as v2's goes with its cart, on the cart's surface.
-  const cartPanel = <View key="cart" testID={split ? 'pos-cart-panel' : 'pos-pane-cart'} style={paneStyle('cart')}
+  const cartPanel = <View key="cart" testID={split ? 'pos-cart-panel' : payShown ? undefined : 'pos-pane-cart'} style={payShown ? hidden : paneStyle('cart')}
     className={split ? `${cartFirst ? 'border-r' : 'border-l'} border-border bg-card` : 'flex-1'}>{split ? bar : null}{cart}</View>;
   const handle = split ? <PanelResizeHandle key="handle" width={shown} position={viewState.position}
     groupWidth={groupWidth} onResize={setLiveWidth}
@@ -651,7 +674,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       {split ? null : bar}
       {/* Measured with the tabs too: react-native-web observes only a view that had its onLayout when it was first drawn. */}
       <View className="flex-1 flex-row" onLayout={event => setGroupWidth(event.nativeEvent.layout.width)}>
-        {cartFirst ? [cartPanel, handle, productsPanel] : [productsPanel, handle, cartPanel]}
+        {cartFirst ? [cartPanel, handle, productsPanel, checkoutPanel] : [productsPanel, checkoutPanel, handle, cartPanel]}
       </View>
       {/* A restore adds its lines one render at a time: no cart is settled until the last is back. */}
       {split ? null : <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={cartRestore.restoring ? undefined : sale.order.id}
