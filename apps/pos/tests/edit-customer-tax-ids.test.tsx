@@ -1,4 +1,4 @@
-// The Edit customer dialog shows and saves tax IDs, drawn as in Add customer (PARITY 170). Rows 1 to 30 are the specs'; row 31 is in customers-screen.test.tsx.
+// The Edit customer dialog shows and saves tax IDs, drawn as in Add customer (PARITY 170). Rows 1 to 30 and 32 to 35 are the specs'; row 31 is in customers-screen.test.tsx.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -36,8 +36,9 @@ function Parent({ customer, read }: { customer: Customer; read?: typeof get }) {
   return open ? <EditCustomerDialog customer={customer} get={read} update={update} defaultCountry="DE" onSaved={onSaved}
     onClose={() => { onClose(); setOpen(false); }} /> : null;
 }
-const mount = (customer = holder, status: OnlineStatus = 'online-website-available', read?: typeof get) => render(
+const tree = (customer = holder, status: OnlineStatus = 'online-website-available', read?: typeof get) => (
   <OnlineStatusContext.Provider value={{ status }}><Parent customer={customer} read={read} /><PortalHost /><Toaster /></OnlineStatusContext.Provider>);
+const mount = (...args: Parameters<typeof tree>) => render(tree(...args));
 const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
 const field = (testID: string) => screen.getByTestId(testID) as HTMLInputElement;
 const row = (index: number, part: string) => `customer-tax-ids-${index}-${part}`;
@@ -398,4 +399,52 @@ test.each([
   expect(update.mock.calls[0][1].taxIds).toEqual([NEW_VAT, PIVA]);
   expect(screen.getByTestId('warning-toast').textContent).toContain('The store holds other tax IDs than the ones here.');
   absent('success-toast');
+});
+
+const SPACED = { type: 'other', value: 'AB 12', country: 'DE' };
+const TYPED = { ...SPACED, value: 'ab12' };
+test.each([
+  ['row 32: two rows the store keeps as one entry are reported', [SPACED], 'warning-toast', 'success-toast'],
+  ['row 33: two such rows the store both keeps are saved', [SPACED, TYPED], 'success-toast', 'warning-toast'],
+])('%s', async (_, stored, shown, other) => {
+  update.mockResolvedValue({ ...bare, taxIds: stored });
+  mountReading([SPACED], { ...bare, taxIds: [SPACED] });
+  add();
+  press(row(1, 'type'));
+  press(`${row(1, 'type')}-other`);
+  type(1, TYPED.value);
+  save();
+  await closed();
+  expect(update.mock.calls).toStrictEqual([['7', { taxIds: [SPACED, TYPED], seenTaxIds: [SPACED] }]]);
+  expect(screen.getByTestId(shown).textContent).toContain('Hal Holder saved');
+  absent(other);
+});
+
+test('row 34: a typed repeat of a stored ID is not saved, and removing it is no change', async () => {
+  mountReading();
+  add();
+  type(2, VAT.value);
+  save();
+  expect(await errorText()).toBe('The same tax ID is in the list twice. Remove one of them, then save again.');
+  expect(onClose).not.toHaveBeenCalled();
+  press(row(2, 'remove'));
+  save();
+  expect(get).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  closedUnsaved();
+});
+
+test('row 35: a read that answers after the dialog went to another customer sends nothing', async () => {
+  let answer!: (customer: Customer) => void;
+  const { rerender } = mountReading();
+  get.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  type(1, NEW_PIVA.value);
+  save();
+  expect(get.mock.calls).toEqual([['7']]);
+  rerender(tree({ ...bare, id: '8', name: 'Ida Other', taxIds: [X] }, undefined, get));
+  await act(async () => { answer(holder); });
+  expect(update).not.toHaveBeenCalled();
+  expect(numbers()).toEqual([X.value]);
+  expect(onClose).not.toHaveBeenCalled();
+  noToast();
 });

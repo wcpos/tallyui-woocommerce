@@ -142,7 +142,7 @@ export function EditCustomerDialog({ customer, get, update, defaultCountry, onCl
         <Editor key={customer.id} customer={customer} get={get} update={save} defaultCountry={defaultCountry} onClose={onClose}
           onSaved={(saved, sent) => {
             const title = `${saved.name || saved.email} saved`, held = heldTaxIds(saved);
-            const kept = !sent || (sent.every(id => hasTaxId(held, id)) && held.every(id => hasTaxId(sent, id)));
+            const kept = !sent || (held.length === sent.length && sent.every(id => hasTaxId(held, id)) && held.every(id => hasTaxId(sent, id)));
             if (sent || saved !== customer) toast(kept ? { type: 'success', title }
               : { type: 'warning', title, description: "The store holds other tax IDs than the ones here. Check them in the store's admin." });
             onSaved(saved);
