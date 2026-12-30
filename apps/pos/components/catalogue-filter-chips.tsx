@@ -70,7 +70,7 @@ const DIMMED_CHIP_TOOLTIP = 'A product filter; not used inside a product’s var
  *  tooltip opens on hover, and so does TallyUI's (@tallyui 6.19.0), on a wrapper, after v2's 700 ms delay, hiding on pointerdown as Radix does. */
 export function DimmedChipTooltip({ children }: { children: ReactElement }): JSX.Element {
   return <Tooltip>
-    <TooltipTrigger asChild><Pressable role="none" tabIndex={-1}>{children}</Pressable></TooltipTrigger>
+    <TooltipTrigger asChild><Pressable role="none" focusable={false}>{children}</Pressable></TooltipTrigger>
     <TooltipContent><Text>{DIMMED_CHIP_TOOLTIP}</Text></TooltipContent>
   </Tooltip>;
 }

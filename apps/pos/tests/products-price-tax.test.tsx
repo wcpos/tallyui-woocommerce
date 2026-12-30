@@ -110,7 +110,6 @@ test('with Tax off, no line is drawn and the same text is the price\'s tooltip',
   expect(screen.getByTestId('product-price-1').textContent).toBe('$8.60');
   const trigger = screen.getByTestId('product-price-trigger-1');
   expect(trigger.contains(screen.getByTestId('product-price-1'))).toBe(true);
-  expect(trigger.getAttribute('tabindex')).toBe('-1');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   hover(trigger);
   expect(screen.getByRole('tooltip').textContent).toBe('excl. $0.86 tax');

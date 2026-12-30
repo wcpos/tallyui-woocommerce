@@ -280,7 +280,7 @@ function PriceCell({ id, text, line, showTax }: { id: number | string; text: str
   if (line === null) return price;
   if (showTax) return <View className="items-end gap-1">{price}<Text testID={`product-price-tax-${id}`} className="text-sm text-muted-foreground">{line}</Text></View>;
   // The hover wrapper is customers-screen.tsx's: a Text takes no hover, so a role-less Pressable does.
-  return <Tooltip><TooltipTrigger asChild><Pressable testID={`product-price-trigger-${id}`} role="none" tabIndex={-1}>{price}</Pressable></TooltipTrigger>
+  return <Tooltip><TooltipTrigger asChild><Pressable testID={`product-price-trigger-${id}`} role="none" focusable={false}>{price}</Pressable></TooltipTrigger>
     <TooltipContent><Text>{line}</Text></TooltipContent></Tooltip>;
 }
 
@@ -300,7 +300,7 @@ function stockCell(traits: ProductTraits, stock: StockEdit | undefined): StockCe
     const count = <Text testID={`product-stock-quantity-${doc.id}`}>{String(quantity ?? '—')}</Text>;
     if (!denied) return count;
     // The hover wrapper is PriceCell's.
-    return <Tooltip><TooltipTrigger asChild><Pressable testID={`product-stock-trigger-${doc.id}`} role="none" tabIndex={-1}>{count}</Pressable></TooltipTrigger>
+    return <Tooltip><TooltipTrigger asChild><Pressable testID={`product-stock-trigger-${doc.id}`} role="none" focusable={false}>{count}</Pressable></TooltipTrigger>
       <TooltipContent><Text>{denied}</Text></TooltipContent></Tooltip>;
   };
 }
