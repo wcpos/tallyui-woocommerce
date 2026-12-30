@@ -799,12 +799,14 @@ async function saveFails(insert: { mockRejectedValueOnce(error: Error): unknown 
   await screen.findByText(NOT_SAVED);
   expect(insert).toHaveBeenCalledTimes(time);
 }
-/** From wide to the phone layout: it draws the pane in another place, so the pane is mounted anew. */
+/** From wide to the phone layout, which alone has the tab bar: the pane keeps its place and its state (#907). */
 function toPhone(page: Awaited<ReturnType<typeof openPage>>) {
   const old = screen.getByTestId('checkout-tender');
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
+  expect(screen.queryByTestId('pos-tab-cart')).toBeNull();
   page.show({});
-  expect(screen.getByTestId('checkout-tender')).not.toBe(old);
+  expect(screen.queryByTestId('pos-tab-cart')).not.toBeNull();
+  expect(screen.getByTestId('checkout-tender')).toBe(old);
 }
 
 test.each([1, 2])('#763 a sale paid in full keeps no entry through %i failed save(s) and a layout change', async failures => {
