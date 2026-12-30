@@ -1244,3 +1244,17 @@ test('a cashier without a name is offered by number', async () => {
   await setupCashiers(true, [{ id: '8', name: '' }]);
   expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Cashier #8']]);
 });
+
+test('a picked cashier who leaves this device keeps the filter by number, until another is picked', async () => {
+  const { list, show } = await setupCashiers(true, [BEA]);
+  await offeredCashiers();
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('8')));
+  show(true, []);
+  expect(cashierPill().textContent).toContain('Cashier #8');
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Cashier #8']]);
+  expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8')]);
+  fireEvent.click(screen.getByTestId('order-filter-cashier-7'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('7')));
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
+});

@@ -80,7 +80,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   }
   if (!canViewOthersSales && value.cashierId !== undefined && value.cashierId !== cashierId) setValue({ ...value, cashierId: initial.cashierId });
   const offered: CashierName[] = [...(cashierId !== undefined ? [{ id: cashierId, name: cashierName }] : []),
-    ...(canViewOthersSales ? [...(cashiers ?? []), ...picked.map(o => ({ id: o.value, name: o.label }))] : [])];
+    ...(canViewOthersSales ? [...(cashiers ?? []), ...picked.map(o => ({ id: o.value, name: o.label })),
+      // The filter's own cashier may have left this device: offered by number while the filter is on them.
+      ...(value.cashierId !== undefined ? [{ id: value.cashierId, name: '' }] : [])] : [])];
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
