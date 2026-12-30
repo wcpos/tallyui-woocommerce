@@ -630,6 +630,7 @@ test('#873: a discount, a coupon and a note count as more than the address; a bl
   expect(moreThanAddress({ ...none, discounts: [{ id: 'd', type: 'fixed', value: 100, amountMinor: 100 }] })).toBe(true);
   expect(moreThanAddress({ ...none, coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] })).toBe(true);
   expect(moreThanAddress({ ...none, note: 'Ring' })).toBe(true);
+  expect(moreThanAddress({ ...none, meta: [{ key: 'gift_wrap', value: '' }] })).toBe(true);
 });
 
 const toPark = (what: string) => `This sale has ${what} but no products yet. Add a product to park it.`;
@@ -660,20 +661,33 @@ function removeFee() {
   expect(screen.queryByTestId('cart-fee-0')).toBeNull();
 }
 
-test.each<[string, () => void, string, string, () => Promise<void>]>([
+/** A custom field left on the sale by a product that went in for it and out again. */
+function addCustomField() {
+  addTile(80);
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(screen.getByText('Order details'));
+  fireEvent.click(screen.getByTestId('order-custom-field-add'));
+  fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'gift_wrap' } });
+  fireEvent.click(screen.getByTestId('order-custom-field-save'));
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  removeLine('Espresso');
+}
+
+test.each<[string, () => void, string, string, () => Promise<void>, string?]>([
   ['1: a parked sale does not take the place of a fee', addFee, 'cart-fee-0', 'a fee', pressParked],
   ['2: + does not clear a fee', addFee, 'cart-fee-0', 'a fee', plus],
   ['3: Alt+N does not clear a fee', addFee, 'cart-fee-0', 'a fee', altN],
   ['2: + does not clear a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', plus],
   ['2: + does not clear a note', addNote, 'cart-note-row', 'a note', plus],
+  ['2: + does not clear a custom field', addCustomField, 'cart-note-row', 'a custom field', plus, 'Custom field: gift_wrap'],
   ['4: a parked sale does not take the place of a shipping line', () => addCharge('shipping', 'Shipping Method Title'), 'cart-shipping-0', 'shipping', pressParked],
   ['5: a parked sale does not take the place of a note', addNote, 'cart-note-row', 'a note', pressParked],
-])('885 row %s, and says so', async (_, add, entry, what, press) => {
+])('885 row %s, and says so', async (_, add, entry, what, press, shown = 'Extra') => {
   await parkedTill();
   add();
   act(() => dismissToast());
   const expectKept = () => {
-    expect(within(screen.getByTestId(entry)).getByText('Extra')).toBeTruthy();
+    expect(within(screen.getByTestId(entry)).getByText(shown)).toBeTruthy();
     expectBlankCart();
     expect(parkedTabs()).toHaveLength(1);
   };
@@ -791,6 +805,9 @@ test('885 row 11: the sentences name what is there, in one order', () => {
   expect(heldWithoutProducts({ ...none, fees: [fee], shipping }, false)).toBe(toPark('a fee and shipping'));
   expect(heldWithoutProducts({ ...none, discounts: [discount], coupons: [coupon] }, false)).toBe(toClear('a discount and a coupon'));
   expect(heldWithoutProducts({ ...none, coupons: [coupon, coupon] }, false)).toBe(toClear('coupons'));
+  const field = { key: 'gift_wrap', value: 'Red' };
+  expect(heldWithoutProducts({ ...none, meta: [field] }, true)).toBe(toPark('a custom field'));
+  expect(heldWithoutProducts({ ...none, note: 'Ring', meta: [field, field] }, false)).toBe(toPark('a note and custom fields'));
   expect(clearedWithoutProducts(none)).toBeUndefined();
   expect(clearedWithoutProducts({ discounts: [discount, discount], coupons: [coupon] })).toBe('Cleared from the empty sale: discounts and a coupon.');
 });
