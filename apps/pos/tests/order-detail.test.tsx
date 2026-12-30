@@ -310,6 +310,76 @@ test('a guest order that carries a name shows its initials, as v2', () => {
   expect(avatarDiscClasses()).not.toContain('bg-muted');
 });
 
+// v2 orders/view/sections/customer.tsx:62-160: phone, note and addresses under the avatar row.
+const BILLING = { firstName: 'Ada', lastName: 'Byron', company: 'Engine Co', address1: '1 King St', address2: 'Level 2',
+  city: 'Sydney', state: 'NSW', postcode: '2000', country: 'AU', phone: ' 0400 000 001 ', email: 'ada@example.com' };
+const textsOf = (testID: string) => Array.from(screen.getByTestId(testID).children, child => child.textContent);
+const absent = (...ids: string[]) => { for (const id of ids) expect(screen.queryByTestId(`order-modal-${id}`)).toBeNull(); };
+
+test('the customer section shows the phone, then billing and shipping line by line', () => {
+  show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, address1: '9 Queen St', address2: '' } }));
+  expect(screen.getByTestId('order-modal-customer-phone').textContent).toBe('0400 000 001');
+  expect(textsOf('order-modal-billing')).toEqual(['Billing address', 'Engine Co', 'Ada Byron', '1 King St', 'Level 2', 'Sydney NSW 2000', 'AU']);
+  expect(textsOf('order-modal-shipping')).toEqual(['Shipping address', 'Engine Co', 'Ada Byron', '9 Queen St', 'Sydney NSW 2000', 'AU']);
+  expect(Array.from(screen.getByTestId('order-modal-addresses').children, child => child.getAttribute('data-testid')))
+    .toEqual(['order-modal-billing', 'order-modal-shipping']);
+  absent('customer-note');
+});
+
+test("the customer section keeps v2's order: avatar, phone, note, addresses", () => {
+  show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, address1: '9 Queen St' }, customerNote: 'Ring the bell' }));
+  const parts = ['order-modal-customer-avatar', 'order-modal-customer-phone', 'order-modal-customer-note', 'order-modal-addresses'];
+  const drawn = Array.from(screen.getByTestId('order-modal-customer').querySelectorAll('[data-testid]'), element => element.getAttribute('data-testid')!);
+  expect(drawn.filter(id => parts.includes(id))).toEqual(parts);
+});
+
+test.each([
+  { billingAddress: { country: 'AU' }, drawn: ['Billing address', 'AU'] },
+  { billingAddress: { company: 'Engine Co' }, drawn: ['Billing address', 'Engine Co'] },
+  { billingAddress: { city: '  ', country: '' }, drawn: null },
+])('one filled field makes a billing address, blanks do not: $billingAddress', ({ billingAddress, drawn }) => {
+  show(make({ billingAddress }));
+  if (drawn) expect(textsOf('order-modal-billing')).toEqual(drawn);
+  else absent('addresses');
+});
+
+test('shipping to the billing place is left out, whatever its case, spaces, name or company', () => {
+  show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, firstName: 'Grace', company: 'Other Co', address1: ' 1 KING st ', city: 'SYDNEY ', state: 'nsw' } }));
+  expect(textsOf('order-modal-addresses')).toHaveLength(1);
+  expect(textsOf('order-modal-billing')[0]).toBe('Billing address');
+  absent('shipping');
+});
+
+test('shipping to the same street in another state is shown', () => {
+  show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, state: 'VIC' } }));
+  expect(textsOf('order-modal-billing')).toContain('Sydney NSW 2000');
+  expect(textsOf('order-modal-shipping')).toContain('Sydney VIC 2000');
+});
+
+test('a billing address of only email, phone and state shows the phone and no address', () => {
+  show(make({ billingAddress: { email: 'ada@example.com', phone: '0400 000 001', state: 'NSW' } }));
+  expect(screen.getByTestId('order-modal-customer-phone').textContent).toBe('0400 000 001');
+  absent('addresses', 'billing', 'shipping');
+});
+
+test('an order with only a shipping address shows only that', () => {
+  show(make({ shippingAddress: { address1: '9 Queen St', city: 'Sydney', state: 'NSW', postcode: '2000', country: 'AU', phone: '0400 000 002' } }));
+  expect(textsOf('order-modal-shipping')).toEqual(['Shipping address', '9 Queen St', 'Sydney NSW 2000', 'AU']);
+  absent('billing', 'customer-phone');
+});
+
+test("the customer's note is shown whole, trimmed at its ends, its line break kept", () => {
+  show(make({ customerNote: '  Ring the bell\nLeave at the door \n' }));
+  expect(textsOf('order-modal-customer-note')).toEqual(['Customer note', 'Ring the bell\nLeave at the door']);
+  expect(textPropsOf(screen.getByTestId('order-modal-customer-note').children[1] as HTMLElement).numberOfLines).toBeUndefined();
+});
+
+test('a blank note and no addresses draw nothing under Guest', () => {
+  show(make({ customer: null, customerNote: '  \n ' }));
+  expect(part('order-modal-customer').getByText('Guest')).not.toBeNull();
+  absent('customer-phone', 'customer-note', 'addresses', 'billing', 'shipping');
+});
+
 test('Receipt and Close call their handlers', () => {
   const onReceipt = vi.fn();
   const onClose = vi.fn();

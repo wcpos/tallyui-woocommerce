@@ -323,7 +323,7 @@ test('a billing address is saved and the order read again is shown', async () =>
   type('billing', 'firstName', 'Grace');
   await pressSaveOf('billing');
   expect(update.mock.calls).toEqual([[context, '901', { field: 'billingAddress', from: billing, to }]]);
-  // Of the billing address the View tab draws the name and the email.
+  // The order read again carries no addresses here, so the View tab draws its customer's name and email alone.
   expect(text('order-modal-customer')).toContain('Grace Byron');
   expect(text('history-901-customer')).toContain('Grace Byron');
   expect(text('order-modal-total-total')).toBe('Total$6.00');
