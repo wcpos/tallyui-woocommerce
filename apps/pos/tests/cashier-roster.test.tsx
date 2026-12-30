@@ -2,7 +2,7 @@ import { createElement, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
+import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SESSION_KEY, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { setBeforeLeave } from '../lib/sale/before-leave';
@@ -243,6 +243,19 @@ test.each([['works', 200], ['is refused', 401]])('signed out while the renewal w
   expect(state()).toEqual(before);
 });
 
+// Another tab has the till by then, and with it the stored session.
+test.each(['switchCashier', 'signInSaved'] as const)('%s writes nothing when its renewal answers after the till has gone', async ask => {
+  const { result, renewals, handler } = await waitingSwitches();
+  const stored = () => [SESSION_KEY, CASHIERS_KEY].map(key => localStorage.getItem(key));
+  const before = stored();
+  const answer = ask === 'switchCashier' ? result.current.switchCashier(b.tokens.user.uuid) : result.current.signInSaved(home, b.tokens.user.uuid);
+  cleanup();
+  await act(async () => { renewals[0](); await answer; });
+  expect(renewals).toHaveLength(1);
+  expect(stored()).toEqual(before);
+  expect(handler).not.toHaveBeenCalled();
+});
+
 test('signed out while the sale is being parked: nobody is signed in', async () => {
   const { result, renewals, handler } = await waitingSwitches();
   handler.mockImplementation(async () => { result.current.signOut(); return null; });
@@ -351,6 +364,21 @@ async function waitingParking() {
   till.handler.mockImplementation(() => new Promise(resolve => { refuse = resolve; }));
   return { ...till, refuse: (answer: string) => refuse(answer), remove: () => till.result.current.removeCashier(b.tokens.user.uuid) };
 }
+
+test.each(['leaveAndSignOut', 'startAddCashier', 'startReauth'] as const)('%s writes nothing when the sale is parked after the till has gone', async ask => {
+  const { result, handler } = await waitingSwitches();
+  let parked!: () => void;
+  handler.mockImplementation(() => new Promise(resolve => { parked = () => resolve(null); }));
+  const stored = () => [SESSION_KEY, CASHIERS_KEY].map(key => localStorage.getItem(key));
+  const before = stored();
+  const answer = result.current[ask]();
+  await vi.advanceTimersByTimeAsync(1);
+  cleanup();
+  parked();
+  expect(await answer).toBeNull();
+  expect(stored()).toEqual(before);
+  expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
+});
 
 // Row 1: the later ask, a switch to B, ends without an answer of its own: the earlier ask must still answer the refusal.
 test.each((['leaveAndSignOut', 'startAddCashier', 'startReauth'] as const).flatMap(first => [[first, 'after'], [first, 'before']] as const))(

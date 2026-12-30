@@ -1,9 +1,8 @@
-import { getRxStorageSQLiteWasm } from '@tallyui/storage-sqlite/web';
-import type { RxStorage } from 'rxdb';
+import { getRxStorageSQLiteWasm, type RxStorageSQLiteWasm } from '@tallyui/storage-sqlite/web';
 
 // The build script builds the worker into public/ before the Expo export.
 export const SQLITE_WORKER_URL = '/tallyui-sqlite-worker.js';
 
-export function createStorage(): RxStorage<any, any> {
+export function createStorage(): RxStorageSQLiteWasm {
   return getRxStorageSQLiteWasm({ workerInput: SQLITE_WORKER_URL });
 }
