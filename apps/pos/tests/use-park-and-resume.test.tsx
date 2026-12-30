@@ -6,7 +6,7 @@ import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { catalogueEntries, createOrderBuilder, orderDraftSchema, SALE_PARTLY_PAID, TaxProvider, useSale, type CustomerSummary } from '@tallyui/pos';
+import { catalogueEntries, createOrderBuilder, orderDraftSchema, SALE_PARTLY_PAID, SALE_SAVING, TaxProvider, useSale, type CustomerSummary } from '@tallyui/pos';
 import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useLateDefault } from '../lib/sale/use-late-default';
@@ -66,7 +66,7 @@ afterEach(async () => {
 });
 
 async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons }: {
-  productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>; newSale?: () => void; heldCartKey?: string;
+  productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>; newSale?: () => string | null; heldCartKey?: string;
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
 } = {}) {
@@ -171,7 +171,7 @@ test('885 row 7b: park clears a sale with only a coupon, and the till says so', 
 });
 
 test('885: a sale with only a coupon that could not be left is not said to be cleared', async () => {
-  const { result } = await setup([], { ...COUPON, newSale: () => {} });
+  const { result } = await setup([], { ...COUPON, newSale: () => SALE_SAVING });
   expect(await press(() => result.current.park())()).toBe('The open sale could not be left. Try again in a moment.');
   expect(said()).toEqual([]);
 });
@@ -613,7 +613,7 @@ const PAYING = 'Finish or cancel the payment first.';
 test.each([
   [28, 'park', 'refuses'], [28, 'park', 'throws'], [29, 'hold', 'refuses'], [29, 'hold', 'throws'],
 ] as const)('row %i: %s retires the copy when newSale %s', async (_, action, failure) => {
-  const newSale = vi.fn(() => { if (failure === 'throws') throw new Error('busy'); });
+  const newSale = vi.fn(() => { if (failure === 'throws') throw new Error('busy'); return SALE_SAVING; });
   const { result, openLine, addColdBrew, lines } = await setup([], { newSale, heldCartKey: 'held' });
   openLine(); openLine(); addColdBrew();
   if (action === 'park') sayAtTill('Still here');
@@ -892,7 +892,7 @@ test('817b row 9: a sale finished while its copy is stored keeps no copy, and th
 });
 
 test('817b row 10: a finished sale the till cannot leave stays open, and no copy is stored', async () => {
-  const { result, openLine, lines, finishElsewhere } = await setup([], { newSale: () => {} });
+  const { result, openLine, lines, finishElsewhere } = await setup([], { newSale: () => SALE_SAVING });
   openLine();
   const { id } = result.current.sale.order;
   finishElsewhere();

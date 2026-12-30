@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultPaymentMethods, paymentMethodOf, type PaymentMethodDescriptor, type SyncContext, type TallyConnector } from '@tallyui/core';
 import { deepEqual } from 'rxdb/plugins/utils';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
+import { codeOnlyCoupon } from '../orders/sent-addresses';
 
 // Off until the single-tender path rounds too (desk ruling of 28 Nov, (e)): one path rounding alone is never shipped.
 export const TILL_CASH_ROUNDING = false;
@@ -55,6 +56,8 @@ export function useTillPaymentMethods(
   hold = false,
   /** The sale that has something in it. A new one reads the list again (#739). */
   saleId?: string,
+  /** Whether the store gets each payment's own method id: without them an open payment never holds a list the store cannot record. */
+  methodIdsSent = true,
 ) {
   // undefined while loading, null after a failure with no list to fall back on.
   const [answer, setAnswer] = useState<{ connector: typeof connector; methods: readonly PaymentMethodDescriptor[] | null }>();
@@ -157,18 +160,37 @@ export function useTillPaymentMethods(
   // After the effect above: on mount its first read is already running, so this adds none.
   useEffect(() => { if (saleId) retry.current(); }, [saleId]);
 
-  // Keep the first usable tiles in an open payment, never its loading or problem message.
+  // Keep the first usable tiles in an open payment, never its loading or problem message. Tiles no longer usable make way for the next.
   useEffect(() => {
-    if (!hold) setHeld(undefined);
-    else if (result?.length) setHeld(previous => previous ?? result);
-  }, [hold, result]);
-  const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && held && result !== undefined ? held : result;
+    setHeld(previous => hold ? [previous, result].find(list => usable(list, methodIdsSent)) ?? undefined : undefined);
+  }, [hold, result, methodIdsSent]);
+  const shown = !connector?.paymentMethods ? APP_PAYMENT_METHODS : hold && usable(held, methodIdsSent) && result !== undefined ? held : result;
   const problem = shown === null ? 'unread' as const : shown?.length === 0 ? 'none' as const : undefined;
   return {
     methods: shown ?? [], ready: !!shown?.length, problem, reading, stored,
     retry: () => { retry.current(); },
   };
 }
+
+/** The `order.create` version from which a payment's own method id is sent (`@tallyui/pos` src/pos-order/command.ts, `methodIds`). */
+const METHOD_ID_ORDER_CREATE_VERSION = 10;
+
+/** Whether the store gets each payment's own method id. A sale with a code-only coupon goes in an older form without them. */
+export const sendsMethodIds = (orderCreate: number, order: Parameters<typeof codeOnlyCoupon>[0]): boolean =>
+  orderCreate >= METHOD_ID_ORDER_CREATE_VERSION && !codeOnlyCoupon(order);
+
+type SplitList = Pick<ReturnType<typeof useTillPaymentMethods>, 'methods' | 'ready' | 'problem'>;
+
+/** What the split pane offers: when the store gets no method ids it records any other manual method as Card, so only Cash and Card are taken by hand. */
+export function recordedMethods(list: SplitList, methodIdsSent: boolean): SplitList {
+  if (methodIdsSent || list.methods.length === 0) return list;
+  const methods = tillPaymentMethods(list.methods.filter(({ id, capture }) => capture.mode !== 'manual' || APP_PAYMENT_METHODS.some(own => own.id === id)));
+  return methods.length > 0 ? { ...list, methods } : { ...list, methods, ready: false, problem: 'none' };
+}
+
+/** Whether the split pane can take a payment with this list. */
+const usable = (methods: readonly PaymentMethodDescriptor[] | null | undefined, methodIdsSent: boolean): boolean =>
+  !!methods && recordedMethods({ methods, ready: true, problem: undefined }, methodIdsSent).methods.length > 0;
 
 /** What the single payment pane offers: the store's own Cash and Card taken by hand (it runs no reader), Cash first. Until the store has answered, its kept list; with none, Cash alone. */
 export function useSinglePaymentMethods(
