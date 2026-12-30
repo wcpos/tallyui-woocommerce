@@ -25,7 +25,7 @@ export function paidUnitsText(order: Order, methods: readonly PaymentMethodDescr
 
 /** The paid units of a line, in the style of the ledger's "ok" mark (`TONE` in ledger-pane.tsx). */
 export function PaidMark({ lineId, children }: { lineId: string; children: string }): JSX.Element {
-  return <Badge testID={`checkout-order-line-${lineId}-paid`} variant="success" className="h-6 min-w-6 justify-center self-start px-2 py-0 bg-success/15">
+  return <Badge testID={`checkout-order-line-${lineId}-paid`} variant="success" className="min-h-6 min-w-6 justify-center self-start px-2 py-0.5 bg-success/15">
     <Text className="text-sm font-bold tabular-nums text-foreground">{children}</Text>
   </Badge>;
 }
@@ -52,28 +52,33 @@ export function PickName({ line, units, picker }: { line: { id: string; name: st
 /**
  * The stilled order beside the tender: v2's stilled cart (stilled-cart.tsx), drawn read-only. One row per line item, in
  * the cart-pane's row rhythm (`px-2 py-2`, a hairline between rows), with the line total the cart shows. With a picker
- * (Split open) each line picks the units this payment is for.
+ * (Split open) each line picks the units this payment is for, on a row of its own: beside the total and the stepper a
+ * narrow column has no width left for the name.
  */
 export function CheckoutOrderLines({ order, picker, methods }: {
   order: Order; picker?: TenderPicker; methods: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const money = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? '';
-  return <ScrollView testID="checkout-order-lines" className="min-h-0 flex-1">
+  return <ScrollView testID="checkout-order-lines" className="min-h-40 flex-1">
     {order.lineItems.map((line, index) => {
       const units = pickableUnits(picker, line, order.display.lines.find(entry => entry.lineId === line.id)?.amountMinor ?? 0);
       const picked = units > 0 && (picker?.picked[line.id] ?? 0) > 0;
       const paid = paidUnitsText(order, methods, line);
       return <View key={line.id} testID={`checkout-order-line-${line.id}`}
-        className={`flex-row items-center gap-2 px-2 py-2${index > 0 ? ' border-t border-border' : ''}${picked ? ' bg-muted' : ''}`}>
-        {units > 0 || paid ? <View className="min-w-0 flex-1 gap-1">
-          <PickName line={line} units={units} picker={picker} />
-          {picker && picked ? <Text className="text-sm tabular-nums text-muted-foreground">{`${money(picker.unitMinor(line.id, 1))} each`}</Text> : null}
-          {paid ? <PaidMark lineId={line.id}>{paid}</PaidMark> : null}
-        </View> : <Text className="flex-1 text-foreground" numberOfLines={2}>{line.name}</Text>}
-        {picker && units > 0 ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={units} currency={order.currency} />
-          : line.quantity !== 1 ? <Text className="tabular-nums text-muted-foreground">{`× ${line.quantity}`}</Text> : null}
-        <LineAmounts order={order} lineId={line.id} money={money} />
+        className={`px-2 py-2${index > 0 ? ' border-t border-border' : ''}${picked ? ' bg-muted' : ''}`}>
+        <View className="flex-row items-center gap-2">
+          {units > 0 || paid ? <View className="min-w-0 flex-1 gap-1">
+            <PickName line={line} units={units} picker={picker} />
+            {picker && picked ? <Text className="text-sm tabular-nums text-muted-foreground">{`${money(picker.unitMinor(line.id, 1))} each`}</Text> : null}
+            {paid ? <PaidMark lineId={line.id}>{paid}</PaidMark> : null}
+          </View> : <Text className="flex-1 text-foreground" numberOfLines={2}>{line.name}</Text>}
+          {units === 0 && line.quantity !== 1 ? <Text className="tabular-nums text-muted-foreground">{`× ${line.quantity}`}</Text> : null}
+          <LineAmounts order={order} lineId={line.id} money={money} />
+        </View>
+        {picker && units > 0 ? <View className="flex-row justify-end">
+          <PickStepper picker={picker} id={line.id} name={line.name} unpaid={units} currency={order.currency} />
+        </View> : null}
       </View>;
     })}
   </ScrollView>;
