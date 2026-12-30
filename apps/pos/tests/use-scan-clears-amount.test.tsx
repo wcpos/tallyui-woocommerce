@@ -143,3 +143,33 @@ test('A10. the split payment listens from the start of its tender, not while the
   expect(result.current.stage.kind).toBe('tender');
   expect(scanEnds.current).toBeTypeOf('function');
 });
+
+// The library's split pane (6.62.0) sends these by itself for a burst of keys; the cashier pressed nothing.
+const RUN_START: TenderAction = { type: 'run-start', at: 1000, midScan: false };
+const RUN_END: TenderAction = { type: 'run-end', at: 1000, open: false };
+
+test("A11. the notice stands through the library's run-start and run-end, which reach the tender, and goes with a key", () => {
+  const { dispatch, result, scan } = openPane(till());
+  scan();
+  expect(enter()).toBe(false);
+  expect(result.current.scanned).toBe(true);
+  for (const action of [RUN_START, RUN_END]) {
+    act(() => result.current.dispatch(action));
+    expect(result.current.scanned).toBe(true);
+    expect(dispatch.mock.lastCall?.[0]).toBe(action);
+  }
+  act(() => result.current.dispatch({ type: 'key', key: '5' }));
+  expect(result.current.scanned).toBe(false);
+  expect(dispatch.mock.calls).toEqual([[CLEAR], [RUN_START], [RUN_END], [{ type: 'key', key: '5' }]]);
+});
+
+test('A12. a scan that waits for the save still clears the amount after a run-end', () => {
+  const { dispatch, result, rerender, scan } = openPane(till(), { busy: true });
+  scan();
+  expect(enter()).toBe(false);
+  act(() => result.current.dispatch(RUN_END));
+  expect(dispatch.mock.calls).toEqual([[RUN_END]]);
+  rerender({ active: true, busy: false });
+  expect(dispatch.mock.calls).toEqual([[RUN_END], [CLEAR]]);
+  expect(result.current.scanned).toBe(true);
+});

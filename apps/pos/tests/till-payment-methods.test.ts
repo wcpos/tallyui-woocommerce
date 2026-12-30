@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { defaultPaymentMethods, wireMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { APP_PAYMENT_METHODS, forgetPaymentMethods, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { APP_PAYMENT_METHODS, forgetPaymentMethods, recordedMethods, sendsMethodIds, tillPaymentMethods, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import forkList from './fixtures/fork-payment-methods.json';
 import { memoryStorage } from './memory-storage';
 
@@ -619,6 +619,34 @@ test('P9: a store address that cannot be read leaves the single pane Cash', asyn
 });
 
 type List = Parameters<typeof useSinglePaymentMethods>[0];
+type SplitList = Parameters<typeof recordedMethods>[0];
+const splitList = (...methods: PaymentMethodDescriptor[]): SplitList => ({ methods, ready: true, problem: undefined });
+const noList: SplitList = { methods: [], ready: false, problem: undefined };
+test.each([
+  { row: 'Cash and cod', list: splitList(appCash, appCod), left: splitList(appCash) },
+  { row: 'a reader beside Cash and cod', list: splitList(appCash, readerCard, appCod), left: splitList(appCash, readerCard) },
+  { row: 'only cod', list: splitList(appCod), left: { ...noList, problem: 'none' } },
+  { row: 'a reader and cod', list: splitList(readerCard, appCod), left: { ...noList, problem: 'none' } },
+  { row: 'a list not read', list: { ...noList, problem: 'unread' } as SplitList, left: { ...noList, problem: 'unread' } },
+  { row: 'loading', list: noList, left: noList },
+])('the split pane with $row: unchanged when the store gets the method ids, else without cod', ({ list, left }) => {
+  expect(recordedMethods(list, true)).toBe(list);
+  expect(recordedMethods(list, false)).toEqual(left);
+});
+
+const coupon = { code: 'save10', couponId: '1', discountMinor: 100, discountTaxMinor: 0 };
+test.each([
+  { row: 'order.create 9', orderCreate: 9, coupons: undefined, sent: false },
+  { row: 'order.create 10', orderCreate: 10, coupons: undefined, sent: true },
+  { row: 'a code-only coupon', orderCreate: 14, coupons: [coupon], sent: false },
+  { row: 'a coupon with its lines', orderCreate: 14, coupons: [{ ...coupon, lines: [] }], sent: true },
+  { row: 'a coupon with its lines beside a code-only one', orderCreate: 14, coupons: [{ ...coupon, lines: [] }, coupon], sent: false },
+  { row: 'a carried coupon', orderCreate: 14, coupons: [{ ...coupon, carried: true as const }], sent: true },
+])('the store gets the method ids with $row: $sent, and the split pane offers cod only then', ({ orderCreate, coupons, sent }) => {
+  expect(sendsMethodIds(orderCreate, { coupons })).toBe(sent);
+  expect(recordedMethods(splitList(appCash, appCod), sendsMethodIds(orderCreate, { coupons })).methods).toEqual(sent ? [appCash, appCod] : [appCash]);
+});
+
 const answered = (...methods: PaymentMethodDescriptor[]): List => ({ methods, ready: true, problem: undefined, stored: null });
 const loadingList: List = { methods: [], ready: false, problem: undefined, stored: null };
 const nothing: List = { ...loadingList, problem: 'none' };
@@ -769,10 +797,11 @@ function stubPage(replies: Reply[], stores: Reply = () => Response.json([{ curre
 /** A till or an Orders screen of its own, with its tiles in both panes. */
 function mountReader(url = baseUrl) {
   const from = () => ({ ...context(), baseUrl: url });
-  let props = { connector: createWooCommerceConnector(), hold: false };
-  const hook = renderHook(({ connector, hold }) => useTillPaymentMethods(connector, from, hold), { initialProps: props });
+  let props = { connector: createWooCommerceConnector(), hold: false, idsSent: true };
+  const hook = renderHook(({ connector, hold, idsSent }) => useTillPaymentMethods(connector, from, hold, undefined, idsSent), { initialProps: props });
   return {
     unmount: hook.unmount,
+    list: () => ({ ready: hook.result.current.ready, ids: hook.result.current.methods.map(method => method.id) }),
     tiles: () => paneTiles(hook.result.current),
     show: (next: Partial<typeof props>) => { props = { ...props, ...next }; hook.rerender(props); },
     retry: () => { act(() => { hook.result.current.retry(); }); return advance(); },
@@ -895,6 +924,44 @@ test('R7: an open split payment keeps its tiles until it closes', async () => {
   expect(till.tiles()).toEqual([BOTH, BOTH]);
   till.show({ hold: false });
   expect(till.tiles()).toEqual([CASH, CASH]);
+});
+
+const COD = { ready: true, ids: ['cod'] };
+const COD_CARD = { ready: true, ids: ['cod', 'pos_card'] };
+/** An open payment on a till whose store has only cod on. `readAgain`: another reader gets the store's next answer. */
+async function openOnCod(idsSent: boolean) {
+  stubPage([rows([cod]), rows([cod, cardRow]), rows([cod, cardRow, cashRow])]);
+  const till = mountReader();
+  till.show({ hold: true, idsSent });
+  await advance();
+  expect(till.list()).toEqual(COD);
+  return { ...till, readAgain: () => { mountReader(); return advance(); } };
+}
+
+test('held list: when the store can no longer record it, the newest list takes its place and is held', async () => {
+  const till = await openOnCod(true);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD);
+  till.show({ idsSent: false });
+  expect(till.list()).toEqual(COD_CARD);
+  await till.readAgain();
+  expect(storedIds()).toEqual(['pos_cash', 'cod', 'pos_card']);
+  expect(till.list()).toEqual(COD_CARD);
+});
+
+test('held list: a list the store cannot record is never held', async () => {
+  const till = await openOnCod(false);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD_CARD);
+});
+
+test('held list: a list the store can record stays while the payment is open', async () => {
+  const till = await openOnCod(true);
+  await till.readAgain();
+  expect(storedIds()).toEqual(['cod', 'pos_card']);
+  expect(till.list()).toEqual(COD);
+  await till.readAgain();
+  expect(till.list()).toEqual(COD);
 });
 
 test('R8: the answer of one store never shows for another', async () => {

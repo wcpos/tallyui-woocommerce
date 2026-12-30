@@ -57,8 +57,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const held = heldMinor(sale);
   const free = sale.order.totalMinor === 0;
   const tiles = singleMethods.length === 0 && (held > 0 || free) && held >= sale.order.totalMinor ? [APP_PAYMENT_METHODS[0]] : singleMethods;
-  // A free sale needs no method of the store, so its split pane does not wait for the list.
-  const splitReady = methodsReady || free;
+  // A sale paid in full or free needs no method of the store, so its split pane neither waits for the list nor asks for one.
+  const splitReady = methodsReady || free || (held > 0 && held >= sale.order.totalMinor);
   // Both our TenderPane and the library's TenderPane already show sale.error.
   const paneShowsError = !(cancelling && live.length > 0) && (multi ? splitReady : tiles.length > 0);
   const error = voidError || (paneShowsError ? null : sale.error);

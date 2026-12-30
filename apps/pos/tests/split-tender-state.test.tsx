@@ -247,6 +247,20 @@ test('S10. a scan typed half before and half after the change to the phone layou
   expect(shown()).toEqual(cleared);
 }, 20_000);
 
+// The library's pane sends run-start for the first key of a burst, whatever the key, and run-end as it goes.
+test('S10b. the notice of a scan stands through a key that is no amount key and through the change to the phone layout', async () => {
+  const { resize } = await dueEight();
+  scan('00001500');
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+  scan('x');
+  expect(shown()).toEqual(cleared);
+  scanEnds();
+  expect(shown()).toEqual(cleared);
+  resize(390, 800);
+  expect(shown()).toEqual(cleared);
+}, 20_000);
+
 test('S11. the notice of a scan does not come back with the next tender', async () => {
   await dueEight();
   scan('00001500');
