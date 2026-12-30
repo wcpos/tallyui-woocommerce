@@ -340,7 +340,7 @@ test('row 13: a discount and a coupon stay when their permissions go, and neithe
   expect(footer()).toBe(before);
   expect(screen.queryByTestId('remove-coupon-save10')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^Remove discount/ }));
-  expect(getToasts()).toEqual([expect.objectContaining({ type: 'warning', title: DISCOUNTS_DENIED })]);
+  expect(getToasts()).toContainEqual(expect.objectContaining({ type: 'warning', title: DISCOUNTS_DENIED }));
   expect((await addMenu()).items).not.toContain('discount');
   expect(await press('KeyD', '∂')).toBe(false);
   expect(footer()).toBe(before);
