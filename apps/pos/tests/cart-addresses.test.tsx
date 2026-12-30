@@ -1028,6 +1028,77 @@ test("81h: a new sale's own shipping address is kept when it arrives together wi
   expect(till.sale.order.addresses?.shipping?.city).toBe('Elko');
 });
 
+const elko = { country: 'US', city: 'Elko', address1: '1 Mine Rd' };
+/** As restoreUnderDialog, then the addresses typed on the parked sale, one more render later. */
+function restoreTyped(customer: CustomerSummary, billing: CustomerAddress, shipping: CustomerAddress) {
+  const till = mount({ customers: storeWith(customer) });
+  openDialog();
+  act(() => till.sale.newSale());
+  act(() => till.sale.setCustomer(customer));
+  act(() => { expect(till.sale.setAddresses(billing, shipping)).toBe(true); });
+  return till;
+}
+
+test('897: a typed shipping address that arrives after the customer stays when billing is edited', () => {
+  const till = restoreTyped(local, { country: 'US', city: 'Reno' }, elko);
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  expect(field('cart-shipping-fields-city').value).toBe('Elko');
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing?.city).toBe('Ely');
+  expect(till.sale.order.addresses?.shipping).toEqual(elko);
+});
+
+test('897: a sale typed as "Same as billing" is linked although its customer has a shipping address', () => {
+  const till = restoreTyped(annElko, { country: 'US', city: 'Reno' }, { country: 'US', city: 'Reno' });
+  expect(screen.getByTestId('cart-shipping-linked')).toBeTruthy();
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing?.city).toBe('Ely');
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Ely');
+});
+
+test('897: a write that changed nothing does not hide the next change from outside', () => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', 'Ely');
+  press('cart-shipping-different');
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  act(() => { expect(till.sale.setAddresses({ city: 'Reno' }, { city: 'Reno' })).toBe(true); });
+  expect(screen.getByTestId('cart-shipping-linked')).toBeTruthy();
+});
+
+test('897: a shipping address typed until it equals billing stays its own', () => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', 'Elko');
+  press('cart-shipping-different');
+  const city = field('cart-shipping-fields-city');
+  for (const value of ['Elk', 'Elko']) {
+    type('cart-shipping-fields-city', value);
+    expect(field('cart-shipping-fields-city')).toBe(city);
+    expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+    expect(till.sale.order.addresses?.shipping?.city).toBe(value);
+  }
+  type('cart-billing-city', 'Reno');
+  expect(till.sale.order.addresses?.billing?.city).toBe('Reno');
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Elko');
+});
+
+test('897: two quick shipping changes, the first equal to billing, do not link shipping to billing again', () => {
+  const till = mount();
+  openDialog();
+  type('cart-billing-city', 'Elko');
+  press('cart-shipping-different');
+  // The field starts as billing's copy, so it is changed first: the same text again would be no write.
+  type('cart-shipping-fields-city', 'Elk');
+  act(() => { type('cart-shipping-fields-city', 'Elko'); type('cart-shipping-fields-city', 'Reno'); });
+  expect(till.writes.mock.calls.slice(-2).map(([, shipping]) => shipping?.city)).toEqual(['Elko', 'Reno']);
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Reno');
+  expect(screen.queryByTestId('cart-shipping-linked')).toBeNull();
+  type('cart-billing-city', 'Ely');
+  expect(till.sale.order.addresses?.billing?.city).toBe('Ely');
+  expect(till.sale.order.addresses?.shipping?.city).toBe('Reno');
+});
+
 test('the till has the pin in its cart head, and not at the checkout', async () => {
   const data = new Map([[CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })]]);
   vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } });

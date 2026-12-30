@@ -18,6 +18,8 @@ export interface AddCustomerDialogProps {
   onClose(): void;
   /** v2 pos/cart/add-customer.tsx: the cart's Add new customer attaches the saved customer to the order. */
   onCreated?(customer: CustomerSummary): void;
+  /** The customer was saved after this dialog was gone: called instead of the two above, so a list can be read again. */
+  onSavedLate?(): void;
   /** The store's base country, where a new address starts. */
   defaultCountry?: string;
 }
@@ -40,7 +42,7 @@ function withAddresses(values: CustomerEditValues, next: AddressEditorValue): Cu
 }
 
 // v2 packages/core/src/screens/main/customers/add.tsx, and the cart + menu's add-customer.tsx (with onCreated).
-export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry }: AddCustomerDialogProps): JSX.Element {
+export function AddCustomerDialog({ source, onClose, onCreated, onSavedLate, defaultCountry }: AddCustomerDialogProps): JSX.Element {
   // `shipping` undefined is "Same as billing".
   const [values, setValues] = useState<CustomerEditValues>({ firstName: '', lastName: '', email: '', phone: '', company: '' });
   const [error, setError] = useState<string>();
@@ -61,8 +63,8 @@ export function AddCustomerDialog({ source, onClose, onCreated, defaultCountry }
         phone: values.phone.trim(), company: values.company?.trim() };
       const created = await source.create(toCustomerInput({ ...trimmed, billing: drawnBilling(trimmed) }));
       toast({ type: 'success', title: `${created.name || email} saved` });
-      // Too late: another sale may be open by now, and onClose would close what the menu has opened since.
-      if (onCreated && !mounted.current) return;
+      // Too late: another sale may be open by now, and onClose would close what the cashier has opened since.
+      if (!mounted.current) { onSavedLate?.(); return; }
       onCreated?.(saleCustomer(created));
       onClose();
     } catch (cause) {
