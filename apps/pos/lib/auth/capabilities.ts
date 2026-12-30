@@ -36,6 +36,7 @@ export interface SellingCapabilities {
 export const DISCOUNTS_DENIED: string = "You don't have permission to apply discounts. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const EDIT_PRODUCTS_DENIED: string = "You don't have permission to edit products. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const CREATE_CUSTOMERS_DENIED: string = "You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
+export const EDIT_CUSTOMERS_DENIED: string = "You don't have permission to edit customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
 // The public demo's store (ADR 0007): its cashier is locked down, so no one on the demo can grant this.
 export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
 // The demo's denied message does not suggest asking an administrator to grant access.
@@ -140,4 +141,9 @@ export function createCustomersBlockedReason(cashier: CashierCapabilities, siteH
   if (!cashier.known) return cashier.reason;
   if (deriveUserCapabilities(cashier).canCreateCustomers) return undefined;
   return siteHome === DEMO_STORE_HOME ? CREATE_CUSTOMERS_DENIED_DEMO : CREATE_CUSTOMERS_DENIED;
+}
+
+export function editCustomersBlockedReason(cashier: CashierCapabilities): string | undefined {
+  if (!cashier.known) return cashier.reason;
+  return deriveUserCapabilities(cashier).canEditCustomers ? undefined : EDIT_CUSTOMERS_DENIED;
 }

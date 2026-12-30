@@ -1,11 +1,11 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 import type { ViewProps } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Loader, Text } from '@tallyui/components';
 import { minorUnitDigits, type PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
-import { appliedMinor, changeMinor, initTenderState, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
+import { appliedMinor, changeMinor, initTenderState, isInMotion, legStatus, quickTenderedAmounts, tenderReducer } from '@tallyui/pos';
 import type { TenderAction, TenderKey, TenderState, useSale } from '@tallyui/pos';
 import { useIsOnline } from '../lib/online/online-status';
 import { usePaneFocus } from '../lib/sale/use-pane-focus';
@@ -72,6 +72,21 @@ export function heldMinor(sale: Pick<ReturnType<typeof useSale>, 'order' | 'tend
   return sale.order.payments.reduce((sum, p) => sum + (sale.tenderHeld(p.id) && legStatus(p) !== 'voided' && !p.partial?.resolution ? p.amountMinor : 0), 0);
 }
 
+/** The stock refuses only a sale's first payment: checkout is then the only way to finish or cancel. Card's preset is not held, so it does not count. */
+export function useStockStop(sale: ReturnType<typeof useSale>, stop: string | undefined) {
+  const now = useRef({ sale, stop });
+  now.current = { sale, stop };
+  const [refused, setRefused] = useState(false);
+  /** Asked at every take; it notes the refusal, whose text goes by itself when the stock is back. */
+  const refuses = useCallback(() => {
+    const { sale, stop } = now.current;
+    const refuse = stop !== undefined && heldMinor(sale) === 0 && !sale.order.payments.some(isInMotion);
+    setRefused(refuse);
+    return refuse;
+  }, []);
+  return { refuses, text: refused ? stop : undefined };
+}
+
 /** The single pane's save. Called above the wide and the phone layout, so a layout change loses neither what was tendered nor a running save. */
 export function useSingleSave(sale: ReturnType<typeof useSale>) {
   const { id } = sale.order;
@@ -92,7 +107,7 @@ export function useSingleSave(sale: ReturnType<typeof useSale>) {
  * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods, voiding, singleSave, scanEnds }: {
+export function TenderPane({ sale, methods, voiding, singleSave, scanEnds, stockStop }: {
   sale: ReturnType<typeof useSale>;
   /** The caller's, which outlives this pane; without one the pane keeps its own. */
   singleSave?: ReturnType<typeof useSingleSave>;
@@ -101,6 +116,7 @@ export function TenderPane({ sale, methods, voiding, singleSave, scanEnds }: {
   voiding?: () => boolean;
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full or free; never empty. */
   methods: readonly PaymentMethodDescriptor[];
+  stockStop?: string;
 }): JSX.Element | null {
   const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
   const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
@@ -125,15 +141,17 @@ export function TenderPane({ sale, methods, voiding, singleSave, scanEnds }: {
     return null;
   }
   return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} scanEnds={scanEnds ?? ownEnds} tiles={tiles} opening={opening} onPick={setChosen}
+    stockStop={stockStop}
     gone={gone} onPressed={() => setGone(undefined)} />;
 }
 
 type Tile = (typeof METHODS)[number] & { title: string };
 type MethodGone = { orderId: string; from: string; to: string };
-function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick, gone, onPressed }: {
+function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick, gone, onPressed, stockStop }: {
   sale: ReturnType<typeof useSale>; voiding?: () => boolean;
   singleSave: ReturnType<typeof useSingleSave>; scanEnds: ScanEnds; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
   gone?: MethodGone; onPressed: () => void;
+  stockStop?: string;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
@@ -151,6 +169,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   /** What the offline question asked to take: method, amount and balance. */
   const [asking, setAsking] = useState<string | false>(false);
   const [cartChanged, setCartChanged] = useState(false);
+  const stock = useStockStop(sale, stockStop);
   const online = useIsOnline();
   // WCPOS v2: tender-pane.tsx:106. Only a save in flight counts: a failed one already says so through Retry and its error.
   const slow = useElapsed(sale.saving && sale.error === null, SLOW_SAVE_NOTICE_MS);
@@ -199,6 +218,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     // Nothing is taken now, so there is no payment to set and no offline question.
     // After a failed save the library still holds the finished sale and sends that same one again.
     if (settled || failed) { complete(settled ? undefined : { state, reference }); return; }
+    if (stock.refuses()) return;
     if (!online && balance > 0) { taking.current = true; setAsking(toTake); return; }
     take();
   }
@@ -212,6 +232,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   function take() {
     // Another order finished this sale and holds the customer's payment: it takes no more.
     if (taking.current || voiding?.() || saleNow.current.finishedElsewhere) return;
+    if (stock.refuses()) return;
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });
@@ -318,6 +339,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
     </Button>
     {sale.error && sale.error !== sale.finishedElsewhere ? <Text accessibilityRole="alert" className="text-destructive">{sale.error}</Text> : null}
     {cartChanged ? <Text accessibilityRole="alert" testID="checkout-cart-changed" className="text-destructive">The cart changed. Check the amount, then take the payment again.</Text> : null}
+    {stock.text ? <Text accessibilityRole="alert" testID="checkout-stock-stop" className="text-destructive">{stock.text}</Text> : null}
     {sale.canContinue ? <>
       <Text className="text-foreground">This sale is stored and will be sent. Continue to the next sale.</Text>
       <Pressable accessibilityRole="button" onPress={() => sale.continueSale()} className="rounded-md bg-primary px-4 py-3">
