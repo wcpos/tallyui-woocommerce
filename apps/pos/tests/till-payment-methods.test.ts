@@ -995,7 +995,7 @@ test('R9: a read that fails after another reader found no rows is asked again on
   expect(till.tiles()).toEqual([CASH, CASH]);
 });
 
-test.each([{ id: 'pos_card' }, { id: 'stripe_terminal' }])('a reader with the id $id never becomes a tile taken by hand', ({ id }) => {
+test.each([{ id: 'pos_card' }, { id: 'stripe_terminal' }])('a reader with the id $id stays a reader in the split pane\'s list, and is no tile of the single pane', ({ id }) => {
   const reader = { ...readerCard, id };
   // The split pane keeps it as the reader it is, also when the store gets no method ids.
   for (const idsSent of [true, false]) {
