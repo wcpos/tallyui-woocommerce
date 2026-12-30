@@ -228,6 +228,35 @@ test('before Split the lines are as they were: a quantity, a total and nothing t
   expect(screen.getByTestId(`checkout-order-line-${idOf('Cold Brew')}`).textContent).toBe('Cold Brew$4.00');
 }, 20_000);
 
+// jsdom has no layout: these hold which elements share a row, so that the name keeps the width of a narrow column.
+test('907: with Split open the name shares its row with the total, and the stepper stands under them', async () => {
+  await checkout();
+  openPicks();
+  const line = screen.getByTestId(`checkout-order-line-${idOf('Espresso')}`);
+  const nameRow = screen.getByTestId(`checkout-order-line-${idOf('Espresso')}-pick`).parentElement!.parentElement!;
+  const stepper = screen.getByTestId(`cart-line-${idOf('Espresso')}-pick-plus`);
+  expect(nameRow.contains(row('Espresso').getByText('$6.00'))).toBe(true);
+  expect(nameRow.contains(stepper)).toBe(false);
+  expect(line.contains(nameRow) && line.contains(stepper)).toBe(true);
+}, 20_000);
+
+test('907: with Split closed the name, the quantity and the total share one row', async () => {
+  await checkout();
+  expect(row('Espresso').getByText('Espresso').parentElement!.textContent).toBe('Espresso× 2$6.00');
+}, 20_000);
+
+test('907: the paid mark grows with its text', async () => {
+  await checkout();
+  byCard();
+  openPicks();
+  plus('Espresso');
+  await take();
+  expect(paidMark('Espresso')).toBe('1 of 2 paid · Card');
+  const classes = classesOf(`checkout-order-line-${idOf('Espresso')}-paid`);
+  expect(classes).toContain('min-h-6');
+  expect(classes).not.toContain('h-6');
+}, 20_000);
+
 /** Takes `percent` off a line, or off the order when `on` is null, in the cart. */
 function takeOffPercent(on: string | null, percent: number) {
   let refused: string | null = 'not applied';

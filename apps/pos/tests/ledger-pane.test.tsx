@@ -323,6 +323,24 @@ describe('ledger legs', () => {
     expect(screen.queryByTestId('checkout-tendered-leg-k1')).toBeNull();
   });
 
+  test("907: the amount and the status share the name's row; the tendered text and Remove stand under it", () => {
+    render(<LedgerPane onRemove={() => {}} order={order([cash20], { total: 2000, paid: 1650, balance: 350 })} />);
+    const leg = screen.getByTestId('checkout-leg-c1');
+    const nameRow = within(leg).getByText('Cash').parentElement!;
+    const beside = [within(leg).getByText('$16.50'), screen.getByTestId('checkout-status-leg-c1')];
+    const under = [screen.getByTestId('checkout-tendered-leg-c1'), screen.getByTestId('checkout-remove-leg-c1')];
+    expect(beside.map(node => nameRow.contains(node))).toEqual([true, true]);
+    expect(under.map(node => nameRow.contains(node))).toEqual([false, false]);
+    expect([...beside, ...under].every(node => leg.contains(node))).toBe(true);
+  });
+
+  test('907: Remove calls onRemove once with the id of its payment', () => {
+    const onRemove = vi.fn();
+    render(<LedgerPane onRemove={onRemove} order={order([cash20], { total: 2000, paid: 1650, balance: 350 })} />);
+    fireEvent.click(screen.getByTestId('checkout-remove-leg-c1'));
+    expect(onRemove.mock.calls).toEqual([['c1']]);
+  });
+
   test('an open cash leg shows the applied amount, its tendered line and Paid at the total', () => {
     // Before finalize the cash leg still holds the $20 tendered; useSale's paid is $30 and its change $18.
     render(<LedgerPane closing order={order([{ id: 'k2', method: 'card', amountMinor: 1000 }, { id: 'c2', method: 'cash', amountMinor: 2000 }],
