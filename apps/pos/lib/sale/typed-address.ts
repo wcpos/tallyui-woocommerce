@@ -8,9 +8,9 @@ export const typedAddress = ({ addresses, addressSource }: Pick<Order, 'addresse
 export const typedOnSale = (order: Pick<Order, 'addresses' | 'addressSource'> & { customer?: Pick<NonNullable<Order['customer']>, 'taxIdSource'> | null }): boolean =>
   typedAddress(order) || order.customer?.taxIdSource === 'sale';
 
-/** Beside its address the sale holds a fee, a shipping line, a discount, a coupon or a note. */
-export const moreThanAddress = ({ fees, shipping, discounts, coupons, note }: Pick<Order, 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note'>): boolean =>
-  [fees, shipping, discounts, coupons].some(entries => !!entries?.length) || !!note.trim();
+/** Beside its address the sale holds a fee, a shipping line, a discount, a coupon, a note or a custom field. */
+export const moreThanAddress = ({ fees, shipping, discounts, coupons, note, meta }: Pick<Order, 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note' | 'meta'>): boolean =>
+  [fees, shipping, discounts, coupons, meta].some(entries => !!entries?.length) || !!note.trim();
 
 const named = (name: string, entries: readonly unknown[] = []) => entries.length > 1 ? `${name}s` : entries.length && `a ${name}`;
 const listed = (names: unknown[]) => names.filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -22,9 +22,9 @@ export const clearedWithoutProducts = (order: Unshown): string | undefined =>
   unshown(order).some(Boolean) ? `Cleared from the empty sale: ${listed(unshown(order))}.` : undefined;
 
 /** Why a sale without products, nothing typed, stays open; null when it need not. No control shows a discount or a coupon there, so + (`clearing`) may take them. */
-export function heldWithoutProducts({ fees, shipping, discounts, coupons, note }: Parameters<typeof moreThanAddress>[0], clearing: boolean): string | null {
-  const names = listed([named('fee', fees), shipping?.length && 'shipping', ...unshown({ discounts, coupons }), note.trim() && 'a note']);
-  const shown = !!(fees?.length || shipping?.length || note.trim());
+export function heldWithoutProducts({ fees, shipping, discounts, coupons, note, meta }: Parameters<typeof moreThanAddress>[0], clearing: boolean): string | null {
+  const names = listed([named('fee', fees), shipping?.length && 'shipping', ...unshown({ discounts, coupons }), note.trim() && 'a note', named('custom field', meta)]);
+  const shown = !!(fees?.length || shipping?.length || note.trim() || meta?.length);
   if (!names || (clearing && !shown)) return null;
   const way = shown ? ' to park it' : `, or press + to clear ${discounts.length + (coupons?.length ?? 0) > 1 ? 'them' : 'it'}`;
   return `This sale has ${names} but no products yet. Add a product${way}.`;

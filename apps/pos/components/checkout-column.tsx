@@ -39,7 +39,7 @@ function MethodsProblem({ problem, reading, retry }: { problem: 'unread' | 'none
  * the ledger is the cart column's; on the phone layout (below 900 × 480) it fills the cart pane with the app's ledger under the tender.
  * Down to the payment pane the tree is the same for both, so a width change does not draw the pane anew (#907).
  */
-export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, scanEnds, singleMethods, tender, methodsReady, problem, reading, retry }: {
+export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs, singleSave, scanEnds, singleMethods, tender, methodsReady, problem, reading, retry, stockStop }: {
   sale: ReturnType<typeof useSale>; outbox: boolean; multi: boolean; wide: boolean;
   cancel: ReturnType<typeof useTenderCancel> & { voiding: () => boolean }; offlineLegs: ReturnType<typeof useOfflineLegs>;
   singleSave: ReturnType<typeof useSingleSave>;
@@ -50,6 +50,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   /** The split path's tender, held by the till, and whether a connector has answered for its methods (ADR-094 D5). */
   tender: SplitTender; methodsReady: boolean;
   problem: 'unread' | 'none' | undefined; reading: boolean; retry: () => void;
+  /** Why the stock refuses a payment now (`stockStopText`). */
+  stockStop?: string;
 }): JSX.Element {
   const { cancelling, voidError, requestCancel, keepPayments, confirmCancel, removeLeg, voiding } = cancel;
   const live = sale.order.payments.filter(p => legStatus(p) !== 'voided');
@@ -74,7 +76,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}
-        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} singleSave={singleSave} scanEnds={scanEnds} />
+        {tiles.length > 0 ? <TenderPane sale={sale} methods={tiles} voiding={voiding} singleSave={singleSave} scanEnds={scanEnds} stockStop={stockStop} />
           : <MethodsProblem problem="none" reading={reading} retry={retry} />}
       </> : <>
         <CheckoutTitleBar disabled={sale.saving} onClose={requestCancel}>
@@ -84,7 +86,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
         </CheckoutTitleBar>
         {voidLine}
         {/* A free sale's pane needs no started tender: it takes no money, only Complete sale. */}
-        {splitReady ? <SplitTenderPane sale={sale} tender={tender} picker={wide ? undefined : tender.picker} onRecordedOffline={offlineLegs.mark} voiding={voiding} />
+        {splitReady ? <SplitTenderPane sale={sale} tender={tender} picker={wide ? undefined : tender.picker} onRecordedOffline={offlineLegs.mark} voiding={voiding} stockStop={stockStop} />
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}

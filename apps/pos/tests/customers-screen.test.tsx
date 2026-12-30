@@ -9,7 +9,7 @@ import { CatalogueView } from '../components/catalogue-view';
 import { Toaster } from '../components/toaster';
 import { areaColumnsKey } from '../lib/area-columns';
 import { dismissToast } from '../lib/toast/toast';
-import { CREATE_CUSTOMERS_DENIED } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, EDIT_CUSTOMERS_DENIED } from '../lib/auth/capabilities';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -51,12 +51,12 @@ function hover(el: HTMLElement) {
 }
 
 function renderScreen(search = vi.fn<CustomerSource['search']>().mockResolvedValue([]), onBack = vi.fn(),
-  { create = vi.fn<CustomerSource['create']>(), createBlockedReason, get, update, canEditCustomers, defaultCountry }: {
+  { create = vi.fn<CustomerSource['create']>(), createBlockedReason, get, update, canEditCustomers, editBlockedReason, defaultCountry }: {
     create?: Mock<CustomerSource['create']>; createBlockedReason?: string;
-    get?: CustomerSource['get']; update?: CustomerSource['update']; canEditCustomers?: boolean; defaultCountry?: string;
+    get?: CustomerSource['get']; update?: CustomerSource['update']; canEditCustomers?: boolean; editBlockedReason?: string; defaultCountry?: string;
   } = {}) {
   render(<><CustomersScreen source={{ search, create, get, update }} onBack={onBack} createBlockedReason={createBlockedReason}
-    canEditCustomers={canEditCustomers} defaultCountry={defaultCountry} /><PortalHost /><Toaster /></>);
+    canEditCustomers={canEditCustomers} editBlockedReason={editBlockedReason} defaultCountry={defaultCountry} /><PortalHost /><Toaster /></>);
   return { search, onBack, create };
 }
 
@@ -137,6 +137,26 @@ test('saved column prefs from before Date Created still show it, on by default',
   expect(screen.getAllByRole('columnheader').map(node => node.textContent).filter(Boolean))
     .toEqual(['First Name', 'Last Name', 'Billing Address', 'Date Created']);
   expect(within(screen.getByTestId('customers-row-7')).getByText('Mon 21 Aug')).not.toBeNull();
+});
+
+const heads = () => screen.getAllByRole('columnheader').map(node => node.textContent).filter(Boolean);
+const loginGee: Customer = { ...gee, role: 'shop_manager', username: 'geefour', modifiedAt: '2023-08-21T12:00:00Z' };
+
+test('Role, Username and Date Modified are off by default', async () => {
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([loginGee]));
+  expect(heads()).toEqual(['First Name', 'Last Name', 'Email', 'Billing Address', 'Date Created']);
+  const row = screen.getByTestId('customers-row-7').textContent;
+  for (const value of ['shop_manager', 'geefour', 'Mon 21 Aug']) expect(row).not.toContain(value);
+});
+
+test("switched on, Role, Username and Date Modified stand in v2's places, empty when the store sends none", async () => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify(['role', 'username', 'date_modified_gmt'].map(id => ({ id, visible: true }))));
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([loginGee, ada]));
+  expect(heads()).toEqual(['First Name', 'Last Name', 'Email', 'Role', 'Username', 'Billing Address', 'Date Created', 'Date Modified']);
+  const cells = (id: string) => within(screen.getByTestId(`customers-row-${id}`)).getAllByRole('cell').map(node => node.textContent);
+  // The avatar is cell 0.
+  expect([4, 5, 8].map(i => cells('7')[i])).toEqual(['shop_manager', 'geefour', 'Mon 21 Aug']);
+  expect([4, 5, 8].map(i => cells('9')[i])).toEqual(['', '', '']);
 });
 
 test('on open it lists the store\'s default customers', async () => {
@@ -497,6 +517,17 @@ test('the sorted head\'s chevron is text-foreground', async () => {
   expect(classesOf('customers-sort-chevron')).toContain('text-foreground');
 });
 
+test('the sortable heads tell their sort after each press; the avatar and billing heads have no aria-sort', async () => {
+  await findRows();
+  const sorts = () => screen.getAllByRole('columnheader').map(head => head.getAttribute('aria-sort'));
+  // Avatar, First Name, Last Name, Email, Billing Address, Date Created, and the head over the open button.
+  expect(sorts()).toEqual([null, 'none', 'ascending', 'none', null, 'none', null]);
+  fireEvent.click(screen.getByTestId('data-table-header-last_name'));
+  expect(sorts()).toEqual([null, 'none', 'descending', 'none', null, 'none', null]);
+  fireEvent.click(screen.getByTestId('data-table-header-first_name'));
+  expect(sorts()).toEqual([null, 'ascending', 'none', 'none', null, 'none', null]);
+});
+
 // v2 header.tsx:62-78 (`showIcon = hovered || isSorted`) and sort-icon: a hovered unsorted head shows a muted up chevron.
 test('hovering an unsorted sortable head shows a muted up chevron', async () => {
   await findRows();
@@ -709,10 +740,50 @@ test('without the create capability the greyed Add new customer button says why 
   expect(screen.queryByTestId('customer-form')).toBeNull();
 });
 
+test('the greyed Add new customer wrapper is no tab stop', () => {
+  renderScreen(undefined, undefined, { createBlockedReason: CREATE_CUSTOMERS_DENIED });
+  expect(screen.getByTestId('customers-add-trigger').getAttribute('tabindex')).toBe('-1');
+});
+
 test('without the create capability there is no reason line under the toolbar', () => {
   renderScreen(undefined, undefined, { createBlockedReason: CREATE_CUSTOMERS_DENIED });
   expect(screen.queryByTestId('customers-add-blocked')).toBeNull();
   expect(screen.queryByText(CREATE_CUSTOMERS_DENIED)).toBeNull();
+});
+
+// v2 customers/cells/actions.tsx:25: the greyed arrow says why on hover.
+test('without edit_users the greyed Open customer arrow says why in its tooltip and opens nothing', async () => {
+  const get = vi.fn<NonNullable<CustomerSource['get']>>();
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([gee]), { get, update: vi.fn(), editBlockedReason: EDIT_CUSTOMERS_DENIED });
+  const open = screen.getByRole('button', { name: 'Open customer' });
+  expect(open.getAttribute('aria-disabled')).toBe('true');
+  const trigger = screen.getByTestId('customer-open-trigger');
+  expect(trigger.contains(open)).toBe(true);
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  hover(trigger);
+  expect(screen.getByRole('tooltip').textContent).toBe(EDIT_CUSTOMERS_DENIED);
+  fireEvent.click(open);
+  fireEvent.click(trigger); // The greyed button takes no pointer, so a real click lands on the wrapper.
+  expect(get).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('edit-customer-dialog')).toBeNull();
+});
+
+test('without edit_users no greyed Open customer wrapper is a tab stop', async () => {
+  await findRows(undefined, { update: vi.fn(), editBlockedReason: EDIT_CUSTOMERS_DENIED });
+  expect(screen.getAllByTestId('customer-open-trigger').map(trigger => trigger.getAttribute('tabindex'))).toEqual(['-1', '-1']);
+});
+
+test('an allowed Open customer arrow has no tooltip wrapper', async () => {
+  await findRows(undefined, { update: vi.fn(), canEditCustomers: true });
+  expect(screen.getAllByTestId('customer-open-button').map(open => open.getAttribute('aria-disabled'))).not.toContain('true');
+  expect(screen.queryByTestId('customer-open-trigger')).toBeNull();
+});
+
+test.each([true, false])('a source without update greys the arrow and gives no reason (edit_users: %s)', async canEditCustomers => {
+  await findRows(undefined, { canEditCustomers, editBlockedReason: EDIT_CUSTOMERS_DENIED });
+  expect(screen.getAllByTestId('customer-open-button').map(open => open.getAttribute('aria-disabled'))).toEqual(['true', 'true']);
+  expect(screen.queryByTestId('customer-open-trigger')).toBeNull();
 });
 
 // v2 customers/index.tsx:162-181: the allowed add button's tooltip reads common.add_new_customer (web only).
@@ -1084,6 +1155,18 @@ test("a press on ID asks nothing, and page 2 keeps the first page's order", asyn
   measure(600, 1200);
   scrollTo(600, 1200);
   expect(searchPage.mock.calls).toEqual([['', undefined, byLast], ['', 2, byLast]]);
+});
+
+test('a press on Username, then another, sorts the loaded rows up and down and asks nothing', async () => {
+  localStorage.setItem(areaColumnsKey('customers'), JSON.stringify([{ id: 'username', visible: true }]));
+  const searchPage = renderSorted({ customers: [{ ...gee, username: 'mia' }, { ...ada, username: 'zed' }, { ...bea, username: 'Ada' }], total: 57 });
+  await screen.findByTestId('customers-row-7');
+  expect(rowIds()).toEqual(['7', '9', '11']);
+  press('username');
+  expect(rowIds()).toEqual(['11', '7', '9']);
+  press('username');
+  expect(rowIds()).toEqual(['9', '7', '11']);
+  expect(searchPage.mock.calls).toEqual([['', undefined, byLast]]);
 });
 
 test('with every match loaded a press only sorts the rows', async () => {

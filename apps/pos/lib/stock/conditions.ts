@@ -28,3 +28,9 @@ export function unmetStock(lines: readonly LineItem[], products: readonly any[],
 export function unmetText(u: UnmetStock): string {
   return u.fix === 'reduce' ? `Only ${u.available} available for ${u.name}` : `${u.name} out of stock`;
 }
+
+/** Why a payment is refused at checkout. A line that waits for the products' download refuses none: not read is not sold out. */
+export function stockStopText(unmet: readonly UnmetStock[]): string | undefined {
+  const stop = unmet.find(u => u.fix !== 'wait');
+  return stop && `${unmetText(stop)}. Go back to the cart to change it.`;
+}

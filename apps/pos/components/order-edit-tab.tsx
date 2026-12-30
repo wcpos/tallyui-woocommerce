@@ -9,6 +9,7 @@ import { useIsOnline } from '../lib/online/online-status';
 import { totalsApartReason } from '../lib/orders/use-refused-orders';
 import { useUnsentSale } from '../lib/orders/use-unsent-sale';
 import { useOutbox } from '../lib/sale/outbox-context';
+import { WOO_COUNTRY_OPTIONS_OR_NONE, wooStatesFor } from '../lib/settings/woo-region-options';
 import { toast } from '../lib/toast/toast';
 import { CustomerPicker } from './customer-picker';
 
@@ -125,7 +126,8 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
         ? 'This till has not finished sending this sale. Its customer can be changed after that.'
         : addressReason) };
     return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-      <OrderEditForm note={counted('note', edit.form.note)} onUnsavedChange={setUnsaved}
+      <OrderEditForm note={counted('note', edit.form.note)} onUnsavedChange={setUnsaved} countries={WOO_COUNTRY_OPTIONS_OR_NONE} statesFor={wooStatesFor}
+        shippingFollowsBilling
         billingAddress={addressReason === null
           ? counted('billingAddress', billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
           : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}

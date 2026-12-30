@@ -167,3 +167,13 @@ test('an order with an unreadable time is in no range', () => {
   expect(room.today.count).toBe(0);
   expect(room.yesterday.count).toBe(0);
 });
+
+test("a store order carries its refunds under its number; one without refunds and a till's own sale carry none", () => {
+  const orders = mergeRoomOrders([
+    { ...store[0], reference: '1042', refunds: [{ id: 'r1', amountMinor: 2000, reason: 'Broken' }, { id: 'r2', amountMinor: 100 }] }, store[1],
+  ], local, 'done');
+  expect(orders.find(order => order.key === 'L1')?.refunds).toEqual({
+    reference: '1042', rows: [{ id: 'r1', amountMinor: 2000, reason: 'Broken' }, { id: 'r2', amountMinor: 100 }],
+  });
+  expect(orders.filter(order => 'refunds' in order).map(order => order.key)).toEqual(['L1']);
+});

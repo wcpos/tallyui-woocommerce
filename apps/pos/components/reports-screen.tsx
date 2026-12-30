@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Path } from 'react-native-svg';
-import { createSvgIcon, IconButton, Text } from '@tallyui/components';
+import { createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import {
   replacedOrderIds,
@@ -20,11 +20,13 @@ import { categoryFigures, productCategoryChoices, productsInCategory } from '../
 import { productFigures } from '../lib/reports/product-figures';
 import { useLeftOut } from '../lib/reports/left-out';
 import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-scope';
+import type { ReportStatusMode } from '../lib/reports/room-orders';
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
 import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
-import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
+import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
+import { useReportDay } from '../lib/reports/use-report-day';
 import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { ordersDatabaseName } from '../lib/sale/order-store';
@@ -75,13 +77,12 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const user = session?.tokens.user;
   const register = useRegister();
   const registerFacts = useRegisterFacts();
-  // The presets are read from the day the screen opened, as today's range was.
-  const [opened] = useState(() => new Date());
   const [period, setPeriod] = useState<DatePreset | DayRange>('today');
   const preset = typeof period === 'string' ? period : undefined;
   const [compare, setCompare] = useState<Compare>('yesterday');
   const [cashierId, setCashierId] = useState<string | null>(null);
   const [scope, setScope] = useState<ReportScope>('store');
+  const [statusMode, setStatusMode] = useState<ReportStatusMode>('done');
   const { leftOut, include: includeOrders, clear: clearLeftOut } = useLeftOut();
   const now = useMinuteClock();
   const [sales, setSales] = useState<PosOrder[]>([]);
@@ -102,14 +103,16 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // v2 reports/index.tsx `room`: Closures replaces Sales in the same screen; device state for the visit, not persisted.
   const [reportsRoom, setReportsRoom] = useState<'sales' | 'closures'>('sales');
   const [closuresPeriod, setClosuresPeriod] = useState<DatePreset | DayRange>('today');
-  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, opened, timezone) : closuresPeriod, [closuresPeriod, opened, timezone]);
+  // The presets are read from the store's current day; it waits while a print sheet or a table is open.
+  const day = useReportDay(now, timezone, sheet !== null || openTable !== null);
+  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, day, timezone) : closuresPeriod, [closuresPeriod, day, timezone]);
   const [closuresCashier, setClosuresCashier] = useState<string | null>(null);
   const [closureFilter, setClosureFilter] = useState<ClosureFilter>('all');
   const wide = useWindowDimensions().width >= 600;
   const gutter = useAreaGutter();
   locale = locale.replaceAll('_', '-');
   const { range, multiDay, comparison, bounds, since, weekday, comparisonName, chartName } = useMemo(
-    () => salesPeriod(period, compare, opened, locale, zone), [period, compare, opened, locale, zone]);
+    () => salesPeriod(period, compare, day, locale, zone), [period, compare, day, locale, zone]);
   const connector = catalogue?.connector;
   const readContext = useReportContext(connector, session);
   // v2 reads every status and filters on the device (context.tsx:174-177); the POS's own orders, created in the range.
@@ -150,7 +153,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // #628: the replaced set comes from every loaded order and their successors, not the cashier-, untick- or period-filtered list.
   const replaced = useMemo(() => replacedOrderIds([...sales, ...successors]), [sales, successors]);
   // PARITY 176/177: joined orders use this till's cashier first, then the store's cashierId.
-  const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced) : { orders: null, line: null }, [scope, storeRead, sales, replaced]);
+  const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced, statusMode) : { orders: null, line: null }, [scope, storeRead, sales, replaced, statusMode]);
   const storeOrders = store.orders?.filter(order =>
     (cashierId === null || order.cashierRef === cashierId) && !leftOutNow.has(order.key));
   const roomOptions = { now, currency, range, preset, comparison, replaced, zone };
@@ -160,10 +163,18 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const tillPeriod = storeOrders ? salesRoom(counted, roomOptions).today : room.today;
   // Store figures cover every till even when a cashier is chosen.
   const figuresName = storeOrders ? storeName : tillName;
+  // Past v2, whose tables do not say it: a scope whose figures count every status ends by naming that.
+  const statusNote = storeOrders && statusMode === 'all' ? ' · Every status' : '';
+  // The other tables are this till's sales, or refunds, whose rows are the same in both modes.
+  const tableNote = openTable === 'payments' || openTable === 'where-sold' || openTable === 'cashiers' || openTable === 'taxes' ? statusNote : '';
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
-  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}`;
-  const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
+  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}${tableNote}`;
+  const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={day} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
+    {/* v2 `SalesScopeChips`; a sale of this till has no store status, so the chip goes with the Store scope. */}
+    {scope === 'store' && <MenuChip name="status" icon={ShoppingCartCheckIcon} value={statusMode} defaultValue="done"
+      choices={[{ value: 'done', label: 'Completed & processing' }, { value: 'all', label: 'Every status' }]}
+      onChange={next => setStatusMode(next as ReportStatusMode)} hint="Every status adds pending and on hold" />}
     <MenuChip name="scope" value={scope} defaultValue="store"
       choices={[{ value: 'store', label: 'Store' }, { value: 'till', label: 'This till' }]}
       onChange={next => setScope(next as ReportScope)} />
@@ -183,7 +194,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     ? categoryChoices.find(row => row.value === productCategory)?.label ?? productCategory : undefined;
   const panelScope = categoryLabel ? `${tableScope} · ${categoryLabel}` : tableScope;
   // A card or hero that broke is tried again when a choice that changes its figures does.
-  const figuresKey = [range.from, range.to, cashierId, scope].join(':');
+  const figuresKey = [range.from, range.to, cashierId, scope, statusMode].join(':');
   const closeTable = () => { setOpenTable(null); setProductCategory('all'); setPrintRequest(0); };
   const table = openTable === 'payments' ? paymentsTable(room.today, money)
     : openTable === 'products' ? productsTable(tillPeriod, categoryLabel
@@ -192,8 +203,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money)
     : openTable === 'taxes' ? taxesTable(room.today, money)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
+    : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money })
     : openTable === 'orders' ? ordersView : null;
-  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}`;
+  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${statusNote}`;
   // The sheet and the print both take their document from here, so they cannot differ.
   const documentOf = (shown: Closure | 'x' | 'summary', preview = false) => {
     if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
@@ -237,6 +249,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   }, [orders, refusedIds]);
   // An X-report's sheet closes when the session it shows ends.
   useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
+  // Only the store's orders carry refunds: without them the card goes, and its table with it, never a false zero.
+  const refundsGone = openTable === 'refunds' && !storeOrders;
+  useEffect(() => { if (refundsGone) closeTable(); }, [refundsGone]);
   useEffect(() => {
     if (!printRequest) return;
     // Portal publishes to its host in an effect; print after that DOM update.
@@ -268,7 +283,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
           {/* v2 reports/index.tsx `renderScopeRow`: the date and the cashier chip, then Export CSV at the right. */}
           <View testID="closures-scope-row" className="flex-row flex-wrap items-center gap-2">
-            <View className="shrink-0"><ReportsPeriod zone={zone} preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
+            <View className="shrink-0"><ReportsPeriod zone={zone} preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={day} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
             <View className="min-w-0 flex-1">
               <ReportChips testID="closures-cashier" allLabel="All cashiers" cashiers={reportCashierRows} cashierId={closuresCashier} onCashier={setClosuresCashier} />
             </View>
@@ -301,7 +316,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
-          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
+          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}${tableNote && '-every-status'}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
         <ScrollView key="sales" testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
         <TillStrip orders={orders} currency={currency} locale={locale} resolveCashierName={resolveCashierName}
           onPrintXReport={printXReport} onReprint={openSheet} onOpenClosure={closure => setOpenClosureId(closure.id)}

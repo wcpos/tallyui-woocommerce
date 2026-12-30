@@ -301,3 +301,86 @@ test('both prints stamp the Tokyo date and time', async () => {
   fireEvent.click(screen.getByTestId('reports-print-summary'));
   expect(within(await screen.findByTestId('sales-summary-print')).getByText(stamp)).not.toBeNull();
 }, 20_000);
+
+/** The screen on 11 November in Tokyo, and its clock: `tick` sets the time and lets the screen's minute pass. */
+async function openOvernight() {
+  const minutes: (() => void)[] = [];
+  const realSetInterval = globalThis.setInterval;
+  vi.spyOn(globalThis, 'setInterval').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== 60_000) return realSetInterval(run, ms, ...rest);
+    minutes.push(run);
+    return 0;
+  }) as unknown as typeof setInterval);
+  const listOrders = await openReports();
+  act(() => finishLoading!());
+  await waitFor(() => expect(screen.getByTestId('hero-total').textContent).toBe('$7.00'));
+  await waitFor(() => expect(listOrders.mock.calls.at(-1)?.[1]).toMatchObject({ dateRange: { after: since, before: bounds.endIso } }));
+  expect(periodText()).toBe('Today · Wed 11 Nov');
+  expect(minutes.length).toBeGreaterThan(0);
+  const tick = (at: string) => act(async () => { vi.setSystemTime(new Date(at)); for (const run of minutes) run(); });
+  return { listOrders, tick };
+}
+const periodText = () => screen.getByTestId('reports-period-label').textContent;
+const beforeMidnight = '2026-11-11T14:59Z';
+const afterMidnight = '2026-11-11T15:01Z';
+
+test("Today moves on at the store's midnight: figures, store read and picker", async () => {
+  const { listOrders, tick } = await openOvernight();
+  await tick(afterMidnight);
+  expect(periodText()).toBe('Today · Thu 12 Nov');
+  await waitFor(() => expect(screen.getByTestId('hero-total').textContent).toBe('$0.00'));
+  await waitFor(() => expect(listOrders.mock.calls.at(-1)?.[1]).toMatchObject({
+    dateRange: { after: '2026-11-10T15:00:00.000Z', before: '2026-11-12T15:00:00.000Z' },
+  }));
+  fireEvent.click(screen.getByTestId('reports-period'));
+  expect(screen.getByTestId('reports-period-calendar-day-2026-11-12').getAttribute('aria-disabled')).not.toBe('true');
+}, 20_000);
+
+test('a minute of the same day keeps Today and does not read the store again', async () => {
+  const { listOrders, tick } = await openOvernight();
+  const reads = listOrders.mock.calls.length;
+  await tick(beforeMidnight);
+  expect(periodText()).toBe('Today · Wed 11 Nov');
+  expect(screen.getByTestId('hero-total').textContent).toBe('$7.00');
+  expect(listOrders).toHaveBeenCalledTimes(reads);
+}, 20_000);
+
+test('an open print sheet keeps its day over midnight; closing it moves Today on', async () => {
+  const { tick } = await openOvernight();
+  fireEvent.click(screen.getByTestId('reports-print-summary'));
+  await screen.findByTestId('print-sheet-close');
+  await tick(afterMidnight);
+  expect(periodText()).toBe('Today · Wed 11 Nov');
+  fireEvent.click(screen.getByTestId('print-sheet-close'));
+  expect(periodText()).toBe('Today · Thu 12 Nov');
+}, 20_000);
+
+test('an open table keeps its rows over midnight; closing it moves Today on', async () => {
+  const { tick } = await openOvernight();
+  fireEvent.click(screen.getByTestId('sales-room-orders-open'));
+  await screen.findByTestId('sales-table-row-early');
+  await tick(afterMidnight);
+  expect(screen.getByTestId('sales-table-row-early')).not.toBeNull();
+  expect(periodText()).toBe('Today · Wed 11 Nov');
+  fireEvent.click(screen.getByTestId('sales-table-close'));
+  expect(periodText()).toBe('Today · Thu 12 Nov');
+}, 20_000);
+
+test('a hand-picked range stays as picked over midnight', async () => {
+  const { tick } = await openOvernight();
+  fireEvent.click(screen.getByTestId('reports-period'));
+  for (const date of ['03', '05']) fireEvent.click(screen.getByTestId(`reports-period-calendar-day-2026-11-${date}`));
+  fireEvent.click(screen.getByTestId('reports-period-apply'));
+  expect(periodText()).toBe('3–5 Nov');
+  await tick(afterMidnight);
+  expect(periodText()).toBe('3–5 Nov');
+}, 20_000);
+
+test("the Closures room's Today moves on at the store's midnight", async () => {
+  const { tick } = await openOvernight();
+  fireEvent.click(screen.getByTestId('till-closures'));
+  await screen.findByTestId('closures-scope-row');
+  expect(periodText()).toBe('Today · Wed 11 Nov');
+  await tick(afterMidnight);
+  expect(periodText()).toBe('Today · Thu 12 Nov');
+}, 20_000);
