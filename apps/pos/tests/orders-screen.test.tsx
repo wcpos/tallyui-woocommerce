@@ -1183,3 +1183,64 @@ test('a first page nobody can read with nothing after it shows the empty state a
   expect(await screen.findByText('No orders yet')).not.toBeNull();
   expect(list.mock.calls).toEqual([[1]]);
 });
+
+// v2's Cashier pill (filter-bar/cashier-pill.tsx) offers every cashier of the store; ours those signed in on this device.
+const cashierScope = (cashierId: string) => [1, undefined, { cashierId, createdVia: 'woocommerce-pos' }];
+const BEA = { id: '8', name: 'Bea' };
+async function setupCashiers(allowed: boolean, cashiers: Array<{ id: string; name: string }>, row = storeOrder) {
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
+  // The same history and providers for every render, so a rerender changes the right and the cashiers alone.
+  const history: OrderHistorySource = { fields: ['cashierId', 'createdVia'], list };
+  const storage = getRxStorageMemory(), transportFor = () => ({ send: sendApplied });
+  const ui = (right: boolean, signedIn: typeof cashiers) => <SessionProvider><OutboxProvider transportFor={transportFor} storage={storage}>
+    <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName="Me" cashierId="7" cashiers={signedIn} canViewOthersSales={right} />
+    <PortalHost />
+  </OutboxProvider></SessionProvider>;
+  const { rerender } = render(ui(allowed, cashiers));
+  await screen.findByTestId('history-row-901');
+  return { list, show: (right: boolean, signedIn: typeof cashiers) => rerender(ui(right, signedIn)) };
+}
+const cashierPill = () => screen.getByTestId('order-filter-cashier');
+async function offeredCashiers() {
+  fireEvent.click(cashierPill());
+  await screen.findByTestId('order-filter-cashier-7');
+  return screen.getAllByTestId(/^order-filter-cashier-\d+$/).map(option => [option.dataset.testid!.replace('order-filter-cashier-', ''), option.textContent]);
+}
+
+test('the Cashier pill offers each cashier of this device once, and a pick filters to them by name', async () => {
+  const { list } = await setupCashiers(true, [{ id: '7', name: 'Me' }, BEA, { id: '7', name: 'Me' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Bea']]);
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8')]));
+  expect(cashierPill().textContent).toContain('Bea');
+});
+
+test('a cashier picked from a row who then signs in on this device is offered once, by name', async () => {
+  const { list, show } = await setupCashiers(true, [], { ...storeOrder, cashierId: '9' });
+  fireEvent.click(screen.getByTestId('history-901-cashier-chip'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('9')));
+  expect(cashierPill().textContent).toContain('Cashier #9');
+  show(true, [{ id: '9', name: 'Nia' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['9', 'Nia']]);
+});
+
+test("without the right to see others' sales the pill offers the signed-in cashier alone", async () => {
+  await setupCashiers(false, [{ id: '7', name: 'Me' }, BEA]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
+});
+
+test("a filter picked from the pill goes with the right to see others' sales", async () => {
+  const { list, show } = await setupCashiers(true, [BEA]);
+  await offeredCashiers();
+  fireEvent.click(screen.getByTestId('order-filter-cashier-8'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(...cashierScope('8')));
+  show(false, [BEA]);
+  await vi.waitFor(() => expect(list.mock.calls).toEqual([cashierScope('7'), cashierScope('8'), cashierScope('7')]));
+  expect(await offeredCashiers()).toEqual([['7', 'Me']]);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
+test('a cashier without a name is offered by number', async () => {
+  await setupCashiers(true, [{ id: '8', name: '' }]);
+  expect(await offeredCashiers()).toEqual([['7', 'Me'], ['8', 'Cashier #8']]);
+});

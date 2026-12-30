@@ -8,7 +8,7 @@ import { StoreMoneyFor } from '../lib/money/store-money-for';
 import { buildReceiptDataFromPosOrder, buildReceiptDataFromStoreOrder, orderFiltersQuery, type PosOrder, type ReceiptConfig, type UseOrderEditOptions } from '@tallyui/pos';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { useStoreZone } from '../lib/sale/store-settings-context';
-import type { CashierName } from '../lib/auth/cashier-name';
+import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
@@ -72,13 +72,15 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
   const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
-  // Cashiers picked from a row's chip: the bar's Cashier options start with the signed-in one alone.
+  // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
   const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
-  // They go with the right to see others' sales, and so does a filter on one of them: no name or list outlives the right.
+  // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
   if (!canViewOthersSales && picked.length > 0) {
     setPicked([]);
-    if (picked.some(o => o.value === value.cashierId)) setValue({ ...value, cashierId: initial.cashierId });
   }
+  if (!canViewOthersSales && value.cashierId !== undefined && value.cashierId !== cashierId) setValue({ ...value, cashierId: initial.cashierId });
+  const offered: CashierName[] = [...(cashierId !== undefined ? [{ id: cashierId, name: cashierName }] : []),
+    ...(canViewOthersSales ? [...(cashiers ?? []), ...picked.map(o => ({ id: o.value, name: o.label }))] : [])];
   const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
@@ -293,7 +295,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
               paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
               customer: [{ value: '0', label: 'Guest' }, ...found],
-              cashier: [...(cashierId !== undefined ? [{ value: cashierId, label: cashierName }] : []), ...picked], createdVia: WOO_CREATED_VIA_OPTIONS }}
+              cashier: [...new Set(offered.map(o => o.id))].map(id => ({ value: id, label: cashierNameFor(offered, id) })), createdVia: WOO_CREATED_VIA_OPTIONS }}
             onCustomerSearch={onCustomerSearch ? async text => {
               const mine = ++customerRequest.current;
               try {
