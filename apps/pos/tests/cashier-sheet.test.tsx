@@ -1014,6 +1014,77 @@ test('the hand-over says the drawer stays open only when given a register', () =
   expect(without.textContent).not.toContain('drawer stays open');
 });
 
+// PARITY 5, v2 switch-confirm.tsx:141-176: the question shows what the leaving cashier leaves behind.
+const TILES = ['switch-confirm-sales-today', 'switch-confirm-drawer'];
+const waitsText = () => Array.from(screen.getByTestId('switch-confirm-waits').children, line => line.textContent);
+
+test.each([
+  ['both', { openCarts: 2, awaitingStore: 1 }, '2 open carts · 1 unsent sale'],
+  ['one open cart', { openCarts: 1, awaitingStore: 0 }, '1 open cart'],
+  ['two unsent sales, no cart count', { awaitingStore: 2 }, '2 unsent sales'],
+])('5: the hand-over says what waits for the cashier: %s', (_name, extra, line) => {
+  askToHandOver(extra);
+  expect(waitsText()).toEqual(['Waits here for you', line]);
+  expect(screen.getByTestId('switch-confirm').contains(screen.getByTestId('switch-confirm-waits'))).toBe(true);
+  expect(screen.getByTestId('switch-confirm-waits').getAttribute('role')).toBe('status');
+  for (const tile of TILES) expect(screen.queryByTestId(tile)).toBeNull();
+});
+
+test.each([['zero', { openCarts: 0, awaitingStore: 0 }], ['absent', {}]])('5: with both counts %s the hand-over has no notice and no tile', (_name, extra) => {
+  const { dialog } = askToHandOver(extra);
+  for (const id of ['switch-confirm-waits', ...TILES]) expect(screen.queryByTestId(id)).toBeNull();
+  expect(dialog.textContent).toBe('Hand the till to Sam?The POS reloads as Sam.CancelHand over to Sam');
+});
+
+test('5: the hand-over shows the drawer that stays, with who opened it, and is no button', () => {
+  askToHandOver({ onOpenDrawer: () => {},
+    drawer: { figure: '$112.00', verbs: 'Pay in · Pay out · Close register', opener: 'opened 09:05 by', openerName: 'Bob Ross' } });
+  const tile = screen.getByTestId('switch-confirm-drawer');
+  expect(tile.textContent).toBe('Drawer stays at$112.00opened 09:05 byBR');
+  expect(within(tile).getByLabelText('Bob Ross').textContent).toBe('BR');
+  expect(tile.getAttribute('role')).toBeNull();
+  // The door is still drawn behind the question, and keeps its test ids to itself.
+  expect(within(screen.getByTestId('user-sheet-drawer')).getByTestId('user-sheet-drawer-opener')).not.toBeNull();
+  expect(screen.getAllByTestId('user-sheet-drawer-opener')).toHaveLength(1);
+  expect(screen.queryByTestId('switch-confirm-sales-today')).toBeNull();
+});
+
+test('5: a closed register shows its last closure and no opener line', () => {
+  askToHandOver({ drawer: { figure: 'Register closed · last closure 12', verbs: 'Last closure · Open register' } });
+  expect(screen.getByTestId('switch-confirm-drawer').textContent).toBe('Drawer stays atRegister closed · last closure 12');
+  expect(screen.queryByTestId('switch-confirm-drawer-opener')).toBeNull();
+});
+
+test.each([
+  ['a parked sale and one in the cart', '2 open carts', async () => {
+    fireEvent.click(screen.getByText('Cold Brew'));
+    expect(cartLine('Cold Brew').quantity).toBe('1');
+    expect(parkedTabs()).toHaveLength(1);
+  }],
+  // The finished sale still has its lines on the receipt, and is not open.
+  ['a parked sale over the receipt of a paid one', '1 open cart', async () => {
+    fireEvent.click(screen.getByText('Cold Brew'));
+    expect(parkedTabs()).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    await takeCash(400);
+    expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  }],
+  ['a parked sale and an empty cart', '1 open cart', async () => {
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    expect(parkedTabs()).toHaveLength(1);
+  }],
+])('5: the till counts its open sales for the hand-over: %s', async (_name, line, reach) => {
+  await withParkedCarts(async parkedCarts => {
+    render(<SaleScreen {...props} parkedCarts={parkedCarts} />);
+    fireEvent.click(screen.getByText('Espresso'));
+    await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    await reach();
+    pressInSheet('user-sheet-user-b');
+    expect(waitsText()).toEqual(['Waits here for you', line]);
+  });
+}, 20_000);
+
 // PARITY 134: the register's row and its pane. The till is at the second register: neither the first nor the last.
 const REGISTERS: SheetRegister['registers'] = [
   { id: 'r1', name: 'Front', counters: { lastClosureNumber: 3 } },
