@@ -73,6 +73,30 @@ test.each([
   expect(storeSort({ field, direction: 'asc' })).toBeUndefined();
 });
 
+test.each(['role', 'username', 'date_modified_gmt'] as const)('the store never sorts by %s, even when it lists the name', field => {
+  for (const direction of ['asc', 'desc'] as const) {
+    expect(storeSort({ field, direction }, SORTS)).toBeUndefined();
+    expect(storeSort({ field, direction }, [...SORTS, field])).toBeUndefined();
+  }
+});
+
+// 4 has no value; 10 and 9 are equal, so their ids decide.
+const byNewFields: Customer[] = [
+  { id: '10', name: 'a', role: 'customer', username: 'Mia', modifiedAt: '2025-01-02T00:00:00Z' },
+  { id: '3', name: 'b', role: 'Subscriber', username: 'ada', modifiedAt: '2023-08-21T12:00:00Z' },
+  { id: '4', name: 'c' },
+  { id: '7', name: 'd', role: 'Author', username: 'Zed', modifiedAt: '2026-10-06T03:10:29Z' },
+  { id: '9', name: 'e', role: 'Customer', username: 'mia', modifiedAt: '2025-01-02T00:00:00Z' },
+];
+test.each([
+  ['role', ['4', '7', '9', '10', '3']],
+  ['username', ['4', '3', '9', '10', '7']],
+  ['date_modified_gmt', ['4', '3', '9', '10', '7']],
+] as const)('%s sorts a missing value first, equal ones by id, and descending reverses', (field, up) => {
+  expect(sortCustomers(byNewFields, { field, direction: 'asc' }).map(c => c.id)).toEqual(up);
+  expect(sortCustomers(byNewFields, { field, direction: 'desc' }).map(c => c.id)).toEqual([...up].reverse());
+});
+
 test('the store never sorts by id', () => {
   expect(storeSort({ field: 'id', direction: 'asc' }, SORTS)).toBeUndefined();
   expect(storeSort({ field: 'id', direction: 'desc' }, [...SORTS, 'id'])).toBeUndefined();

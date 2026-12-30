@@ -84,8 +84,8 @@ test('Customers: the add button, then the display options, then the bell', async
 test("Customers: Customer Settings lists v2's columns in order, ID off by default", async () => {
   await renderCustomers();
   expectSwitches('customers', openPanel('customers'), 'Customer Settings', [
-    ['avatar_url', true], ['id', false], ['first_name', true], ['last_name', true], ['email', true], ['billing', true],
-    ['shipping', false], ['date_created_gmt', true],
+    ['avatar_url', true], ['id', false], ['first_name', true], ['last_name', true], ['email', true], ['role', false], ['username', false], ['billing', true],
+    ['shipping', false], ['date_created_gmt', true], ['date_modified_gmt', false],
   ]);
   expect(headers()).toEqual(['First Name', 'Last Name', 'Email', 'Billing Address', 'Date Created']);
 });

@@ -33,20 +33,22 @@ import { ListErrorBoundary } from './inline-error-boundary';
 // screen shows the store's default list, search(''), as the picker does and as v2's Customers screen opens.
 const MIN_QUERY_CHARS = 2;
 
-export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'billing' | 'shipping' | 'date_created_gmt';
+export type CustomersColumnId = 'avatar_url' | 'id' | 'first_name' | 'last_name' | 'email' | 'role' | 'username' | 'billing' | 'shipping' | 'date_created_gmt' | 'date_modified_gmt';
 // v2's customers columns (ui-settings/initial-settings.json `customers.columns`) that a store Customer carries, in
 // v2's order with its keys, `show` and labels (use-ui-label.ts); date_created_gmt reads Customer.createdAt
-// (connector-woocommerce sets it from the store's date_created_gmt). Not offered: role, username and
-// date_modified_gmt, which the connector's Customer does not carry, and Actions.
+// (connector-woocommerce sets it from the store's date_created_gmt), date_modified_gmt modifiedAt. Not offered: Actions.
 export const CUSTOMERS_COLUMNS: readonly AreaColumn<CustomersColumnId>[] = [
   { id: 'avatar_url', label: 'Image', visible: true },
   { id: 'id', label: 'ID', visible: false },
   { id: 'first_name', label: 'First Name', visible: true },
   { id: 'last_name', label: 'Last Name', visible: true },
   { id: 'email', label: 'Email', visible: true },
+  { id: 'role', label: 'Role', visible: false },
+  { id: 'username', label: 'Username', visible: false },
   { id: 'billing', label: 'Billing Address', visible: true },
   { id: 'shipping', label: 'Shipping Address', visible: false },
   { id: 'date_created_gmt', label: 'Date Created', visible: true },
+  { id: 'date_modified_gmt', label: 'Date Modified', visible: false },
 ];
 // Each column's width in the row's flex layout.
 const COLUMN_CLASS: Partial<Record<CustomersColumnId, string>> = {
@@ -77,6 +79,8 @@ function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: View
     case 'first_name': return <TableCell key={id} style={style} className={className}><Text>{c.firstName ?? ''}</Text></TableCell>;
     case 'last_name': return <TableCell key={id} style={style} className={className}><Text>{c.lastName ?? ''}</Text></TableCell>;
     case 'email': return <TableCell key={id} style={style} className={className}><Text testID={c.email ? `customer-email-${c.email}` : undefined}>{c.email ?? ''}</Text></TableCell>;
+    case 'role':
+    case 'username': return <TableCell key={id} style={style} className={className}><Text>{c[id] ?? ''}</Text></TableCell>;
     case 'billing':
     case 'shipping':
       return <TableCell key={id} style={style} className={cell(id, 'gap-0.5')}>
@@ -84,6 +88,7 @@ function customerCell(id: CustomersColumnId, c: Customer, now: Date, style: View
       </TableCell>;
     // v2 customers/cells/date.tsx:18 leaves a missing date empty.
     case 'date_created_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.createdAt && dayLabel(c.createdAt, now, zone)) || ''}</Text></TableCell>;
+    case 'date_modified_gmt': return <TableCell key={id} style={style} className={className}><Text>{(c.modifiedAt && dayLabel(c.modifiedAt, now, zone)) || ''}</Text></TableCell>;
   }
 }
 
@@ -99,6 +104,8 @@ export interface CustomersScreenProps {
   createBlockedReason: string | undefined;
   /** The cashier has edit_users (lib/auth/capabilities.ts); defaults to false. */
   canEditCustomers?: boolean;
+  /** Why this cashier cannot edit customers; undefined when they can (lib/auth/capabilities.ts). */
+  editBlockedReason?: string;
   /** The store's base country, where a new address starts. */
   defaultCountry?: string;
 }
@@ -111,7 +118,7 @@ function CustomersList({ list, onEndReached, children }: { list?: number; onEndR
   return <ScrollView ref={scroll} testID="customers-body" {...nearEnd}>{children}</ScrollView>;
 }
 
-export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, defaultCountry }: CustomersScreenProps): JSX.Element {
+export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, editBlockedReason, defaultCountry }: CustomersScreenProps): JSX.Element {
   const { term, query, type, set } = useSearchTerm();
   const [results, setResults] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -133,6 +140,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const canOpen = canEditCustomers === true && source?.update !== undefined;
+  const openBlocked = !canOpen && source?.update ? editBlockedReason : undefined; // v2 cells/actions.tsx:25; without `update` the rights are not why.
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
   // The list's one generation (`n`): an answer to an older one changes nothing. It is to hold `pages` pages; `read` of them
   // were read, `all` once the last one was. `held` is how many the screen shows: 0 until the first page of a new search or
@@ -205,6 +213,8 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'avatar_url'));
   const now = new Date();
   const zone = useStoreZone();
+  const openButton = (c: Customer) => <IconButton testID="customer-open-button" accessibilityLabel="Open customer" accessibilityHint={openBlocked} variant="ghost" size="sm"
+    disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>;
 
   const header = (
     <TableHeader><TableRow>
@@ -262,7 +272,8 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
               {columns.map(({ id }) => customerCell(id, c, now, resize.style(id), zone))}
               <TableCell className={`${CELL} w-16 flex-none`}>
-                <IconButton testID="customer-open-button" accessibilityLabel="Open customer" variant="ghost" size="sm" disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>
+                {openBlocked === undefined ? openButton(c) : <Tooltip><TooltipTrigger asChild><Pressable testID="customer-open-trigger" role="none" focusable={false}>{openButton(c)}</Pressable></TooltipTrigger>
+                  <TooltipContent><Text>{openBlocked}</Text></TooltipContent></Tooltip>}
               </TableCell>
             </TableRow>)}
           </TableBody>
