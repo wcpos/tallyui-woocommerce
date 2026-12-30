@@ -504,9 +504,22 @@ test('six heads can be pressed, Date Paid cannot', () => {
   expect(screen.getByTestId('orders-head-date_created_gmt').contains(screen.getByTestId('orders-resize-date_created_gmt'))).toBe(true);
 });
 
-test('a head with only one direction stays plain', () => {
-  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key, direction }) => key !== 'total' || direction === 'desc')}
+test.each(['asc', 'desc'])('a head with only one direction stays plain (%s)', only => {
+  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key, direction }) => key !== 'total' || direction === only)}
     onSort={vi.fn()} onOpen={vi.fn()} now={() => now} />);
   expect(pressable()).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method']);
   expect(screen.getByTestId('orders-head-total').textContent).toBe('Total');
+});
+
+test("`last` sales stand after the store's rows, `local` ones before them, and no count is below its rows", () => {
+  const last = [posOrder({ id: 'after-old', syncStatus: 'applied', createdAt: at(2026, 11, 7, 9, 0) }), posOrder({ id: 'after-new', syncStatus: 'applied' })];
+  const table = (total: number, local: PosOrder[]) => <OrdersTable local={local} store={[storeOrder]} last={last} total={total}
+    sort={{ field: 'total', direction: 'asc' }} onOpen={vi.fn()} now={() => now} />;
+  const view = render(table(2, []));
+  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 3 of 3');
+  view.rerender(table(40, [posOrder({ id: 'before' }), posOrder({ id: 'reached', syncStatus: 'applied', createdAt: at(2026, 11, 8, 9, 0) })]));
+  expect(screen.getAllByTestId(/^(history|order)-row-/).map(row => row.dataset.testid))
+    .toEqual(['order-row-before', 'order-row-reached', 'history-row-901', 'order-row-after-new', 'order-row-after-old']);
+  // Only the sale that is not synced is missing from the store's 40.
+  expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 5 of 41');
 });

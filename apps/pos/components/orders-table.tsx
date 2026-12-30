@@ -218,7 +218,7 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
 }
 
 /** v2's orders table (screens/main/orders/index.tsx): grouped by day while it is sorted by date; the chevron opens the order. */
-export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
   resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
@@ -237,6 +237,8 @@ export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = 
   local: readonly PosOrder[];
   /** In the order the store gave them, which every sort but the one by date keeps. */
   store: readonly StoreOrder[];
+  /** This till's sales that stand after the store's rows: its whole list came without them. */
+  last?: readonly PosOrder[];
   sort?: OrdersSort;
   /** The sorts the store takes: a head is pressed only when its own is there in both directions. */
   sorts?: readonly OrderSort[];
@@ -255,9 +257,12 @@ export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = 
   const today = now();
   const storeMoney = useStoreMoney();
   const zone = useStoreZone();
-  const items = orderTableItems(local, store, today, zone, sort);
+  const items = orderTableItems(local, store, today, zone, sort, last);
   const sortFields = sortableOrderFields(sorts);
   const rows = items.filter(item => item.type === 'order');
+  // Sorted by date every local row counts as not on the store yet; in any other sort only one that is not synced.
+  const extra = rows.filter(row => row.kind === 'local' && (sort.field === 'date_created_gmt' || row.order.syncStatus !== 'applied')).length;
+  const counted = total === null ? null : Math.max(total + extra, sort.field === 'date_created_gmt' ? 0 : rows.length);
   const ids = rows.map(row => row.id);
   // On web the row's focus() already scrolls it into view inside the ScrollView (the browser's default
   // focus scroll), so the list needs no scroll call.
@@ -266,8 +271,9 @@ export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = 
     ? { tabIndex: 0, onKeyDown: keyboard.onKeyDown } : {};
   const tableResize = useOrdersResize(screenResize ? [] : visible);
   const { columns, resize } = screenResize ?? tableResize;
-  const frame = (
-    <>
+  // One tree with and without rows: a pressed head keeps its element, and the focus, while the list loads.
+  return (
+    <View {...placeholder && { testID: 'orders-loading', 'aria-busy': true, accessibilityLabel: 'Loading…' }} className="min-h-0 flex-1">
       <TableSurface testID="orders-table-surface">
         <ScrollView testID="orders-scroll" className="flex-1" {...scroll}>
           <View testID="orders-keyboard" {...webProps as ViewProps}>
@@ -323,10 +329,8 @@ export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = 
         </ScrollView>
       </TableSurface>
       <CaptionRowInset>
-        {/* Local rows are not on the store yet, so they are added to its total. */}
-        <TableCount shown={rows.length} total={total === null ? null : total + rows.filter(row => row.kind === 'local').length} active={active} onSync={onSync} />
+        <TableCount shown={rows.length} total={counted} active={active} onSync={onSync} />
       </CaptionRowInset>
-    </>
+    </View>
   );
-  return placeholder ? <View testID="orders-loading" aria-busy accessibilityLabel="Loading…" className="min-h-0 flex-1">{frame}</View> : frame;
 }

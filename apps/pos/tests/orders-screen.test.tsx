@@ -736,29 +736,33 @@ test('a sale waiting to sync stands at the top in every sort', async () => {
   }
 }, 20_000);
 
-test('orders the store left out are named, and one press goes back to newest first', async () => {
-  const three = ['901', '902', '903'].map(id => ({ ...storeOrder, id }));
+const NOTE = 'Some orders may be missing from this sort.';
+const note = () => screen.queryByTestId('orders-sort-left-out')?.textContent;
+const storeOrders = (...ids: string[]) => ids.map(id => ({ ...storeOrder, id }));
+const tillRow = () => screen.queryByTestId(/^order-row-/);
+
+test('a list with fewer orders than its total says some may be missing, and one press goes back to newest first', async () => {
+  const three = storeOrders('901', '902', '903');
   let answer: StoreOrderPage = { orders: three, hasMore: false, total: 5 };
   const list = vi.fn<OrderHistorySource['list']>(async () => answer);
-  const line = () => screen.queryByTestId('orders-sort-left-out')?.textContent;
   const sorted = async (next: Partial<StoreOrderPage>) => {
     answer = { orders: three, hasMore: false, total: 5, ...next };
     press('total');
     await screen.findByTestId('history-row-901');
-    return line();
+    return note();
   };
   await setup(sendApplied, { list, sorts }, false);
   await screen.findByTestId('history-row-901');
-  expect(line()).toBeUndefined();
-  expect(await sorted({ unreadable: 2 })).toBeUndefined();
+  expect(note()).toBeUndefined();
+  expect(await sorted({ unreadable: 2 })).toBe(NOTE);
   expect(await sorted({ hasMore: true })).toBeUndefined();
   expect(await sorted({ total: undefined })).toBeUndefined();
-  expect(await sorted({ unreadable: 1 })).toBe('The store left 1 order out of this sort.');
-  expect(await sorted({})).toBe('The store left 2 orders out of this sort.');
+  expect(await sorted({ total: 3 })).toBeUndefined();
+  expect(await sorted({})).toBe(NOTE);
   fireEvent.click(screen.getByTestId('orders-sort-by-date'));
   await screen.findByTestId('history-row-901');
   expect(list.mock.lastCall).toEqual([1]);
-  expect(line()).toBeUndefined();
+  expect(note()).toBeUndefined();
   expect(screen.getByTestId('data-table-sort-date_created_gmt-desc')).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(SORT_KEY)!)).toEqual({ field: 'date_created_gmt', direction: 'desc' });
 });
@@ -788,4 +792,139 @@ test('without sorts in the source nothing can be pressed and a saved sort is ign
   expect(screen.getByTestId('data-table-sort-date_created_gmt-desc')).not.toBeNull();
   expect(screen.getByTestId('orders-day-heading-2026-10-15')).not.toBeNull();
   expect(list.mock.calls).toEqual([[1]]);
+});
+
+test("a synced sale the store's list cannot show is drawn, with the note, also under a search", async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], hasMore: false, total: 1, unreadable: 1 }));
+  await setup(sendApplied, { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Synced')).not.toBeNull());
+  press('total');
+  fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: 'espresso' } });
+  await vi.waitFor(() => {
+    expect(list.mock.lastCall).toEqual([1, 'espresso', undefined, { key: 'total', direction: 'asc' }]);
+    expect(tillRow()).not.toBeNull();
+  });
+  expect(note()).toBe(NOTE);
+  expect(screen.getByTestId('orders-sort-by-date')).not.toBeNull();
+  expect(screen.queryByText('No orders match these filters')).toBeNull();
+}, 20_000);
+
+test('a synced sale the store does not count is drawn and counted, without the note', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], hasMore: false, total: 0 }));
+  await setup(sendApplied, { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Synced')).not.toBeNull());
+  press('total');
+  expect(tillRow()).toBeNull();
+  await vi.waitFor(() => expect(tillRow()).not.toBeNull());
+  expect(screen.getByText('Showing 1 of 1')).not.toBeNull();
+  expect(note()).toBeUndefined();
+}, 20_000);
+
+test.each([false, true])("at the end of the store's list a synced sale stands last, or as the store's own row (%s)", async brought => {
+  let saleId = '';
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 1 ? { orders: [storeOrder], hasMore: true, total: 2 }
+    : { orders: [{ ...storeOrder, id: '902', ...(brought && { clientOrderId: saleId }) }], hasMore: false, total: 2 });
+  await setup(sendApplied, { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Synced')).not.toBeNull());
+  const sale = tillRow()!.dataset.testid!;
+  saleId = sale.replace('order-row-', '');
+  press('total');
+  await screen.findByTestId('history-row-901');
+  expect(rowIds()).toEqual(['history-row-901']);
+  measure(600, 300);
+  await screen.findByTestId('history-row-902');
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902', ...(brought ? [] : [sale])]);
+  expect(note()).toBeUndefined();
+}, 20_000);
+
+test('a sale that reaches the store after the list was asked for keeps its place at the top', async () => {
+  let release!: () => void;
+  const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(batch => new Promise(resolve => {
+    release = () => resolve({ kind: 'results', results: batch.map(applied) });
+  }));
+  const list = vi.fn<OrderHistorySource['list']>(async page => ({ orders: storeOrders(`90${page}`), hasMore: page === 1, total: 40 }));
+  await setup(send, { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  press('total');
+  await screen.findByTestId('history-row-901');
+  const sale = expect.stringMatching(/^order-row-/);
+  expect(rowIds()).toEqual([sale, 'history-row-901']);
+  expect(screen.getByText('Showing 2 of 41')).not.toBeNull();
+  await act(async () => { release(); });
+  await vi.waitFor(() => expect(table().getByText('Synced')).not.toBeNull());
+  expect(rowIds()).toEqual([sale, 'history-row-901']);
+  // The store counts it now.
+  expect(screen.getByText('Showing 2 of 40')).not.toBeNull();
+  measure(600, 300);
+  await screen.findByTestId('history-row-902');
+  expect(rowIds()).toEqual([sale, 'history-row-901', 'history-row-902']);
+}, 20_000);
+
+test.each<[string, StoreOrderPage, StoreOrderPage, string | undefined]>([
+  ['another total', { orders: storeOrders('901', '902', '903'), hasMore: true, total: 5 }, { orders: storeOrders('904'), hasMore: false, total: 4 }, NOTE],
+  ['a total on one page only', { orders: storeOrders('901', '902', '903'), hasMore: true, total: 4 }, { orders: storeOrders('904'), hasMore: false }, NOTE],
+  ['a repeated order', { orders: storeOrders('901', '902'), hasMore: true, total: 3 }, { orders: storeOrders('902', '904'), hasMore: false, total: 3 }, NOTE],
+  ['every order once', { orders: storeOrders('901', '902'), hasMore: true, total: 3 }, { orders: storeOrders('904'), hasMore: false, total: 3 }, undefined],
+  ['no total and nothing repeated', { orders: storeOrders('901'), hasMore: true }, { orders: storeOrders('904'), hasMore: false }, undefined],
+])('two pages with %s: the note only where one may be missing, never by date, and not in the next sort', async (_, first, second, expected) => {
+  const whole = { orders: storeOrders('901', '904'), hasMore: false, total: 2 };
+  const list = vi.fn<OrderHistorySource['list']>(async (page, _search, _filters, sort) => sort?.key === 'number' ? whole : page === 1 ? first : second);
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  measure(600, 300);
+  await screen.findByTestId('history-row-904');
+  expect(note()).toBeUndefined();
+  press('total');
+  await screen.findByTestId('history-row-901');
+  expect(note()).toBeUndefined();
+  measure(600, 310);
+  await screen.findByTestId('history-row-904');
+  expect(note()).toBe(expected);
+  press('number');
+  await screen.findByTestId('history-row-904');
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-904']);
+  expect(note()).toBeUndefined();
+});
+
+test('a list whose orders cannot be read shows the note, not the empty state', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async (_page, _search, _filters, sort) =>
+    sort ? { orders: [], hasMore: false, total: 2, unreadable: 2 } : { orders: [storeOrder], hasMore: false });
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  press('total');
+  await vi.waitFor(() => expect(screen.queryByTestId('orders-loading')).toBeNull());
+  expect(note()).toBe(NOTE);
+  expect(screen.getByTestId('orders-sort-by-date')).not.toBeNull();
+  expect(screen.queryByTestId('no-data-message')).toBeNull();
+});
+
+test.each<[string, () => Promise<StoreOrderPage>]>([
+  ['another total', async () => ({ orders: storeOrders('903'), hasMore: false, total: 9 })],
+  ['a repeated order', async () => ({ orders: storeOrders('901', '902'), hasMore: false, total: 2 })],
+  ['a failure', async () => { throw new Error('Offline'); }],
+])('a late page of the old sort with %s changes nothing in the new one', async (_, late) => {
+  let answer!: (page: Promise<StoreOrderPage>) => void;
+  const list = vi.fn<OrderHistorySource['list']>()
+    .mockResolvedValueOnce({ orders: [storeOrder], hasMore: false })
+    .mockResolvedValueOnce({ orders: [storeOrder], hasMore: true, total: 2 })
+    .mockReturnValueOnce(new Promise<StoreOrderPage>(resolve => { answer = resolve; }))
+    .mockResolvedValueOnce({ orders: storeOrders('902', '904'), hasMore: false, total: 2 });
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  press('total');
+  await screen.findByTestId('history-row-901');
+  measure(600, 300);
+  await screen.findByTestId('orders-page-spinner');
+  press('total');
+  await screen.findByTestId('history-row-904');
+  await act(async () => { answer(late()); });
+  expect(list.mock.calls).toEqual([[1], byTotal('asc'), byTotal('asc', 2), byTotal('desc')]);
+  expect(rowIds()).toEqual(['history-row-902', 'history-row-904']);
+  expect(screen.getByText('Showing 2 of 2')).not.toBeNull();
+  expect(note()).toBeUndefined();
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
 });

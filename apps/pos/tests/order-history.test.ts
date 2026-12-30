@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { Customer, StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, storeOrderSort, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
-import { ORDER_SORT_FIELDS } from '../lib/orders/order-days';
+import type { PosOrder } from '@tallyui/pos';
+import { ORDER_SORT_FIELDS, orderTableItems } from '../lib/orders/order-days';
 
 const order: StoreOrder = {
   id: '901', reference: '901', status: 'on-hold', placedAt: '2026-10-15T10:00:00Z',
@@ -181,4 +182,12 @@ test("the source passes a sort, and offers the connector's", async () => {
     ['customer_id', { key: 'customer', direction: 'desc' }], ['date_created_gmt', { key: 'date', direction: 'desc' }],
     ['payment_method', { key: 'paymentMethod', direction: 'desc' }], ['total', { key: 'total', direction: 'desc' }],
   ]);
+});
+
+test("orderTableItems puts `last` after the store's rows, newest first, without a sale the store lists", () => {
+  const sale = (id: string, createdAt: string) => ({ id, createdAt, syncStatus: 'applied' }) as PosOrder;
+  const last = [sale('older', '2026-10-14T10:00:00Z'), sale('newer', '2026-10-16T10:00:00Z'), sale('listed', '2026-10-15T10:00:00Z')];
+  const items = orderTableItems([sale('top', '2026-10-13T10:00:00Z')], [order, { ...order, id: '902', clientOrderId: 'listed' }],
+    new Date('2026-10-17T10:00:00Z'), 'UTC', { field: 'total', direction: 'desc' }, last);
+  expect(items.map(item => item.id)).toEqual(['local-top', 'store-901', 'store-902', 'local-newer', 'local-older']);
 });

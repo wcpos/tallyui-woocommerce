@@ -99,14 +99,14 @@ const byTime = (direction: OrdersSort['direction']) => (a: OrderTableRow, b: Ord
  * v2's groupOrders (orders/day-heading.tsx): the store's orders and this till's sales the store does not
  * list yet (no store order's clientOrderId is theirs). By date they are merged in the sort's direction, with a day
  * item before each new day. By anything else there are no days: the till's sales stand first, newest first, then the
- * store's orders as the store ordered them.
+ * store's orders as the store ordered them, then `last`, the till's sales the store's whole list did not bring.
  */
-export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date, zone?: string, sort: OrdersSort = DEFAULT_ORDERS_SORT): OrderTableItem[] {
+export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date, zone?: string, sort: OrdersSort = DEFAULT_ORDERS_SORT, last: readonly PosOrder[] = []): OrderTableItem[] {
   const listed = store.map((order): OrderTableRow => ({ kind: 'store', order }));
-  const own = local.filter(order => !store.some(({ clientOrderId }) => clientOrderId === order.id))
-    .map((order): OrderTableRow => ({ kind: 'local', order }));
+  const own = (sales: readonly PosOrder[]) => sales.filter(order => !store.some(({ clientOrderId }) => clientOrderId === order.id))
+    .map((order): OrderTableRow => ({ kind: 'local', order })).sort(byTime('desc'));
   const byDate = sort.field === 'date_created_gmt';
-  const rows = byDate ? [...listed, ...own].sort(byTime(sort.direction)) : [...own.sort(byTime('desc')), ...listed];
+  const rows = byDate ? [...listed, ...own(local), ...own(last)].sort(byTime(sort.direction)) : [...own(local), ...listed, ...own(last)];
   const items: OrderTableItem[] = [];
   let previous: string | undefined;
   for (const row of rows) {
