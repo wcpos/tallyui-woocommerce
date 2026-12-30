@@ -269,15 +269,40 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
   );
 }
 
+/** v2 reports/cards/refunds.tsx: the money given back, the orders with a refund and the share of the sales kept. */
+export function RefundsCard({ period, money }: Omit<CardProps, 'moneyWhole'>) {
+  const { count, totalMinor, refundedMinor, refundedOrders } = period;
+  const kept = totalMinor - refundedMinor;
+  return (
+    <ReportCard testID="card-refunds" name="Refunds" figure={money(refundedMinor)}>
+      {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
+        <StatGrid items={[
+          { label: 'Refunded', value: money(refundedMinor), testID: 'card-refunds-refunded' },
+          // A fully refunded order is not a counted sale, so there can be more refunded orders than sales.
+          { label: 'Orders', value: refundedOrders > count ? String(refundedOrders) : `${refundedOrders} of ${count}`, testID: 'card-refunds-orders' },
+          { label: 'Kept', value: totalMinor === 0 ? '—' : shareText(kept, totalMinor), testID: 'card-refunds-kept' },
+        ]} />
+        <View testID="card-refunds-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
+          {kept > 0 && <View testID="card-refunds-bar-kept" className="bg-c1" style={{ flex: kept }} />}
+          {refundedMinor > 0 && <View testID="card-refunds-bar-refunded" className="bg-destructive" style={{ flex: refundedMinor }} />}
+        </View>
+        <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>
+      </>}
+    </ReportCard>
+  );
+}
+
 // Three cards need about 330 points each for their stat grids plus two gaps; two need 290 (v2 cards/index.tsx).
 const THREE_COLUMNS_MIN_WIDTH = 1000;
 const TWO_COLUMNS_MIN_WIDTH = 600;
 
-/** v2 reports/cards/index.tsx PeriodSection: Orders, Payments, Where sold, Top products, Categories, Cashiers and Taxes in columns that follow the measured width. */
+/** v2 reports/cards/index.tsx PeriodSection: Orders, Payments, Where sold, Top products, Categories, Cashiers, Taxes and Refunds in columns that follow the measured width. */
 export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable, cashiers = [], products = [],
-  categories = { parts: [], unknownLines: 0, totalLines: 0 }, allLeftOut, resetKey }: CardProps & {
+  categories = { parts: [], unknownLines: 0, totalLines: 0 }, allLeftOut, refundsRead, resetKey }: CardProps & {
   /** The choices behind the figures: a new one tries a broken card again. */
   resetKey?: string;
+  /** Refunds are known only from the store's orders: a till's own figures show no card rather than a false zero. */
+  refundsRead?: boolean;
   /** The period the product and category rows were counted from; defaults to period. */
   linePeriod?: Period;
   onOpenTable(table: ReportTable): void; cashiers?: readonly ReportCashier[]; products?: readonly ProductFigure[];
@@ -293,6 +318,7 @@ export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable
     <CategoriesCard key="categories" period={linePeriod ?? period} money={money} moneyWhole={moneyWhole} categories={categories} onOpen={() => onOpenTable('categories')} />,
     <CashiersCard key="cashiers" period={period} money={money} moneyWhole={moneyWhole} cashiers={cashiers} onOpen={() => onOpenTable('cashiers')} />,
     <TaxesCard key="taxes" period={period} money={money} onOpen={() => onOpenTable('taxes')} />,
+    ...(refundsRead ? [<RefundsCard key="refunds" period={period} money={money} />] : []),
   ];
   return (
     <View testID="reports-period-section" className="gap-4" onLayout={event => setWidth(event.nativeEvent.layout.width)}>

@@ -390,3 +390,55 @@ test('the Taxes card leaves out "on net" for a rate whose net the store does not
   expect(row.getByText('$20.00')).not.toBeNull();
   expect(row.queryByText(/^on /)).toBeNull();
 });
+
+// v2 reports/cards/refunds.tsx, the last card (cards/index.tsx:35).
+const refunds = (figures: Partial<Period>) => cards({ refundsRead: true, period: { ...empty, ...figures } });
+const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').children).map(part => part.getAttribute('data-testid'));
+
+test('the Refunds card reads the money given back, the orders refunded and the share kept, and opens nothing', () => {
+  refunds({ totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 });
+  expect(text('card-refunds-figure')).toBe('$25.00');
+  expect(['refunded', 'orders', 'kept'].map(id => text(`card-refunds-${id}`))).toEqual(['$25.00', '1 of 4', '75%']);
+  const card = within(screen.getByTestId('card-refunds'));
+  for (const label of ['Refunds', 'Refunded', 'Orders', 'Kept']) expect(card.getByText(label)).not.toBeNull();
+  expect(barParts()).toEqual(['card-refunds-bar-kept', 'card-refunds-bar-refunded']);
+  expect(['kept', 'refunded'].map(id => screen.getByTestId(`card-refunds-bar-${id}`).style.flexGrow)).toEqual(['7500', '2500']);
+  expect(classesOf('card-refunds-bar-kept')).toContain('bg-c1');
+  expect(classesOf('card-refunds-bar-refunded')).toContain('bg-destructive');
+  expect(text('card-refunds-basis')).toBe("Counted on each order's day");
+  expect(screen.queryByTestId('card-refunds-none')).toBeNull();
+  expect(screen.queryByTestId('card-refunds-open')).toBeNull();
+  expect(card.queryByText('›')).toBeNull();
+});
+
+test('the Refunds card reads a period with nothing refunded', () => {
+  refunds({ totalMinor: 10000, count: 4 });
+  expect(text('card-refunds-figure')).toBe('$0.00');
+  expect(text('card-refunds-none')).toBe('No refunds in this period');
+  for (const id of ['refunded', 'orders', 'kept', 'bar', 'basis']) expect(screen.queryByTestId(`card-refunds-${id}`)).toBeNull();
+});
+
+test('the Refunds card with no counted sale reads the orders alone and a dash for the share kept', () => {
+  refunds({ refundedMinor: 1200, refundedOrders: 2 });
+  expect(text('card-refunds-orders')).toBe('2');
+  expect(text('card-refunds-kept')).toBe('—');
+  expect(barParts()).toEqual(['card-refunds-bar-refunded']);
+});
+
+test('more given back than sold reads a share kept below zero', () => {
+  refunds({ totalMinor: 1000, count: 1, refundedMinor: 1500, refundedOrders: 1 });
+  expect(text('card-refunds-kept')).toBe('-50%');
+  expect(barParts()).toEqual(['card-refunds-bar-refunded']);
+});
+
+test("a till's own figures show no Refunds card", () => {
+  cards({ period: { ...period, refundedMinor: 2500, refundedOrders: 1 } });
+  expect(screen.queryByTestId('card-refunds')).toBeNull();
+  expect(rows().flat()).toEqual(['card-orders', 'card-payments', 'card-where-sold', 'card-products', 'card-categories', 'card-cashiers', 'card-taxes']);
+});
+
+test('the Refunds card comes last, after Taxes', () => {
+  cards({ refundsRead: true });
+  layout('reports-period-section', 1200);
+  expect(rows().at(-1)).toEqual(['card-taxes', 'card-refunds', null]);
+});
