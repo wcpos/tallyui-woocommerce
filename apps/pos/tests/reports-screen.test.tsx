@@ -2237,6 +2237,21 @@ test("under Store with every status chosen, the Brands table is this till's sale
   expect(table.rows).toEqual([['sales-table-row-51', 'Zenith', '1', '$3.00', '100.0%']]);
 }, 20_000);
 
+test("under Store, the product cards name the till their table names, and under Till they name none", async () => {
+  const app = await setup({ connector: storeConnector(statusRead()), synced: brandedProducts });
+  const cardSources = () => screen.queryAllByTestId(/^card-.*-source$/).map(line => [line.getAttribute('data-testid'), line.textContent]);
+  await waitFor(() => expect(text('hero-total')).toBe('$10.00'));
+  expect(text('card-products-empty')).toBe('No sales on this till in this period');
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$13.00'));
+  const till = app.register.registerName;
+  expect(await tableNames(['products'])).toEqual([[`Today · ${till}`, 'sales-products-<day>-<day>.csv']]);
+  expect(cardSources()).toEqual(['products', 'categories', 'brands'].map(id => [`card-${id}-source`, till]));
+  await choose('scope', 'till');
+  await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
+  expect(cardSources()).toEqual([]);
+}, 20_000);
+
 test('with every status chosen, a store read that fails leaves the payments table its till scope and file name', async () => {
   const app = await setup({ connector: storeConnector(vi.fn(async () => { throw new Error('offline'); })) });
   await choose('status', 'all');
