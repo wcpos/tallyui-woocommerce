@@ -27,11 +27,11 @@ export function customerInitials(customer: Pick<Customer, 'name' | 'email'>): st
 }
 
 // v2 packages/core/src/screens/main/customers/index.tsx sorting, applied to the loaded results.
-// id sorts numerically; the dates by time (Customer.createdAt and modifiedAt, ISO 8601), a customer with no date first.
+// id sorts numerically; the dates by time (Customer.createdAt and modifiedAt, ISO 8601), a customer with no readable date first.
 export function sortCustomers(customers: readonly Customer[], sort: CustomerSort): Customer[] {
   const { field } = sort;
   const sign = sort.direction === 'desc' ? -1 : 1;
-  const time = (c: Customer, at = field === 'date_modified_gmt' ? c.modifiedAt : c.createdAt) => (at ? Date.parse(at) : -Infinity);
+  const time = (c: Customer, at = Date.parse((field === 'date_modified_gmt' ? c.modifiedAt : c.createdAt) ?? '')) => (Number.isNaN(at) ? -Infinity : at);
   const byField = (a: Customer, b: Customer) => field === 'id' ? 0
     : field === 'date_created_gmt' || field === 'date_modified_gmt' ? Math.sign(time(a) - time(b)) || 0
     : (a[SORT_KEY[field]] ?? '').localeCompare(b[SORT_KEY[field]] ?? '', undefined, { sensitivity: 'base' });

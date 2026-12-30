@@ -729,6 +729,11 @@ test('without the create capability the greyed Add new customer button says why 
   expect(screen.queryByTestId('customer-form')).toBeNull();
 });
 
+test('the greyed Add new customer wrapper is no tab stop', () => {
+  renderScreen(undefined, undefined, { createBlockedReason: CREATE_CUSTOMERS_DENIED });
+  expect(screen.getByTestId('customers-add-trigger').getAttribute('tabindex')).toBe('-1');
+});
+
 test('without the create capability there is no reason line under the toolbar', () => {
   renderScreen(undefined, undefined, { createBlockedReason: CREATE_CUSTOMERS_DENIED });
   expect(screen.queryByTestId('customers-add-blocked')).toBeNull();
@@ -748,8 +753,14 @@ test('without edit_users the greyed Open customer arrow says why in its tooltip 
   hover(trigger);
   expect(screen.getByRole('tooltip').textContent).toBe(EDIT_CUSTOMERS_DENIED);
   fireEvent.click(open);
+  fireEvent.click(trigger); // The greyed button takes no pointer, so a real click lands on the wrapper.
   expect(get).not.toHaveBeenCalled();
   expect(screen.queryByTestId('edit-customer-dialog')).toBeNull();
+});
+
+test('without edit_users no greyed Open customer wrapper is a tab stop', async () => {
+  await findRows(undefined, { update: vi.fn(), editBlockedReason: EDIT_CUSTOMERS_DENIED });
+  expect(screen.getAllByTestId('customer-open-trigger').map(trigger => trigger.getAttribute('tabindex'))).toEqual(['-1', '-1']);
 });
 
 test('an allowed Open customer arrow has no tooltip wrapper', async () => {

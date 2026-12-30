@@ -272,7 +272,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
               {columns.map(({ id }) => customerCell(id, c, now, resize.style(id), zone))}
               <TableCell className={`${CELL} w-16 flex-none`}>
-                {openBlocked === undefined ? openButton(c) : <Tooltip><TooltipTrigger asChild><Pressable testID="customer-open-trigger" role="none" focusable={false}>{openButton(c)}</Pressable></TooltipTrigger>
+                {openBlocked === undefined ? openButton(c) : <Tooltip><TooltipTrigger asChild><Pressable testID="customer-open-trigger" role="none" tabIndex={-1}>{openButton(c)}</Pressable></TooltipTrigger>
                   <TooltipContent><Text>{openBlocked}</Text></TooltipContent></Tooltip>}
               </TableCell>
             </TableRow>)}
@@ -301,7 +301,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
               customer", on the web only (showOnNative is false). A greyed add button says why in its tooltip. The disabled button takes
               no pointer (web:pointer-events-none), so a wrapper takes the hover, as v2's capability-tooltip.tsx:17-23. Below the
               bar, where v2's Radix flips it: TallyUI clamps a top tooltip onto the button, which closes it under the pointer. */}
-          <TooltipTrigger asChild><Pressable testID="customers-add-trigger" role="none" focusable={false}>{addButton}</Pressable></TooltipTrigger>
+          <TooltipTrigger asChild><Pressable testID="customers-add-trigger" role="none" tabIndex={-1}>{addButton}</Pressable></TooltipTrigger>
           <TooltipContent side="bottom"><Text>{createBlockedReason}</Text></TooltipContent>
         </Tooltip> : null}
         {/* v2's order: add, then the settings icon, then the bell and the avatar. */}
