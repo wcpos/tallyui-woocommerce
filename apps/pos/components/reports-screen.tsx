@@ -23,7 +23,7 @@ import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-sco
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
 import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
-import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
+import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
@@ -192,6 +192,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money)
     : openTable === 'taxes' ? taxesTable(room.today, money)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
+    : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money })
     : openTable === 'orders' ? ordersView : null;
   const summaryScope = `${periodName} · ${figuresName} · ${cashierName}`;
   // The sheet and the print both take their document from here, so they cannot differ.
@@ -237,6 +238,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   }, [orders, refusedIds]);
   // An X-report's sheet closes when the session it shows ends.
   useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
+  // Only the store's orders carry refunds: without them the card goes, and its table with it, never a false zero.
+  const refundsGone = openTable === 'refunds' && !storeOrders;
+  useEffect(() => { if (refundsGone) closeTable(); }, [refundsGone]);
   useEffect(() => {
     if (!printRequest) return;
     // Portal publishes to its host in an effect; print after that DOM update.
