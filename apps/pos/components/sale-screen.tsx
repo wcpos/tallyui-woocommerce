@@ -55,7 +55,7 @@ import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
-import { unmetStock } from '../lib/stock/conditions';
+import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
@@ -512,6 +512,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
+    stockStop={stockStopText(unmet)}
     methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   const syncLine = outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">

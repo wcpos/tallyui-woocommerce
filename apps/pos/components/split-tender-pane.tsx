@@ -14,7 +14,7 @@ import type { useTenderCancel } from '../lib/sale/use-tender-cancel';
 import { SCAN_CLEARED } from '../lib/scan/use-scan-clears-amount';
 import { CheckoutPickList } from './checkout-pick-list';
 import { PlanStrip } from './split-plan';
-import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard } from './tender-pane';
+import { editable, physicalKey, SLOW_SAVE_NOTICE_MS, useElapsed, useScanEnterGuard, useStockStop } from './tender-pane';
 
 /**
  * How long an offline take waits for the cashier's answer before it gives up (resolves false). The library pane never times
@@ -83,13 +83,14 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
 /** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
-export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, picker, onRecordedOffline, voiding }: {
+export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, picker, onRecordedOffline, voiding, stockStop }: {
   sale: ReturnType<typeof useSale>;
   /** Held by the till (`useSplitTender`), so it outlives this pane. */
   tender: SplitTender;
   /** The phone's: "Pick items" then puts the order's lines in the keypad's place. Wide, the lines beside the tender pick. */
   picker?: TenderPicker;
   onRecordedOffline: (paymentId: string) => void; voiding: () => boolean;
+  stockStop?: string;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   const fmt = (amount: number) => formatMoney({ amount, currency: sale.order.currency }) ?? '';
@@ -98,6 +99,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   onlineNow.current = online;
   const saleNow = useRef(sale);
   saleNow.current = sale;
+  const { refuses: stockRefuses, text: stockText } = useStockStop(sale, stockStop);
   const balance = sale.order.balanceDueMinor;
   const entries = remainderEntriesMinor(sale.order);
   const finished = sale.finishedElsewhere;
@@ -115,7 +117,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   const pendingAsk = useRef<Asking | null>(null);
   const beforeTake = useCallback(({ methodId, amountMinor }: { methodId: string; amountMinor: number }) => {
     // Asked at the press, and again when the cashier answers: the sale can start saving or be finished elsewhere in between.
-    const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere;
+    const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere || stockRefuses();
     if (barred()) return false;
     if (onlineNow.current) return true;
     const due = saleNow.current.order.balanceDueMinor;
@@ -204,6 +206,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
     <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
       beforeTake={beforeTake} onTaken={onTaken} offline={!online}
       pickList={picker ? <CheckoutPickList picker={picker} order={sale.order} methods={base} onShown={onListShown} /> : undefined} />
+    {stockText ? <Text accessibilityRole="alert" testID="checkout-stock-stop" className="text-center text-destructive">{stockText}</Text> : null}
     {balance > 0 && planned && <View testID="tender-split-extras" className="w-full flex-row flex-wrap justify-center gap-2 px-4">
       <PlanStrip legs={planned.legs} taken={taken} paidMinor={taken.reduce((sum, row) => sum + row.minor, 0)} fmt={fmt} disabled={held}
         onChange={() => {
