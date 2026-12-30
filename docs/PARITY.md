@@ -308,7 +308,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
-| 176 | Report scope: store, register, cashier | core/reports/scope.tsx | W/components/reports-screen.tsx | PARTIAL | behaviour | L | This device's local sales only |
+| 176 | Report scope: store, register, cashier | core/reports/scope.tsx | W/components/reports-screen.tsx | PARTIAL | behaviour | L | The orders the tills of this store took, read from WooCommerce, or this till's own sales; a cashier chip and a status chip. "Today" follows the store's day while the screen stays open (#962). Open: another register's sales, another store or all stores, and a cashier who is not signed in on this device |
 | 177 | Report totals | reports/report/summary.ts (net = gross − refunded; status mode) | W/lib/reports/sales-room.ts:66-100, sales-summary.ts:7 | PARTIAL | money | M | Rejected sales are left out, and the store's orders count when completed or processing; the Store scope's status chip adds pending and on hold, as v2, and the summary, the tables it changes and their CSV names say so (past v2). Refunds have their own card (row 179), by the day of the order. Open: refunds by the day they were given (TallyUI#3567) |
 | 178 | Periods, presets, compare, hourly chart | reports/date-button.tsx | reports-screen.tsx | MATCH | – | – | |
 | 179 | Report cards | reports/cards (9) | W/components/report-cards.tsx | PARTIAL | look | S | No Brands card: the product record has no brand. The Refunds card compares with all orders sold, including refunded and on-hold ones; v2 divides the refunds by the counted sales alone |
