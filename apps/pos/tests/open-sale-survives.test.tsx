@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { createOrderBuilder, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -92,7 +92,7 @@ function till(props: Partial<SaleScreenProps> | null) {
 const orders = () => (outbox as typeof outbox & { enabled: true }).orders!;
 
 /** Mounts the whole app on `storage`, as a page load does, and waits for the open session (opened here the first time). */
-async function openPage(props: Partial<SaleScreenProps> = {}) {
+async function openPage(props: Partial<SaleScreenProps> | null = {}) {
   const view = render(till(props));
   await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
   const openSessions = await orders().database.collections.register_sessions.find({ selector: { status: 'open' } }).exec();
@@ -1209,11 +1209,22 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await takeLeg(400);
   await draftSaved(400);
-  page.show(null);
+  const yesterday = register.session!.id;
+  const [{ payments: [held] }] = await drafts();
+  await page.close();
+
+  // Count on a page without the till: its register still says that a payment is in progress.
+  const count = await openPage(null);
   await act(async () => { await register.actions.startCounting(); });
   await act(async () => { await register.actions.closeSession({ counted: { cash: 10400 } }); });
-  await page.close();
-  const next = await openPage({ multiplePayments: true });
+  const [closure] = await orders().database.collections.closures.find().exec();
+  expect(closure.expected.cash).toBe(10400);
+  expect(closure.breakdowns.held_payments.map((p: any) => [p.clientPaymentId, p.amountMinor])).toEqual([[held.id, 400]]);
+  await count.close();
+
+  const next = await openPage(null);
+  expect(register.session!.id).not.toBe(yesterday);
+  next.show({ multiplePayments: true });
   await takeUp();
   await draftSaved(400);
   fireEvent.click(screen.getByTestId('cart-checkout'));
@@ -1226,7 +1237,7 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   await next.close();
 
   await openPage({ multiplePayments: true });
-  await screen.findByLabelText('Edit quantity of Espresso');
+  await screen.findByTestId('cart-restored');
   if (row === 'T1') {
     await toggleRegisterSessions();
     await waitFor(() => expect(register.enabled).toBe(false));
@@ -1235,9 +1246,14 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   const asked = screen.getByTestId('tender-take').textContent;
   await takeLeg(Number(asked!.replace(/\D/g, '')));
-  await waitFor(() => expect(screen.queryByTestId('receipt-order') ?? screen.queryByTestId('tender-error')).not.toBeNull()).catch(() => {});
+  const finished = await waitFor(() => {
+    const done = !!screen.queryByTestId('receipt-order');
+    expect(done || screen.queryAllByText(EARLIER_CASH_ALREADY_RETURNED).length > 0).toBe(true);
+    return done;
+  });
   const books2 = orders().database.collections;
   const paidOut = (await books2.cash_movements.find().exec()).map((m: any) => [m.type, m.amountMinor]);
-  expect({ asked, orders: await storedOrders(), paidOut, voidRows: await voids() })
-    .toEqual({ asked: 'Take $10.00 in Cash', orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
+  expect({ asked, finished, orders: await storedOrders(), paidOut, voidRows: await voids() })
+    .toEqual({ asked: 'Take $10.00 in Cash', finished: true, orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
+  if (row === 'T2') await waitFor(() => expect(register.expected.cash).toBe(10600));
 });
