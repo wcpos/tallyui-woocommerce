@@ -134,6 +134,7 @@ test("the cart's tax row follows the customer's rate name", () => {
 const caTax = { id: 1, code: 'US-CA-CA TAX-1', label: 'CA Tax', rate: '10.0000', priority: 1, compound: false, shipping: true };
 const twoRates: StoreSettings = {
   ...noTaxSettings, taxBasedOn: 'base', baseTaxAddress: taxed.baseTaxAddress, taxRatesPpm: { default: 150000 },
+  taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false }, // as the store; without it the two rates are one 15% row
   taxRates: { standard: [caTax, { ...caTax, id: 3, code: 'US-CA-DISTRICT-1', label: 'District', rate: '5.0000' }] },
 };
 // 3.00 with 10% inside it: 3.00 - 3.00 / 1.1 = 0.27.
