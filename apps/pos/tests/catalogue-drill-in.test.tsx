@@ -263,6 +263,17 @@ test('in the table a product with an "Any" variant keeps the chooser path and ha
   expect(variationRows()).toEqual([]);
 });
 
+test.each([['table', ['gap-2', 'px-3', 'py-2'], true], ['grid', ['px-3', 'pt-2'], false]] as const)(
+  '907: in a window the head over the variations in the %s view has the classes %j', (shown, head, table) => {
+    vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+    view({ browseBy: 'all', view: shown });
+    renderView();
+    fireEvent.click(screen.getByText('T-Shirt'));
+    expect(screen.getByTestId('products-breadcrumb-here').textContent).toBe('T-Shirt');
+    expect(screen.queryByTestId('catalogue-variations-table') !== null).toBe(table);
+    expect(classesOf('catalogue-window-head')).toEqual(head);
+  });
+
 test('switching the view after a table drill-in leaves the drill-in', () => {
   view({ browseBy: 'all', view: 'table' });
   renderView();

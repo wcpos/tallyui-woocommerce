@@ -110,6 +110,8 @@ export interface CatalogueViewProps {
   /** The catalogue claims the wedge only while this is not false: the till route shows (v2 use-barcode.ts:115-117
    *  "The POS section owns scans", isActive: inPos), so a remount under a pushed screen cannot take scans back. */
   scanActive?: boolean;
+  /** Whether products and cart stand side by side; going to false, the phone tabs, closes the camera scanner. */
+  twoPane?: boolean;
 }
 
 export type PosBarProps = Pick<CatalogueViewProps, 'storeName' | 'cashierName' | 'cashierControl' | 'onSignOut'
@@ -134,7 +136,7 @@ export function CatalogueView({
   onOpenDatabaseHealth,
   connector, currency, products, storeName, cashierName, cashierControl, status, notice, onSignOut, onOpenProducts, onOpenOrders, onOpenCoupons, onOpenCustomers, onOpenReports, onOpenHealth, onOpenSettings, onOpenSupport, onSelect, onAddEntry, onScan, message, locked = null,
   viewState: controlledViewState, onViewStateChange,
-  tax, captionStart, inCartCounts, onSync, onClearAndSync, hideBar, searchChord, onRevealSearch, scanActive,
+  tax, captionStart, inCartCounts, onSync, onClearAndSync, hideBar, searchChord, onRevealSearch, scanActive, twoPane,
 }: CatalogueViewProps): JSX.Element {
   const [quickFilters, setQuickFilters] = useQuickFilters();
   const [savedBarOrder, setBarOrder] = useFilterBarOrder();
@@ -158,6 +160,8 @@ export function CatalogueView({
   const ownsScan = useWedgeScanner(scan, Boolean(onScan) && scanActive !== false);
   // v2 pos/products/index.tsx:331: the inline camera scanner; its decodes take the wedge's scan path.
   const [scannerOpen, setScannerOpen] = useState(false);
+  // #907: this pane outlives the change to tabs, where the Cart tab may hide it: the camera must not scan on behind it.
+  useEffect(() => { if (twoPane === false) setScannerOpen(false); }, [twoPane]);
   const camera = useCameraScan(scan, ownsScan);
   // v2 products/index.tsx:203-216: a hidden phone pane is shown first, and the input focuses once it is. TallyUI's
   // SearchInput types no ref, so the web-only chord finds its input by testID.
@@ -478,7 +482,7 @@ export function CatalogueView({
   // `p-1` plus the cell's `p-1`), 4 apart, so on a phone the search and the crumb stand above the grid in the app's
   // own `px-4` head and the grid takes `px-2` (8 + 8). A window's tiles stand a gutter in, under the search's left
   // edge (lib/ground.ts:46-58 WINDOW `tiles: 'px-gutter'`), so the window head is `px-3` and the grid takes `px-1` (4 + 8).
-  const tileGrid = Boolean(drilled) || (!atRoot && viewState.view === 'grid');
+  const tileGrid = drilled ? viewState.view !== 'table' : !atRoot && viewState.view === 'grid';
   const gridGutter = wide ? 'px-1' : 'px-2';
   // v2's crumb row (breadcrumb/index.tsx:49 `min-h-ctl ... pr-2`, term-grid.tsx:300-306): 44 px under the chip row's
   // 12, the tiles right under it. The grid's own 8 over its tiles is the last 8 of v2's 12, so the row starts 8 sooner

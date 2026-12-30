@@ -124,3 +124,31 @@ test('a decode is dropped while a later scanner owns the scan', () => {
   decode('2000000000015');
   expect(cartTabCount()).toBe('1');
 });
+
+// #907: the till's two columns start at 900 wide.
+function openCameraAt(width: number) {
+  const windowOf = (next: number) => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: next, height: 800, scale: 1, fontScale: 1 });
+  windowOf(width);
+  const { rerender } = render(<SaleScreen {...props} />);
+  fireEvent.click(button());
+  expect(panel()).not.toBeNull();
+  return (next: number) => { windowOf(next); rerender(<SaleScreen {...props} />); };
+}
+
+test('907: the camera closes when two columns become tabs', () => {
+  const resize = openCameraAt(1000);
+  expect(screen.getByTestId('pos-products-panel')).toBeTruthy();
+  resize(880);
+  expect(screen.getByTestId('pos-pane-products')).toBeTruthy();
+  expect(panel()).toBeNull();
+  expect(button().getAttribute('aria-label')).toBe('Scan barcode with camera');
+});
+
+test('907: the camera stays open when tabs become two columns', () => {
+  const resize = openCameraAt(880);
+  const first = panel();
+  expect(screen.getByTestId('pos-pane-products')).toBeTruthy();
+  resize(1000);
+  expect(screen.getByTestId('pos-products-panel')).toBeTruthy();
+  expect(panel()).toBe(first);
+});

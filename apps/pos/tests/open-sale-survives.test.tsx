@@ -625,6 +625,23 @@ test.each(['with a time', 'without a time'])('row 22: a sale paid in full comple
   expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toEqual([[expect.objectContaining({ method: 'cash', amountMinor: 1000 })]]);
 });
 
+// Before, the split pane was not drawn without a method: only the message and Try again stood there.
+test.each(['with a time', 'without a time'])('row 22 split: a sale paid in full completes with every method of the store switched off (%s)', async timing => {
+  await reloadWithFourHeld({ multiplePayments: true }, draft => {
+    storeSends([off(cashRow), off(cardRow)]);
+    draft.payments[0].amountMinor = 1000;
+    if (timing === 'without a time') delete draft.payments[0].takenAt;
+  });
+  await waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
+  await openCheckout();
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
+  fireEvent.click(await screen.findByTestId('tender-complete'));
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0][0].map(envelope => envelope.payload.payments)).toEqual([[expect.objectContaining({ method: 'cash', amountMinor: 1000 })]]);
+});
+
 const type = (keys: string) => { for (const key of keys) fireEvent.keyDown(screen.getByTestId('checkout-tender'), { key }); };
 
 test.each([

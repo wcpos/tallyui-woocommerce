@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Receipt, SyncStatus, Text } from '@tallyui/components';
 import { catalogueEntries, legStatus, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
@@ -39,7 +39,7 @@ import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
 import { useTenderCancel } from '../lib/sale/use-tender-cancel';
-import { TILL_CASH_ROUNDING, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
+import { recordedMethods, sendsMethodIds, TILL_CASH_ROUNDING, useSinglePaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { useSplitTender } from '../lib/sale/use-split-tender';
 import { useShippingMethods } from '../lib/sale/use-shipping-methods';
 import { useVoidsInMotion } from './split-tender-pane';
@@ -106,7 +106,7 @@ import { PosPhoneTabBar } from './pos-phone-tab-bar';
 // The connector gives customerTaxIdsCopied for every store, read or not; without it removed tax IDs lose their mark.
 const DEFAULT_CAPABILITIES = { orderCreate: 3, customerTaxIdsCopied: true } as const;
 
-export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut'> {
+export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | 'message' | 'onScan' | 'locked' | 'onSignOut' | 'twoPane'> {
   storeTax?: StoreReceiptTax;
   productsLoaded?: boolean;
   productsDownloaded?: boolean;
@@ -230,6 +230,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [receiptSettings] = useReceiptSettings();
   const split = useIsSaleSplit();
   const [cartOpen, setCartOpen] = useState(false);
+  // v2 (columns)/index.tsx:25-37: a checkout brings the Cart tab forward, also while the window is wide.
+  useEffect(() => { if (sale.stage.kind === 'tender') setCartOpen(true); }, [sale.stage.kind]);
   // The register panel lives in RegisterControls (the cart side); the cashier sheet's drawer door, on the bar over the
   // cart, is the one way into it (v2 register-bar.tsx: "the avatar's sheet is the one door to the panel").
   const [registerPanelOpen, setRegisterPanelOpen] = useState(false);
@@ -243,12 +245,16 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // The store's payment methods, for both paths. ADR-094 D5: the split path mounts its pane only once a connector has answered.
   const methodsConnector = outbox.enabled && auth?.session ? connector : undefined;
   const shippingMethods = useShippingMethods(methodsConnector, requestContext);
+  const methodIdsSent = sendsMethodIds(orderCreate, sale.order);
   // The single path keeps its own tiles while a payment is taken: a list held here would hide from Try again what the store switched on.
   const tillMethods = useTillPaymentMethods(methodsConnector, requestContext, props.multiplePayments === true && sale.stage.kind === 'tender',
-    sale.order.lineItems.length > 0 ? sale.order.id : undefined);
-  const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && tillMethods.ready;
+    sale.order.lineItems.length > 0 ? sale.order.id : undefined, props.multiplePayments !== true || methodIdsSent);
+  const { methods, ready, problem } = tillMethods;
+  const splitMethods = useMemo(() => recordedMethods({ methods, ready, problem }, props.multiplePayments !== true || methodIdsSent),
+    [methods, ready, problem, props.multiplePayments, methodIdsSent]);
+  const splitMethodsReady = props.multiplePayments === true && methodsConnector !== undefined && splitMethods.ready;
   // Held here, above both layouts: the typed amount and the split plan outlive the pane that shows them.
-  const splitTender = useSplitTender({ sale, methods: tillMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
+  const splitTender = useSplitTender({ sale, methods: splitMethods.methods, ready: splitMethodsReady, cashRounding: TILL_CASH_ROUNDING, scanEnds });
   // Only a payment being entered keeps the tiles. A restored sale can hold a payment even without a time.
   const singleMethods = useSinglePaymentMethods(tillMethods, sale.order.payments.some(p => legStatus(p) !== 'voided' && !sale.tenderHeld(p.id)));
   const { cancelling, requestCancel, removeLeg } = tenderCancel;
@@ -481,7 +487,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       <VariantChooser entries={variants} currency={currency} traits={connector.traits.product} onSelect={onAdd} onClose={() => setVariants(undefined)} />
     </>
   ) : <CatalogueView {...props} onSelect={onSelect} onAddEntry={onAdd} onScan={onScan} message={messageLine}
-    tax={tax} locked={lock} inCartCounts={inCart} hideBar
+    tax={tax} locked={lock} inCartCounts={inCart} hideBar twoPane={split}
     // v2 pos/products/footer.tsx:53, gated on calcTaxes: the connector sets taxBasedOn only when calc_taxes is yes. Below
     // order.create 8 the sale is taxed on the shop base whoever the customer is, so the panel shows the shop address.
     // An address typed for a guest is on the order too.
@@ -494,7 +500,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = (wide: boolean) => <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={wide} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
-    methodsReady={splitMethodsReady} problem={tillMethods.problem}
+    methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
@@ -537,8 +543,11 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
         <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker} />
-        <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
-          onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
+        {/* As tall as its content, scrolling when a short window has less room (v2 tender-checkout.tsx); only `style` beats the web ScrollView's own grow. */}
+        <ScrollView testID="checkout-ledger-scroll" style={{ flexGrow: 0, flexShrink: 1 }}>
+          <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
+            onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
+        </ScrollView>
       </> : checkoutColumn(false) : sale.stage.kind === 'receipt' ? (() => {
         const orderId = sale.stage.posOrder.id;
         const receiptOrder = (outbox.enabled && outbox.recent.find(o => o.id === orderId)) || sale.stage.posOrder;
@@ -622,42 +631,40 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
 
   const multiTender = outbox.enabled && props.multiplePayments === true && sale.stage.kind === 'tender';
   useWedgeScanner(onTenderScan, props.scanActive !== false && multiTender && split);
-  if (split) {
-    const shown = liveWidth ?? viewState.width;
-    // v2 keeps no inset on the products column's edge facing the cart (pos-columns.tsx `GroundInnerEdge`, lib/ground.ts:
-    // 84-110 INNER_RIGHT/INNER_LEFT `pr-0`/`pl-0`): the handle is that gutter, so the column's 12 px bleeds under it.
-    const productsPanel = <View key="products" testID="pos-products-panel"
-      style={{ flexGrow: shown, flexShrink: 1, flexBasis: 0 }}>{sale.stage.kind === 'tender' ? checkoutColumn(true)
-        : <View testID="pos-products-bleed" className={`flex-1 ${viewState.position === 'right' ? '-ml-3' : '-mr-3'}`}>{browse}</View>}</View>;
-    // The bar heads the cart column on whichever side the cart sits, as v2's goes with its cart, on the cart's surface.
-    const cartPanel = <View key="cart" testID="pos-cart-panel"
-      style={{ flexGrow: 100 - shown, flexShrink: 1, flexBasis: 0 }}
-      className={`${viewState.position === 'right' ? 'border-r' : 'border-l'} border-border bg-card`}>{bar}{cart}</View>;
-    const handle = <PanelResizeHandle key="handle" width={shown} position={viewState.position}
-      groupWidth={groupWidth} onResize={setLiveWidth}
-      onCommit={w => { setViewState({ ...viewState, width: w }); setLiveWidth(null); }} />;
-    return (
-      <View className="flex-1 bg-bg bg-background">
-        <View className="flex-1 flex-row" onLayout={event => setGroupWidth(event.nativeEvent.layout.width)}>
-          {viewState.position === 'right' ? [cartPanel, handle, productsPanel] : [productsPanel, handle, cartPanel]}
-        </View>
-      </View>
-    );
-  }
+  const shown = liveWidth ?? viewState.width;
+  const cartFirst = viewState.position === 'right';
+  // One tree for both layouts, so a window that crosses the two-pane width draws neither pane anew (#907): a pane keeps its
+  // key and its place in the row, since React moving a DOM element takes the focus out of it.
   // v2's phone till (apps/main/app/(app)/(drawer)/(pos)/(columns)/index.tsx): both panes stay mounted and the hidden
   // one is display none, so the products pane's barcode scanning keeps working on the Cart tab (v2 #1438). Parked
   // carts are reached through the cart's open-order strip.
   const active = cartOpen ? 'cart' : 'products';
+  const paneStyle = (pane: 'products' | 'cart') => split
+    ? { flexGrow: pane === 'products' ? shown : 100 - shown, flexShrink: 1, flexBasis: 0 }
+    : active === pane ? undefined : { display: 'none' as const };
+  // v2 keeps no inset on the products column's edge facing the cart (pos-columns.tsx `GroundInnerEdge`, lib/ground.ts:
+  // 84-110 INNER_RIGHT/INNER_LEFT `pr-0`/`pl-0`): the handle is that gutter, so the column's 12 px bleeds under it.
+  const productsPanel = <View key="products" testID={split ? 'pos-products-panel' : 'pos-pane-products'}
+    className={split ? undefined : 'flex-1'} style={paneStyle('products')}>{split && sale.stage.kind === 'tender' ? checkoutColumn(true)
+      : <View testID={split ? 'pos-products-bleed' : undefined} className={!split ? 'flex-1' : `flex-1 ${cartFirst ? '-ml-3' : '-mr-3'}`}>{browse}</View>}</View>;
+  // In two columns the bar heads the cart column on whichever side the cart sits, as v2's goes with its cart, on the cart's surface.
+  const cartPanel = <View key="cart" testID={split ? 'pos-cart-panel' : 'pos-pane-cart'} style={paneStyle('cart')}
+    className={split ? `${cartFirst ? 'border-r' : 'border-l'} border-border bg-card` : 'flex-1'}>{split ? bar : null}{cart}</View>;
+  const handle = split ? <PanelResizeHandle key="handle" width={shown} position={viewState.position}
+    groupWidth={groupWidth} onResize={setLiveWidth}
+    onCommit={w => { setViewState({ ...viewState, width: w }); setLiveWidth(null); }} /> : null;
   return (
-    <View className="flex-1 bg-background">
-      {/* One bar over both tabs, as v2's phone till draws RegisterBar on the Products tab (apps/main/components/
+    <View className={split ? 'flex-1 bg-bg bg-background' : 'flex-1 bg-background'}>
+      {/* With the tabs, one bar over both, as v2's phone till draws RegisterBar on the Products tab (apps/main/components/
           pos-products-pane.tsx) and as the Cart tab's first row (cart/index.tsx). */}
-      {bar}
-      <View testID="pos-pane-products" className="flex-1" style={active === 'products' ? undefined : { display: 'none' }}>{browse}</View>
-      <View testID="pos-pane-cart" className="flex-1" style={active === 'cart' ? undefined : { display: 'none' }}>{cart}</View>
+      {split ? null : bar}
+      {/* Measured with the tabs too: react-native-web observes only a view that had its onLayout when it was first drawn. */}
+      <View className="flex-1 flex-row" onLayout={event => setGroupWidth(event.nativeEvent.layout.width)}>
+        {cartFirst ? [cartPanel, handle, productsPanel] : [productsPanel, handle, cartPanel]}
+      </View>
       {/* A restore adds its lines one render at a time: no cart is settled until the last is back. */}
-      <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={cartRestore.restoring ? undefined : sale.order.id}
-        cartCount={sale.order.lineItems.reduce((sum, line) => sum + line.quantity, 0)} />
+      {split ? null : <PosPhoneTabBar active={active} onSelect={tab => setCartOpen(tab === 'cart')} cartId={cartRestore.restoring ? undefined : sale.order.id}
+        cartCount={sale.order.lineItems.reduce((sum, line) => sum + line.quantity, 0)} />}
     </View>
   );
 }

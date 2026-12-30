@@ -61,6 +61,8 @@ export function useScanClearsAmount({ active, busy, payment, dispatch, scanEnds 
     scanned,
     typed: useCallback(() => { reached.current = latest.current.payment; }, []),
     dispatch: useCallback((action: TenderAction) => {
+      // The library's split pane sends these two by itself for every burst of keys, also with `physicalKeys={false}`: no press by the cashier.
+      if (action.type === 'run-start' || action.type === 'run-end') { latest.current.dispatch(action); return; }
       owed.current = null;
       // Another amount took the place of the scan's digits. A method picked keeps them, so it changes nothing here.
       if (action.type === 'set-entry' || action.type === 'set-entry-mode') reached.current = null;

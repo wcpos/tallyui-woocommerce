@@ -12,7 +12,8 @@ import { SaleScreen } from '../components/sale-screen';
 import { SplitTenderPane, TAKE_CONFIRM_TIMEOUT_MS } from '../components/split-tender-pane';
 import { TenderPane, useElapsed, useSingleSave } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { loadSession, saveSession } from '../lib/auth/session';
+import { orderTransport } from '../lib/sale/order-transport';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods, useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { useSplitTender } from '../lib/sale/use-split-tender';
@@ -63,8 +64,8 @@ function OrderStoreReady() {
   return <span>Order store ready</span>;
 }
 
-/** Draws `openCart`'s tree again: a changed window width takes effect only then. */
-let redraw: () => void;
+/** Draws `openCart`'s tree again, with `next` as the store's capabilities: a changed window width takes effect only then. */
+let redraw: (next?: ComponentProps<typeof SaleScreen>['capabilities']) => void;
 
 /** One Espresso ($3.00, or `price`) in the cart of a store that takes one payment per order. */
 async function openCart(status: OnlineStatus = 'online-website-available', multi = false, price?: string,
@@ -74,7 +75,7 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
-  const fakeTransport = { send };
+  const fakeTransport = { send, ...(capabilities ? { readCapabilities: async () => capabilities } : {}) };
   const storage = getRxStorageMemory();
   const connector = createWooCommerceConnector();
   const catalogue = price ? products.map(p => p.name === 'Espresso' ? { ...p, price, regular_price: price } : p) : products;
@@ -92,7 +93,7 @@ async function openCart(status: OnlineStatus = 'online-website-available', multi
     </OnlineStatusContext.Provider>
   );
   const { rerender } = render(tree());
-  redraw = () => rerender(tree());
+  redraw = (next = capabilities) => { capabilities = next; rerender(tree()); };
   await screen.findByText('Order store ready');
   fireEvent.click(screen.getByText('Espresso'));
   return send;
@@ -918,7 +919,8 @@ function storeSends(rows: object[] | null, hold?: Promise<unknown>) {
 const listRead = () => waitFor(() => expect(localStorage.getItem('tallywoo.payment_methods.v1')).not.toBeNull());
 
 /** Checkout on a till that has the store's list. `started` has the method of each checkout press, `stage` the sale's stage. */
-async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>, price?: string) {
+async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi = false, hold?: Promise<unknown>, price?: string,
+  capabilities?: ComponentProps<typeof SaleScreen>['capabilities']) {
   const started: string[] = [];
   let sale!: Parameters<typeof TenderStart.useTenderStart>[0];
   const { useTenderStart } = TenderStart;
@@ -928,7 +930,7 @@ async function checkoutWith(rows: object[] | null, status?: OnlineStatus, multi 
     return method => { started.push(method); return start(method); };
   });
   const change = storeSends(rows, hold);
-  const send = await openCart(status, multi, price);
+  const send = await openCart(status, multi, price, undefined, capabilities);
   if (!hold) await listRead();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId('checkout-title-bar');
@@ -1116,6 +1118,85 @@ test('multi: with only pos_card switched on, Checkout starts on cash and no tile
   expect(started).toEqual(['cash']);
   expect(tile.getAttribute('aria-selected')).toBe('false');
   emptyLedger();
+}, 20_000);
+
+const splitTiles = () => screen.queryAllByTestId(/^tender-method-(pos_cash|pos_card|cod)$/).map(tile => tile.dataset.testid);
+const splitWith = (rows: object[], orderCreate: number) => checkoutWith(rows, undefined, true, undefined, undefined, { orderCreate });
+
+test('split, order.create 6: cod is not offered, since the store would record it as Card', async () => {
+  await splitWith([cashRow, cardRow, cod], 6);
+  await screen.findByTestId('tender-method-pos_cash');
+  expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card']);
+}, 20_000);
+
+test('split, order.create 14: cod is offered, and the store is told that it was cod', async () => {
+  const { send } = await splitWith([cashRow, cardRow, cod], 14);
+  await screen.findByTestId('tender-method-cod');
+  expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card', 'tender-method-cod']);
+  fireEvent.click(screen.getByTestId('tender-method-cod'));
+  await pressTake(true);
+  expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', methodId: 'cod', amountMinor: 300 })]);
+}, 20_000);
+
+// Today's behaviour, not wanted: the till drops the method id `external` and any id over 64 characters, and the
+// connector then records Card. When TallyUI#3550 is cured, rows 1 and 2 change.
+test.each([
+  { row: 'cod (control)', id: 'cod', sent: { methodId: 'cod' }, method_id: 'cod' },
+  { row: '1 external', id: 'external', sent: {}, method_id: 'pos_card' },
+  { row: '2 an id of 65 characters', id: 'x'.repeat(65), sent: {}, method_id: 'pos_card' },
+])('TallyUI#3550, a limit: a payment by $row reaches the store as $method_id', async ({ id, sent, method_id }) => {
+  const rows = [cashRow, cardRow, { ...cod, id, title: 'Shop credit' }];
+  const { send } = await splitWith(rows, 14);
+  fireEvent.click(await screen.findByTestId(`tender-method-${id}`));
+  await pressTake(true);
+  const payments = await sentPayments(send);
+  expect(payments).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300, ...sent })]);
+  expect('methodId' in payments[0]).toBe('methodId' in sent);
+
+  // The same send again, through the app's real transport to a WCPOS 2.0.11 store.
+  const [batch, context] = send.mock.calls[0];
+  const posted: unknown[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = `${init?.method} ${String(input).replace(`${home}/wp-json/wcpos/v2`, '')}`;
+    if (request === 'GET /site') return Response.json({ wcpos_version: '2.0.11' });
+    if (request === 'GET /payment-methods') return Response.json({ ...forkList, methods: rows });
+    if (request === 'POST /push/orders') {
+      return Response.json({ document: { id: 410, number: '410', total: '3.00' }, currentRevision: 'r1' }, { status: 201 });
+    }
+    if (request !== 'POST /orders/410/payments') throw new Error(`unexpected fetch ${request}`);
+    posted.push(JSON.parse(String(init?.body)));
+    return Response.json({ revision: 'r2' }, { status: 201 });
+  });
+  expect(await orderTransport(loadSession()!, () => 'test').send(batch, context)).toEqual({ kind: 'results',
+    results: [{ id: batch[0].id, status: 'applied', serverRefs: { orderId: '410', displayId: '410', totalMinor: 300 } }] });
+  expect(posted).toEqual([{ revision: 'r1', payment: expect.objectContaining({ method_id, amount: '3.00' }) }]);
+}, 20_000);
+
+test('split, order.create 6 with only cod on: a message in place of the pane, until Try again brings Card', async () => {
+  const { change } = await splitWith([off(cashRow), off(cardRow), cod], 6);
+  await screen.findByTestId('tender-methods-problem');
+  expect(text('tender-methods-problem')).toBe(NO_METHOD);
+  expect(screen.queryByTestId('tender-take')).toBeNull();
+  change([off(cashRow), cardRow, cod]);
+  fireEvent.click(screen.getByTestId('tender-methods-retry'));
+  await screen.findByTestId('tender-method-pos_card');
+  expect(splitTiles()).toEqual(['tender-method-pos_card']);
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
+}, 20_000);
+
+test('held list: with only cod held, order.create 14 becomes 6: the open split pane offers the Card switched on since', async () => {
+  const { change } = await splitWith([off(cashRow), off(cardRow), cod], 14);
+  await screen.findByTestId('tender-method-cod');
+  change([off(cashRow), cardRow, cod]);
+  const connector = createWooCommerceConnector();
+  const context = () => ({ connectorId: 'woo', baseUrl: `${home}/wp-json/wcpos/v2`, headers: {} });
+  const orders = renderHook(() => useTillPaymentMethods(connector, context));
+  await waitFor(() => expect(orders.result.current.methods.map(method => method.id)).toEqual(['pos_card', 'cod']));
+  expect(splitTiles()).toEqual(['tender-method-cod']);
+  redraw({ orderCreate: 6 });
+  await screen.findByTestId('tender-method-pos_card');
+  expect(splitTiles()).toEqual(['tender-method-pos_card']);
+  expect(screen.queryByTestId('tender-methods-problem')).toBeNull();
 }, 20_000);
 
 test('only pos_cash switched on: Cash is the one tile, and cash with change is recorded as before', async () => {
