@@ -477,6 +477,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       storeName={props.storeName}
       register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
+      // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
+      openCarts={sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
         ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined, zone) } : undefined}
