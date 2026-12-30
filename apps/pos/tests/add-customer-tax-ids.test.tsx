@@ -134,6 +134,26 @@ test.each<[string, string, string, Partial<Customer>]>([
   absent('warning-toast');
 });
 
+const GB_VAT = { type: 'gb_vat', value: 'GB123456789', country: 'GB' };
+test.each([
+  ['the first only is reported', [VAT], false],
+  ['the second only is reported', [GB_VAT], false],
+  ['both, second first, is saved', [GB_VAT, VAT], true],
+])('row 14: of two IDs sent, a store that answers %s', async (_, taxIds, kept) => {
+  create.mockResolvedValue({ id: '9', name: 'Ann Example', email: EMAIL, taxIds });
+  mount();
+  add();
+  type(0, 'DE123456789');
+  add();
+  pick(row(1, 'type'), 'gb_vat');
+  type(1, 'GB123456789');
+  expect((await save()).taxIds).toStrictEqual([VAT, GB_VAT]);
+  const toast = within(screen.getByTestId(kept ? 'success-toast' : 'warning-toast'));
+  expect(toast.getByText('Ann Example saved')).toBeTruthy();
+  if (!kept) expect(toast.getByText("The store did not keep every tax ID. Check them in the store's admin.")).toBeTruthy();
+  absent(kept ? 'warning-toast' : 'success-toast');
+});
+
 test('row 10: a refused save keeps the dialog and its rows, open for a change', async () => {
   create.mockRejectedValue(new CustomerServiceError('invalid', 'Email in use'));
   mount();
