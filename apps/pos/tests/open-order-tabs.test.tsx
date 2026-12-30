@@ -630,6 +630,7 @@ test('#873: a discount, a coupon and a note count as more than the address; a bl
   expect(moreThanAddress({ ...none, discounts: [{ id: 'd', type: 'fixed', value: 100, amountMinor: 100 }] })).toBe(true);
   expect(moreThanAddress({ ...none, coupons: [{ code: 'save10', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] })).toBe(true);
   expect(moreThanAddress({ ...none, note: 'Ring' })).toBe(true);
+  expect(moreThanAddress({ ...none, meta: [{ key: 'gift_wrap', value: '' }] })).toBe(true);
 });
 
 const toPark = (what: string) => `This sale has ${what} but no products yet. Add a product to park it.`;
@@ -791,6 +792,9 @@ test('885 row 11: the sentences name what is there, in one order', () => {
   expect(heldWithoutProducts({ ...none, fees: [fee], shipping }, false)).toBe(toPark('a fee and shipping'));
   expect(heldWithoutProducts({ ...none, discounts: [discount], coupons: [coupon] }, false)).toBe(toClear('a discount and a coupon'));
   expect(heldWithoutProducts({ ...none, coupons: [coupon, coupon] }, false)).toBe(toClear('coupons'));
+  const field = { key: 'gift_wrap', value: 'Red' };
+  expect(heldWithoutProducts({ ...none, meta: [field] }, true)).toBe(toPark('a custom field'));
+  expect(heldWithoutProducts({ ...none, note: 'Ring', meta: [field, field] }, false)).toBe(toPark('a note and custom fields'));
   expect(clearedWithoutProducts(none)).toBeUndefined();
   expect(clearedWithoutProducts({ discounts: [discount, discount], coupons: [coupon] })).toBe('Cleared from the empty sale: discounts and a coupon.');
 });

@@ -26,6 +26,8 @@ export interface ParkedCart {
   /** The cashier took the tax off this sale. */
   taxExempt?: true;
   note?: string;
+  /** The sale's custom fields, in their order. */
+  meta?: Array<{ key: string; value: string }>;
   coupons?: string[];
   currency?: string;
 }
@@ -34,11 +36,14 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 10, primaryKey: 'id', type: 'object',
+  version: 11, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
     note: { type: 'string' },
+    meta: { type: 'array', items: {
+      type: 'object', properties: { key: { type: 'string' }, value: { type: 'string' } }, required: ['key', 'value'], additionalProperties: false,
+    } },
     taxExempt: { type: 'boolean' },
     customer: {
       type: 'object', properties: {
@@ -111,8 +116,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v7 carts have no entered addresses.
 // v8 customers have no taxIdSource: their tax ids are their own.
 // v9 carts have no taxExempt, and they restore taxed.
+// v10 carts have no custom fields.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc, 11: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -144,6 +150,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
     ...(order.addresses && order.addressSource === 'entered' ? { addresses: parkedAddresses(order.addresses) } : {}),
     ...(order.taxExempt ? { taxExempt: true as const } : {}),
     ...(order.note ? { note: order.note } : {}),
+    ...(order.meta?.length ? { meta: order.meta.map(({ key, value }) => ({ key, value })) } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
       regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
       productId, ...(custom ? { custom: {
@@ -175,7 +182,7 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
 
 type RestoreSale = Pick<ReturnType<typeof useSale>, 'add' | 'addCustomLine' | 'addFee' | 'addShipping' | 'setQuantity' | 'applyDiscount' |
   'order' | 'error' | 'setCustomer' | 'setUnitPrice' | 'updateLine' | 'setNote' |
-  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds' | 'setTaxExempt'>;
+  'capabilities' | 'removal' | 'remove' | 'restore' | 'setAddresses' | 'setTaxIds' | 'setTaxExempt' | 'setMeta'>;
 
 // Start with an empty sale; after each yield, pass the sale from the next order render to next(sale).
 export function* restoreCart(
@@ -336,6 +343,10 @@ export function* restoreCart(
     if (sale.setTaxExempt(true)) sale = yield;
     else problems.push('This sale was tax exempt, and that could not be brought back. Turn on Tax exempt in Order details if the store still takes it.');
     if (sale.order.taxExempt && !sale.order.lineItems.length) problems.push('This sale is still tax exempt. Add a product, then turn it off in Order details if tax is due.');
+  }
+  // Whatever version the store takes: Order details says so when its orders carry none.
+  for (const { key, value } of parked.meta ?? []) {
+    if (!sale.setMeta(key, value)) problems.push(`The custom field ${key} could not be brought back.`);
   }
   return problems;
 }

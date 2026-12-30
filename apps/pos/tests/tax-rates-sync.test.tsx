@@ -124,11 +124,12 @@ test('S2: during a sale the new rate waits, the sheet says so, and it applies wh
   expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
 });
 
-const EMPTY = { lineItems: [], payments: [], discounts: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'discounts' | 'coupons' | 'note'>;
+const EMPTY = { lineItems: [], payments: [], discounts: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'discounts' | 'coupons' | 'note' | 'meta'>;
 const one = [{ id: '1' }] as never;
 test.each([
   ['an empty cart', 'cart', EMPTY, false],
   ['only a note', 'cart', { ...EMPTY, note: 'To go' }, true],
+  ['only a custom field', 'cart', { ...EMPTY, meta: [{ key: 'gift_wrap', value: 'Red' }] }, true],
   ['only an order discount', 'cart', { ...EMPTY, discounts: one }, true],
   ['only a coupon', 'cart', { ...EMPTY, coupons: one }, true],
   ['an empty cart with empty lists', 'cart', { ...EMPTY, fees: [], shipping: [] }, false],

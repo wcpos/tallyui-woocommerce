@@ -553,7 +553,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}
             note={sale.order.note} onNoteChange={sale.setNote} onVoid={voidOffered ? voiding.voidSale : undefined}
             onPrint={sale.order.lineItems.length ? () => setBillOpen(true) : undefined}
-            taxExempt={{ sale, canEdit: selling.canEditTaxes }} />
+            taxExempt={{ sale, canEdit: selling.canEditTaxes }} customFields={{ sale, orderCreate }} />
           <OpenSaleReceipt open={billOpen} onClose={() => setBillOpen(false)} side={viewState.position} order={sale.order}
             config={{ storeName: props.storeName, cashier: props.cashierName, registerName: register?.registerName ?? undefined }} />
         </>
