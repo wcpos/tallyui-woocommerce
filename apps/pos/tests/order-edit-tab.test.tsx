@@ -377,6 +377,25 @@ test('157p codes the list does not have are shown and kept', async () => {
   expect(updates()).toStrictEqual([{ field: 'billingAddress', from, to: { ...from, city: 'Paris' } }]);
 });
 
+test("157p a state its country's list does not have is shown in the picker and kept", async () => {
+  const from = { ...billing, country: 'US', state: 'Q1' };
+  read.mockResolvedValue({ ...snapshot, billingAddress: from });
+  willSave({ billingAddress: { ...from, city: 'Paris' } });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'country').textContent).toBe('United States (US)');
+  expect(field('billing', 'state').textContent).toBe('Q1');
+  // The picker, not a text input: it opens a list, and Q1 is not in it.
+  expect(field('billing', 'state').tagName).not.toBe('INPUT');
+  fireEvent.click(field('billing', 'state'));
+  expect(screen.getByTestId('order-edit-form-billing-fields-state-CA')).toBeTruthy();
+  expect(screen.queryByTestId('order-edit-form-billing-fields-state-Q1')).toBeNull();
+  fireEvent.click(field('billing', 'state'));
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(updates()).toStrictEqual([{ field: 'billingAddress', from, to: { ...from, city: 'Paris' } }]);
+});
+
 test('157p offline the country list does not open', async () => {
   const redraw = await openAddresses();
   redraw('offline');
