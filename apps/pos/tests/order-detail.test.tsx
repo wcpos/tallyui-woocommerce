@@ -326,6 +326,23 @@ test('the customer section shows the phone, then billing and shipping line by li
   absent('customer-note');
 });
 
+test("the customer section keeps v2's order: avatar, phone, note, addresses", () => {
+  show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, address1: '9 Queen St' }, customerNote: 'Ring the bell' }));
+  const parts = ['order-modal-customer-avatar', 'order-modal-customer-phone', 'order-modal-customer-note', 'order-modal-addresses'];
+  const drawn = Array.from(screen.getByTestId('order-modal-customer').querySelectorAll('[data-testid]'), element => element.getAttribute('data-testid')!);
+  expect(drawn.filter(id => parts.includes(id))).toEqual(parts);
+});
+
+test.each([
+  { billingAddress: { country: 'AU' }, drawn: ['Billing address', 'AU'] },
+  { billingAddress: { company: 'Engine Co' }, drawn: ['Billing address', 'Engine Co'] },
+  { billingAddress: { city: '  ', country: '' }, drawn: null },
+])('one filled field makes a billing address, blanks do not: $billingAddress', ({ billingAddress, drawn }) => {
+  show(make({ billingAddress }));
+  if (drawn) expect(textsOf('order-modal-billing')).toEqual(drawn);
+  else absent('addresses');
+});
+
 test('shipping to the billing place is left out, whatever its case, spaces, name or company', () => {
   show(make({ billingAddress: BILLING, shippingAddress: { ...BILLING, firstName: 'Grace', company: 'Other Co', address1: ' 1 KING st ', city: 'SYDNEY ', state: 'nsw' } }));
   expect(textsOf('order-modal-addresses')).toHaveLength(1);
