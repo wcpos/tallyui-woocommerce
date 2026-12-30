@@ -28,7 +28,7 @@ import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
-import { sessionsOff } from './cart-head-helpers';
+import { sessionsOff, toggleRegisterSessions } from './cart-head-helpers';
 import { EMPTY_CART_TEXT, setLineQuantity } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { parkedRow, parkedTabs } from './open-orders-helpers';
@@ -1191,4 +1191,53 @@ test('#932 T2: the cancelled $4 is not expected in the drawer, and the closing r
   await act(async () => { await register.actions.closeSession({ counted: { cash: 11000 } }); });
   const closures = await orders().database.collections.closures.find().exec();
   expect(closures.map(row => row.expected.cash)).toEqual([11000]);
+});
+
+/** Takes the sale of an earlier session up again from the open orders. */
+async function takeUp() {
+  await screen.findByTestId('cart-demoted');
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  fireEvent.click(screen.getByTestId('cart-demoted-open'));
+  await screen.findByTestId('open-orders-list');
+  fireEvent.click(parkedRow());
+  await screen.findByLabelText('Edit quantity of Espresso');
+}
+
+test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlier session given back, void row and draft not saved, reload, sessions %s: checkout takes the whole $10', async row => {
+  const page = await openPage({ multiplePayments: true });
+  await ringTen();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  page.show(null);
+  await act(async () => { await register.actions.startCounting(); });
+  await act(async () => { await register.actions.closeSession({ counted: { cash: 10400 } }); });
+  await page.close();
+  const next = await openPage({ multiplePayments: true });
+  await takeUp();
+  await draftSaved(400);
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  const books = orders().database.collections;
+  const lost = [vi.spyOn(books.tender_voids, 'bulkInsert'), vi.spyOn(books.drafts, 'upsert')];
+  for (const write of lost) write.mockRejectedValue(new Error('disk full'));
+  fireEvent.click(await screen.findByTestId(/^checkout-remove-leg-/));
+  await waitFor(() => expect(lost.map(write => write.mock.calls.length > 0)).toEqual([true, true]));
+  await draftSaved(400);
+  await next.close();
+
+  await openPage({ multiplePayments: true });
+  await screen.findByLabelText('Edit quantity of Espresso');
+  if (row === 'T1') {
+    await toggleRegisterSessions();
+    await waitFor(() => expect(register.enabled).toBe(false));
+  }
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
+  const asked = screen.getByTestId('tender-take').textContent;
+  await takeLeg(Number(asked!.replace(/\D/g, '')));
+  await waitFor(() => expect(screen.queryByTestId('receipt-order') ?? screen.queryByTestId('tender-error')).not.toBeNull()).catch(() => {});
+  const books2 = orders().database.collections;
+  const paidOut = (await books2.cash_movements.find().exec()).map((m: any) => [m.type, m.amountMinor]);
+  expect({ asked, orders: await storedOrders(), paidOut, voidRows: await voids() })
+    .toEqual({ asked: 'Take $10.00 in Cash', orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
 });
