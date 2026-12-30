@@ -5,7 +5,7 @@ import type { CategoryFigures, FigureGroup } from './category-figures';
 import type { ProductFigure } from './product-figures';
 import type { RoomOrder } from './room-orders';
 import { zoneParts } from '../time/store-zone';
-import { inStoreRange, type Period } from './sales-room';
+import { inStoreRange, taxRowKey, type Period } from './sales-room';
 
 export type SalesTable = {
   title: string;
@@ -64,7 +64,7 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
     head: ['Rate', 'Net', 'Tax', 'Gross'],
     align: ['left', 'right', 'right', 'right'],
     rows: [...period.taxRates].sort((a, b) => a.ratePpm - b.ratePpm).map(row => ({
-      key: String(row.ratePpm),
+      key: taxRowKey(row),
       cells: [row.label, row.netMinor === null ? '—' : format(row.netMinor), format(row.taxMinor), row.grossMinor === null ? '—' : format(row.grossMinor)],
     })),
     total: ['Total', format(period.totalMinor - period.taxMinor), format(period.taxMinor), format(period.totalMinor)],

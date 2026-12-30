@@ -414,6 +414,21 @@ test('the taxes bar and legend cycle bg-c1 to bg-c5, a sixth rate taking bg-c1 a
   expect(rates.map(ratePpm => hue(`card-taxes-rate-${ratePpm}-swatch`))).toEqual(hues.map(name => [name]));
 });
 
+test('two taxes of one percentage are two bars and two legend rows, each with its own id, colour and figures (#981)', () => {
+  cards({ period: { ...period, taxMinor: 700, taxRates: [
+    { ratePpm: 50000, code: 'CA-BC-PST-2', label: 'PST', netMinor: 4000, taxMinor: 200, grossMinor: 4200 },
+    { ratePpm: 50000, code: 'CA-GST-1', label: 'GST', netMinor: 10000, taxMinor: 500, grossMinor: 10500 },
+  ] } });
+  expect(screen.getByTestId('card-taxes-bar').children).toHaveLength(2);
+  for (const [key, hue, words] of [
+    ['50000-CA-BC-PST-2', 'bg-c1', 'PST$2.00on $40.00'], ['50000-CA-GST-1', 'bg-c2', 'GST$5.00on $100.00'],
+  ]) {
+    expect(classesOf(`card-taxes-bar-${key}`)).toContain(hue);
+    expect(classesOf(`card-taxes-rate-${key}-swatch`)).toContain(hue);
+    expect(text(`card-taxes-rate-${key}`)).toBe(words);
+  }
+});
+
 test('the Taxes card reads an empty period', () => {
   cards({ period: empty });
   expect(text('card-taxes-figure')).toBe('$0.00');

@@ -467,6 +467,19 @@ test('an open checkout keeps the till in this tab until the order is saved', asy
   await waitFor(() => expect(heldFor()).toBeUndefined());
 }, 20_000);
 
+test('#928 a held Enter outside the till presses nothing during a payment, and still does in the cart', async () => {
+  await openCart();
+  const outside = document.body.appendChild(document.createElement('button'));
+  try {
+    expect(fireEvent.keyDown(outside, { key: 'Enter', repeat: true })).toBe(true);
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    await screen.findByTestId('checkout-keypad');
+    expect(fireEvent.keyDown(outside, { key: 'Enter', repeat: true })).toBe(false);
+  } finally {
+    outside.remove();
+  }
+}, 20_000);
+
 test('a part payment keeps the till in this tab', async () => {
   await startTender('Cash', 'online-website-available', true);
   await takeLeg(100);

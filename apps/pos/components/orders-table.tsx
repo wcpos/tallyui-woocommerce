@@ -16,7 +16,7 @@ import { createdViaLabel } from '../lib/orders/order-identity';
 import { useRowKeyboard } from '../lib/orders/use-row-keyboard';
 import { ariaSort } from '../lib/table-sort';
 import { BAR } from './customers-screen';
-import { RegisterIcon } from './icons';
+import { NoteIcon, ReceiptIcon, RegisterIcon } from './icons';
 import { useResizableHeads } from './resizable-heads';
 import { SortHead } from './sort-head';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
@@ -27,10 +27,14 @@ const ChevronRightIcon = createSvgIcon('ChevronRightIcon', () => <Polyline point
 const SortDownIcon = createSvgIcon('SortDownIcon', () => <Path d="m6 9 6 6 6-6" />);
 // v2's orders column aligns (ui-settings/initial-settings.json:388): the number is centred, header and cell
 // (data-table/header.tsx:37, column-style.ts:22); the total stays right.
-const ALIGN: Partial<Record<OrdersColumnId, string>> = { number: 'items-center', created_via: 'items-center', total: 'items-end' };
-// v2's orders flex (initial-settings.json:381): Status takes 1.6 and Cashier 1.4, head and cells alike, and Created Via
-// is 46 px wide, all of it for its icon; the rest keep the default 1 from TableHead's and TableCell's own `flex-1`.
-const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6]', created_via: 'w-[46px] flex-none px-0', cashier: 'flex-[1.4]' };
+const ALIGN: Partial<Record<OrdersColumnId, string>> = { number: 'items-center', customer_note: 'items-center', created_via: 'items-center', total: 'items-end', receipt: 'items-center' };
+// The columns that hold one icon: 46 px wide, all of it for the icon, with a head that is named but draws no text and is not resized.
+const ICON_COLUMNS: readonly OrdersColumnId[] = ['customer_note', 'created_via', 'receipt'];
+const ICON_CELL = 'w-[46px] flex-none px-0';
+// v2's orders flex (initial-settings.json:381): Status takes 1.6, an address 2 and Cashier 1.4, head and cells alike;
+// the rest keep the default 1 from TableHead's and TableCell's own `flex-1`.
+const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6]', billing: 'flex-[2]', shipping: 'flex-[2]', customer_note: ICON_CELL,
+  created_via: ICON_CELL, cashier: 'flex-[1.4]', receipt: ICON_CELL };
 // v2's body cell (components/src/table/index.tsx:129, `flex-col justify-center px-3 py-1.5`): every cell centres its
 // content on the row, as the 32 px chip already sat. The row is v2's order row: its list sizes one at 56
 // (orders/index.tsx:203 `estimatedItemSize`) under the row's 1 px rule (data-table/rows.tsx:116 `border-b`), the
@@ -46,27 +50,33 @@ const TONE_DOT: Record<OrderTone, string> = {
 // v2's created-via icons (components/order/created-via.tsx); any other word is the question mark. The app has no WCPOS
 // mark, so the register stands for the till.
 const VIA_ICON: Record<string, typeof HelpIcon> = { 'woocommerce-pos': RegisterIcon, admin: WordpressIcon, checkout: GlobeIcon };
-export type OrdersColumnId = 'status' | 'number' | 'customer_id' | 'date_created_gmt' | 'date_paid_gmt' | 'created_via' | 'cashier' | 'payment_method' | 'total';
-// v2's default orders columns that the connector can fill (ui-settings/initial-settings.json `orders.columns`), in its
-// order, with v2's keys, its `show` and its labels (use-ui-label.ts). Billing, shipping, the customer note and the other
-// dates are what the connector does not fill; Register is left out because every sale this app rings leaves it blank.
+export type OrdersColumnId = 'status' | 'number' | 'customer_id' | 'billing' | 'shipping' | 'customer_note' | 'date_created_gmt' | 'date_modified_gmt'
+  | 'date_completed_gmt' | 'date_paid_gmt' | 'created_via' | 'cashier' | 'payment_method' | 'total' | 'receipt';
+// v2's default orders columns (ui-settings/initial-settings.json `orders.columns`), in its order, with v2's keys, its
+// `show` and its labels (use-ui-label.ts). Only Register is left out, because every sale this app rings leaves it blank.
 export const ORDERS_COLUMNS: readonly AreaColumn<OrdersColumnId>[] = [
   { id: 'status', label: 'Status', visible: true },
   { id: 'number', label: 'Order Number', visible: true },
   { id: 'customer_id', label: 'Customer', visible: true },
+  { id: 'billing', label: 'Billing Address', visible: true },
+  { id: 'shipping', label: 'Shipping Address', visible: false },
+  { id: 'customer_note', label: 'Customer note', visible: true },
   { id: 'date_created_gmt', label: 'Date Created', visible: true },
+  { id: 'date_modified_gmt', label: 'Date Modified', visible: false },
+  { id: 'date_completed_gmt', label: 'Date Completed', visible: false },
   { id: 'date_paid_gmt', label: 'Date paid', visible: false },
   { id: 'created_via', label: 'Created Via', visible: true },
   { id: 'cashier', label: 'Cashier', visible: true },
   { id: 'payment_method', label: 'Payment Method', visible: true },
   // v2's Total carries one display line, the payment title, off by default (initial-settings.json:466-475).
   { id: 'total', label: 'Total', visible: true, display: [{ id: 'payment_method', label: 'Payment Method', visible: false }] },
+  { id: 'receipt', label: 'Receipt', visible: false },
 ];
 const DEFAULT_COLUMNS = ORDERS_COLUMNS.filter(column => column.visible).map(column => column.id);
 
 export function useOrdersResize(visible: readonly OrdersColumnId[]) {
   const columns = visible.flatMap(id => ORDERS_COLUMNS.filter(column => column.id === id));
-  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => id !== 'created_via'));
+  const resize = useResizableHeads(columns.map(({ id }) => id).filter(id => !ICON_COLUMNS.includes(id)));
   return { columns, resize };
 }
 
@@ -89,11 +99,19 @@ function OrderTotal({ cells, orderId, testID, payment }: { cells: OrderRowCells;
   </>;
 }
 
-/** The wide table's filter taps (v2 setFilter through the table's actions). */
-type CellFilters = { onFilterStatus?(status: string): void; onFilterCustomer?(id: string, name: string): void; onFilterCashier?(id: string, name: string): void };
+/** A muted icon named by `label`, with `tip` in its tooltip. An image, not a control: no tab stop of its own, and the row keeps its keys. */
+function TipIcon({ icon: Icon, label, tip = label }: { icon: typeof HelpIcon; label: string; tip?: string }) {
+  return <Tooltip delayDuration={150}>
+    <TooltipTrigger role="img" accessibilityLabel={label} tabIndex={-1}><Icon size={16} className="text-muted-foreground" /></TooltipTrigger>
+    <TooltipContent><Text>{tip}</Text></TooltipContent>
+  </Tooltip>;
+}
 
-function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, rowId: string, row: OrderTableRow, filters: CellFilters, showPayment: boolean, cashiers: readonly CashierName[], style: ViewProps['style']): JSX.Element {
-  const { onFilterStatus, onFilterCustomer, onFilterCashier } = filters;
+/** The wide table's cell taps: the filters (v2 setFilter through the table's actions) and the order's receipt. */
+type CellTaps = { onReceipt?(row: OrderTableRow): void; onFilterStatus?(status: string): void; onFilterCustomer?(id: string, name: string): void; onFilterCashier?(id: string, name: string): void };
+
+function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, rowId: string, row: OrderTableRow, taps: CellTaps, showPayment: boolean, cashiers: readonly CashierName[], style: ViewProps['style']): JSX.Element {
+  const { onReceipt, onFilterStatus, onFilterCustomer, onFilterCashier } = taps;
   const chip = 'h-8 max-w-full flex-row items-center self-start rounded-full border border-border px-2.5';
   const chipText = 'shrink text-sm font-normal text-foreground';
   const name = <Text testID={`${rowId}-customer`} numberOfLines={1} className={chipText}>{cells.customer}</Text>;
@@ -116,7 +134,18 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
         onPress={() => onFilterCustomer(row.order.customer?.id ?? '0', cells.customer)}>{name}</Pressable>
         : <View testID={`${rowId}-customer-chip`} className={chip}>{name}</View>}
     </TableCell>;
+    // v2's cells/address.tsx: the address without the name, which the Customer cell has.
+    case 'billing':
+    case 'shipping': return <TableCell key={id} style={style} testID={`${rowId}-${id}`} className={`${CELL} ${FLEX[id]}`}>
+      {cells[id]?.map((line, i) => <Text key={i}>{line}</Text>)}
+    </TableCell>;
+    // v2's cells/note.tsx, only for a note that shows something: spaces and invisible characters alone are none.
+    case 'customer_note': return <TableCell key={id} testID={`${rowId}-note`} className={`${CELL} ${FLEX[id]} ${ALIGN[id]}`}>
+      {cells.note && /[^\s\p{Cc}\p{Cf}]/u.test(cells.note) ? <TipIcon icon={NoteIcon} label={`Customer note: ${cells.note}`} tip={cells.note} /> : null}
+    </TableCell>;
     case 'date_created_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date`} className={CELL}><Text>{cells.date}</Text></TableCell>;
+    case 'date_modified_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-modified`} className={CELL}><Text>{cells.dateModified}</Text></TableCell>;
+    case 'date_completed_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-completed`} className={CELL}><Text>{cells.dateCompleted}</Text></TableCell>;
     case 'date_paid_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-paid`} className={CELL}><Text>{cells.datePaid}</Text></TableCell>;
     // v2's Created Via cell: a muted icon with its word in a tooltip, and no filter. A till sale is this till's own.
     case 'created_via': {
@@ -124,11 +153,7 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
       const label = createdViaLabel(via);
       const Icon = (via && Object.hasOwn(VIA_ICON, via) && VIA_ICON[via]) || HelpIcon;
       return <TableCell key={id} testID={`${rowId}-created-via`} className={`${CELL} ${FLEX.created_via} ${ALIGN.created_via}`}>
-        <Tooltip delayDuration={150}>
-          {/* An image, not a control: no tab stop of its own, and the row keeps its keys. */}
-          <TooltipTrigger role="img" accessibilityLabel={label} tabIndex={-1}><Icon size={16} className="text-muted-foreground" /></TooltipTrigger>
-          <TooltipContent><Text>{label}</Text></TooltipContent>
-        </Tooltip>
+        <TipIcon icon={Icon} label={label} />
       </TableCell>;
     }
     // v2's Cashier cell (order/cashier.tsx): the Customer cell's chip, read-only for a cashier who may not see others'
@@ -145,6 +170,13 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
     }
     case 'payment_method': return <TableCell key={id} style={style} testID={`${rowId}-payment`} className={CELL}><Text>{cells.payment}</Text></TableCell>;
     case 'total': return <TableCell key={id} style={style} testID={`${rowId}-total`} className={`${CELL} ${ALIGN.total}`}><OrderTotal cells={cells} orderId={row.order.id} payment={showPayment ? cells.payment : undefined} /></TableCell>;
+    // v2's cells/receipt.tsx: the receipt at once, for an order the store has.
+    case 'receipt': return <TableCell key={id} testID={`${rowId}-receipt`} className={`${CELL} ${FLEX[id]} ${ALIGN[id]}`}>
+      {onReceipt && (row.kind === 'store' || row.order.serverRefs?.orderId) ? <Pressable accessibilityRole="button" accessibilityLabel="Receipt"
+        testID={`${rowId}-receipt-open`} onPress={() => onReceipt(row)} className="size-9 items-center justify-center rounded-md web:hover:bg-accent">
+        <ReceiptIcon size={16} />
+      </Pressable> : null}
+    </TableCell>;
   }
 }
 
@@ -201,7 +233,7 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
   // The predicate also holds every sort field to a column's id.
   const sortable = (column: OrdersColumnId): column is OrderSortField => fields.includes(column);
   // v2's `hideLabel`: the 46 px head is named but draws no text.
-  if (id === 'created_via') return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
+  if (ICON_COLUMNS.includes(id)) return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
   const pressed = onSort && sortable(id) ? () => onSort(id) : undefined;
   if (pressed || id !== 'date_created_gmt' || sort.field !== id) {
     return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...(pressed && ariaSort(sort, id))} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
@@ -219,7 +251,7 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
 }
 
 /** v2's orders table (screens/main/orders/index.tsx): grouped by day while it is sorted by date; the chevron opens the order. */
-export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, list, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, list, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...taps }: CellTaps & {
   resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
@@ -314,7 +346,7 @@ export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SOR
                 return (
                   <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${prefix}-keyrow-${item.order.id}`}>
                   <TableRow testID={`${prefix}-row-${item.order.id}`} className={ROW}>
-                    {columns.map(({ id }) => orderCell(id, cells, `${prefix}-${item.order.id}`, item, filters, showPayment, cashiers, resize.style(id)))}
+                    {columns.map(({ id }) => orderCell(id, cells, `${prefix}-${item.order.id}`, item, taps, showPayment, cashiers, resize.style(id)))}
                     <TableCell className="w-14 flex-none items-center justify-center px-0 py-0">
                       <Pressable accessibilityRole="button" accessibilityLabel="Open order" testID={`${prefix}-open-${item.order.id}`}
                         onPress={() => onOpen(item)} className="size-9 items-center justify-center rounded-md web:hover:bg-accent">

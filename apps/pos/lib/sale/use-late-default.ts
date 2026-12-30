@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react';
 import type { CustomerSummary, useSale } from '@tallyui/pos';
-import { typedOnSale } from './typed-address';
+import { holdsSomething, typedOnSale } from './typed-address';
 
 /** What is remembered of the open sale. Plain values, never the order: an order object in state loops the render. */
 interface Followed { id: string; blank: boolean; typed: boolean; customer: string | null; mine: boolean }
 
 /**
  * The default customer can arrive, or change, after the cashier has started. The library then restarts a blank sale with
- * it, which would replace the customer the cashier picked and drop a typed address or tax id. So a new default waits while the open
- * sale is blank and the cashier's (`mine`); any other sale is given it at once: a blank one takes it, one with something
- * on it keeps its customer and the default counts from the next sale (#873).
+ * it, which would replace the customer the cashier picked and drop what was typed or added. So a new default waits while the open
+ * sale is blank and the cashier's (`mine`: a picked customer, a typed address or tax id), and for as long as a blank sale holds
+ * a note, a discount, a coupon, a custom field or the tax exempt mark (#913). Any other sale is given it at once: a blank one
+ * takes it, one with a product, a fee or shipping keeps its customer and the default counts from the next sale (#873).
  */
 export function useLateDefault(incoming: CustomerSummary | null | undefined) {
   const [given, setGiven] = useState(incoming);
@@ -31,7 +32,7 @@ export function useLateDefault(incoming: CustomerSummary | null | undefined) {
       const same = !!was && (was.id === order.id || (was.blank && blank && was.customer === customer && was.typed === typed));
       const mine = (same && was.mine) || typed || resumed || customer !== (given?.id ?? null);
       last.current = { id: order.id, blank, typed, customer, mine };
-      if (given !== incoming && !(blank && mine)) setGiven(incoming);
+      if (given !== incoming && !(blank && (mine || holdsSomething(order)))) setGiven(incoming);
     },
   };
 }
