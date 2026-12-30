@@ -126,12 +126,19 @@ const statesOf = (tabs: readonly { getState(): string }[]) => tabs.map(tab => ta
 
 type Tab = ReturnType<ReturnType<typeof browser>['openTab']>;
 
+type Locks = NonNullable<TillTabOptions['locks']>;
+
 /** The first tab does `before`. Then it falls silent for good, and the second one asks. */
-async function askSilentAfter(before: (one: Tab) => void | Promise<void>, first: TillTabOptions) {
-  const { createChannel, openTab } = browser();
+async function askSilentAfter(
+  before: (one: Tab) => void | Promise<void>, first: TillTabOptions,
+  locksOf: (tab: 'one' | 'two', locks: Locks) => Locks = (_tab, locks) => locks,
+) {
+  const { locks, createChannel, openTab } = browser();
   let silent = false;
-  const one = openTab({ ...first, createChannel: through(createChannel, { lost: () => silent }) });
-  const two = openTab();
+  const one = openTab({
+    ...first, locks: locksOf('one', locks), createChannel: through(createChannel, { lost: () => silent }),
+  });
+  const two = openTab({ locks: locksOf('two', locks) });
   for (const tab of [one, two]) { tab.start(); await settle(); }
   await before(one);
   await settle();
@@ -603,6 +610,29 @@ test.each<[string, (one: Tab) => void]>([
     expect(two.getState()).toBe('taking');
     expect(two.getWaitingFor()).toBe('payment');
   }
+});
+
+// Today's behaviour, and not wanted: a tab with a payment open is called silent when the browser refuses the lock that
+// tells the others. When #934 is cured, the two rows with a refusal change.
+test.each<['nobody' | 'one' | 'two', 'taking' | 'blocked']>([
+  ['nobody', 'taking'],
+  ['one', 'blocked'],
+  ['two', 'blocked'],
+])('a payment in a silent tab one, with the payment lock refused to %s, reads as %s after 3 seconds', async (refused, after) => {
+  let refusals = 0;
+  const { two } = await askSilentAfter(() => { hold('payment'); }, REAL_HOLDS, (tab, locks) => ({
+    request(name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) {
+      if (tab !== refused || name !== `${LOCK}:payment`) return locks.request(name, options, callback);
+      refusals += 1;
+      return Promise.reject(new DOMException('No more locks', 'SecurityError'));
+    },
+  }) as Locks);
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(two.getState()).toBe('taking');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(two.getState()).toBe(after);
+  expect(refusals).toBe(refused === 'nobody' ? 0 : 1);
+  if (refused === 'nobody') expect(two.getWaitingFor()).toBe('payment');
 });
 
 test.each<[string, () => Promise<void>]>([
