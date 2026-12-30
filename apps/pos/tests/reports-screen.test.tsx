@@ -1809,6 +1809,8 @@ test("Store scope counts the store's POS orders once the read lands, as v2 does"
   expect(text('hero-orders')).toBe('1');
   expect(screen.queryByTestId('hero-store-line')).toBeNull();
   expect(text('hero-refunded')).toBe("Refunded: $5.00 · counted on each order's day");
+  expect(text('card-refunds-figure')).toBe('$5.00');
+  expect(text('card-refunds-kept')).toBe('80%');
   const at = new Date(); const [y, m, d] = [at.getFullYear(), at.getMonth(), at.getDate()];
   expect(listOrders.mock.calls[0][1]).toMatchObject({
     createdVia: 'woocommerce-pos', dateRange: { after: new Date(y, m, d - 1).toISOString(), before: new Date(y, m, d + 1).toISOString() },
@@ -1857,6 +1859,7 @@ test("This till shows the till's own sales and no store line", async () => {
   await waitFor(() => expect(within(screen.getByTestId('reports-hero')).getByText('No sales yet today.')).not.toBeNull());
   expect(screen.queryByTestId('hero-store-line')).toBeNull();
   expect(screen.queryByTestId('hero-refunded')).toBeNull();
+  expect(screen.queryByTestId('card-refunds')).toBeNull();
   await payCash();
   await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
   await printSummary();

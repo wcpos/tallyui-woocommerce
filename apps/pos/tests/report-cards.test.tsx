@@ -17,7 +17,7 @@ const empty: Period = {
   count: 0, totalMinor: 0, taxMinor: 0, averageMinor: 0, items: 0, medianMinor: 0, largestMinor: null, discountMinor: 0,
   pending: 0, rejected: 0, splitCount: 0, byMethod: [], taxRates: [],
   rejectedCashMinor: 0,
-  refundedMinor: 0, refundedOrders: 0,
+  refundedMinor: 0, refundedOrders: 0, uncountedRefundedTotalMinor: 0, uncountedRefundedOrders: 0,
   byCashier: [],
 };
 const period: Period = {
@@ -389,4 +389,70 @@ test('the Taxes card leaves out "on net" for a rate whose net the store does not
   expect(row.getByText('State')).not.toBeNull();
   expect(row.getByText('$20.00')).not.toBeNull();
   expect(row.queryByText(/^on /)).toBeNull();
+});
+
+// v2 reports/cards/refunds.tsx, the last card (cards/index.tsx:35).
+const refunds = (figures: Partial<Period>) => cards({ refundsRead: true, period: { ...empty, ...figures } });
+const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').children, part =>
+  [part.getAttribute('data-testid')!.replace('card-refunds-bar-', ''), (part as HTMLElement).style.flexGrow]);
+
+// Period figures, then: refunded, orders, share kept, amount kept, bar. `uncounted` belongs to refunded or cancelled orders.
+test.each([
+  ['A: one of four sales partly refunded', { totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 },
+    '$25.00', '1 of 4', '75%', '$75.00', [['kept', '7500'], ['refunded', '2500']]],
+  ['B: a whole sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 10000, refundedOrders: 1,
+    uncountedRefundedTotalMinor: 10000, uncountedRefundedOrders: 1 },
+    '$100.00', '1 of 2', '50%', '$100.00', [['kept', '10000'], ['refunded', '10000']]],
+  ['C: a partly refunded sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 7000, refundedOrders: 2,
+    uncountedRefundedTotalMinor: 5000, uncountedRefundedOrders: 1 },
+    '$70.00', '2 of 2', '53.3%', '$80.00', [['kept', '8000'], ['refunded', '7000']]],
+  ['D: no counted sale', { refundedMinor: 1200, refundedOrders: 2, uncountedRefundedTotalMinor: 1200, uncountedRefundedOrders: 2 },
+    '$12.00', '2 of 2', '0%', '$0.00', [['refunded', '1200']]],
+  ['E: more given back than sold', { totalMinor: 1000, count: 1, refundedMinor: 1500, refundedOrders: 1 },
+    '$15.00', '1 of 1', '-50%', '$-5.00', [['refunded', '1500']]],
+  ['G: an order on hold, partly given back', { refundedMinor: 500, refundedOrders: 1, uncountedRefundedTotalMinor: 3000, uncountedRefundedOrders: 1 },
+    '$5.00', '1 of 1', '83.3%', '$25.00', [['kept', '2500'], ['refunded', '500']]],
+  ['H: the same beside a whole sale', { totalMinor: 10000, count: 1, refundedMinor: 500, refundedOrders: 1,
+    uncountedRefundedTotalMinor: 3000, uncountedRefundedOrders: 1 },
+    '$5.00', '1 of 2', '96.2%', '$125.00', [['kept', '12500'], ['refunded', '500']]],
+])('the Refunds card, %s', (_, figures, refunded, orders, share, kept, bar) => {
+  refunds(figures);
+  expect(text('card-refunds-figure')).toBe(refunded);
+  expect(['refunded', 'orders', 'kept'].map(id => text(`card-refunds-${id}`))).toEqual([refunded, orders, share]);
+  expect(barParts()).toEqual(bar);
+  expect(['kept', 'refunded'].map(id => text(`card-refunds-legend-${id}`))).toEqual([`Kept${kept}`, `Refunded${refunded}`]);
+});
+
+test('the Refunds card names its figures and its two colours, and opens nothing', () => {
+  refunds({ totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 });
+  const card = within(screen.getByTestId('card-refunds'));
+  for (const label of ['Refunds', 'Orders']) expect(card.getAllByText(label)).not.toHaveLength(0);
+  // Each once over its figure and once in the legend.
+  for (const label of ['Refunded', 'Kept']) expect(card.getAllByText(label)).toHaveLength(2);
+  for (const id of ['legend-kept', 'legend-refunded']) within(screen.getByTestId(`card-refunds-${id}`)).getByTestId(`card-refunds-${id}-swatch`);
+  for (const id of ['bar-kept', 'legend-kept-swatch']) expect(classesOf(`card-refunds-${id}`)).toContain('bg-c1');
+  for (const id of ['bar-refunded', 'legend-refunded-swatch']) expect(classesOf(`card-refunds-${id}`)).toContain('bg-destructive');
+  expect(text('card-refunds-basis')).toBe("Counted on each order's day");
+  expect(screen.queryByTestId('card-refunds-none')).toBeNull();
+  expect(screen.queryByTestId('card-refunds-open')).toBeNull();
+  expect(card.queryByText('›')).toBeNull();
+});
+
+test('the Refunds card reads a period with nothing refunded', () => {
+  refunds({ totalMinor: 10000, count: 4 });
+  expect(text('card-refunds-figure')).toBe('$0.00');
+  expect(text('card-refunds-none')).toBe('No refunds in this period');
+  for (const id of ['refunded', 'orders', 'kept', 'bar', 'legend-kept', 'legend-refunded', 'basis']) expect(screen.queryByTestId(`card-refunds-${id}`)).toBeNull();
+});
+
+test("a till's own figures show no Refunds card", () => {
+  cards({ period: { ...period, refundedMinor: 2500, refundedOrders: 1 } });
+  expect(screen.queryByTestId('card-refunds')).toBeNull();
+  expect(rows().flat()).toEqual(['card-orders', 'card-payments', 'card-where-sold', 'card-products', 'card-categories', 'card-cashiers', 'card-taxes']);
+});
+
+test('the Refunds card comes last, after Taxes', () => {
+  cards({ refundsRead: true });
+  layout('reports-period-section', 1200);
+  expect(rows().at(-1)).toEqual(['card-taxes', 'card-refunds', null]);
 });
