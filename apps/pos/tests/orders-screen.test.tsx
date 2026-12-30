@@ -17,6 +17,7 @@ import type { OrderHistorySource } from '../lib/orders/order-history';
 import { dayKey } from '../lib/orders/order-days';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import { classesOf } from './classes-of';
 import { takeCash } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -1014,5 +1015,28 @@ test('an empty first page with nothing after it shows the empty state', async ()
   await setup(sendApplied, { list, sorts }, false);
   expect(await screen.findByText('No orders yet')).not.toBeNull();
   expect(screen.queryByTestId('orders-table')).toBeNull();
+  expect(list.mock.calls).toEqual([[1]]);
+});
+
+// jsdom has no layout: the class and a measured height of 1 stand in here, and the height itself is proven in a browser.
+test('touch rows: a first page nobody can read keeps a height, so page 2 is asked for once', async () => {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 1
+    ? { orders: [], unreadable: 25, total: 26, hasMore: true } : { orders: storeOrders('902'), total: 26, hasMore: false });
+  await setup(sendApplied, { list }, false);
+  await vi.waitFor(() => expect(list).toHaveBeenCalled());
+  await vi.waitFor(() => expect(screen.queryByTestId('orders-loading')).toBeNull());
+  expect(screen.getByTestId('orders-rows')).not.toBeNull();
+  expect(screen.queryByText('No orders yet')).toBeNull();
+  expect(classesOf('orders-rows')).toContain('min-h-px');
+  measure(600, 1);
+  await screen.findByTestId('history-row-902');
+  expect(list.mock.calls).toEqual([[1], [2]]);
+});
+
+test('a first page nobody can read with nothing after it shows the empty state and asks for no page 2', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], unreadable: 25, total: 25, hasMore: false }));
+  await setup(sendApplied, { list }, false);
+  expect(await screen.findByText('No orders yet')).not.toBeNull();
   expect(list.mock.calls).toEqual([[1]]);
 });

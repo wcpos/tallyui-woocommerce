@@ -280,7 +280,7 @@ export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SOR
       <TableSurface testID="orders-table-surface">
         <ScrollView ref={scroll} testID="orders-scroll" className="flex-1" {...nearEnd}>
           <View testID="orders-keyboard" {...webProps as ViewProps}>
-          {touchRows ? <View testID="orders-rows">
+          {touchRows ? <View testID="orders-rows" className="min-h-px">
             {placeholder && SKELETON_ROWS.map(i => (
               <View key={i} testID={`orders-skeleton-row-${i}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2">
                 <View className="flex-1 gap-1"><View className={BAR} /><View className="h-5 w-1/2 rounded-lg bg-muted" /></View>
