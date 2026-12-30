@@ -1,7 +1,8 @@
 // The table of #687: when the till reads the cashier's permissions again, and what an answer changes.
 import { expect, test, vi } from 'vitest';
-import type { CashierCapabilities } from '../lib/auth/capabilities';
+import { fetchCashierCapabilities, type CashierCapabilities } from '../lib/auth/capabilities';
 import { watchPermissions } from '../lib/auth/permissions-refresh';
+import type { Session } from '../lib/auth/session';
 
 const F1 = '0123456789abcdef', F2 = 'fedcba9876543210';
 const list = (...granted: string[]): CashierCapabilities => ({ known: true, granted });
@@ -9,6 +10,13 @@ const A = list('a', 'both'), B = list('b', 'both'), C = list('c');
 const FAILED: CashierCapabilities = { known: false, reason: 'HTTP 500' };
 const now = (cashier: CashierCapabilities, registry = true): CashierCapabilities => ({ ...cashier, registry });
 const tick = () => new Promise(resolve => setTimeout(resolve));
+const session: Session = {
+  site: { name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
+    wcposApiUrl: 'https://shop.example/wp-json/wcpos/v2', authUrl: 'https://shop.example/wcpos-auth/' },
+  tokens: { accessToken: 't1', refreshToken: 'refresh', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Cashier' } },
+};
+/** The app's own read, with `response` as the store's answer to it. */
+const readOf = (response: () => Response) => () => fetchCashierCapabilities(session, {}, async () => response());
 
 /** A watched store. `answer` sends one request and lets the read it starts end; `reads` answers the reads in turn. */
 function watched(cashier: CashierCapabilities, ...reads: (CashierCapabilities | Promise<CashierCapabilities>)[]) {
@@ -18,10 +26,12 @@ function watched(cashier: CashierCapabilities, ...reads: (CashierCapabilities | 
   const seen: CashierCapabilities[] = [];
   watcher.cashier$.subscribe(value => seen.push(value));
   async function answer(status: number, fingerprint?: string) {
-    const response = new Response(null, { status, headers: fingerprint === undefined ? {} : { 'X-WCPOS-Permissions': fingerprint } });
+    // A 304 has no body.
+    const response = new Response(status === 304 ? null : 'the answer', { status, headers: fingerprint === undefined ? {} : { 'X-WCPOS-Permissions': fingerprint } });
     expect(await watcher.watch(async () => response)('https://shop.example')).toBe(response);
     expect(response.bodyUsed).toBe(false);
     await tick();
+    return response;
   }
   return { answer, read, seen, stop: watcher.stop, later: (ms: number) => { clock += ms; } };
 }
@@ -34,6 +44,13 @@ test('rows 1 to 3: a new fingerprint reads the list once, and the next one reads
   expect(read).toHaveBeenCalledTimes(1);
   await answer(200, F2);
   expect(seen).toEqual([now(A), now(B), now(C)]);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('the caller reads the body of an answer that started a read', async () => {
+  const { answer, read } = watched(now(A), B, C);
+  expect(await (await answer(403)).text()).toBe('the answer');
+  expect(await (await answer(200, F1)).text()).toBe('the answer');
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -60,6 +77,9 @@ test('row 5: anything else is no signal, and a request that throws stays as it i
 test.each<[string, () => Promise<CashierCapabilities>]>([
   ['says no', async () => FAILED],
   ['throws', async () => { throw new Error('network'); }],
+  ['the store answers with HTTP 500', readOf(() => new Response('{}', { status: 500 }))],
+  ['the store answers with HTTP 403', readOf(() => new Response('{}', { status: 403 }))],
+  ['the store answers without a list', readOf(() => Response.json({ id: 2 }))],
 ])('row 6: a read that %s keeps the list, and the next one waits 60 seconds', async (_, first) => {
   const { answer, read, seen, later } = watched(now(A), first(), B);
   await answer(200, F1);
@@ -123,4 +143,17 @@ test('row 12: after stop() a read that was open changes nothing and none starts'
   await answer(200, F2);
   expect(read).toHaveBeenCalledTimes(1);
   expect(seen).toEqual([now(A)]);
+});
+
+test.each<[string, CashierCapabilities, CashierCapabilities[], number]>([
+  ['row 17: another list after a 403 is not the held fingerprint\'s, so the same one is read again', B, [now(A), now(B), now(A)], 3],
+  ['row 18: the same list after a 403 leaves the fingerprint held', A, [now(A)], 2],
+])('%s', async (_, refused, after, reads) => {
+  const { answer, read, seen, later } = watched(now(C), A, refused, A);
+  await answer(200, F1);
+  later(60_000);
+  await answer(403);
+  await answer(200, F1);
+  expect(seen).toEqual([now(C), ...after]);
+  expect(read).toHaveBeenCalledTimes(reads);
 });

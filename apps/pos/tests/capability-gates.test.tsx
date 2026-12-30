@@ -370,18 +370,30 @@ test('row 14: an open discount panel applies nothing once the permission has gon
   expect(total().getByText('$3.00')).not.toBeNull();
 }, 20_000);
 
-test.each(['misc-product', 'fee', 'shipping'] as const)('row 15: an open %s form adds nothing once the permission has gone', async kind => {
+test.each([
+  ['misc-product', 'Name'], ['fee', 'Fee Name'], ['shipping', 'Shipping Method Title'],
+] as const)('row 15: an open %s form adds nothing once the permission has gone', async (kind, nameLabel) => {
   const till = await renderTill(EVERYTHING);
-  openAddMenuItem(kind);
-  const form = within(screen.getByTestId('charge-form'));
-  fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Extra' } });
-  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
-  const add = form.getByRole('button', { name: 'Add to Cart' });
+  /** Opens and fills the form; returns its button, ready to press. */
+  const filled = () => {
+    openAddMenuItem(kind);
+    const form = within(screen.getByTestId('charge-form'));
+    fireEvent.change(form.getByLabelText(nameLabel), { target: { value: 'Extra' } });
+    fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+    const button = form.getByRole('button', { name: 'Add to Cart' });
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    return button;
+  };
+  const add = filled();
   till.as(without('customLines'));
   fireEvent.click(add);
   await waitFor(() => expect(screen.queryByTestId('charge-form')).toBeNull());
   expect(screen.queryByText('Extra')).toBeNull();
   expect(total().getByText('$3.00')).not.toBeNull();
+  // The same press adds the line while the permission is there.
+  till.as(EVERYTHING);
+  fireEvent.click(filled());
+  await waitFor(() => expect(total().getByText('$8.00')).not.toBeNull());
 }, 20_000);
 
 test('row 16: an open price editor changes no price once the permission has gone', async () => {

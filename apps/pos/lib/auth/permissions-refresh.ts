@@ -16,7 +16,7 @@ export function watchPermissions({ cashier, read, now = Date.now }: {
   cashier: CashierCapabilities; read(): Promise<CashierCapabilities>; now?(): number;
 }): { cashier$: Observable<CashierCapabilities>; watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch; stop(): void } {
   const cashier$ = new BehaviorSubject(cashier);
-  let held: string | undefined; // the last fingerprint whose read succeeded
+  let held: string | undefined; // the fingerprint the list in cashier$ was read for
   let startedAt: number | undefined;
   let failed = false;
   let reading = false;
@@ -33,10 +33,12 @@ export function watchPermissions({ cashier, read, now = Date.now }: {
     reading = false;
     failed = !answer?.known;
     if (stopped || !answer?.known) return;
-    if (fingerprint !== undefined) held = fingerprint;
     // Only a plugin with the registry sends a fingerprint.
     const next = { ...answer, registry: fingerprint !== undefined || cashier$.value.registry };
-    if (!same(cashier$.value, next)) cashier$.next(next);
+    const changed = !same(cashier$.value, next);
+    // Another list after a 403 is not the held fingerprint's: the next fingerprint is read, also when it is that one again.
+    if (fingerprint !== undefined || changed) held = fingerprint;
+    if (changed) cashier$.next(next);
   }
 
   return {
