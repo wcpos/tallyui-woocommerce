@@ -26,6 +26,7 @@ import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/st
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
+import { useReportDay } from '../lib/reports/use-report-day';
 import { wholeMoney } from '../lib/reports/whole-money';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { ordersDatabaseName } from '../lib/sale/order-store';
@@ -76,8 +77,6 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const user = session?.tokens.user;
   const register = useRegister();
   const registerFacts = useRegisterFacts();
-  // The presets are read from the day the screen opened, as today's range was.
-  const [opened] = useState(() => new Date());
   const [period, setPeriod] = useState<DatePreset | DayRange>('today');
   const preset = typeof period === 'string' ? period : undefined;
   const [compare, setCompare] = useState<Compare>('yesterday');
@@ -104,14 +103,16 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // v2 reports/index.tsx `room`: Closures replaces Sales in the same screen; device state for the visit, not persisted.
   const [reportsRoom, setReportsRoom] = useState<'sales' | 'closures'>('sales');
   const [closuresPeriod, setClosuresPeriod] = useState<DatePreset | DayRange>('today');
-  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, opened, timezone) : closuresPeriod, [closuresPeriod, opened, timezone]);
+  // The presets are read from the store's current day; it waits while a print sheet or a table is open.
+  const day = useReportDay(now, timezone, sheet !== null || openTable !== null);
+  const closuresRange = useMemo(() => typeof closuresPeriod === 'string' ? presetRange(closuresPeriod, day, timezone) : closuresPeriod, [closuresPeriod, day, timezone]);
   const [closuresCashier, setClosuresCashier] = useState<string | null>(null);
   const [closureFilter, setClosureFilter] = useState<ClosureFilter>('all');
   const wide = useWindowDimensions().width >= 600;
   const gutter = useAreaGutter();
   locale = locale.replaceAll('_', '-');
   const { range, multiDay, comparison, bounds, since, weekday, comparisonName, chartName } = useMemo(
-    () => salesPeriod(period, compare, opened, locale, zone), [period, compare, opened, locale, zone]);
+    () => salesPeriod(period, compare, day, locale, zone), [period, compare, day, locale, zone]);
   const connector = catalogue?.connector;
   const readContext = useReportContext(connector, session);
   // v2 reads every status and filters on the device (context.tsx:174-177); the POS's own orders, created in the range.
@@ -168,7 +169,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const tableNote = openTable === 'payments' || openTable === 'where-sold' || openTable === 'cashiers' || openTable === 'taxes' ? statusNote : '';
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
   const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}${tableNote}`;
-  const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
+  const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={day} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
     {/* v2 `SalesScopeChips`; a sale of this till has no store status, so the chip goes with the Store scope. */}
     {scope === 'store' && <MenuChip name="status" icon={ShoppingCartCheckIcon} value={statusMode} defaultValue="done"
@@ -282,7 +283,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
         <ScrollView key="closures" testID="reports-closures-room" contentContainerClassName={ROOM[gutter]}>
           {/* v2 reports/index.tsx `renderScopeRow`: the date and the cashier chip, then Export CSV at the right. */}
           <View testID="closures-scope-row" className="flex-row flex-wrap items-center gap-2">
-            <View className="shrink-0"><ReportsPeriod zone={zone} preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={opened} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
+            <View className="shrink-0"><ReportsPeriod zone={zone} preset={typeof closuresPeriod === 'string' ? closuresPeriod : 'custom'} range={closuresRange} locale={locale} now={day} onPreset={setClosuresPeriod} onCustom={setClosuresPeriod} /></View>
             <View className="min-w-0 flex-1">
               <ReportChips testID="closures-cashier" allLabel="All cashiers" cashiers={reportCashierRows} cashierId={closuresCashier} onCashier={setClosuresCashier} />
             </View>

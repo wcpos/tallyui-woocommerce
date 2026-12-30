@@ -362,6 +362,16 @@ test('a billing address of only email, phone and state shows the phone and no ad
   absent('addresses', 'billing', 'shipping');
 });
 
+// The state differs from billing's, so only the rule that a state alone is no address leaves the block out.
+test.each([
+  { shippingAddress: { state: 'VIC' } },
+  { shippingAddress: { address1: ' ', city: '', state: 'VIC', phone: '0400 000 002' } },
+])('a shipping address of only a state, blanks and a phone draws no block beside billing: $shippingAddress', ({ shippingAddress }) => {
+  show(make({ billingAddress: BILLING, shippingAddress }));
+  expect(textsOf('order-modal-billing')[0]).toBe('Billing address');
+  absent('shipping');
+});
+
 test('an order with only a shipping address shows only that', () => {
   show(make({ shippingAddress: { address1: '9 Queen St', city: 'Sydney', state: 'NSW', postcode: '2000', country: 'AU', phone: '0400 000 002' } }));
   expect(textsOf('order-modal-shipping')).toEqual(['Shipping address', '9 Queen St', 'Sydney NSW 2000', 'AU']);

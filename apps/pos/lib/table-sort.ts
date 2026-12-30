@@ -6,3 +6,8 @@ export function nextSort<F extends string>(current: TableSort<F>, field: F): Tab
   if (current.field === field) return { field, direction: current.direction === 'asc' ? 'desc' : 'asc' };
   return { field, direction: 'asc' };
 }
+
+/** The `aria-sort` of a sortable column, for its TableHead: the column header carries it, not the button inside. */
+export function ariaSort(sort: TableSort<string>, field: string): { 'aria-sort': 'ascending' | 'descending' | 'none' } {
+  return { 'aria-sort': sort.field !== field ? 'none' : sort.direction === 'asc' ? 'ascending' : 'descending' };
+}
