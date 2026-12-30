@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { Customer, StoreOrder, SyncContext, TallyConnector } from '@tallyui/core';
-import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, orderHistorySource, storeOrderSort, toHistoryRow, wooStatusLabel, type SearchableOrder } from '../lib/orders/order-history';
+import { ORDER_SORT_FIELDS } from '../lib/orders/order-days';
 
 const order: StoreOrder = {
   id: '901', reference: '901', status: 'on-hold', placedAt: '2026-10-15T10:00:00Z',
@@ -162,4 +163,22 @@ test('laterCopy drops the incoming copy only when both are dated and it is stric
     const copies = { held: { ...order, modifiedAt: held }, incoming: { ...order, modifiedAt: incoming } };
     expect(laterCopy(copies.held, copies.incoming)).toBe(copies[kept]);
   }
+});
+
+test("the source passes a sort, and offers the connector's", async () => {
+  const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [order], hasMore: false }));
+  const connector = { ...createWooCommerceConnector(), listOrders };
+  const source = orderHistorySource(connector, () => context)!;
+  expect(source.sorts).toHaveLength(14);
+  expect(source.sorts).toEqual(connector.orderSorts);
+  expect(orderHistorySource({ ...connector, orderSorts: undefined }, () => context)!.sorts).toEqual([]);
+  await source.list(2, 'ada', { cashierId: '2' }, { key: 'total', direction: 'asc' });
+  expect(listOrders.mock.lastCall).toStrictEqual([context, { page: 2, perPage: 25, search: 'ada', cashierId: '2', sort: { key: 'total', direction: 'asc' } }]);
+  await source.list(2, 'ada', { cashierId: '2' });
+  expect(listOrders.mock.lastCall).toStrictEqual([context, { page: 2, perPage: 25, search: 'ada', cashierId: '2' }]);
+  expect(ORDER_SORT_FIELDS.map(field => [field, storeOrderSort({ field, direction: 'desc' })])).toEqual([
+    ['status', { key: 'status', direction: 'desc' }], ['number', { key: 'number', direction: 'desc' }],
+    ['customer_id', { key: 'customer', direction: 'desc' }], ['date_created_gmt', { key: 'date', direction: 'desc' }],
+    ['payment_method', { key: 'paymentMethod', direction: 'desc' }], ['total', { key: 'total', direction: 'desc' }],
+  ]);
 });

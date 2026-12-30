@@ -1,10 +1,26 @@
-import type { StoreOrder } from '@tallyui/core';
+import type { OrderSort, StoreOrder } from '@tallyui/core';
 import { orderReference } from '@tallyui/components';
 import type { PosOrder } from '@tallyui/pos';
 import { formatStoreMoney, type StoreMoney } from '../money/store-money';
+import type { TableSort } from '../table-sort';
 import { zoneParts } from '../time/store-zone';
 import { orderCustomerName } from './customer-name';
-import { wooStatusLabel } from './order-history';
+import { storeOrderSort, wooStatusLabel } from './order-history';
+
+/** The columns v2 sorts its orders on (initial-settings.json `orders.columns`, those without `disableSort`), by their ids in ORDERS_COLUMNS. */
+export type OrderSortField = 'status' | 'number' | 'customer_id' | 'date_created_gmt' | 'payment_method' | 'total';
+export const ORDER_SORT_FIELDS: readonly OrderSortField[] = ['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method', 'total'];
+export type OrdersSort = TableSort<OrderSortField>;
+/** v2's default (initial-settings.json:376-377), and the store's own order when it is asked for none. */
+export const DEFAULT_ORDERS_SORT: OrdersSort = { field: 'date_created_gmt', direction: 'desc' };
+
+/** The fields the store sorts in both directions: a head's second press turns the direction round. */
+export function sortableOrderFields(sorts: readonly OrderSort[]): OrderSortField[] {
+  return ORDER_SORT_FIELDS.filter(field => (['asc', 'desc'] as const).every(direction => {
+    const { key } = storeOrderSort({ field, direction });
+    return sorts.some(sort => sort.key === key && sort.direction === direction);
+  }));
+}
 
 /** v2's status tones (packages/core/src/screens/main/orders/cells/status.tsx); any other status is 'default'. */
 export type OrderTone = 'ok' | 'info' | 'warning' | 'bad' | 'muted' | 'default';
@@ -70,28 +86,33 @@ export type OrderTableItem =
 
 const time = (row: OrderTableRow) => Date.parse(row.kind === 'store' ? row.order.placedAt : row.order.createdAt);
 
+// An unreadable date stands last in both directions.
+const byTime = (direction: OrdersSort['direction']) => (a: OrderTableRow, b: OrderTableRow) => {
+  const at = time(a);
+  const bt = time(b);
+  if (Number.isNaN(at)) return Number.isNaN(bt) ? 0 : 1;
+  if (Number.isNaN(bt)) return -1;
+  return direction === 'asc' ? at - bt : bt - at;
+};
+
 /**
  * v2's groupOrders (orders/day-heading.tsx): the store's orders and this till's sales the store does not
- * list yet (no store order's clientOrderId is theirs), newest first, with a day item before each new day.
+ * list yet (no store order's clientOrderId is theirs). By date they are merged in the sort's direction, with a day
+ * item before each new day. By anything else there are no days: the till's sales stand first, newest first, then the
+ * store's orders as the store ordered them.
  */
-export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date, zone?: string): OrderTableItem[] {
-  const rows: OrderTableRow[] = [
-    ...store.map(order => ({ kind: 'store' as const, order })),
-    ...local.filter(order => !store.some(listed => listed.clientOrderId === order.id))
-      .map(order => ({ kind: 'local' as const, order })),
-  ].sort((a, b) => {
-    const at = time(a);
-    const bt = time(b);
-    if (Number.isNaN(at)) return Number.isNaN(bt) ? 0 : 1;
-    if (Number.isNaN(bt)) return -1;
-    return bt - at;
-  });
+export function orderTableItems(local: readonly PosOrder[], store: readonly StoreOrder[], now: Date, zone?: string, sort: OrdersSort = DEFAULT_ORDERS_SORT): OrderTableItem[] {
+  const listed = store.map((order): OrderTableRow => ({ kind: 'store', order }));
+  const own = local.filter(order => !store.some(({ clientOrderId }) => clientOrderId === order.id))
+    .map((order): OrderTableRow => ({ kind: 'local', order }));
+  const byDate = sort.field === 'date_created_gmt';
+  const rows = byDate ? [...listed, ...own].sort(byTime(sort.direction)) : [...own.sort(byTime('desc')), ...listed];
   const items: OrderTableItem[] = [];
   let previous: string | undefined;
   for (const row of rows) {
     const at = time(row);
     const day = Number.isNaN(at) ? undefined : dayKey(new Date(at), zone);
-    if (day && day !== previous) items.push({ type: 'day', id: `day-${day}`, day, label: dayHeading(day, now, zone) });
+    if (byDate && day && day !== previous) items.push({ type: 'day', id: `day-${day}`, day, label: dayHeading(day, now, zone) });
     items.push({ type: 'order', id: `${row.kind}-${row.order.id}`, ...row });
     previous = day;
   }

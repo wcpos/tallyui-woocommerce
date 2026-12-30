@@ -2,7 +2,7 @@ import type { JSX, KeyboardEvent, ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Path, Polyline } from 'react-native-svg';
 import { createSvgIcon, GlobeIcon, HelpIcon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, Tooltip, TooltipContent, TooltipTrigger, WordpressIcon } from '@tallyui/components';
-import { type StoreOrder } from '@tallyui/core';
+import type { OrderSort, StoreOrder } from '@tallyui/core';
 import { useStoreMoney } from '../lib/money/store-money';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import type { PosOrder } from '@tallyui/pos';
@@ -11,12 +11,13 @@ import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
 import { useNearEnd } from '../lib/near-end';
-import { orderRowCells, orderTableItems, type OrderRowCells, type OrderTableItem, type OrderTableRow, type OrderTone } from '../lib/orders/order-days';
+import { DEFAULT_ORDERS_SORT, orderRowCells, orderTableItems, sortableOrderFields, type OrderRowCells, type OrderSortField, type OrdersSort, type OrderTableItem, type OrderTableRow, type OrderTone } from '../lib/orders/order-days';
 import { createdViaLabel } from '../lib/orders/order-identity';
 import { useRowKeyboard } from '../lib/orders/use-row-keyboard';
 import { BAR } from './customers-screen';
 import { RegisterIcon } from './icons';
 import { useResizableHeads } from './resizable-heads';
+import { SortHead } from './sort-head';
 import { CaptionRowInset, TableCount, TableSurface } from './table-surface';
 
 const ChevronRightIcon = createSvgIcon('ChevronRightIcon', () => <Polyline points="9 18 15 12 9 6" />);
@@ -192,15 +193,18 @@ function dayHeadingView(item: Extract<OrderTableItem, { type: 'day' }>) {
   );
 }
 
-/** v2's DataTableHeader (data-table/header.tsx:62-79): the sorted column shows its SortIcon after the label. The list
- *  is always newest first (v2's default, initial-settings.json:376-377) and offers no other sort, so the chevron on
- *  Date Created is a static down. */
-function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<typeof useResizableHeads>): JSX.Element {
+/** v2's DataTableHeader (data-table/header.tsx:62-79): the sorted column shows its SortIcon after the label, and a head
+ *  the store sorts both ways is pressed (sort-head.tsx). Where the store does not sort by date the list is newest first
+ *  (v2's default, initial-settings.json:376-377), and the chevron on Date Created is a static down. */
+function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<typeof useResizableHeads>, sort: OrdersSort, fields: readonly OrdersColumnId[], onSort?: (field: OrderSortField) => void): JSX.Element {
+  // The predicate also holds every sort field to a column's id.
+  const sortable = (column: OrdersColumnId): column is OrderSortField => fields.includes(column);
   // v2's `hideLabel`: the 46 px head is named but draws no text.
   if (id === 'created_via') return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
-  if (id !== 'date_created_gmt') {
+  const pressed = onSort && sortable(id) ? () => onSort(id) : undefined;
+  if (pressed || id !== 'date_created_gmt' || sort.field !== id) {
     return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
-      <Text>{label}</Text>
+      {pressed ? <SortHead id={id} label={label} sort={sort} onSort={pressed} chevronTestID="orders-sort-chevron" /> : <Text>{label}</Text>}
       {resize.handle('orders', id, label)}
     </TableHead>;
   }
@@ -213,8 +217,8 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
   </TableHead>;
 }
 
-/** v2's orders table (screens/main/orders/index.tsx): grouped by day, newest first; the chevron opens the order. */
-export function OrdersTable({ local, store, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
+/** v2's orders table (screens/main/orders/index.tsx): grouped by day while it is sorted by date; the chevron opens the order. */
+export function OrdersTable({ local, store, sort = DEFAULT_ORDERS_SORT, sorts = [], onSort, onOpen, onEndReached, footer, active = false, onSync, now = () => new Date(), visible = DEFAULT_COLUMNS, resize: screenResize, total = null, placeholder = false, showPayment = false, cashiers = [], ...filters }: CellFilters & {
   resize?: ReturnType<typeof useOrdersResize>;
   /** The cashiers this till can name; any other reads "Cashier #7". */
   cashiers?: readonly CashierName[];
@@ -224,14 +228,19 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   placeholder?: boolean;
   /** The store's count of every order the query matches; null when it gives none. */
   total?: number | null;
-  /** The columns the Orders display options leave on, in the order they are drawn; an unknown id is ignored. The chevron always shows. */
+  /** The columns the Orders display options leave on, in the order they are drawn; an unknown id is ignored. The open chevron always shows. */
   visible?: readonly OrdersColumnId[];
   /** The store's list is loading: the sync button turns. */
   active?: boolean;
   /** Reloads the store's first page (the footer's sync button). */
   onSync?(): void;
   local: readonly PosOrder[];
+  /** In the order the store gave them, which every sort but the one by date keeps. */
   store: readonly StoreOrder[];
+  sort?: OrdersSort;
+  /** The sorts the store takes: a head is pressed only when its own is there in both directions. */
+  sorts?: readonly OrderSort[];
+  onSort?(field: OrderSortField): void;
   onOpen(row: OrderTableRow): void;
   /** The list is within 10% of its end, or its rows do not fill it: once per content height. */
   onEndReached?(): void;
@@ -246,7 +255,8 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
   const today = now();
   const storeMoney = useStoreMoney();
   const zone = useStoreZone();
-  const items = orderTableItems(local, store, today, zone);
+  const items = orderTableItems(local, store, today, zone, sort);
+  const sortFields = sortableOrderFields(sorts);
   const rows = items.filter(item => item.type === 'order');
   const ids = rows.map(row => row.id);
   // On web the row's focus() already scrolls it into view inside the ScrollView (the browser's default
@@ -278,7 +288,7 @@ export function OrdersTable({ local, store, onOpen, onEndReached, footer, active
           <Table testID="orders-table" className={resize.className}>
             <TableHeader>
               <TableRow>
-                {columns.map(column => headCell(column, resize))}
+                {columns.map(column => headCell(column, resize, sort, sortFields, onSort))}
                 <TableHead className="w-14 flex-none" />
               </TableRow>
             </TableHeader>

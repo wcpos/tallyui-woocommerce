@@ -658,3 +658,134 @@ test('the next order opened from the keyboard draws in the same sheet, without t
   expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
   expect(screen.getByTestId('order-modal')).toBe(sheet);
 });
+
+// Sorting by column (PARITY 144). The store sorts; the screen asks page 1 again and keeps the choice.
+const sorts = createWooCommerceConnector().orderSorts!;
+const SORT_KEY = 'tallywoo.orders_sort.v1';
+const sendApplied: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({ kind: 'results', results: batch.map(applied) });
+const press = (id: string) => fireEvent.click(screen.getByTestId(`data-table-header-${id}`));
+const byTotal = (direction: 'asc' | 'desc', page = 1) => [page, undefined, undefined, { key: 'total', direction }];
+const rowIds = () => screen.getAllByTestId(/^(history|order)-row-/).map(row => row.dataset.testid!);
+
+test('a press on Total asks page 1 ascending, a second press descending, and the choice is kept', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [storeOrder], hasMore: false }));
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  press('total');
+  await screen.findByTestId('history-row-901');
+  expect(screen.getByTestId('data-table-sort-total-asc')).not.toBeNull();
+  expect(JSON.parse(localStorage.getItem(SORT_KEY)!)).toEqual({ field: 'total', direction: 'asc' });
+  press('total');
+  await screen.findByTestId('history-row-901');
+  expect(list.mock.calls).toEqual([[1], byTotal('asc'), byTotal('desc')]);
+  expect(JSON.parse(localStorage.getItem(SORT_KEY)!)).toEqual({ field: 'total', direction: 'desc' });
+  cleanup();
+  list.mockClear();
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  expect(list.mock.calls).toEqual([byTotal('desc')]);
+  expect(screen.getByTestId('data-table-sort-total-desc')).not.toBeNull();
+});
+
+test('the end of the list asks page 2 with the same sort', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async page => ({ orders: [{ ...storeOrder, id: `90${page}` }], hasMore: page === 1 }));
+  await setup(sendApplied, { list, sorts, fields: ['createdVia'] }, false);
+  await screen.findByTestId('history-row-901');
+  press('customer_id');
+  await screen.findByTestId('history-row-901');
+  measure(600, 300);
+  await screen.findByTestId('history-row-902');
+  const pos = { createdVia: 'woocommerce-pos' }, sort = { key: 'customer', direction: 'asc' };
+  expect(list.mock.calls).toEqual([[1, undefined, pos], [1, undefined, pos, sort], [2, undefined, pos, sort]]);
+});
+
+test('a sale the store already holds is not drawn at the top; it is drawn when the store cannot be read', async () => {
+  let offline = false;
+  const list = vi.fn<OrderHistorySource['list']>(async () => {
+    if (offline) throw new Error('Offline');
+    return { orders: [storeOrder], hasMore: true, total: 40 };
+  });
+  await setup(sendApplied, { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Synced')).not.toBeNull());
+  expect(screen.getAllByTestId(/^order-row-/)).toHaveLength(1);
+  press('total');
+  await screen.findByTestId('history-row-901');
+  expect(rowIds()).toEqual(['history-row-901']);
+  expect(screen.getByText('Showing 1 of 40')).not.toBeNull();
+  offline = true;
+  press('total');
+  await screen.findByText("Store orders couldn't be loaded.");
+  expect(rowIds()).toEqual([expect.stringMatching(/^order-row-/)]);
+}, 20_000);
+
+test('a sale waiting to sync stands at the top in every sort', async () => {
+  // Dated after the sale, so newest first puts it above.
+  const later = { ...storeOrder, placedAt: '2099-01-01T10:00:00Z' };
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [later], hasMore: true, total: 40 }));
+  await setup(() => new Promise(() => {}), { list, sorts });
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Waiting to sync')).not.toBeNull());
+  const sale = expect.stringMatching(/^order-row-/);
+  expect(rowIds()).toEqual(['history-row-901', sale]);
+  for (const id of ['status', 'number', 'customer_id', 'payment_method', 'total']) {
+    press(id);
+    await screen.findByTestId('history-row-901');
+    expect(rowIds(), id).toEqual([sale, 'history-row-901']);
+    expect(screen.getByText('Showing 2 of 41')).not.toBeNull();
+  }
+}, 20_000);
+
+test('orders the store left out are named, and one press goes back to newest first', async () => {
+  const three = ['901', '902', '903'].map(id => ({ ...storeOrder, id }));
+  let answer: StoreOrderPage = { orders: three, hasMore: false, total: 5 };
+  const list = vi.fn<OrderHistorySource['list']>(async () => answer);
+  const line = () => screen.queryByTestId('orders-sort-left-out')?.textContent;
+  const sorted = async (next: Partial<StoreOrderPage>) => {
+    answer = { orders: three, hasMore: false, total: 5, ...next };
+    press('total');
+    await screen.findByTestId('history-row-901');
+    return line();
+  };
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  expect(line()).toBeUndefined();
+  expect(await sorted({ unreadable: 2 })).toBeUndefined();
+  expect(await sorted({ hasMore: true })).toBeUndefined();
+  expect(await sorted({ total: undefined })).toBeUndefined();
+  expect(await sorted({ unreadable: 1 })).toBe('The store left 1 order out of this sort.');
+  expect(await sorted({})).toBe('The store left 2 orders out of this sort.');
+  fireEvent.click(screen.getByTestId('orders-sort-by-date'));
+  await screen.findByTestId('history-row-901');
+  expect(list.mock.lastCall).toEqual([1]);
+  expect(line()).toBeUndefined();
+  expect(screen.getByTestId('data-table-sort-date_created_gmt-desc')).not.toBeNull();
+  expect(JSON.parse(localStorage.getItem(SORT_KEY)!)).toEqual({ field: 'date_created_gmt', direction: 'desc' });
+});
+
+test('an answer to the old sort does not fill the list of the new one', async () => {
+  let answerOld!: (page: StoreOrderPage) => void;
+  const list = vi.fn<OrderHistorySource['list']>()
+    .mockResolvedValueOnce({ orders: [storeOrder], hasMore: false })
+    .mockReturnValueOnce(new Promise<StoreOrderPage>(resolve => { answerOld = resolve; }))
+    .mockResolvedValueOnce({ orders: [{ ...storeOrder, id: '902' }], hasMore: false });
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  press('total');
+  press('total');
+  await screen.findByTestId('history-row-902');
+  await act(async () => { answerOld({ orders: [{ ...storeOrder, id: '903' }], hasMore: false }); });
+  expect(rowIds()).toEqual(['history-row-902']);
+  expect(list.mock.calls).toEqual([[1], byTotal('asc'), byTotal('desc')]);
+});
+
+test('without sorts in the source nothing can be pressed and a saved sort is ignored', async () => {
+  localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [storeOrder], hasMore: false }));
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  expect(screen.queryAllByTestId(/^data-table-header-/)).toEqual([]);
+  expect(screen.getByTestId('data-table-sort-date_created_gmt-desc')).not.toBeNull();
+  expect(screen.getByTestId('orders-day-heading-2026-10-15')).not.toBeNull();
+  expect(list.mock.calls).toEqual([[1]]);
+});

@@ -1,13 +1,16 @@
-import type { Customer, ListOrdersQuery, OrderEditSnapshot, OrderFilterField, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
+import type { Customer, ListOrdersQuery, OrderEditSnapshot, OrderFilterField, OrderSort, StoreOrder, StoreOrderPage, SyncContext, TallyConnector } from '@tallyui/core';
 import type { OrderHistoryRow } from '@tallyui/components';
 import { orderFiltersQuery, type OrderFilterValue, type PosOrder } from '@tallyui/pos';
 import { storedBuyerName } from './customer-name';
+import type { OrderSortField, OrdersSort } from './order-days';
 
 export interface OrderHistorySource {
   /** The connector's orderFilters; absent or [] when it has none. */
   fields?: readonly OrderFilterField[];
-  /** `search` is the platform's own order search; `filters` the bar's fields (orderFiltersQuery). */
-  list(page: number, search?: string, filters?: Pick<ListOrdersQuery, OrderFilterField>): Promise<StoreOrderPage>;
+  /** The connector's orderSorts; absent or [] when it has none. */
+  sorts?: readonly OrderSort[];
+  /** `search` is the platform's own order search; `filters` the bar's fields (orderFiltersQuery); without `sort`, newest first. */
+  list(page: number, search?: string, filters?: Pick<ListOrdersQuery, OrderFilterField>, sort?: OrderSort): Promise<StoreOrderPage>;
   /** One order by store id, through the connector's getOrders; undefined when the store has no such order. */
   get?(id: string): Promise<StoreOrder | undefined>;
   buyer?(id: string): Promise<OrderEditSnapshot | null>;
@@ -15,10 +18,18 @@ export interface OrderHistorySource {
   account?(id: string): Promise<Customer | null>;
 }
 
+const STORE_SORT_KEY: Record<OrderSortField, OrderSort['key']> = {
+  status: 'status', number: 'number', customer_id: 'customer', date_created_gmt: 'date', payment_method: 'paymentMethod', total: 'total',
+};
+/** The table's sort in core's words, as `list` takes it. */
+export function storeOrderSort({ field, direction }: OrdersSort): OrderSort {
+  return { key: STORE_SORT_KEY[field], direction };
+}
+
 export function orderHistorySource(connector: TallyConnector, context: () => SyncContext): OrderHistorySource | null {
   if (!connector.listOrders) return null;
-  return { fields: connector.orderFilters ?? [],
-    list: (page, search, filters) => connector.listOrders!(context(), { page, perPage: 25, ...(search ? { search } : {}), ...filters }),
+  return { fields: connector.orderFilters ?? [], sorts: connector.orderSorts ?? [],
+    list: (page, search, filters, sort) => connector.listOrders!(context(), { page, perPage: 25, ...(search ? { search } : {}), ...filters, ...(sort ? { sort } : {}) }),
     ...(connector.orderEdit ? { buyer: (id: string) => connector.orderEdit!.read(context(), id) } : {}),
     ...(connector.getCustomer ? { account: async (id: string) => connector.getCustomer!(context(), id) } : {}),
     ...(connector.getOrders ? { get: async (id: string) => (await connector.getOrders!(context(), [id])).find(order => order.id === id) } : {}) };
