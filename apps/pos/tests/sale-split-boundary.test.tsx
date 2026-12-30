@@ -1,13 +1,20 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
+import { saveSession } from '../lib/auth/session';
+import { SessionProvider } from '../lib/auth/session-context';
+import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { RegisterProvider } from '../lib/register/register-context';
+import { OutboxProvider } from '../lib/sale/outbox-context';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
+import { openProductsTab, paneShown } from './phone-tabs-helpers';
 
 // The till's two columns from 900 wide AND 480 tall (v2's 480 height rule, the app's recorded 900 width); anything
 // smaller gets the phone tabs.
@@ -76,4 +83,101 @@ test('B5: 1280 × 479 shows the phone tabs (the 480 height)', () => {
   windowOf(1280, 479);
   render(<><SaleScreen {...props} /><PortalHost /></>);
   expectPhoneTabs();
+});
+
+// #907: the window crosses the two-pane width, as a tablet turned on its side does.
+function till(tree = () => <><SaleScreen {...props} /><PortalHost /></>, width = 1000) {
+  windowOf(width, 800);
+  const { rerender } = render(tree());
+  return (next: number) => { windowOf(next, 800); rerender(tree()); (next >= 900 ? expectColumns : expectPhoneTabs)(); };
+}
+const field = () => screen.getByTestId<HTMLInputElement>('catalogue-search');
+const tiles = () => screen.queryAllByTestId(/^(variable-)?product-tile-\d+$/).map(tile => tile.dataset.testid);
+const store = (position: string) => localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', position }));
+// The stored position is the products' side.
+const sides = [{ cart: 'right', position: 'left' }, { cart: 'left', position: 'right' }];
+
+test.each(sides)('907: the search text and its results stay when two columns become tabs, and back (cart on the $cart)', async ({ position }) => {
+  store(position);
+  const resize = till();
+  const first = field();
+  expect(tiles().length).toBeGreaterThan(1);
+  fireEvent.change(first, { target: { value: 'Espresso' } });
+  await waitFor(() => expect(tiles()).toEqual(['product-tile-80']));
+  for (const width of [880, 1000]) {
+    resize(width);
+    expect(field().value).toBe('Espresso');
+    expect(tiles()).toEqual(['product-tile-80']);
+    expect(field()).toBe(first);
+  }
+});
+
+test.each(sides)('907: the focus stays in the search field (cart on the $cart)', ({ position }) => {
+  store(position);
+  const resize = till();
+  const first = field();
+  first.focus();
+  for (const width of [1000, 880, 1000]) {
+    resize(width);
+    expect(document.activeElement).toBe(first);
+  }
+});
+
+async function checkoutInColumns() {
+  store('left');
+  const resize = till();
+  fireEvent.click(screen.getByTestId('product-tile-80'));
+  fireEvent.click(await screen.findByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-close');
+  return resize;
+}
+
+test('907: a checkout opened in two columns shows the Cart tab when the columns become tabs', async () => {
+  const resize = await checkoutInColumns();
+  resize(880);
+  expect([paneShown('cart'), paneShown('products')]).toEqual([true, false]);
+  expect(screen.getByTestId('pos-pane-cart').contains(screen.getByTestId('checkout-close'))).toBe(true);
+});
+
+test('907: Products pressed during a checkout stays, also over a change to two columns and back', async () => {
+  const resize = await checkoutInColumns();
+  resize(880);
+  openProductsTab();
+  expect([paneShown('cart'), paneShown('products')]).toEqual([false, true]);
+  resize(1000);
+  resize(880);
+  expect([paneShown('cart'), paneShown('products')]).toEqual([false, true]);
+});
+
+test('907: text typed in the cart pane survives', async () => {
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const storage = getRxStorageMemory();
+  const transport = { send: async () => ({ kind: 'results' as const, results: [] }) };
+  // Register sessions are on by default, so the cart pane starts with the opening amount.
+  const resize = till(() => <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}><RegisterProvider>
+    <SaleScreen {...props} /><PortalHost />
+  </RegisterProvider></OutboxProvider></SessionProvider>);
+  const amount = await screen.findByTestId<HTMLInputElement>('open-register-amount');
+  fireEvent.change(amount, { target: { value: '123.45' } });
+  for (const width of [880, 1000]) {
+    resize(width);
+    expect(screen.getByTestId<HTMLInputElement>('open-register-amount').value).toBe('123.45');
+    expect(screen.getByTestId('open-register-amount')).toBe(amount);
+  }
+});
+
+// react-native-web observes only a view that has its onLayout when it is first drawn, and the handle's drag needs the row's width.
+test('907: the row of a till that starts with the tabs is measured once it has two columns', () => {
+  const observed = new Set<Element>();
+  vi.stubGlobal('ResizeObserver', class {
+    observe(node: Element) { observed.add(node); }
+    unobserve(node: Element) { observed.delete(node); }
+    disconnect() {}
+  });
+  till(undefined, 880)(1000);
+  expect(observed.has(screen.getByTestId('pos-resize-handle').parentElement!)).toBe(true);
 });
