@@ -30,13 +30,15 @@ export function editable(node: unknown): boolean {
 }
 // Keys that neither end a scanned code nor are part of it (the library pane's list).
 const MODIFIER_KEYS = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|Dead|Process|Unidentified)$/;
-/** Swallows a scanned code's Enter, which would press the focused tile and lift a refused amount. In capture: Pressable stops Enter. */
+/** Swallows a scanned code's Enter, which would press the focused tile and lift a refused amount. In capture: Pressable stops Enter.
+ * It also keeps a held Enter from pressing on: a browser clicks a button on every repeated Enter. */
 export function useScanEnterGuard(refused: boolean | undefined): (event: KeyboardEvent<HTMLElement>) => void {
   // A digit was typed, and since then only characters other than Space: a code may end in a letter or a sign.
   const digitLast = useRef(false);
   return event => {
     const { key, metaKey, ctrlKey, altKey, target } = event;
     if (key === 'Enter') {
+      if (event.repeat && !editable(target)) event.preventDefault();
       if (!refused || !digitLast.current || editable(target)) return;
       event.preventDefault();
       event.stopPropagation();

@@ -407,3 +407,40 @@ test('918: a control that kept the focus when the sheet closed ends the late foc
     modal.remove();
   }
 }, 20_000);
+
+// jsdom does not turn an Enter into a click: a keydown that returns `false` is one the browser does not click on.
+const enter = (repeat: boolean) => fireEvent.keyDown(document.activeElement!, { key: 'Enter', repeat });
+
+test.each(BOTH)('918c: $name: the first Enter on Take presses it, a repeated one does not', async ({ multi }) => {
+  await startTender(multi);
+  act(() => take().focus());
+  expect(take().matches(':disabled')).toBe(false);
+  expect(document.activeElement).toBe(take());
+  expect(enter(false)).toBe(true);
+  expect(enter(true)).toBe(false);
+}, 20_000);
+
+test('918c: single: an Enter held on the × of the shortcuts sheet does not go on to press Take', async () => {
+  await startTender(false);
+  act(() => take().focus());
+  await openShortcuts();
+  const x = screen.getByTestId('hotkeys-help-x');
+  act(() => x.focus());
+  expect(document.activeElement).toBe(x);
+  expect(enter(false)).toBe(true);
+  fireEvent.click(x);
+  await waitFor(() => {
+    expect(screen.queryByTestId('hotkeys-help-sheet')).toBeNull();
+    expect(document.activeElement).toBe(take());
+  });
+  expect(enter(true)).toBe(false);
+}, 20_000);
+
+test('918c: single: a repeated Enter in the Terminal reference field is left alone', async () => {
+  await startTender(false);
+  fireEvent.click(await screen.findByTestId('checkout-method-pos_card'));
+  const field = screen.getByLabelText('Terminal reference');
+  act(() => field.focus());
+  expect(document.activeElement).toBe(field);
+  expect(enter(true)).toBe(true);
+}, 20_000);
