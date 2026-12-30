@@ -8,7 +8,7 @@ export const REPORT_STATUSES: Record<ReportStatusMode, readonly string[]> = {
   all: ['completed', 'processing', 'pending', 'on-hold'],
 };
 export type RoomPayment = { method: string; label: string; amountMinor: number; cash: boolean };
-export type RoomTaxRate = { ratePpm: number; label: string; netMinor: number | null; taxMinor: number };
+export type RoomTaxRate = { ratePpm: number; code?: string; label: string; netMinor: number | null; taxMinor: number };
 export type RoomOrder = {
   key: string; at: Date; currency: string; totalMinor: number; taxMinor: number; discountMinor: number;
   items: number; cashierRef: string | null;
@@ -36,8 +36,8 @@ export function roomOrdersFromLocal(orders: readonly PosOrder[], replaced: Reado
       taxRates: taxLinesByRate(
         taxedLinesFor(order.lines, [...order.fees ?? [], ...order.shipping ?? []], order.pricesIncludeTax, order.taxRounding),
         order.taxMinor, undefined, order.taxRounding,
-      ).map(({ ratePpm, netMinor, amountMinor }) => ({
-        ratePpm, label: `Tax ${ratePpm / 1e4}%`, netMinor, taxMinor: amountMinor,
+      ).map(({ ratePpm, code, netMinor, amountMinor }) => ({
+        ratePpm, code, label: `Tax ${ratePpm / 1e4}%`, netMinor, taxMinor: amountMinor,
       })),
       refundedMinor: 0,
     };
@@ -62,8 +62,8 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
     currency: order.currency, totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
     items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? order.cashierId ?? null,
     state: 'store', counted, payments,
-    taxRates: order.taxLines.map(({ ratePpm, label, amountMinor }) => ({
-      ratePpm, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
+    taxRates: order.taxLines.map(({ ratePpm, code, label, amountMinor }) => ({
+      ratePpm, code, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
     })),
     // v2 counts every refund in the period, whatever its order's status (report/sales-figures.ts:63-89).
     refundedMinor: order.refunds.reduce((sum, refund) => sum + refund.amountMinor, 0),
