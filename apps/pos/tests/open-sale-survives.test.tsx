@@ -22,6 +22,7 @@ import { runBeforeLeave } from '../lib/sale/before-leave';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { heldFor } from '../lib/till-hold';
 import { dismissToast } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
@@ -211,6 +212,21 @@ test('row 3: a reload brings back the $10 sale with the $4 the split till took',
   fireEvent.click(screen.getByTestId('cart-checkout'));
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $6.00 in Cash');
+});
+
+test('a restored $4 keeps the till in this tab at the cart, until the payment is cancelled', async () => {
+  await reloadWithFourHeld({ multiplePayments: true });
+  await screen.findByTestId('cart-restored');
+  expect(screen.queryByTestId('checkout-close')).toBeNull();
+  expect(heldFor()).toBe('payment');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-close');
+  leave.Close();
+  fireEvent.click(await screen.findByTestId('checkout-cancel-confirm'));
+  await screen.findByTestId('cart-checkout');
+  await waitFor(async () => expect((await drafts())[0].payments).toMatchObject([{ status: 'voided', amountMinor: 400 }]));
+  await waitFor(() => expect(heldFor()).toBeUndefined());
+  expect(screen.queryByTestId('checkout-close')).toBeNull();
 });
 
 test.each([['row 4', 'pos_cash', 'Cash', 'cash'], ['row 5', 'pos_card', 'Card', 'external']] as const)(
