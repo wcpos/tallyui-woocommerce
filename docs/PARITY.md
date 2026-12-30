@@ -265,7 +265,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
 | 142 | Orders are on the device | core/orders/index.tsx (local collection) | W/components/orders-screen.tsx | PARTIAL | behaviour | L | Fetched online a page at a time; offline shows only this device's unsent sales |
-| 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Fifteen of v2's seventeen columns, with its defaults; no register column (ADR-090) and no menu at the end of a row: the row itself opens the order. Till orders not yet read back from the store show no address |
+| 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Fifteen of v2's seventeen columns, with its defaults; no register column (ADR-090) and no menu at the end of a row: an order opens with the arrow at the end of its row, or with Enter |
 | 144 | Sort by column | 9 sortable fields | W/components/orders-table.tsx; W/lib/orders/order-days.ts | MATCH | behaviour | M | The six columns v2 sorts by; the store itself can repeat or skip orders by total and customer, the list then says so |
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |
