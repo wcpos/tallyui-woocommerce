@@ -17,7 +17,7 @@ import { useNearEnd } from '../lib/near-end';
 import { dayLabel } from '../lib/orders/order-days';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import { useSearchTerm } from '../lib/search-term';
-import { nextSort } from '../lib/table-sort';
+import { ariaSort, nextSort } from '../lib/table-sort';
 import { toast } from '../lib/toast/toast';
 import { AddCustomerDialog } from './add-customer-dialog';
 import { EditCustomerDialog } from './edit-customer-dialog';
@@ -218,7 +218,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
 
   const header = (
     <TableHeader><TableRow>
-      {columns.map(({ id, label }) => <TableHead key={id} {...resize.head(id, label)} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
+      {columns.map(({ id, label }) => <TableHead key={id} {...resize.head(id, label)} {...(sortable(id) && ariaSort(sort, id))} className={`${HEAD} ${COLUMN_CLASS[id] ?? ''}`}>
         {/* v2 hides the avatar column's label (`hideLabel`); the sortable heads are v2's (sort-head.tsx). */}
         {id === 'avatar_url' ? null : sortable(id)
           ? <SortHead id={id} label={label} sort={sort} chevronTestID="customers-sort-chevron" onSort={() => sortBy(id)} />
