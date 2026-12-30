@@ -9,6 +9,7 @@ import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { saveSession } from '../lib/auth/session';
 import { SessionProvider } from '../lib/auth/session-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
@@ -38,6 +39,7 @@ function windowOf(width: number, height: number) {
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
+  status = 'online-website-available';
 });
 
 afterEach(() => {
@@ -160,6 +162,8 @@ test('907: Products pressed during a checkout stays, also over a change to two c
 
 let register: ReturnType<typeof useRegister>;
 let outbox: ReturnType<typeof useOutbox>;
+/** Read at each draw of `storeTill`: set it, then draw again. */
+let status: OnlineStatus;
 function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
 
 /** A till with an order store. Register sessions are on by default, so the cart pane starts with the opening amount. */
@@ -172,9 +176,9 @@ function storeTill(width = 1000, multiplePayments = false) {
   const storage = getRxStorageMemory();
   const transport = { send: async () => ({ kind: 'results' as const, results: [] }) };
   const connector = { ...createWooCommerceConnector(), paymentMethods: async () => [...APP_PAYMENT_METHODS] };
-  return till(() => <SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}><RegisterProvider>
+  return till(() => <OnlineStatusContext.Provider value={{ status }}><SessionProvider><OutboxProvider transportFor={() => transport} storage={storage}><RegisterProvider>
     <Probe /><SaleScreen {...props} connector={connector} multiplePayments={multiplePayments} /><PortalHost />
-  </RegisterProvider></OutboxProvider></SessionProvider>, width);
+  </RegisterProvider></OutboxProvider></SessionProvider></OnlineStatusContext.Provider>, width);
 }
 
 test('907: text typed in the cart pane survives', async () => {
@@ -203,8 +207,8 @@ test('907: the row of a till that starts with the tabs is measured once it has t
 // #907: the checkout has its own place in the row, so a payment being typed stays over a width change.
 const moves = sides.flatMap(side => [{ ...side, from: 1000, to: 880 }, { ...side, from: 880, to: 1000 }]);
 const PANES = {
-  split: { multi: true, pane: 'split-tender', card: 'tender-method-pos_card', amount: 'tender-entry-amount' },
-  single: { multi: false, pane: 'checkout-tender', card: 'checkout-method-pos_card', amount: 'checkout-entry' },
+  split: { multi: true, pane: 'split-tender', card: 'tender-method-pos_card', amount: 'tender-entry-amount', take: 'tender-take' },
+  single: { multi: false, pane: 'checkout-tender', card: 'checkout-method-pos_card', amount: 'checkout-entry', take: 'checkout-commit' },
 };
 const press = (testId: string) => { fireEvent.click(screen.getByTestId(testId)); };
 const reference = () => screen.getByLabelText<HTMLInputElement>('Terminal reference');
@@ -285,22 +289,55 @@ test.each(sides)('907: with the tabs the checkout is what the Cart tab shows, an
   expect([drawn(pane), paneShown('products')]).toEqual([true, false]);
 }, 20_000);
 
-test.each(sides)('907: with the tabs the register count shows in place of a payment, which is still there after it (cart on the $cart)', async ({ position }) => {
-  await openPayment('split', position, 880, true);
-  const input = typeReference('split');
-  // Written to the stored session, as from elsewhere: the till's own action refuses to count during a payment.
+/** Written to the stored session, as from elsewhere: the till's own action refuses to count during a payment. */
+async function countStarts() {
   const sessions = outbox.enabled ? outbox.orders!.database.collections.register_sessions : undefined;
   const id = register!.session!.id;
   await act(async () => { await startCounting(sessions!, id); });
   const count = await screen.findByTestId('register-count');
+  const resume = async () => {
+    await act(async () => { await backToSelling(sessions!, id); });
+    await waitFor(() => expect(screen.queryByTestId('register-count')).toBeNull());
+  };
+  return { count, resume };
+}
+
+test.each(sides)('907: with the tabs the register count ends the payment pane, which is drawn anew with the focus after it (cart on the $cart)', async ({ position }) => {
+  await openPayment('split', position, 880, true);
+  typeReference('split');
+  const { count, resume } = await countStarts();
+  expect(screen.queryByTestId('split-tender')).toBeNull();
   expect(screen.getAllByTestId('pos-pane-cart')).toHaveLength(1);
   expect(screen.getByTestId('pos-pane-cart').contains(count)).toBe(true);
-  expect([drawn(count), drawn(input), paneShown('products')]).toEqual([true, false, false]);
-  await act(async () => { await backToSelling(sessions!, id); });
-  await waitFor(() => expect(screen.queryByTestId('register-count')).toBeNull());
-  expect(screen.getAllByTestId('pos-pane-cart')).toHaveLength(1);
-  expect(reference()).toBe(input);
-  expect([drawn(input), input.value]).toEqual([true, '12']);
+  expect([drawn(count), paneShown('products')]).toEqual([true, false]);
+  await resume();
+  expect(screen.getAllByTestId('split-tender')).toHaveLength(1);
+  const pane = within(screen.getByTestId('pos-pane-cart')).getByTestId('split-tender');
+  expect([drawn(pane), document.activeElement === pane]).toEqual([true, true]);
+  expect(screen.getByTestId('checkout-ledger-empty')).toBeTruthy();
+}, 20_000);
+
+test.each(['split', 'single'] as const)('907: with the tabs the register count closes the offline question with nothing taken, %s pane', async kind => {
+  const { pane, amount } = PANES[kind];
+  const resize = await openPayment(kind, 'left', 880, true);
+  status = 'offline';
+  resize(880);
+  for (const key of '500') fireEvent.keyDown(screen.getByTestId(pane), { key });
+  expect(screen.getByTestId(amount).textContent).toBe('$5.00');
+  press(PANES[kind].take);
+  await screen.findByTestId('checkout-offline-dialog');
+  expect(screen.getByTestId('checkout-offline-confirm')).toBeTruthy();
+  // A payment of the whole $3.00 completes the sale, which stores its order.
+  const expectNothingAskedOrTaken = async () => {
+    expect(['checkout-offline-dialog', 'checkout-offline-confirm'].map(id => screen.queryByTestId(id))).toEqual([null, null]);
+    expect(outbox.enabled && await outbox.orders!.find().exec()).toEqual([]);
+  };
+  const { resume } = await countStarts();
+  await expectNothingAskedOrTaken();
+  await resume();
+  await expectNothingAskedOrTaken();
+  expect(drawn(screen.getByTestId(pane))).toBe(true);
+  expect(screen.getByTestId(PANES[kind].take).textContent).toBe('Take $3.00 in Cash');
 }, 20_000);
 
 test.each(sides)("907: the phone's pick list gives way to the keypad in two columns (cart on the $cart)", async ({ position }) => {
@@ -312,6 +349,6 @@ test.each(sides)("907: the phone's pick list gives way to the keypad in two colu
   await act(async () => {});
   expect(drawn(screen.getByTestId('tender-keypad'))).toBe(true);
   expect(screen.queryByTestId('tender-pick-list')).toBeNull();
-  press('tender-keypad-key-2');
+  fireEvent.keyDown(screen.getByTestId('split-tender'), { key: '2' });
   expect(screen.getByTestId('tender-entry-amount').textContent).toBe('$0.02');
 }, 20_000);

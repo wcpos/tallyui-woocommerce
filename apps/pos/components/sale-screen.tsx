@@ -501,8 +501,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     viewState={viewState} onViewStateChange={setViewState} cashierControl={cashierControl} />;
   const tendering = sale.stage.kind === 'tender';
   // With the tabs a payment is what the Cart tab shows, unless the register draws something in the cart's place.
-  const payTab = !split && tendering;
-  const payShown = payTab && cartDrawn;
+  const payShown = !split && tendering && cartDrawn;
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
@@ -518,7 +517,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2's cart column paints its own surface, white in Light (pos/cart/index.tsx:75 `isColumn ? 'bg-cart'`, :187), and
   // its rows sit 8 px in (cart/foot.tsx:35 `gap-2 p-2`; cart-header.tsx:119 `px-2 py-2`).
   const cartPane = (
-    <View testID={payTab ? undefined : 'cart-pane'} className="flex-1 bg-card p-2">
+    <View testID={payShown ? undefined : 'cart-pane'} className="flex-1 bg-card p-2">
       {!split && !tendering && messageLine ? <Text>{messageLine}</Text> : null}
       {sale.stage.kind === 'cart' ? (
         <>
@@ -624,7 +623,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
         );
       })() : null}
-      {payTab ? null : syncLine}
+      {payShown ? null : syncLine}
       <CartDrawn onChange={setCartDrawn} />
     </View>
   );
@@ -657,12 +656,13 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     className={split ? undefined : 'flex-1'} style={paneStyle('products')}>
     <View testID={split ? 'pos-products-bleed' : undefined} className={!split ? 'flex-1' : `flex-1 ${cartFirst ? '-ml-3' : '-mr-3'}`}>{browse}</View></View>;
   // The checkout has its own place in both layouts, so a width change keeps the payment being typed and its focus (#907).
-  const checkoutPanel = tendering ? <View key="checkout" testID={split ? 'pos-products-panel' : payShown ? 'pos-pane-cart' : undefined}
-    className={split ? undefined : 'flex-1'} style={split ? paneStyle('products') : payShown ? paneStyle('cart') : hidden}>
+  // With the tabs it goes while the register draws its own card: the offline question lives outside the pane and could still take.
+  const checkoutPanel = tendering && (split || cartDrawn) ? <View key="checkout" testID={split ? 'pos-products-panel' : 'pos-pane-cart'}
+    className={split ? undefined : 'flex-1'} style={paneStyle(split ? 'products' : 'cart')}>
     <View testID={payShown ? 'cart-pane' : undefined} className="flex-1 bg-card p-2">
-      {payTab && messageLine ? <Text>{messageLine}</Text> : null}
+      {payShown && messageLine ? <Text>{messageLine}</Text> : null}
       {checkoutColumn}
-      {payTab ? syncLine : null}
+      {payShown ? syncLine : null}
     </View>
   </View> : null;
   // In two columns the bar heads the cart column on whichever side the cart sits, as v2's goes with its cart, on the cart's surface.
