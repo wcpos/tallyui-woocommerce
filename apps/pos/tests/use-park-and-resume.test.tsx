@@ -65,17 +65,19 @@ afterEach(async () => {
   await db.remove();
 });
 
-async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons }: {
+async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons, till: ready = {} }: {
   productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>; newSale?: () => string | null; heldCartKey?: string;
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
+  /** Read by every render: change it, then `rerender`. */
+  till?: { storeOpening?: boolean; catalogueReady?: boolean };
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
   const parkedRenders: ParkedCart[][] = [];
   const say = vi.fn(sayAtTill);
   let firstId: string | undefined;
-  const { result, unmount } = renderHook(() => {
+  const { result, rerender, unmount } = renderHook(() => {
     const { sale: real, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2 } }));
     const sale = { ...real, ...(applyCoupon ? { applyCoupon } : {}), ...(newSale ? { newSale } : {}) };
     firstId ??= real.order.id;
@@ -83,7 +85,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, catalogueReady: true, say });
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeOpening: false, catalogueReady: true, ...ready, say });
     parkedRenders.push(till.parked);
     return { sale, setMarked, store, ...till };
   }, {
@@ -105,7 +107,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   };
   const lines = () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]);
   const finishElsewhere = () => act(() => result.current.setMarked(result.current.sale.order.id));
-  return { result, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount, finishElsewhere };
+  return { result, rerender, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount, finishElsewhere };
 }
 /** Takes the till off the screen, as a sign-out does. */
 let leaveTill: () => void;
@@ -642,7 +644,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, catalogueReady, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeOpening: false, catalogueReady, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
@@ -898,4 +900,38 @@ test('817b row 10: a finished sale the till cannot leave stays open, and no copy
   finishElsewhere();
   expect(await press(() => result.current.park())()).toBe('The open sale could not be left. Try again in a moment.');
   expect([said(), await stored(), lines(), result.current.sale.order.id]).toEqual([[], [], [['80', 1]], id]);
+});
+
+const STARTING = 'The till is still starting. Try again in a moment.';
+const STARTING_PARKED = 'The till is still starting. The sale is in Parked sales: resume it in a moment.';
+
+test('#964 P-1: while the order store is not there a parked sale is not taken up', async () => {
+  const { result, lines } = await setup([parkedSale], { till: { storeOpening: true } });
+  expect(await press(() => result.current.resume('parked'))()).toBe(STARTING);
+  expect([lines(), await stored(), result.current.parked]).toEqual([[], [parkedSale], [parkedSale]]);
+});
+
+test('#964 P-2: while the order store is not there Undo of a void stores the sale in Parked sales', async () => {
+  const { result, lines } = await setup([], { till: { storeOpening: true } });
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(STARTING_PARKED);
+  expect([lines(), await stored()]).toEqual([[], [parkedSale]]);
+});
+
+test('#964 P-3: a held sale waits for the order store, then comes back by itself', async () => {
+  localStorage.setItem('held', 'parked');
+  const till = { storeOpening: true };
+  const { lines, rerender, say } = await setup([parkedSale], { heldCartKey: 'held', till });
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+  expect([lines(), await stored(), localStorage.getItem('held'), say.mock.calls]).toEqual([[], [parkedSale], 'parked', []]);
+  till.storeOpening = false;
+  rerender();
+  await waitFor(() => expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW));
+  await waitFor(async () => expect(await stored()).toEqual([]));
+  expect(localStorage.getItem('held')).toBeNull();
+});
+
+test('#964 P-4: with the order store and the catalogue both not there the till is what waits', async () => {
+  const { result } = await setup([parkedSale], { till: { storeOpening: true, catalogueReady: false } });
+  expect(await press(() => result.current.resume('parked'))()).toBe(STARTING);
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(STARTING_PARKED);
 });

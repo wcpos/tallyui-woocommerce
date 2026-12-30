@@ -32,7 +32,7 @@ import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
-import { useCorrectedDrafts } from '../lib/sale/use-corrected-drafts';
+import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
@@ -177,7 +177,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   // The cashier's receipt template pick, in memory and for one order (v2 use-template-renderer.ts:267-285).
   const [templatePick, setTemplatePick] = useState<{ orderId: string; id: string } | null>(null);
-  const outboxOrders = outbox.enabled ? outbox.orders : null;
+  const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null);
+  // Null while it waits, as while the store opens: useSale takes undefined for a till without one.
+  const outboxOrders = corrected.orders ?? null;
+  const orderStore = !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed || corrected.failed ? 'failed' : 'opening';
   const discountCodes = useMemo(() => props.couponCollections && outboxOrders
     ? saleDiscountCodes({ ...props.couponCollections, orders: outboxOrders }) : undefined, [props.couponCollections, outboxOrders]);
   const capabilities: ServerCapabilities = props.capabilities ?? DEFAULT_CAPABILITIES;
@@ -195,7 +198,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // Adding or removing a coupon also takes the cashier's permission; an applied one shows and counts without it.
   const couponsAllowed = couponsOffered && selling.canApplyCoupons;
   // The library keeps the open sale here through a page change or a reload.
-  const draftCollection = useCorrectedDrafts(outboxOrders);
+  const draftCollection = outboxOrders?.database.collections.drafts;
   // A half-restored parked cart is still stored as itself: saved as the open sale too, a reload would bring it back twice.
   const [filling, setFilling] = useState(false);
   const lateDefault = useLateDefault(props.defaultCustomer);
@@ -277,11 +280,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
-    catalogueReady: props.status === 'ready', say: sayAtTill,
+    storeOpening: orderStore === 'opening', catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
-  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill,
-    orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
   const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;

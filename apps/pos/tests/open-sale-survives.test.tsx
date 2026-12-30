@@ -20,10 +20,10 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import * as tenderStart from '../lib/sale/use-tender-start';
-import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { heldFor } from '../lib/till-hold';
-import { dismissToast } from '../lib/toast/toast';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -1326,4 +1326,53 @@ test('#964 A-4 until the correction has ended no sale is put back and no draft i
   expect(await draftRows()).toEqual(before);
   await act(async () => { release(); });
   expect(await askedOnReturn()).toEqual(cancelledFour);
+});
+
+/** A till without an open sale is left; the correction of the next mount waits for `release`. Without a payment in a draft it reads the drafts alone. */
+async function leaveWithCorrectionHeld() {
+  const page = await openPage({ multiplePayments: true });
+  page.show(null);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { drafts: stored } = orders().database.collections;
+  const find = stored.find.bind(stored);
+  const read = vi.spyOn(stored, 'find').mockImplementationOnce(() => ({ exec: () => gate.then(() => find().exec()) }) as any);
+  return { page, read, release };
+}
+const said = () => getToasts().map(({ title }) => title);
+const STARTING = 'The till is still starting. Try again in a moment.';
+
+test('#964 A-5 checkout waits for the correction, so a payment taken after it survives a reload', async () => {
+  const { page, read, release } = await leaveWithCorrectionHeld();
+  page.show({ multiplePayments: true });
+  await ringTen();
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await act(async () => {});
+  expect(said().filter(title => title === STARTING)).toHaveLength(1);
+  expect(screen.queryByTestId('checkout-title-bar')).toBeNull();
+  await act(async () => { release(); });
+  await waitFor(() => expect(said()).not.toContain(STARTING));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  await page.close();
+  await openPage({ multiplePayments: true });
+  expect(await askedOnReturn()).toEqual(['Take $6.00 in Cash', [[400, false]]]);
+});
+
+test('#964 A-6 a correction that does not end by the limit: checkout says that the till cannot save sales', async () => {
+  const { page } = await leaveWithCorrectionHeld();
+  // Every step is synchronous here: the finders of testing-library wait on setTimeout.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    page.show({ multiplePayments: true });
+    for (const name of ['Espresso', 'Cold Brew']) fireEvent.click(screen.getByText(name));
+    act(() => { vi.advanceTimersByTime(ORDER_STORE_OPEN_LIMIT_MS); });
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(said()).toContain("This till can't save sales right now. Reload the page before you take payment. The items in this cart will have to be added again.");
+    expect(screen.queryByTestId('checkout-title-bar')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
