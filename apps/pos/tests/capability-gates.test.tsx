@@ -319,3 +319,79 @@ test('without discounts and coupons alt+D opens nothing', async () => {
   expect(await press('KeyD', '∂')).toBe(true);
   expect(screen.getByTestId('add-discount-dialog')).not.toBeNull();
 }, 20_000);
+
+// #687: the permissions change during the sale. Each last press is one the cashier had in reach before they went.
+const footer = () => screen.getByTestId('cart-footer').textContent;
+
+test('row 13: a discount and a coupon stay when their permissions go, and neither can be added or removed', async () => {
+  const till = await renderTill(EVERYTHING);
+  openAddMenuItem('discount');
+  const form = within(dialog().getByRole('group', { name: 'Order discount' }));
+  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
+  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
+  openAddMenuItem('discount');
+  fireEvent.click(screen.getByTestId('add-discount-kind-coupon'));
+  await applyCoupon();
+  const before = footer();
+  expect(total().getByText('$2.43')).not.toBeNull();
+  till.as(without('discounts', 'coupons'));
+  expect(line()).not.toBeNull();
+  expect(footer()).toBe(before);
+  expect(screen.queryByTestId('remove-coupon-save10')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^Remove discount/ }));
+  expect(getToasts()).toEqual([expect.objectContaining({ type: 'warning', title: DISCOUNTS_DENIED })]);
+  expect((await addMenu()).items).not.toContain('discount');
+  expect(await press('KeyD', '∂')).toBe(false);
+  expect(footer()).toBe(before);
+  till.as(EVERYTHING);
+  fireEvent.click(screen.getByRole('button', { name: /^Remove discount/ }));
+  await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
+}, 20_000);
+
+test('row 14: an open discount panel applies nothing once the permission has gone', async () => {
+  const till = await renderTill(EVERYTHING);
+  openAddMenuItem('discount');
+  const form = within(dialog().getByRole('group', { name: 'Order discount' }));
+  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
+  const apply = form.getByRole('button', { name: 'Apply' });
+  till.as(without('discounts', 'coupons'));
+  fireEvent.click(apply);
+  await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
+  // It does not come back with the permission.
+  till.as(EVERYTHING);
+  expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
+  // The line's form stays and refuses.
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  fireEvent.click(screen.getByTestId('price-popover-action-discount'));
+  till.as(without('discounts'));
+  discountLine();
+  expect(screen.getByRole('alert').textContent).toBe(DISCOUNTS_DENIED);
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+test.each(['misc-product', 'fee', 'shipping'] as const)('row 15: an open %s form adds nothing once the permission has gone', async kind => {
+  const till = await renderTill(EVERYTHING);
+  openAddMenuItem(kind);
+  const form = within(screen.getByTestId('charge-form'));
+  fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Extra' } });
+  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  const add = form.getByRole('button', { name: 'Add to Cart' });
+  till.as(without('customLines'));
+  fireEvent.click(add);
+  await waitFor(() => expect(screen.queryByTestId('charge-form')).toBeNull());
+  expect(screen.queryByText('Extra')).toBeNull();
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+test('row 16: an open price editor changes no price once the permission has gone', async () => {
+  const till = await renderTill(EVERYTHING);
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  fireEvent.click(screen.getByTestId('price-popover-keypad-key-9'));
+  expect(screen.getByTestId('price-popover-value').textContent).toBe('9');
+  const apply = screen.getByTestId('price-popover-apply');
+  till.as(without('prices'));
+  fireEvent.click(apply);
+  await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);

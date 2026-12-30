@@ -70,6 +70,18 @@ test.each([
   expect(edit.targetOf(variation)).toEqual(variations ? { productId: '102', variantId: '104' } : null);
 });
 
+test("H1: the permissions of now count instead of the start's, and close the edit when they go", () => {
+  const { asCatalogue } = stub(known());
+  const first = session();
+  const { result, rerender } = renderHook(({ now }: { now?: CashierCapabilities }) => useStockEdit(asCatalogue, first, now),
+    { initialProps: { now: known(...ALL) } as { now?: CashierCapabilities } });
+  expect(result.current.edit).not.toBeNull();
+  rerender({ now: known(...PRODUCTS, 'edit_product') });
+  expect(result.current.edit).toBeNull();
+  rerender({ now: undefined });
+  expect(result.current.productDenied).toBe(HINT);
+});
+
 test('H2: the controller outlives a rerender and a renewed token, and the next read carries the new token', async () => {
   const { asCatalogue, headers } = stub();
   const { result, rerender } = mount(asCatalogue);

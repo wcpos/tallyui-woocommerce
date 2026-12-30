@@ -234,7 +234,7 @@ test('a new token that is refused too holds the session until there is another o
 async function startedTill() {
   const notice$ = new BehaviorSubject<{ code: string; fixedBy: 'till' | 'store' } | undefined>(undefined);
   mocks.startCatalogue.mockResolvedValue({
-    db: { products: { find: () => ({ $: of([]) }) } }, notice$, productsReady$: of(false), productsDownloaded$: of(false),
+    db: { products: { find: () => ({ $: of([]) }) } }, cashier$: of(), notice$, productsReady$: of(false), productsDownloaded$: of(false),
     stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
   });
   renderTill();

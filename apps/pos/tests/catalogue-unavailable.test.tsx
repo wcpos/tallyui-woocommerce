@@ -151,7 +151,7 @@ test('R4: quick presses and a late one start exactly once', async () => {
   mocks.startCatalogue.mockReset().mockRejectedValueOnce(failed).mockRejectedValueOnce(failed).mockImplementation(() => new Promise(resolve => {
     const stop = vi.fn(async () => {});
     starts.push({ stop, resolve: () => resolve({
-      stop, db: { products: { find: () => ({ $: of([]) }) } }, notice$: of(undefined), productsReady$: of(true), productsDownloaded$: of(true),
+      stop, db: { products: { find: () => ({ $: of([]) }) } }, cashier$: of(), notice$: of(undefined), productsReady$: of(true), productsDownloaded$: of(true),
     }) });
   }));
   const retry = drawStart();
