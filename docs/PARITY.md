@@ -273,9 +273,9 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | 148 | Filter pills | orders/filter-bar.tsx (7) | L order-filter-bar.tsx; C/orders.ts:180 | PARTIAL | behaviour | S | No register pill; the cashier pill offers the signed-in cashier, those signed in on this device and any whose chip was pressed in the table; every cashier of the store waits for TallyUI#3568 |
 | 149 | Tap status or customer to filter | cells | orders-table.tsx | MATCH | – | – | |
 | 150 | Open an order | cells/actions.tsx | orders-table.tsx | MATCH | – | – | |
-| 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx:295 | PARTIAL | look | M | View only |
+| 151 | Order dialog: View, Edit, JSON tabs | orders/edit/modal.tsx, record-dialog | order-detail.tsx | MATCH | – | – | |
 | 152 | Identity line and status badge | orders/edit/view.tsx | order-detail.tsx; order-identity.ts | MATCH | look | S | When, store, cashier and created via. Created via is written as its word, where v2 draws an icon with the word in a tooltip |
-| 153 | View: items, totals, payments, refunds, customer | view.tsx | order-detail.tsx | MATCH | – | – | |
+| 153 | View: items, totals, payments, refunds, customer | view.tsx | order-detail.tsx; order-customer.ts | PARTIAL | money | M | The customer part has the order's own phone, note and addresses, as v2. Missing: the order's tax IDs (the connector does not read them) and v2's Change tender on a payment (`view/sections/change-tender.tsx`; the released plugin 2.0.11 has it, the connector does not) |
 | 154 | Re-open an order into the cart | orders/use-reopen-order.ts | none (refused-order reopen only) | MISSING | behaviour | M | |
 | 155 | Delete an order | view.tsx | none | MISSING | behaviour | S | |
 | 156 | Invoice actions (cancel, send again) | view.tsx | none | MISSING | behaviour | S | |
@@ -352,6 +352,6 @@ it until the ruling changes.
 ## Counts
 
 - Counted from the table on 30 Dec 2026. 181 rows: 74 MATCH, 71 PARTIAL, 30 MISSING, 3 UNVISITED, 3 NOT PLANNED. MATCH is 74 of 175 judged, 42%.
-- The 101 open rows by kind: 55 behaviour, 27 money, 19 look (look is under-counted: code shows structure, not pixels).
+- The 101 open rows by kind: 55 behaviour, 28 money, 18 look (look is under-counted: code shows structure, not pixels).
 - By size: 42 S, 42 M, 17 L.
 - The 17 L rows: translations (21), health database (32), mini-apps (36), customer display (43), store gateway tiles (95), order-pay webview (96), smart readers (103), on-device readers (104), real printer output (126), refunds (131), orders on the device (142), order edit (157), product price edit (160), product edit dialog (162), customer open and edit (170), coupon add and edit (175), report scope (176).
