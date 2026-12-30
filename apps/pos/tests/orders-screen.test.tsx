@@ -993,21 +993,23 @@ test.each<[string, boolean, string]>([
   ['by date', false, ''], ['sorted by Total', true, ''], ['under a search', false, 'espresso'],
 ])('%s a first page nobody can read is not the end: no empty state, and page 2 is asked for', async (_, byTotalSort, search) => {
   if (byTotalSort) localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+  const second = deferredPage();
   const list = vi.fn<OrderHistorySource['list']>(async (page, query) => (query ?? '') !== search ? { orders: storeOrders('901'), hasMore: false }
-    : page === 1 ? { orders: [], unreadable: 25, total: 26, hasMore: true } : { orders: storeOrders('902'), total: 26, hasMore: false });
+    : page === 1 ? { orders: [], unreadable: 25, total: 26, hasMore: true } : second.promise);
   await setup(sendApplied, { list, sorts }, false);
   if (search) {
     await screen.findByTestId('history-row-901');
     fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value: search } });
-    await vi.waitFor(() => expect(list.mock.lastCall).toEqual([1, search]));
   }
-  await vi.waitFor(() => expect(screen.queryByTestId('orders-loading')).toBeNull());
+  const asked = byTotalSort ? [byTotal('asc'), byTotal('asc', 2)] : search ? [[1], [1, search], [2, search]] : [[1], [2]];
+  await vi.waitFor(() => expect(list.mock.calls).toEqual(asked));
   expect(screen.queryByTestId('no-data-message')).toBeNull();
-  expect(screen.queryByText(search ? 'No orders match these filters' : 'No orders yet')).toBeNull();
-  const before = list.mock.calls.length;
-  measure(600, 57); // The table's header alone.
-  await screen.findByTestId('history-row-902');
-  expect(list.mock.calls.slice(before)).toEqual([byTotalSort ? byTotal('asc', 2) : search ? [2, search] : [2]]);
+  expect(screen.queryByText(/^No orders (yet|match these filters)$/)).toBeNull();
+  measure(600, 57); // The table's header alone, while page 2 is on its way.
+  expect(list.mock.calls).toEqual(asked);
+  await second.resolve({ orders: storeOrders('902'), total: 26, hasMore: false });
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+  expect(list.mock.calls).toEqual(asked);
 });
 
 test('an empty first page with nothing after it shows the empty state', async () => {
