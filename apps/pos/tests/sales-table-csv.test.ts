@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { csvCell, salesTableCsv } from '../lib/reports/sales-table-csv';
-import type { SalesTable } from '../lib/reports/sales-tables';
+import { refundsTable, type SalesTable } from '../lib/reports/sales-tables';
 
 test('csvCell quotes and doubles quotes', () => {
   expect(csvCell('Cash')).toBe('"Cash"');
@@ -42,4 +42,12 @@ test('salesTableCsv writes head, rows and total with CRLF', () => {
 
 test('salesTableCsv of an empty table is head and total', () => {
   expect(salesTableCsv({ ...table, rows: [] })).toBe('"Method","Orders","Amount","Share"\r\n"Total","2","$9.00",""');
+});
+
+test("salesTableCsv writes the Refunds table, a reason that starts a formula made harmless", () => {
+  const order = { key: 'store:101', at: new Date(2026, 9, 6, 10), currency: 'USD', totalMinor: 5000, taxMinor: 0, discountMinor: 0, items: 1,
+    cashierRef: null, state: 'store' as const, counted: true, payments: [], taxRates: [], refundedMinor: 750,
+    refunds: { reference: '101', rows: [{ id: 'r1', amountMinor: 500, reason: '=1+1' }, { id: 'r2', amountMinor: 250 }] } };
+  expect(salesTableCsv(refundsTable([order], { range: { from: '2026-10-06', to: '2026-10-06' }, currency: 'USD', money: minor => `$${(minor / 100).toFixed(2)}` })))
+    .toBe('"Order","Reason","Amount"\r\n"#101","\'=1+1","$5.00"\r\n"#101","—","$2.50"\r\n"Refunded","","$7.50"');
 });

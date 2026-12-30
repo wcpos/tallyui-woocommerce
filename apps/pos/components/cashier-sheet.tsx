@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { JSX } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import type { JSX, ReactNode } from 'react';
+import { Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import type { PosOrder } from '@tallyui/pos';
 import { useStoreMoney } from '../lib/money/store-money';
@@ -55,9 +55,54 @@ function SalesTodayRow({ total, currency, locale }: {
 
 export interface SheetDrawer { figure: string; verbs: string; opener?: string; openerName?: string }
 
+/** Who opened the drawer and when, on the drawer door and on the hand-over's drawer tile. */
+function OpenerLine({ drawer: { opener, openerName }, testID }: { drawer: SheetDrawer; testID: string }) {
+  return opener ? <View className="flex-row items-center gap-1">
+    <Text testID={testID} className={KEY_LABEL}>{opener}</Text>
+    {openerName && <View testID={`${testID}-avatar`} role="img" accessibilityLabel={openerName} className="size-7 items-center justify-center rounded-full bg-primary">
+      <Text className="text-2xs font-medium text-primary-foreground">{getInitials(openerName)}</Text>
+    </View>}
+  </View> : null;
+}
+
+/** v2's FigureTile (figure-tile.tsx): a label over its figure, and what the tile says under it. */
+function FigureTile({ testID, label, figure, children }: { testID: string; label: string; figure: string; children: ReactNode }) {
+  return <View testID={testID} className="min-w-0 flex-1 rounded-lg border border-border px-3 py-2.5">
+    <Text className={KEY_LABEL}>{label}</Text>
+    <Text className={TILE_FIGURE}>{figure}</Text>
+    {children}
+  </View>;
+}
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** What the leaving cashier leaves (v2 switch-confirm.tsx:141-176): their sales today, the drawer, and what waits for them. */
+function LeftBehind({ sheet, total }: { sheet: Parameters<typeof CashierSheet>[0]; total: SalesTotal }) {
+  const { sales, signedInAt, drawer, openCarts = 0, awaitingStore = 0 } = sheet;
+  const storeMoney = useStoreMoney();
+  const zone = useStoreZone();
+  const { height } = useWindowDimensions();
+  const waits = [openCarts > 0 && counted(openCarts, 'open cart'), awaitingStore > 0 && counted(awaitingStore, 'unsent sale')].filter(Boolean).join(' · ');
+  if (!sales && !drawer && waits === '') return null;
+  // The library's AlertDialog does not scroll: 440 px keep its title, sentence, stacked buttons and paddings on a small phone at text scale 1.5.
+  return <ScrollView testID="switch-confirm-left-behind" style={{ flexGrow: 0, maxHeight: Math.max(96, height - 440) }} contentContainerClassName="gap-4">
+    {(sales || drawer) && <View className="flex-row gap-2">
+      {sales && <FigureTile testID="switch-confirm-sales-today" label="Your sales today" figure={sheetMoney(total.totalMinor, sales.currency, sales.locale, storeMoney)}>
+        <Text testID="switch-confirm-sales-today-sub" className={KEY_LABEL}>{`${counted(total.count, 'sale')}${signedInAt !== undefined ? ` · since ${tillSinceTime(signedInAt, zone)}` : ''}`}</Text>
+      </FigureTile>}
+      {drawer && <FigureTile testID="switch-confirm-drawer" label="Drawer stays at" figure={drawer.figure}>
+        <OpenerLine drawer={drawer} testID="switch-confirm-drawer-opener" />
+      </FigureTile>}
+    </View>}
+    {waits !== '' && <View testID="switch-confirm-waits" role="status" className="rounded-lg border border-info bg-info/10 px-3 py-2.5">
+      <Text className="font-medium text-foreground">Waits here for you</Text>
+      <Text className="text-muted-foreground">{waits}</Text>
+    </View>}
+  </ScrollView>;
+}
+
 /** v2's DrawerDoor (packages/core/src/screens/main/pos/cart/user-sheet.tsx): the drawer tile over a row of its verbs. */
 function DrawerDoor({ drawer, disabled, onPress }: { drawer: SheetDrawer; disabled?: boolean; onPress(): void }) {
-  const { openerName } = drawer;
   // v2's DrawerDoor (user-sheet.tsx:199-205): a PressableSurface with no fill of its own, so it shows the sheet's bg-card,
   // with its border, radius and the accent press and hover wash (pressable-surface/index.tsx:28).
   return <Pressable testID="user-sheet-drawer" role="button" accessibilityLabel={`In the drawer, ${drawer.figure}`}
@@ -73,12 +118,7 @@ function DrawerDoor({ drawer, disabled, onPress }: { drawer: SheetDrawer; disabl
         {/* v2's opener line (user-sheet.tsx:143-158): the `key` rank (text/ladder.ts:14), "opened {time} by" with no name
             (en/core.json:241), then the opener's Avatar `size="sm"`: size-7, text-2xs initials on bg-primary
             (avatar/index.tsx:43,53,77). The avatar carries the name, so a screen reader still says who opened it. */}
-        {drawer.opener && <View className="flex-row items-center gap-1">
-          <Text testID="user-sheet-drawer-opener" className="text-sm text-muted-foreground">{drawer.opener}</Text>
-          {openerName && <View testID="user-sheet-drawer-opener-avatar" role="img" accessibilityLabel={openerName} className="size-7 items-center justify-center rounded-full bg-primary">
-            <Text className="text-2xs font-medium text-primary-foreground">{getInitials(openerName)}</Text>
-          </View>}
-        </View>}
+        <OpenerLine drawer={drawer} testID="user-sheet-drawer-opener" />
       </View>
       <Text testID="user-sheet-drawer-figure" className={TILE_FIGURE}>{drawer.figure}</Text>
     </View>
@@ -102,6 +142,8 @@ export function CashierSheet(props: {
   register?: SheetRegister;
   signedInAt?: number;
   awaitingStore?: number;
+  /** The signed-in cashier's own open sales: the hand-over says they wait here. */
+  openCarts?: number;
   sales?: { orders: RxCollection<PosOrder>; cashierRef: string; currency: string; locale?: string } | null;
   drawer?: SheetDrawer;
   /** Given, the drawer block is v2's drawer door: pressing it closes the sheet and opens the register's drawer flows. */
@@ -262,6 +304,7 @@ export function CashierSheet(props: {
           <AlertDialogTitle>{`Hand the till to ${handingTo.name}?`}</AlertDialogTitle>
           <AlertDialogDescription>{`The POS reloads as ${handingTo.name}.${props.drawerRegister ? ` The drawer stays open on ${props.drawerRegister}.` : ''}`}</AlertDialogDescription>
         </AlertDialogHeader>
+        <LeftBehind sheet={props} total={salesToday} />
         <AlertDialogFooter>
           <AlertDialogCancel asChild onPress={() => setHandingTo(null)}><Button variant="outline" testID="switch-confirm-cancel"><Text>Cancel</Text></Button></AlertDialogCancel>
           <AlertDialogAction asChild onPress={() => { const uuid = handingTo.uuid; setHandingTo(null); setOpen(false); props.onSwitch(uuid); }}>

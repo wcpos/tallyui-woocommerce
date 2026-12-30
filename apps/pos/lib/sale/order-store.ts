@@ -7,6 +7,7 @@ import type { Session } from '../auth/session';
 import { databaseName } from '../catalogue/start-catalogue';
 import { REGISTER_ID } from '../register/register-id';
 import { guardTenderVoids } from './tender-voids';
+import { applyTenderVoids } from './voided-drafts';
 
 export function ordersDatabaseName(session: Session): string {
   return databaseName(session).replace('tallywoo_', 'tallywoo_orders_');
@@ -36,6 +37,7 @@ export async function openOrderStore(
     });
     guardTenderVoids(db.tender_voids);
     await ensureRegister(db.register_sessions, REGISTER_ID);
+    await applyTenderVoids(db.drafts, db.tender_voids, orders);
     return { orders, close: trackOpen(async () => {
       try { await orders.database.close(); } finally { release(); }
     }) };

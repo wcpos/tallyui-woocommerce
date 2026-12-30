@@ -10,7 +10,7 @@ import type { Period } from '../lib/reports/sales-room';
 import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
 
-export type ReportTable = 'orders' | 'payments' | 'where-sold' | 'taxes' | 'products' | 'categories' | 'cashiers';
+export type ReportTable = 'orders' | 'payments' | 'where-sold' | 'taxes' | 'products' | 'categories' | 'cashiers' | 'refunds';
 type Money = (minor: number) => string;
 
 /** v2 reports/cards/card.tsx: a named card whose head carries its figure, and opens its table when it can. */
@@ -270,14 +270,14 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
 }
 
 /** v2 reports/cards/refunds.tsx: the money given back, the orders with a refund and the share of the sales kept. */
-export function RefundsCard({ period, money }: Omit<CardProps, 'moneyWhole'>) {
+export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole'> & { onOpen(): void }) {
   const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedTotalMinor, uncountedRefundedOrders } = period;
   // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
   // sides at its full total: what the shop still holds of it is kept, and a whole sale beside it stays kept.
   const sold = totalMinor + uncountedRefundedTotalMinor;
   const kept = sold - refundedMinor;
   return (
-    <ReportCard testID="card-refunds" name="Refunds" figure={money(refundedMinor)}>
+    <ReportCard testID="card-refunds" name="Refunds" figure={money(refundedMinor)} onOpen={onOpen}>
       {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
         <StatGrid items={[
           { label: 'Refunded', value: money(refundedMinor), testID: 'card-refunds-refunded' },
@@ -332,7 +332,7 @@ export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable
     <CategoriesCard key="categories" period={linePeriod ?? period} money={money} moneyWhole={moneyWhole} categories={categories} onOpen={() => onOpenTable('categories')} />,
     <CashiersCard key="cashiers" period={period} money={money} moneyWhole={moneyWhole} cashiers={cashiers} onOpen={() => onOpenTable('cashiers')} />,
     <TaxesCard key="taxes" period={period} money={money} onOpen={() => onOpenTable('taxes')} />,
-    ...(refundsRead ? [<RefundsCard key="refunds" period={period} money={money} />] : []),
+    ...(refundsRead ? [<RefundsCard key="refunds" period={period} money={money} onOpen={() => onOpenTable('refunds')} />] : []),
   ];
   return (
     <View testID="reports-period-section" className="gap-4" onLayout={event => setWidth(event.nativeEvent.layout.width)}>
