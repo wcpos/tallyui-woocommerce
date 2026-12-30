@@ -3,10 +3,11 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { PortalHost } from '@tallyui/primitives';
-import { SaleScreen } from '../components/sale-screen';
+import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { removeLine } from './cart-line-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -35,10 +36,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderTill() {
+function renderTill(capabilities?: SaleScreenProps['capabilities']) {
   render(
     <SessionProvider>
-      <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+      <SaleScreen storeSettings={noTaxSettings} capabilities={capabilities} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
         storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />
       <PortalHost />
     </SessionProvider>,
@@ -74,4 +75,27 @@ test('pressing the note row opens Order details', () => {
   fireEvent.click(screen.getByTestId('cart-note-row'));
   expect(screen.getByTestId('order-details')).toBeTruthy();
   expect((screen.getByLabelText('Customer note') as HTMLTextAreaElement).value).toBe('Leave at the door');
+});
+
+test('87b row 2: custom fields alone on the sale are named; a note is shown alone, and a product takes the row away', () => {
+  renderTill({ orderCreate: 12 });
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  for (const key of ['a', 'b']) {
+    fireEvent.click(screen.getByTestId('order-custom-field-add'));
+    fireEvent.change(screen.getByLabelText('Key'), { target: { value: key } });
+    fireEvent.click(screen.getByTestId('order-custom-field-save'));
+  }
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  expect(screen.queryByTestId('cart-note-row')).toBeNull();
+  removeLine('Espresso');
+  expect(screen.getByTestId('cart-note-row').textContent).toBe('Custom fields: a, b');
+  for (const [note, row] of [['Leave at the door', 'Leave at the door'], ['  ', 'Custom fields: a, b']]) {
+    fireEvent.click(screen.getByTestId('cart-note-row'));
+    fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: note } });
+    fireEvent.click(screen.getByTestId('order-details-close'));
+    expect(screen.getByTestId('cart-note-row').textContent).toBe(row);
+  }
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(screen.queryByTestId('cart-note-row')).toBeNull();
 });
