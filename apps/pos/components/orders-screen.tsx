@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@tallyui/components';
 import { Button, Loader, OrderFilterBar, Receipt, SearchInput, Text, type OrderHistoryRow } from '@tallyui/components';
@@ -45,6 +45,9 @@ import { toast } from '../lib/toast/toast';
 
 // v2's orders.refresh_failed (core.json:975), toasted as a warning by order-actions.tsx:57-79.
 export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on this device is unchanged — check your connection and try again.";
+
+// The pages without a new order asked for in a row before the cashier is asked.
+const BLANK_PAGES = 5;
 
 export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
@@ -98,6 +101,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [list, setList] = useState<number>(); // The request that asked for the first page.
   // A later page repeated an order or changed the total: the list may have skipped one, and no count tells.
   const [unsure, setUnsure] = useState(false);
+  const [blank, setBlank] = useState(0); // Pages in a row that brought no new order.
   const [sort, setSort] = useState(() => loadAreaSort('orders', sortableOrderFields(history?.sorts ?? []), DEFAULT_ORDERS_SORT));
   const byDate = sort.field === 'date_created_gmt';
   // This till's sales seen unsynced since page 1 was asked for: the store's list may not know them, so they stay at the top.
@@ -165,6 +169,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setPage(0);
       setList(mine);
       setUnsure(false);
+      setBlank(0);
       setEarly(new Set());
     }
     setLoading(true);
@@ -181,6 +186,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setHasMore(result.hasMore);
       setTotal(result.total ?? null);
       if (nextPage > 1 && ((result.total ?? null) !== total || result.orders.some(({ id }) => orders.some(order => order.id === id)))) setUnsure(true);
+      const grew = result.orders.some(({ id }) => nextPage === 1 || !orders.some(order => order.id === id));
+      setBlank(count => grew ? 0 : count + 1);
       setPage(nextPage);
     } catch {
       if (mine !== request.current) return;
@@ -189,6 +196,11 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       if (mine === request.current) setLoading(false);
     }
   }
+
+  // Such a page leaves the list's height as it was, so the list asks for nothing. Before paint: `onEndReached` finds it loading.
+  useLayoutEffect(() => {
+    if (blank > 0 && hasMore) { if (blank % BLANK_PAGES) void loadPage(page + 1, search); else setFailed(true); }
+  }, [blank]);
 
   useEffect(() => {
     if (outbox.enabled && history) void loadPage(1, search);

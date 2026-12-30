@@ -1034,6 +1034,139 @@ test('touch rows: a first page nobody can read keeps a height, so page 2 is aske
   expect(list.mock.calls).toEqual([[1], [2]]);
 });
 
+// A page that adds no new order (#936): the list keeps its height and asks for nothing, so the screen asks for the next one.
+const blankPage = (total = 26): StoreOrderPage => ({ orders: [], unreadable: 25, total, hasMore: true });
+const lastPage: StoreOrderPage = { orders: storeOrders('902'), total: 26, hasMore: false };
+const pagesOf = (list: { mock: { calls: unknown[][] } }) => list.mock.calls.map(([page]) => page);
+const saveTotalSort = () => localStorage.setItem(SORT_KEY, JSON.stringify({ field: 'total', direction: 'asc' }));
+
+test("under this till's sale a first page nobody can read asks for page 2, although the height stays", async () => {
+  const first = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>().mockReturnValueOnce(first.promise).mockResolvedValue(lastPage);
+  await setup(sendApplied, { list });
+  await payCash();
+  await vi.waitFor(() => expect(tillRow()).not.toBeNull());
+  measure(600, 120);
+  expect(pagesOf(list)).toEqual([1]);
+  await first.resolve(blankPage());
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2]));
+  expect(await screen.findByTestId('history-row-902')).not.toBeNull();
+  expect(tillRow()).not.toBeNull();
+}, 20_000);
+
+test('a first page nobody can read asks for page 2 before the list is measured, and never says No orders yet', async () => {
+  const [first, second] = [deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await setup(sendApplied, { list }, false);
+  expect(screen.queryByText('No orders yet')).toBeNull();
+  await first.resolve(blankPage());
+  expect(pagesOf(list)).toEqual([1, 2]);
+  expect(screen.queryByText('No orders yet')).toBeNull();
+  await second.resolve(lastPage);
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+  expect(pagesOf(list)).toEqual([1, 2]);
+});
+
+test.each([false, true])('two pages nobody can read are passed, each asked for once (the list reports its height after each: %s)', async measured => {
+  const pages = [deferredPage(), deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>(page => pages[page - 1].promise);
+  await setup(sendApplied, { list }, false);
+  for (const [index, answer] of [blankPage(), blankPage(), lastPage].entries()) {
+    await pages[index].resolve(answer);
+    // A height that asked once never asks again, so each report is a new one.
+    if (measured) measure(600, index + 1);
+  }
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+  expect(pagesOf(list)).toEqual([1, 2, 3]);
+});
+
+test('five pages in a row without a new order stop the list, and Try again asks for five more', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => blankPage(500));
+  await setup(sendApplied, { list }, false);
+  for (const pages of [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]) {
+    await vi.waitFor(() => expect(pagesOf(list)).toEqual(pages));
+    expect(await screen.findByText("Store orders couldn't be loaded.")).not.toBeNull();
+    await scrollEnds();
+    expect(pagesOf(list)).toEqual(pages);
+    expect(screen.queryByText('No orders yet')).toBeNull();
+    if (pages.length === 5) fireEvent.click(screen.getByTestId('orders-history-retry'));
+  }
+  expect(screen.getByTestId('orders-history-retry')).not.toBeNull();
+});
+
+test('a page nobody can read inside a sorted list whose total holds does not bring the note', async () => {
+  saveTotalSort();
+  const list = vi.fn<OrderHistorySource['list']>(async page => page === 1 ? { orders: storeOrders('901'), total: 1, hasMore: true }
+    : page === 2 ? blankPage(1) : { orders: [], total: 1, hasMore: false });
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-901');
+  measure(600, 300);
+  await vi.waitFor(() => expect(pagesOf(list)).toEqual([1, 2, 3]));
+  await scrollEnds();
+  expect(screen.queryByTestId('orders-page-spinner')).toBeNull();
+  expect(note()).toBeUndefined();
+  expect(pagesOf(list)).toEqual([1, 2, 3]);
+});
+
+test('a late page of the old search that nobody can read asks for nothing', async () => {
+  const [old, next] = [deferredPage(), deferredPage()];
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValueOnce({ orders: storeOrders('901'), hasMore: false })
+    .mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-901');
+  for (const value of ['old', 'new']) {
+    fireEvent.change(screen.getByPlaceholderText('Search Orders'), { target: { value } });
+    await vi.waitFor(() => expect(list.mock.lastCall).toEqual([1, value]));
+  }
+  await old.resolve(blankPage());
+  await next.resolve(lastPage);
+  expect(rowIds()).toEqual(['history-row-902']);
+  expect(list.mock.calls).toEqual([[1], [1, 'old'], [1, 'new']]);
+});
+
+test.each([1, 2])('sorted by Total, %i page(s) of orders already listed do not stop the list', async repeats => {
+  saveTotalSort();
+  const end = repeats + 2;
+  const list = vi.fn<OrderHistorySource['list']>(async page =>
+    ({ orders: page === end ? storeOrders('903') : storeOrders('901', '902'), total: 3, hasMore: page < end }));
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-902');
+  measure(600, 600);
+  scrollTo(0, 600);
+  await screen.findByTestId('history-row-903');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 2, 3, 4].slice(0, end));
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902', 'history-row-903']);
+  expect(note()).toBe(NOTE);
+});
+
+test("a sorted list that ends short of the store's count never looks complete", async () => {
+  saveTotalSort();
+  const second = deferredPage();
+  const list = vi.fn<OrderHistorySource['list']>().mockResolvedValueOnce({ orders: storeOrders('901', '902'), total: 3, hasMore: true })
+    .mockReturnValueOnce(second.promise);
+  await setup(sendApplied, { list, sorts }, false);
+  await screen.findByTestId('history-row-902');
+  const count = () => screen.getByTestId('data-table-count').textContent;
+  expect(count()).toBe('Showing 2 of 3');
+  measure(600, 600);
+  expect(count()).toBe('Showing 2 of 3');
+  await second.resolve({ orders: storeOrders('902'), total: 3, hasMore: false });
+  expect(count()).toBe('Showing 2 of 3');
+  expect(note()).toBe(NOTE);
+  expect(pagesOf(list)).toEqual([1, 2]);
+});
+
+test('after Sync the same first page counts as new: page 2 waits for the scroll', async () => {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: storeOrders('901', '902'), total: 40, hasMore: true }));
+  await setup(sendApplied, { list }, false);
+  await screen.findByTestId('history-row-902');
+  pressSync();
+  await screen.findByTestId('history-row-902');
+  await scrollEnds();
+  expect(pagesOf(list)).toEqual([1, 1]);
+});
+
 test('a first page nobody can read with nothing after it shows the empty state and asks for no page 2', async () => {
   const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders: [], unreadable: 25, total: 25, hasMore: false }));
   await setup(sendApplied, { list }, false);
