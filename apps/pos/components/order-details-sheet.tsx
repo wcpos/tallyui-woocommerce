@@ -9,6 +9,7 @@ import { AppRailShown, BESIDE_RAIL } from './app-rail';
 import { sideSheet } from './cart-settings';
 import { SHEET_TITLE, SheetCloseButton } from './sheet';
 import { FieldLabel } from './select-chevron';
+import { OrderCustomFields } from './order-custom-fields';
 import { OrderTaxExemptRow } from './order-tax-exempt-row';
 import { useIsWide } from '../lib/layout/wide';
 import { PrintIcon } from './icons';
@@ -16,7 +17,7 @@ import { PrintIcon } from './icons';
 // v2's record dialog is `size="xl"` (record-dialog/index.tsx:63), `w-160`: 560 px (dialog/index.tsx:75).
 export const ORDER_SHEET = sideSheet('w-[560px]');
 
-export function OrderDetailsSheet({ open, onOpenChange, side, note, onNoteChange, onVoid, onPrint, taxExempt }: {
+export function OrderDetailsSheet({ open, onOpenChange, side, note, onNoteChange, onVoid, onPrint, taxExempt, customFields }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   side: PanelPosition;
@@ -28,6 +29,8 @@ export function OrderDetailsSheet({ open, onOpenChange, side, note, onNoteChange
   onPrint?: () => void;
   /** Absent: no Tax exempt row. */
   taxExempt?: ComponentProps<typeof OrderTaxExemptRow>;
+  /** Absent: no custom fields. */
+  customFields?: ComponentProps<typeof OrderCustomFields>;
 }): JSX.Element | null {
   const railShown = useContext(AppRailShown);
   const wide = useIsWide();
@@ -62,6 +65,7 @@ export function OrderDetailsSheet({ open, onOpenChange, side, note, onNoteChange
           </View>
         </View>
         {taxExempt ? <OrderTaxExemptRow {...taxExempt} /> : null}
+        {customFields ? <OrderCustomFields key={customFields.sale.order.id} {...customFields} /> : null}
       </ScrollView>
       <View testID="order-details-footer" className={`${wide ? 'flex-row items-center' : 'flex-col'} gap-2 border-t border-border px-4 pt-4`}>
         {wide ? <>{voidButton}<View className="flex-1" />{close}{printButton}</> : <>{printButton}{close}{voidButton}</>}
