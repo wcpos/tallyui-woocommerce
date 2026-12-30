@@ -9,9 +9,11 @@ import type { AddressEditorValue } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { saleCustomer } from '../lib/customers/sale-customer';
+import { hasTaxId, heldTaxIds } from '../lib/customers/save-sale-address';
 import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
 import { toast } from '../lib/toast/toast';
 import { INVALID_EMAIL_MESSAGE, isValidEmail } from '../lib/receipts/receipt-emails';
+import { complete, TaxIdRows, type Row } from './tax-id-rows';
 
 export interface AddCustomerDialogProps {
   source: CustomerSource;
@@ -45,6 +47,7 @@ function withAddresses(values: CustomerEditValues, next: AddressEditorValue): Cu
 export function AddCustomerDialog({ source, onClose, onCreated, onSavedLate, defaultCountry }: AddCustomerDialogProps): JSX.Element {
   // `shipping` undefined is "Same as billing".
   const [values, setValues] = useState<CustomerEditValues>({ firstName: '', lastName: '', email: '', phone: '', company: '' });
+  const [taxIdRows, setTaxIdRows] = useState<Row[]>([]);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -61,8 +64,12 @@ export function AddCustomerDialog({ source, onClose, onCreated, onSavedLate, def
       savingRef.current = true; setSaving(true);
       const trimmed = { ...values, email, firstName: values.firstName.trim(), lastName: values.lastName.trim(),
         phone: values.phone.trim(), company: values.company?.trim() };
-      const created = await source.create(toCustomerInput({ ...trimmed, billing: drawnBilling(trimmed) }));
-      toast({ type: 'success', title: `${created.name || email} saved` });
+      const taxIds = complete(taxIdRows);
+      const created = await source.create({ ...toCustomerInput({ ...trimmed, billing: drawnBilling(trimmed) }), ...(taxIds.length ? { taxIds } : {}) });
+      const title = `${created.name || email} saved`, held = heldTaxIds(created);
+      // An older plugin ignores the field without an error.
+      toast(taxIds.every(id => hasTaxId(held, id)) ? { type: 'success', title }
+        : { type: 'warning', title, description: "The store did not keep every tax ID. Check them in the store's admin." });
       // Too late: another sale may be open by now, and onClose would close what the cashier has opened since.
       if (!mounted.current) { onSavedLate?.(); return; }
       onCreated?.(saleCustomer(created));
@@ -93,6 +100,13 @@ export function AddCustomerDialog({ source, onClose, onCreated, onSavedLate, def
             onChangeField={(field, value) => setValues(v => ({ ...v, [field]: value }))}
             addresses={{ billing: drawnBilling(values), shipping: values.shipping }} onChangeAddresses={next => setValues(v => withAddresses(v, next))}
             countries={WOO_COUNTRY_OPTIONS} statesFor={wooStatesFor} defaultCountry={defaultCountry} />
+          {/* v2 customer-form.tsx's Tax ID row, drawn as in the cart: CustomerForm's own has no suggested types and no format warning.
+              The padding is that of CustomerForm. */}
+          <View testID="customer-tax-ids" className="gap-3 px-4 pb-4">
+            <Text className="text-sm font-medium text-foreground">Tax IDs</Text>
+            <TaxIdRows testID="customer-tax-ids" rows={taxIdRows} country={values.billing?.country || defaultCountry || ''} disabled={saving}
+              duplicate="This tax ID is already in the list." onChange={setTaxIdRows} onAdd={setTaxIdRows} />
+          </View>
         </DialogBody>
         <DialogFooter>
           <Button testID="customer-form-close" variant="outline" onPress={onClose}><Text>Cancel</Text></Button>
