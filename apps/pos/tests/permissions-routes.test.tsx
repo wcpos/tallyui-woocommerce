@@ -11,7 +11,7 @@ import type { CustomersScreen } from '../components/customers-screen';
 import type { OrdersScreen } from '../components/orders-screen';
 import type { SaleScreenProps } from '../components/sale-screen';
 import type { GeneralSettings as GeneralSettingsPage } from '../components/settings/general-settings';
-import { CREATE_CUSTOMERS_DENIED, type CashierCapabilities } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, EDIT_CUSTOMERS_DENIED, type CashierCapabilities } from '../lib/auth/capabilities';
 import type { useStockEdit } from '../lib/products/use-stock-edit';
 import { StoreSettingsProvider } from '../lib/sale/store-settings-context';
 
@@ -90,8 +90,8 @@ afterEach(cleanup);
 // What the screen got: without permissions of now in the context, then with them.
 test.each<[string, ComponentType, (seen: Seen) => unknown[], unknown[], unknown[]]>([
   ['R1: the till', Catalogue, ({ till }) => [till!.cashier], [START], [NOW]],
-  ['R2: Customers', Customers, ({ customers }) => [customers!.canEditCustomers, customers!.createBlockedReason],
-    [false, CREATE_CUSTOMERS_DENIED], [true, undefined]],
+  ['R2: Customers', Customers, ({ customers }) => [customers!.canEditCustomers, customers!.editBlockedReason, customers!.createBlockedReason],
+    [false, EDIT_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED], [true, undefined, undefined]],
   ['R3: Orders', Orders, ({ orders }) => [orders!.orderEdit !== undefined, orders!.orderEdit?.canEditOrderStatus, orders!.canViewOthersSales],
     [false, undefined, false], [true, true, true]],
   ['R4: Products', Products, ({ stock }) => [stock![0] === mocks.catalogue as unknown, stock![2]], [true, undefined], [true, NOW]],

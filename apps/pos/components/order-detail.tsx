@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Avatar, Button, Dialog, DialogContent, IconButton, RecordTabs, Text, XIcon } from '@tallyui/components';
-import { type StoreOrder } from '@tallyui/core';
+import { Avatar, Button, Dialog, DialogContent, IconButton, RecordTabs, Text, XIcon, addressLines } from '@tallyui/components';
+import { type CustomerAddress, type StoreOrder } from '@tallyui/core';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { customerInitials } from '../lib/customers/customer-table';
 import { orderCustomerName, storedBuyerName } from '../lib/orders/customer-name';
+import { addressKey, hasAddress } from '../lib/orders/order-customer';
 import { wooStatusLabel } from '../lib/orders/order-history';
 import { orderIdentity, type KnownIdentity } from '../lib/orders/order-identity';
 import { useStoreZone } from '../lib/sale/store-settings-context';
@@ -91,6 +92,15 @@ function Row({ testID, label, beside, amount, indent, strong, className }: {
   );
 }
 
+function AddressBlock({ testID, title, address }: { testID: string; title: string; address: CustomerAddress }) {
+  return (
+    <View testID={testID}>
+      <Text className="mb-1 text-xs font-medium text-muted-foreground">{title}</Text>
+      {addressLines(address, { showName: true }).map((line, index) => <Text key={index} className="text-sm text-foreground">{line}</Text>)}
+    </View>
+  );
+}
+
 function Chip({ text }: { text: string }) {
   return (
     <View className="self-start rounded bg-primary/10 px-1.5 py-0.5">
@@ -118,6 +128,11 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
   const statusLabel = partial ? 'Partially refunded' : wooStatusLabel(order.status);
   const payment = orderPaymentState(order);
   const buyerName = storedBuyerName(order.customer);
+  const { billingAddress: billing, shippingAddress: shipTo } = order;
+  const phone = billing?.phone?.trim();
+  const note = order.customerNote?.trim();
+  const showBilling = hasAddress(billing);
+  const showShipping = hasAddress(shipTo) && addressKey(shipTo) !== addressKey(billing);
 
   const rowCount = order.lines.length + order.fees.length;
   const rowClass = (index: number) => `flex-row items-center gap-3 py-2.5 ${index < rowCount - 1 ? 'border-b border-border' : ''}`;
@@ -288,6 +303,19 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
               {order.customer?.email ? <Text className="text-xs text-muted-foreground" numberOfLines={1}>{order.customer.email}</Text> : null}
             </View>
           </View>
+          {phone ? <Text testID="order-modal-customer-phone" className="mt-2 text-xs text-muted-foreground">{phone}</Text> : null}
+          {note ? (
+            <View testID="order-modal-customer-note" className="mt-3 rounded-r-md border border-l-4 border-border border-l-primary bg-primary/5 px-3 py-2.5">
+              <Text className="text-xs font-semibold text-foreground">Customer note</Text>
+              <Text className="mt-0.5 text-xs text-foreground">{note}</Text>
+            </View>
+          ) : null}
+          {showBilling || showShipping ? (
+            <View testID="order-modal-addresses" className="mt-3 gap-3">
+              {showBilling ? <AddressBlock testID="order-modal-billing" title="Billing address" address={billing} /> : null}
+              {showShipping ? <AddressBlock testID="order-modal-shipping" title="Shipping address" address={shipTo} /> : null}
+            </View>
+          ) : null}
         </Section>
       </ScrollView>
         ) }, ...(edit != null ? [{ value: 'edit', label: 'Edit', content: edit }] : [])]} />

@@ -59,7 +59,7 @@ vi.mock('../lib/layout/wide', () => ({ useIsWide: () => true }));
 vi.mock('../lib/logs/unread-errors', () => ({ useUnreadLogsCount: () => 0 }));
 vi.mock('../components/products-screen', () => ({ ProductsScreen: () => null }));
 vi.mock('../components/coupons-screen', () => ({ CouponsScreen: () => null }));
-vi.mock('../components/customers-screen', () => ({ CustomersScreen: () => null }));
+vi.mock('../components/customers-screen', () => ({ CustomersScreen: ({ editBlockedReason }: { editBlockedReason?: string }) => <span>{editBlockedReason}</span> }));
 vi.mock('../components/support-screen', () => ({ SupportScreen: () => null }));
 vi.mock('../components/orders-screen', () => ({ OrdersScreen: () => null }));
 vi.mock('../components/reports-screen', () => ({ ReportsScreen: () => null }));
@@ -83,6 +83,11 @@ test.each([
   mocks.catalogueAvailable = false;
   render(<Route />, { wrapper: StoreSettingsProvider });
   expect(screen.getAllByTestId('hold-stub')).toHaveLength(1);
+});
+
+test('Customers hands the screen why this cashier cannot edit a customer', () => {
+  render(<Customers />, { wrapper: StoreSettingsProvider });
+  expect(screen.getByText("You don't have permission to edit customers. An administrator can grant it in WP Admin > POS > Settings > Access.")).not.toBeNull();
 });
 
 test('Settings renders the held-session banner once before its navigation', () => {

@@ -47,7 +47,6 @@ export function ReportChips({ cashiers, cashierId, onCashier, allLabel = 'Everyo
   cashiers: readonly ReportCashier[]; cashierId: string | null; onCashier(next: string | null): void;
   allLabel?: string; testID?: string; children?: ReactNode;
 }) {
-  // No status chip (v2 "Completed & processing"): a local sale has no Woo order status and is always completed.
   return (
     <View testID={testID} className="flex-row flex-wrap gap-2">
       <MenuChip

@@ -144,7 +144,7 @@ test('a switch keeps the moved order, and a hidden column moves and shows at its
   expect(headers()).toEqual(['Last Name', 'First Name', 'Billing Address', 'Date Created']);
   fireEvent.click(screen.getByTestId('customers-display-column-id'));
   expect(headers()).toEqual(['Last Name', 'ID', 'First Name', 'Billing Address', 'Date Created']);
-  expect(storedIds('customers')).toEqual(['avatar_url', 'last_name', 'id', 'first_name', 'email', 'billing', 'shipping', 'date_created_gmt']);
+  expect(storedIds('customers')).toEqual(['avatar_url', 'last_name', 'id', 'first_name', 'email', 'role', 'username', 'billing', 'shipping', 'date_created_gmt', 'date_modified_gmt']);
 });
 
 test('normalizeAreaColumns keeps the stored order and puts a missing column after its default neighbour', () => {

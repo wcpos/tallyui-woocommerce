@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, editCustomersBlockedReason, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -107,6 +107,13 @@ test('explains unknown and denied creation, and leaves permitted creation unbloc
   expect(CREATE_CUSTOMERS_DENIED).toBe("You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.");
   expect(createCustomersBlockedReason({ known: true, granted: [] })).toBe(CREATE_CUSTOMERS_DENIED);
   expect(createCustomersBlockedReason({ known: true, granted: ['create_customers'] })).toBeUndefined();
+});
+
+test('explains unknown and denied customer editing, and leaves permitted editing unblocked', () => {
+  expect(editCustomersBlockedReason({ known: false, reason: 'Unavailable' })).toBe('Unavailable');
+  expect(editCustomersBlockedReason({ known: true, granted: ['create_customers'] }))
+    .toBe("You don't have permission to edit customers. An administrator can grant it in WP Admin > POS > Settings > Access.");
+  expect(editCustomersBlockedReason({ known: true, granted: ['edit_users'] })).toBeUndefined();
 });
 
 test("the demo store says its cashier can't create customers; every other store keeps v2's line", () => {
