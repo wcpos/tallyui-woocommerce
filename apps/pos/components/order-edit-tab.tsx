@@ -127,6 +127,7 @@ export function OrderEditTab({ connector, context, customers, order, storageDegr
         : addressReason) };
     return <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       <OrderEditForm note={counted('note', edit.form.note)} onUnsavedChange={setUnsaved} countries={WOO_COUNTRY_OPTIONS_OR_NONE} statesFor={wooStatesFor}
+        shippingFollowsBilling
         billingAddress={addressReason === null
           ? counted('billingAddress', billingAddress && { ...billingAddress, showEmail: true }) // Empty too: it can be added, and a kept one seen.
           : billingAddress && { ...billingAddress, onSave: undefined, reason: billingAddress.reason ?? addressReason }}

@@ -37,7 +37,7 @@ export async function openOrderStore(
     });
     guardTenderVoids(db.tender_voids);
     await ensureRegister(db.register_sessions, REGISTER_ID);
-    await applyTenderVoids(db.drafts, db.tender_voids, orders);
+    await applyTenderVoids(db.drafts, db.tender_voids, orders, db.collections);
     return { orders, close: trackOpen(async () => {
       try { await orders.database.close(); } finally { release(); }
     }) };
