@@ -74,7 +74,7 @@ const store: StoreOrder[] = ['901', '902'].map((id, i) => ({
   lines: [], fees: [], shipping: [], coupons: [], taxLines: [], refunds: [], payments: [],
   discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, totalMinor: 0,
 }));
-const orderWidths = [160, 110, 125, 130, null, 140, 150, 155, null];
+const orderWidths = [160, 110, 125, 200, null, 130, null, 140, 150, 155, null];
 
 async function widenOrderNumber() {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
@@ -129,13 +129,14 @@ test('Orders keeps class widths until resized, then aligns all rows and placehol
   const view = render(<OrdersTable local={[]} store={store} onOpen={onOpen} />);
   measure(orderWidths);
   expectWidths(/^history-row-/, orderWidths.map(() => null));
+  expect(screen.queryByTestId('orders-resize-customer_note')).toBeNull();
   expect(screen.queryByTestId('orders-resize-created_via')).toBeNull();
   expect(screen.queryByTestId('orders-resize-total')).toBeNull();
   const heads = screen.getAllByRole('columnheader');
-  for (const i of [4, 7, 8]) expect(within(heads[i]).queryByRole('separator')).toBeNull();
+  for (const i of [4, 6, 9, 10]) expect(within(heads[i]).queryByRole('separator')).toBeNull();
 
   widen('orders-resize-number', 'Order Number');
-  const resized = [160, 126, 125, 130, null, 140, 150, 'flex', null] as const;
+  const resized = [160, 126, 125, 200, null, 130, null, 140, 150, 'flex', null] as const;
   expectWidths(/^history-row-/, resized);
   view.rerender(<OrdersTable local={[]} store={[]} placeholder onOpen={onOpen} />);
   expectWidths(/^orders-skeleton-row-/, resized);
