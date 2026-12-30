@@ -67,7 +67,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function renderSale(props: Pick<SaleScreenProps, 'storeSettings' | 'capabilities' | 'defaultCustomer' | 'onOpenTaxSettings' | 'customers'>) {
+function renderSale(props: Pick<SaleScreenProps, 'storeSettings' | 'capabilities' | 'defaultCustomer' | 'onOpenTaxSettings' | 'customers' | 'storeTax'>) {
   render(<><SaleScreen {...saleProps} onOpenTaxSettings={onOpenTaxSettings} {...props} /><PortalHost /></>);
 }
 
@@ -128,6 +128,35 @@ test("the cart's tax row follows the customer's rate name", () => {
   const footer = within(screen.getByTestId('cart-footer'));
   expect(footer.getByText('VAT')).toBeTruthy();
   expect(footer.queryByText('CA Tax')).toBeNull();
+});
+
+// Row 83: WooCommerce's "Display tax totals". Espresso 3.00; added on top, CA 10% = 0.30 and District 5% = 0.15.
+const caTax = { id: 1, code: 'US-CA-CA TAX-1', label: 'CA Tax', rate: '10.0000', priority: 1, compound: false, shipping: true };
+const twoRates: StoreSettings = {
+  ...noTaxSettings, taxBasedOn: 'base', baseTaxAddress: taxed.baseTaxAddress, taxRatesPpm: { default: 150000 },
+  taxRates: { standard: [caTax, { ...caTax, id: 3, code: 'US-CA-DISTRICT-1', label: 'District', rate: '5.0000' }] },
+};
+// 3.00 with 10% inside it: 3.00 - 3.00 / 1.1 = 0.27.
+const inclusiveRate: StoreSettings = {
+  ...twoRates, pricesIncludeTax: true, taxRatesPpm: { default: 100000 }, taxRates: { standard: [caTax] },
+};
+const itemizedRows = [['CA Tax', 'Excluding tax', '$0.30'], ['District', 'Excluding tax', '$0.15']];
+test.each<{ name: string; storeTax: SaleScreenProps['storeTax']; storeSettings: StoreSettings; rows: string[][]; total: string }>([
+  { name: 'single', storeTax: { taxTotalDisplay: 'single' }, storeSettings: twoRates, rows: [['Total Tax', 'Excluding tax', '$0.45']], total: '$3.45' },
+  { name: 'itemized', storeTax: { taxTotalDisplay: 'itemized' }, storeSettings: twoRates, rows: itemizedRows, total: '$3.45' },
+  { name: 'no storeTax', storeTax: undefined, storeSettings: twoRates, rows: itemizedRows, total: '$3.45' },
+  { name: 'storeTax without the key', storeTax: {}, storeSettings: twoRates, rows: itemizedRows, total: '$3.45' },
+  { name: 'single, prices include tax', storeTax: { taxTotalDisplay: 'single' }, storeSettings: inclusiveRate,
+    rows: [['Total Tax', 'Including tax', '$0.27']], total: '$3.00' },
+  { name: 'single, taxes off', storeTax: { taxTotalDisplay: 'single' }, storeSettings: noTaxSettings, rows: [], total: '$3.00' },
+])("the cart's tax rows follow the store's tax total display: $name", ({ storeTax, storeSettings, rows, total }) => {
+  renderSale({ storeSettings, storeTax });
+  fireEvent.click(screen.getByText('Espresso'));
+  const footer = within(screen.getByTestId('cart-footer'));
+  const shown = ['Total Tax', 'CA Tax', 'District'].flatMap(label => footer.queryAllByText(label));
+  // Each label's own row: the label, the tag beside it and the amount.
+  expect(shown.map(label => label.closest('[data-testid^="cart-total-tax-"]')?.textContent)).toEqual(rows.map(row => row.join('')));
+  expect(screen.getByTestId('cart-checkout').textContent).toBe(`Checkout ${total}`);
 });
 
 test("the till's panel links to Settings › Tax and lists View all tax rates", () => {
