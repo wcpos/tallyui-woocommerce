@@ -53,6 +53,12 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   // Counts every ask to leave the till (a switch, adding a cashier, signing in again, signing out): only the latest ask may still happen.
   // The till's refusal answers every ask, an overtaken one too: the later ask may end without an answer.
   const leaveAsked = useRef(0);
+  // Another tab has the till, and with it the stored session: whatever was still waiting here writes nothing.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
   const updateSession = useCallback((next: Session | null) => {
     current.current = next;
     setSession(next);
@@ -112,7 +118,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     if (!active) return null;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
-    if (asked !== leaveAsked.current) return null;
+    if (gone.current || asked !== leaveAsked.current) return null;
     const site = active.site;
     const state = newState();
     try {
@@ -128,7 +134,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     if (!active) return null;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
-    if (asked !== leaveAsked.current) return null;
+    if (gone.current || asked !== leaveAsked.current) return null;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site: active.site, mode: 'reauth' }));
@@ -176,7 +182,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     // The same cashier, not the same session object: the background refresh replaces that.
     const askerActive = () => current.current?.site.home === active.site.home
       && current.current.tokens.user.uuid === active.tokens.user.uuid;
-    const outdated = () => asked !== leaveAsked.current || !askerActive() || !saved();
+    const outdated = () => gone.current || asked !== leaveAsked.current || !askerActive() || !saved();
     let next;
     try {
       next = { ...(await refreshSession(target)), signedInAt: Date.now() };
@@ -220,6 +226,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     const target = (loadCashiers()[home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
     if (!target) throw new Error('No such cashier');
     const next = { ...(await refreshSession(target)), signedInAt: Date.now() };
+    if (gone.current) return;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -257,7 +264,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     const asked = ++leaveAsked.current;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
-    if (asked === leaveAsked.current) signOut();
+    if (!gone.current && asked === leaveAsked.current) signOut();
     return null;
   }
 
