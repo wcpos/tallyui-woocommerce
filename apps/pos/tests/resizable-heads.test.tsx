@@ -57,6 +57,9 @@ function expectWidths(rows: RegExp, widths: readonly (number | null | 'flex')[])
       } else {
         expect(style.width).toBe(`${width}px`);
         expect(style.flexBasis).toBe(`${width}px`);
+        // Shrinks below 64 px, so a narrow table keeps its right edge in view.
+        expect(style.flexShrink).toBe('1');
+        expect(style.minWidth).toBe('0px');
       }
     });
   }
@@ -140,6 +143,15 @@ test('Orders keeps class widths until resized, then aligns all rows and placehol
   expectWidths(/^history-row-/, resized);
   view.rerender(<OrdersTable local={[]} store={[]} placeholder onOpen={onOpen} />);
   expectWidths(/^orders-skeleton-row-/, resized);
+});
+
+test('Orders still stops narrowing a column at 64 px', () => {
+  render(<OrdersTable local={[]} store={store} onOpen={vi.fn()} />);
+  measure(orderWidths.map((width, i) => i === 1 ? 70 : width));
+  for (let press = 0; press < 2; press++) {
+    fireEvent.keyDown(screen.getByTestId('orders-resize-number'), { key: 'ArrowLeft' });
+    expect(screen.getByTestId('orders-head-number').style.width).toBe('64px');
+  }
 });
 
 test('Orders keeps the changed width when another column is hidden', () => {
