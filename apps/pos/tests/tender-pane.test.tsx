@@ -674,12 +674,15 @@ test('an error that stands while the first save runs does not offer Try again', 
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
 }, 20_000);
 
-/** The other layout (phone below 900): it draws the pane in another place, so the pane is mounted anew. */
+/** Crosses the width limit (phone below 900, which alone has the tab bar): the pane keeps its place and its state (#907). */
 function changeLayout(width: number) {
   const old = screen.getByTestId('checkout-tender');
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  const phone = width < 900;
+  expect(screen.queryByTestId('pos-tab-cart') !== null).toBe(!phone);
   redraw();
-  expect(screen.getByTestId('checkout-tender')).not.toBe(old);
+  expect(screen.queryByTestId('pos-tab-cart') !== null).toBe(phone);
+  expect(screen.getByTestId('checkout-tender')).toBe(old);
 }
 function showsTenDollarsCash() {
   expect(text('checkout-entry-hint')).toBe('Change $7.00');
