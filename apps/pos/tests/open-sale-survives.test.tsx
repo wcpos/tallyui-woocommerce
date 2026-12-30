@@ -1141,7 +1141,6 @@ test('#932 T1: a cancelled $4 whose draft was not saved stays cancelled after a 
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
   await takeLeg(2000);
-  fireEvent.click(await screen.findByTestId('tender-complete'));
   await receipt();
   const payments = [{ method: 'cash', amountMinor: 1000, tenderedMinor: 2000, changeMinor: 1000 }];
   expect(await orders().find().exec()).toMatchObject([{ totalMinor: 1000, payments }]);
