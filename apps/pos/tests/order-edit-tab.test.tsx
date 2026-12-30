@@ -295,6 +295,10 @@ const NOT_READ = 'Saved, but this order could not be read again. What you see ma
 type AddressRow = 'billing' | 'shipping';
 const field = (row: AddressRow, part: string) => screen.getByTestId(`order-edit-form-${row}-fields-${part}`) as HTMLInputElement;
 const type = (row: AddressRow, part: string, value: string) => fireEvent.change(field(row, part), { target: { value } });
+function pick(row: AddressRow, part: 'country' | 'state', value: string) {
+  fireEvent.click(field(row, part));
+  fireEvent.click(screen.getByTestId(`order-edit-form-${row}-fields-${part}-${value}`));
+}
 const saveOf = (row: AddressRow) => screen.getByTestId(`order-edit-form-${row}-save`);
 const pressSaveOf = (row: AddressRow) => act(async () => { fireEvent.click(saveOf(row)); });
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -332,11 +336,57 @@ test('a pending order the store calculated again shows its new total in the shee
   getOrders.mockResolvedValue([{ ...pending, taxMinor: 120, totalMinor: 720 }]);
   await openAddresses(pending);
   expect(text('history-901-total')).toContain('$6.00');
-  type('billing', 'country', 'FR');
+  pick('billing', 'country', 'FR');
   await pressSaveOf('billing');
   expect(text('order-modal-total-tax')).toBe('Tax$1.20');
   expect(text('order-modal-total-total')).toBe('Total$7.20');
   expect(text('history-901-total')).toContain('$7.20');
+});
+
+type Address = NonNullable<OrderEditSnapshot['billingAddress']>;
+const { country: _country, ...noCountry } = billing;
+test.each<[string, AddressRow, Address, ['country' | 'state', string][], Address]>([
+  ['another country is picked', 'billing', billing, [['country', 'FR']], { ...billing, country: 'FR' }],
+  ['another country drops the state it does not have', 'billing', { ...billing, country: 'US', state: 'CA' },
+    [['country', 'CA']], { ...billing, country: 'CA' }],
+  ['a country and then its state are picked', 'shipping', shipping, [['country', 'US'], ['state', 'CA']],
+    { ...shipping, country: 'US', state: 'CA' }],
+  ['No country empties the country', 'billing', billing, [['country', '']], noCountry],
+])('157p %s', async (_, row, from, picks, to) => {
+  const name = row === 'billing' ? 'billingAddress' : 'shippingAddress';
+  read.mockResolvedValue({ ...snapshot, [name]: from });
+  willSave({ [name]: to });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  for (const [part, value] of picks) pick(row, part, value);
+  await pressSaveOf(row);
+  // Strict: a key left as undefined is not a key left out.
+  expect(updates()).toStrictEqual([{ field: name, from, to }]);
+});
+
+test('157p codes the list does not have are shown and kept', async () => {
+  const from = { ...billing, country: 'ZZ', state: 'Q1' };
+  read.mockResolvedValue({ ...snapshot, billingAddress: from });
+  willSave({ billingAddress: { ...from, city: 'Paris' } });
+  await openOrder(true, ada);
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+  expect(field('billing', 'country').textContent).toBe('ZZ');
+  expect(field('billing', 'state').value).toBe('Q1');
+  type('billing', 'city', 'Paris');
+  await pressSaveOf('billing');
+  expect(updates()).toStrictEqual([{ field: 'billingAddress', from, to: { ...from, city: 'Paris' } }]);
+});
+
+test('157p offline the country list does not open', async () => {
+  const redraw = await openAddresses();
+  redraw('offline');
+  expect(field('billing', 'country').textContent).toBe('United Kingdom (UK)');
+  expect(field('billing', 'country').getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(field('billing', 'country'));
+  expect(screen.queryByTestId('order-edit-form-billing-fields-country-FR')).toBeNull();
+  redraw();
+  fireEvent.click(field('billing', 'country'));
+  expect(screen.getByTestId('order-edit-form-billing-fields-country-FR')).toBeTruthy();
 });
 
 test('a shipping address is saved without an email', async () => {
