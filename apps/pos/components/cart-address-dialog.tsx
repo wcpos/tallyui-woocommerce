@@ -6,7 +6,7 @@ import { INFORMATIONAL_EXTRAS_ORDER_CREATE_VERSION, UNTAXED_ADDRESS_ORDER_CREATE
 import { AddressFields, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ShippingAddressFields, Text } from '@tallyui/components';
 import { PARTS } from '../lib/customers/save-sale-address';
 import { hasPayment } from '../lib/sale/use-park-and-resume';
-import { WOO_COUNTRY_OPTIONS, wooStatesFor } from '../lib/settings/woo-region-options';
+import { WOO_COUNTRY_OPTIONS_OR_NONE, wooStatesFor } from '../lib/settings/woo-region-options';
 import { CartTaxIds } from './cart-tax-ids';
 
 type Sale = ReturnType<typeof useSale>;
@@ -14,10 +14,6 @@ type Sale = ReturnType<typeof useSale>;
 /** The addresses the sale uses: the typed ones, else the customer's own. */
 export const shownAddresses = (order: Order): { billing?: CustomerAddress; shipping?: CustomerAddress } =>
   order.addresses ?? { billing: order.customer?.billing, shipping: order.customer?.shipping };
-
-// The library's picker cannot empty a picked country, and a wrong one taxes a guest's sale at the wrong rates.
-// It drops an empty country from the address itself.
-const COUNTRIES = [{ value: '', label: 'No country' }, ...WOO_COUNTRY_OPTIONS];
 
 // ShippingAddressFields' own rule for "Same as billing"; email is not compared.
 const sameAsBilling = ({ billing, shipping }: ReturnType<typeof shownAddresses>) =>
@@ -76,7 +72,7 @@ function AddressForm({ sale, orderCreate, storeCountry = '' }: { sale: Sale; ord
     else setMounts(count => count + 1);
   }
 
-  const regions = { countries: COUNTRIES, statesFor: wooStatesFor, disabled: locked !== null };
+  const regions = { countries: WOO_COUNTRY_OPTIONS_OR_NONE, statesFor: wooStatesFor, disabled: locked !== null };
   return (
     <ScrollView className="min-h-0 flex-1" contentContainerClassName="gap-6 px-1 py-1" keyboardShouldPersistTaps="handled">
       {locked ? <Text testID="cart-address-locked" className="text-muted-foreground">{locked}</Text> : null}
