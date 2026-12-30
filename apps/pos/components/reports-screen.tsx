@@ -162,8 +162,12 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const tillPeriod = storeOrders ? salesRoom(counted, roomOptions).today : room.today;
   // Store figures cover every till even when a cashier is chosen.
   const figuresName = storeOrders ? storeName : tillName;
+  // Past v2, whose tables do not say it: a scope whose figures count every status ends by naming that.
+  const statusNote = storeOrders && statusMode === 'all' ? ' · Every status' : '';
+  // The other tables are this till's sales, or refunds, whose rows are the same in both modes.
+  const tableNote = openTable === 'payments' || openTable === 'where-sold' || openTable === 'cashiers' || openTable === 'taxes' ? statusNote : '';
   // v2 `reports.panel_scope`: "{period} · {register}", on the table dialog and its printed report.
-  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}`;
+  const tableScope = `${periodName} · ${openTable === 'orders' || openTable === 'products' || openTable === 'categories' ? tillName : figuresName}${tableNote}`;
   const periodButton = <ReportsPeriod zone={zone} preset={preset ?? 'custom'} range={range} locale={locale} now={opened} onPreset={setPeriod} onCustom={setPeriod} />;
   const chips = <ReportChips cashiers={reportCashierRows} cashierId={cashierId} onCashier={setCashierId}>
     {/* v2 `SalesScopeChips`; a sale of this till has no store status, so the chip goes with the Store scope. */}
@@ -200,7 +204,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'where-sold' ? whereSoldTable(room.today, money)
     : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money })
     : openTable === 'orders' ? ordersView : null;
-  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${storeOrders && statusMode === 'all' ? ' · Every status' : ''}`;
+  const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${statusNote}`;
   // The sheet and the print both take their document from here, so they cannot differ.
   const documentOf = (shown: Closure | 'x' | 'summary', preview = false) => {
     if (shown === 'summary') return <SalesSummaryPrint storeName={storeName} scope={summaryScope} period={room.today} preview={preview}
@@ -311,7 +315,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             icon={FolderIcon} value={productCategory} defaultValue="all" onChange={setProductCategory}
             choices={[{ value: 'all', label: 'All categories' }, ...categoryChoices]} />}
           ticks={openTable === 'orders' ? { leftOut, onInclude: includeOrders } : undefined}
-          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
+          onExport={() => downloadCsv(salesTableCsv(table), `sales-${openTable}${tableNote && '-every-status'}-${range.from}-${range.to}.csv`)} />}</ListErrorBoundary>}
         <ScrollView key="sales" testID="reports-sales-room" contentContainerClassName={ROOM[gutter]}>
         <TillStrip orders={orders} currency={currency} locale={locale} resolveCashierName={resolveCashierName}
           onPrintXReport={printXReport} onReprint={openSheet} onOpenClosure={closure => setOpenClosureId(closure.id)}

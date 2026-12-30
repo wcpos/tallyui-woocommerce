@@ -2019,6 +2019,7 @@ test('This till has no status chip, and back under Store the choice still stands
 test("with every status chosen, a store read that fails keeps the till's figures and its summary scope", async () => {
   const app = await setup({ connector: storeConnector(vi.fn(async () => { throw new Error('offline'); })) });
   await choose('status', 'all');
+  expect(text('hero-chip-status')).toBe('Every status');
   await waitFor(() => expect(text('hero-store-line')).toBe("Store unreachable: this till's sales only"));
   await payCash();
   await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
@@ -2032,6 +2033,63 @@ test('the summary names every status at the end of its scope, and nothing more i
   await choose('status', 'all');
   await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
   expect(await summaryLine()).toBe(`Today · ${stores[0].name} · Everyone · Every status`);
+}, 20_000);
+
+/** Opens each card's table, exports it, and returns the scope line and the file name, its days checked and written <day>. */
+async function tableNames(ids: string[]) {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:status-test');
+    static revokeObjectURL = vi.fn();
+  });
+  const anchors: HTMLAnchorElement[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { anchors.push(this); });
+  const names: (string | null)[][] = [];
+  for (const id of ids) {
+    const table = await openCardTable(`card-${id}-open`);
+    fireEvent.click(screen.getByTestId('sales-table-export'));
+    names.push([text('sales-table-scope'), anchors[names.length].download.replace(/(\d{4}-\d{2}-\d{2})-\1\.csv$/, '<day>-<day>.csv')]);
+    await table.close();
+  }
+  return names;
+}
+
+test('with every status chosen, the tables that count it say so in their scope and file name, and the others do not', async () => {
+  const app = await setup({ connector: storeConnector(statusRead()) });
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$13.00'));
+  const store = `Today · ${stores[0].name}`;
+  expect(await tableNames(['payments'])).toEqual([[store, 'sales-payments-<day>-<day>.csv']]);
+  await choose('status', 'all');
+  await waitFor(() => expect(text('hero-total')).toBe('$43.00'));
+  expect(text('hero-chip-status')).toBe('Every status');
+  expect(await tableNames(['products', 'refunds'])).toEqual([
+    [`Today · ${app.register.registerName}`, 'sales-products-<day>-<day>.csv'],
+    [store, 'sales-refunds-<day>-<day>.csv'],
+  ]);
+  const counting = ['payments', 'where-sold', 'cashiers', 'taxes'];
+  expect(await tableNames(counting)).toEqual(counting.map(id => [`${store} · Every status`, `sales-${id}-every-status-<day>-<day>.csv`]));
+}, 20_000);
+
+test('with every status chosen, a store read that fails leaves the payments table its till scope and file name', async () => {
+  const app = await setup({ connector: storeConnector(vi.fn(async () => { throw new Error('offline'); })) });
+  await choose('status', 'all');
+  expect(text('hero-chip-status')).toBe('Every status');
+  await waitFor(() => expect(text('hero-store-line')).toBe("Store unreachable: this till's sales only"));
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
+  expect(await tableNames(['payments'])).toEqual([[`Today · ${app.register.registerName}`, 'sales-payments-<day>-<day>.csv']]);
+}, 20_000);
+
+test('with every status chosen, the printed payments table carries the scope line of its dialog', async () => {
+  await setup({ connector: storeConnector(statusRead()) });
+  await choose('status', 'all');
+  await waitFor(() => expect(text('hero-total')).toBe('$40.00'));
+  expect(text('hero-chip-status')).toBe('Every status');
+  fireEvent.click(screen.getByTestId('card-payments-open'));
+  await screen.findByTestId('sales-table');
+  const line = `Today · ${stores[0].name} · Every status`;
+  expect(text('sales-table-scope')).toBe(line);
+  expect((await printTable()).text).toContain(line);
 }, 20_000);
 
 test("every status counts yesterday's pending order in the comparison too", async () => {
