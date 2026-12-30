@@ -266,7 +266,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 |---|---|---|---|---|---|---|---|
 | 142 | Orders are on the device | core/orders/index.tsx (local collection) | W/components/orders-screen.tsx | PARTIAL | behaviour | L | Fetched online a page at a time; offline shows only this device's unsent sales |
 | 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Nine columns; no billing, shipping, note, modified or completed date (the connector does not carry them), register or receipt |
-| 144 | Sort by column | 9 sortable fields | orders-table.tsx | MISSING | behaviour | M | Fixed date-descending |
+| 144 | Sort by column | 9 sortable fields | W/components/orders-table.tsx; W/lib/orders/order-days.ts | MATCH | behaviour | M | The six columns v2 sorts by; the store itself can repeat or skip orders by total and customer, the list then says so |
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |
 | 147 | Search and scan | orders/index.tsx | orders-screen.tsx | MATCH | – | – | |
