@@ -46,3 +46,24 @@ test('a reset that fails still reloads', async () => {
   expect(reload).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('App')).toBeNull();
 });
+
+test('the till stays in this tab from the reset until the page load', async () => {
+  // A module of its own: the hold is never released.
+  vi.resetModules();
+  const { heldFor } = await import('../lib/till-hold');
+  const { LocalDataResetGate: Gate } = await import('../components/local-data-reset-gate');
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => { resolve = done; });
+  const reload = vi.fn();
+  const { unmount } = render(<Gate reset={() => pending} reload={reload}><span>App</span></Gate>);
+  expect(heldFor()).toBeUndefined();
+  unmount();
+  localStorage.setItem(LOCAL_DATA_RESET_KEY, '1');
+  const reset = vi.fn(() => { expect(heldFor()).toBe('reset'); return pending; });
+  render(<Gate reset={reset} reload={reload}><span>App</span></Gate>);
+  expect(reset).toHaveBeenCalledTimes(1);
+  expect(heldFor()).toBe('reset');
+  await act(async () => { resolve(); await pending; });
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(heldFor()).toBe('reset');
+});

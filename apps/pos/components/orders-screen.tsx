@@ -12,12 +12,15 @@ import type { CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
-import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
+import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, storeOrderSort, toHistoryRow, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
+import { DEFAULT_ORDERS_SORT, sortableOrderFields, type OrdersSort } from '../lib/orders/order-days';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { refreshBuyer } from '../lib/orders/store-buyer';
 import { useStoreBuyer } from '../lib/orders/use-store-buyer';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
+import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { useSearchTerm } from '../lib/search-term';
+import { nextSort } from '../lib/table-sort';
 import { ORDERS_COLUMNS, OrdersTable, useOrdersResize } from './orders-table';
 import { AreaDisplayOptions } from './area-display-options';
 import { EmptyState } from './empty-state';
@@ -92,6 +95,15 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
+  const [list, setList] = useState<number>(); // The request that asked for the first page.
+  // A later page repeated an order or changed the total: the list may have skipped one, and no count tells.
+  const [unsure, setUnsure] = useState(false);
+  const [sort, setSort] = useState(() => loadAreaSort('orders', sortableOrderFields(history?.sorts ?? []), DEFAULT_ORDERS_SORT));
+  const byDate = sort.field === 'date_created_gmt';
+  // This till's sales seen unsynced since page 1 was asked for: the store's list may not know them, so they stay at the top.
+  const [early, setEarly] = useState<ReadonlySet<string>>(new Set());
+  const unsynced = outbox.enabled ? outbox.recent.filter(order => order.syncStatus !== 'applied' && !early.has(order.id)) : [];
+  if (unsynced.length > 0) setEarly(new Set([...early, ...unsynced.map(order => order.id)]));
   const [loading, setLoading] = useState(history !== null);
   const [failed, setFailed] = useState(false);
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; config: ReceiptConfig; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
@@ -151,11 +163,16 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       setHasMore(false);
       setTotal(null);
       setPage(0);
+      setList(mine);
+      setUnsure(false);
+      setEarly(new Set());
     }
     setLoading(true);
     setFailed(false);
     try {
-      const result = await (fields.length > 0 ? history!.list(nextPage, query || undefined, orderFiltersQuery(value, timezone))
+      const filters = fields.length > 0 ? orderFiltersQuery(value, timezone) : undefined;
+      const result = await (!byDate || sort.direction !== DEFAULT_ORDERS_SORT.direction ? history!.list(nextPage, query || undefined, filters, storeOrderSort(sort))
+        : filters ? history!.list(nextPage, query || undefined, filters)
         : query ? history!.list(nextPage, query) : history!.list(nextPage));
       if (mine !== request.current) return;
       setOrders(current => [...result.orders.reduce(
@@ -163,6 +180,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
         new Map(current.map(order => [order.id, order]))).values()]);
       setHasMore(result.hasMore);
       setTotal(result.total ?? null);
+      if (nextPage > 1 && ((result.total ?? null) !== total || result.orders.some(({ id }) => orders.some(order => order.id === id)))) setUnsure(true);
       setPage(nextPage);
     } catch {
       if (mine !== request.current) return;
@@ -174,7 +192,12 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   useEffect(() => {
     if (outbox.enabled && history) void loadPage(1, search);
-  }, [outbox.enabled, history, search, value, value.dateRange && timezone]);
+  }, [outbox.enabled, history, search, value, value.dateRange && timezone, sort]);
+
+  function sortBy(next: OrdersSort) {
+    setSort(next);
+    saveAreaSort('orders', next);
+  }
 
   function scan(code: string) { if (outbox.enabled && opened === null && viewing === null) set(code); }
   // Orders keeps the claim while a receipt or detail is open, so the till underneath does not ring the scan up.
@@ -221,15 +244,27 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     else setViewing(null);
   }
 
-  const local = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, timezone)) : [];
+  const own = outbox.enabled ? outbox.recent.filter(order => matchesOrderSearch(order, search) && matchesOrderFilters(order, value, cashierId, timezone)) : [];
+  // In a sort other than by date a synced sale stands at its own place in the store's list, perhaps on a page not loaded
+  // yet. Only that list's end tells that the store did not bring it. Offline every sale of this till stands at the top.
+  const atTop = (order: PosOrder) => byDate || (failed && page === 0) || order.syncStatus !== 'applied' || early.has(order.id);
+  const local = own.filter(atTop);
+  const ended = !byDate && page > 0 && !hasMore && !loading && !failed;
+  const last = ended ? own.filter(order => !atTop(order)) : [];
   const filtered = (['status', 'customerId', 'cashierId', 'registerId', 'paymentMethod', 'storeId', 'createdVia'] as const)
     .some(key => value[key] !== initial[key]) || value.dateRange?.from !== initial.dateRange?.from || value.dateRange?.to !== initial.dateRange?.to;
+  // The store has no second sort key, so among equal values its pages repeat some orders and leave others out.
+  const incomplete = ended && (unsure || (total !== null && orders.length < total));
   const footer = history ? <>
     {/* v2's list footer (data-table/list-footer.tsx): a centred Loader under the last row while a page loads. */}
     {loading && page > 0 && <View testID="orders-page-spinner" className="items-center justify-center bg-card p-2"><Loader /></View>}
     {failed && <>
       <Text>Store orders couldn't be loaded.</Text>
       <Button testID="orders-history-retry" disabled={loading} onPress={() => { void loadPage(page + 1, search); }}><Text>Try again</Text></Button>
+    </>}
+    {incomplete && <>
+      <Text testID="orders-sort-left-out">Some orders may be missing from this sort.</Text>
+      <Button testID="orders-sort-by-date" onPress={() => sortBy(DEFAULT_ORDERS_SORT)}><Text>Sort by date</Text></Button>
     </>}
   </> : undefined;
   return (
@@ -276,16 +311,18 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
               localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
-          : local.length === 0 && orders.length === 0 && !failed && !loading
+          : local.length === 0 && last.length === 0 && orders.length === 0 && !failed && !loading && !incomplete && !hasMore
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />
               : <EmptyState kind="empty" title="No orders yet" description="Sales you take will appear here." />
             // `loading` is in the key: a new search or filter tries the list again when its answer arrives.
-            : <ListErrorBoundary resetKey={`${search}:${loading}`}>{() => <OrdersTable local={local} store={orders} footer={footer} active={loading} total={total}
+            : <ListErrorBoundary resetKey={`${search}:${loading}`}>{() => <OrdersTable local={local} store={orders} last={last} footer={footer} active={loading} total={total}
               placeholder={loading && local.length === 0 && orders.length === 0}
               // v2's guard (useGuardedExtendLimit): none while a page loads, when exhausted, or after a failure until Try again.
               onEndReached={() => { if (hasMore && !loading && !failed) void loadPage(page + 1, search); }}
+              list={list}
               resize={resize}
+              sort={sort} sorts={history?.sorts} onSort={field => sortBy(nextSort(sort, field))}
               showPayment={areaDisplayShown(columns, 'total', 'payment_method')}
               onSync={history ? () => { void loadPage(1, search); } : undefined}
               // v2's cell taps (status-filter-cell.tsx:29, order/customer.tsx:39) set the bar's filter, so only where it shows.

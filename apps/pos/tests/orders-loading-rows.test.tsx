@@ -1,7 +1,8 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope, StoreOrder, StoreOrderPage } from '@tallyui/core';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionProvider } from '../lib/auth/session-context';
@@ -56,12 +57,12 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function setup(list: OrderHistorySource['list']) {
+async function setup(list: OrderHistorySource['list'], sorts?: OrderHistorySource['sorts']) {
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send: async batch => ({ kind: 'results', results: batch.map(applied) }) })} storage={getRxStorageMemory()}>
         <OrderStoreReady />
-        <OrdersScreen onBack={() => {}} history={{ list }} storeName={stores[0].name} cashierName="Paul" />
+        <OrdersScreen onBack={() => {}} history={{ list, sorts }} storeName={stores[0].name} cashierName="Paul" />
       </OutboxProvider>
     </SessionProvider>,
   );
@@ -120,4 +121,24 @@ test('a later page loading keeps the spinner and shows no placeholder rows', asy
   expect(list.mock.calls).toEqual([[1], [2]]);
   expect(skeletonRows()).toHaveLength(0);
   expect(screen.queryByTestId('orders-loading')).toBeNull();
+});
+
+test('a pressed sort head keeps its element and the focus while the list loads and after', async () => {
+  let resolve!: (page: StoreOrderPage) => void;
+  const list = vi.fn<OrderHistorySource['list']>()
+    .mockResolvedValueOnce({ orders: [storeOrder], hasMore: false })
+    .mockReturnValueOnce(new Promise<StoreOrderPage>(r => { resolve = r; }));
+  await setup(list, createWooCommerceConnector().orderSorts);
+  await screen.findByTestId('history-row-901');
+  const head = screen.getByTestId('data-table-header-total');
+  act(() => { head.focus(); });
+  expect(document.activeElement).toBe(head);
+  fireEvent.click(head);
+  expect(skeletonRows(within(screen.getByTestId('orders-loading')))).toHaveLength(5);
+  expect(head.isConnected).toBe(true);
+  expect(document.activeElement).toBe(head);
+  await act(async () => { resolve({ orders: [storeOrder], hasMore: false }); });
+  expect(screen.getByTestId('history-row-901')).not.toBeNull();
+  expect(screen.queryByTestId('orders-loading')).toBeNull();
+  expect(document.activeElement).toBe(head);
 });

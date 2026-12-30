@@ -17,6 +17,7 @@ import stores from './fixtures/stores.json';
 import { takeLeg } from './tender-helpers';
 import { classesOf } from './classes-of';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { heldFor } from '../lib/till-hold';
 
 let orders: (ReturnType<typeof useOutbox> & { enabled: true })['orders'];
 let send: ReturnType<typeof vi.fn<CommandTransport<OrderCreateEnvelope>['send']>>;
@@ -101,6 +102,34 @@ test('Cancel payments lists cash and card legs, then returns to the cart with no
   expect(screen.getAllByTestId(/^checkout-leg-/)).toHaveLength(2);
   expect(screen.getAllByTestId(/^checkout-status-leg-/).map(badge => badge.textContent)).toEqual(['Voided', 'Voided']);
   expect(send).not.toHaveBeenCalled();
+}, 20_000);
+
+/** Cancels every payment taken and waits for the cart. */
+async function cancelAll() {
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  fireEvent.click(screen.getByTestId('checkout-cancel-confirm'));
+  await waitFor(() => expect(screen.queryByTestId('cancel-payment')).toBeNull());
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+}
+
+test('Cancelled payments stay on the order as voided and do not keep the till in this tab', async () => {
+  await takeLeg(200);
+  await takeLeg(200);
+  expect(heldFor()).toBe('payment');
+  await cancelAll();
+  expect(heldFor()).toBeUndefined();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect(screen.getAllByTestId(/^checkout-status-leg-/).map(badge => badge.textContent)).toEqual(['Voided', 'Voided']);
+}, 20_000);
+
+test('A new payment after cancelled ones keeps the till in this tab', async () => {
+  await takeLeg(200);
+  await takeLeg(200);
+  await cancelAll();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(300);
+  expect(screen.getByTestId('checkout-ledger-totals').textContent).toContain('Paid$3.00');
+  expect(heldFor()).toBe('payment');
 }, 20_000);
 
 test('The X with no leg goes straight to the cart', async () => {

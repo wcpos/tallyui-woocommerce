@@ -107,7 +107,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 26 | Plugin-too-old gate | core/compat-gate.tsx, upgrade-required.tsx | W/components/upgrade-required.tsx | MATCH | behaviour | M | Checked when the till cannot start; the minimum is 1.10, not v2's 2.0 |
 | 27 | Root error screen with reset and unsent count | root error | W/components/root-error-screen.tsx | MATCH | behaviour | M | Try again remounts; reset counts unsent and asks first (v2 root-error.tsx) |
 | 28 | Per-route error boundaries | per-route | W/app/catalogue.tsx:18 | MATCH | behaviour | S | The till, Products, Coupons, Customers, Orders and Reports have the route error screen. The four lists also have the inline bar around the list and any filter row; on Reports the hero, each card, an open table and the closures list each have their own. Settings and Store health pages have the inline bar. Not caught inline, on purpose: a damaged order in the figures above the markup shows the route error screen. |
-| 29 | Till open in another tab: take over | live tab gate | W/lib/storage-start-failure.ts:9 | PARTIAL | behaviour | S | "Close it, then reload"; no take-over |
+| 29 | Till open in another tab: take over | live tab gate | W/components/live-tab-gate.tsx | MATCH | behaviour | S | One tab has the till; a second one shows "Take over here" and the first one parks. Beyond v2: the till is not handed over during a payment, and the waiting tab says why it waits. Limits: a tab whose request for the payment lock is refused can be called silent (#934); two tabs that ask at the same moment can both give up, and the first one keeps the till (#935). |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
 | 31 | Sync button: long press clears and re-syncs | core/components sync-button.tsx | W/components/table-surface.tsx | PARTIAL | behaviour | S | Long press opens Sync and Clear and Refresh on the till, Products and Coupons (#674). Orders and Customers are tap only; both are read online here, so there is no local copy to clear yet |
 | 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Conflicted, Attention or Registers panels |
@@ -266,7 +266,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 |---|---|---|---|---|---|---|---|
 | 142 | Orders are on the device | core/orders/index.tsx (local collection) | W/components/orders-screen.tsx | PARTIAL | behaviour | L | Fetched online a page at a time; offline shows only this device's unsent sales |
 | 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Nine columns; no billing, shipping, note, modified or completed date (the connector does not carry them), register or receipt |
-| 144 | Sort by column | 9 sortable fields | orders-table.tsx | MISSING | behaviour | M | Fixed date-descending |
+| 144 | Sort by column | 9 sortable fields | W/components/orders-table.tsx; W/lib/orders/order-days.ts | MATCH | behaviour | M | The six columns v2 sorts by; the store itself can repeat or skip orders by total and customer, the list then says so |
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |
 | 147 | Search and scan | orders/index.tsx | orders-screen.tsx | MATCH | – | – | |

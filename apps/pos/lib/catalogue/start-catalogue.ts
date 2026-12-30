@@ -16,7 +16,7 @@ import {
 import {
   addPrinterProfileCollection, addScannerProfileCollection, type PrinterProfileCollection, type ScannerProfileCollection,
 } from '@tallyui/pos';
-import { appStorage } from '../app-storage';
+import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
 import { fetchCashierCapabilities, fetchPermissionRegistry, type CashierCapabilities } from '../auth/capabilities';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
@@ -287,7 +287,7 @@ export async function startCatalogue(
       // The coupon check does not retry a refused sign-in, and a coupons reset waits for it.
       if (waiting.get('coupons')) couponReconcile.reconcile();
     },
-    async stop() {
+    stop: trackOpen(async () => {
       stopped = true;
       await Promise.allSettled(swaps);
       for (const pullLog of pullLogs) pullLog.unsubscribe();
@@ -299,6 +299,6 @@ export async function startCatalogue(
       await couponReplication.cancel();
       await metricsStore.stop();
       await db.close();
-    },
+    }),
   };
 }

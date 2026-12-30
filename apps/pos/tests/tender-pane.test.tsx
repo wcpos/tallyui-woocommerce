@@ -24,6 +24,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { SCAN_SETTINGS_KEY } from '../lib/scan/scan-settings';
+import { heldFor } from '../lib/till-hold';
 import { DEFAULT_SCAN_SETTINGS, WEDGE_END_OF_SCAN_MS } from '../lib/scan/wedge';
 import { takeLeg } from './tender-helpers';
 
@@ -450,6 +451,36 @@ function holdSave(): () => void {
   vi.spyOn(orders!, 'insert').mockImplementationOnce(async doc => { await gate; return insert(doc); });
   return release;
 }
+
+test('an open checkout keeps the till in this tab until the order is saved', async () => {
+  await openCart();
+  expect(heldFor()).toBeUndefined();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-keypad');
+  expect(heldFor()).toBe('payment');
+  const release = holdSave();
+  fireEvent.click(screen.getByTestId('checkout-commit'));
+  await waitFor(() => expect(text('checkout-commit')).toBe('Saving order…'));
+  expect(heldFor()).toBe('payment');
+  release();
+  expect(await screen.findByTestId('receipt-order')).not.toBeNull();
+  await waitFor(() => expect(heldFor()).toBeUndefined());
+}, 20_000);
+
+test('a part payment keeps the till in this tab', async () => {
+  await startTender('Cash', 'online-website-available', true);
+  await takeLeg(100);
+  await waitFor(() => expect(text('checkout-ledger-remaining')).toBe('$2.00'));
+  expect(heldFor()).toBe('payment');
+}, 20_000);
+
+test('a checkout closed with nothing taken lets the till go', async () => {
+  await startTender('Cash', 'online-website-available', true);
+  expect(heldFor()).toBe('payment');
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
+  expect(heldFor()).toBeUndefined();
+}, 20_000);
 
 // WCPOS v2: tender-pane.tsx:1055-1072 (the commit is `loading` while it saves) and button/index.tsx:258-266 (a Loader before
 // the label); tender-pane.tsx:120-125, 437-449 (the keypad keeps the entry it had, so its change still reads while it saves).

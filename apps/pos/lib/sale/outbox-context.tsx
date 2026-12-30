@@ -8,6 +8,7 @@ import type { Session } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { useCatalogue } from '../catalogue/catalogue-context';
 import { useIsOnline } from '../online/online-status';
+import { holdTill } from '../till-hold';
 import { openOrderStore, ordersDatabaseName } from './order-store';
 import { orderTransport, ownerToken } from './order-transport';
 import { storeVersion } from './store-version';
@@ -85,6 +86,9 @@ export function OutboxProvider({ children, transportFor, storage }: {
     getCustomLineFacts: version?.getCustomLineFacts ?? (() => latestCatalogue.current?.capabilities?.customLineFacts),
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
   });
+  // An order on its way to the store gets its answer written down before another tab takes the till.
+  const { sending } = outbox.state;
+  useEffect(() => sending ? holdTill('write') : undefined, [sending]);
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
   const value: Outbox = transport ? { ...outbox, enabled: true, openFailed, ...(!online && { offline: true }) } : { enabled: false };
   if (value.enabled && version && waiting) {
