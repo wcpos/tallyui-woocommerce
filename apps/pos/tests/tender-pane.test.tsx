@@ -1126,13 +1126,13 @@ test('multi: with only pos_card switched on, Checkout starts on cash and no tile
 const splitTiles = () => screen.queryAllByTestId(/^tender-method-(pos_cash|pos_card|cod)$/).map(tile => tile.dataset.testid);
 const splitWith = (rows: object[], orderCreate: number) => checkoutWith(rows, undefined, true, undefined, undefined, { orderCreate });
 
-test('split, order.create 6: cod is not offered, since the store would record it as Card', async () => {
+test('split, order.create 6: cod is not offered', async () => {
   await splitWith([cashRow, cardRow, cod], 6);
   await screen.findByTestId('tender-method-pos_cash');
   expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card']);
 }, 20_000);
 
-test('split, order.create 14: cod is offered, and the store is told that it was cod', async () => {
+test('split, order.create 14: cod is offered, and the order sent names cod', async () => {
   const { send } = await splitWith([cashRow, cardRow, cod], 14);
   await screen.findByTestId('tender-method-cod');
   expect(splitTiles()).toEqual(['tender-method-pos_cash', 'tender-method-pos_card', 'tender-method-cod']);
@@ -1140,6 +1140,28 @@ test('split, order.create 14: cod is offered, and the store is told that it was 
   await pressTake(true);
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', methodId: 'cod', amountMinor: 300 })]);
 }, 20_000);
+
+/** The same send again, through the app's real transport to a WCPOS 2.0.11 store whose list is `rows`: the payments it is asked to record. */
+async function postedTo(rows: object[], send: Awaited<ReturnType<typeof startTender>>) {
+  const [batch, context] = send.mock.calls[0];
+  const posted: { revision: string; payment: { amount: string } }[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = `${init?.method} ${String(input).replace(`${home}/wp-json/wcpos/v2`, '')}`;
+    if (request === 'GET /site') return Response.json({ wcpos_version: '2.0.11' });
+    if (request === 'GET /stores') return Response.json(stores);
+    if (request === 'GET /payment-methods') return Response.json({ ...forkList, methods: rows });
+    if (request === 'POST /push/orders') {
+      return Response.json({ document: { id: 410, number: '410', total: '3.00' }, currentRevision: 'r1' }, { status: 201 });
+    }
+    if (request !== 'POST /orders/410/payments') throw new Error(`unexpected fetch ${request}`);
+    const body = JSON.parse(String(init?.body));
+    posted.push(body);
+    return Response.json({ revision: `r${posted.length + 1}`, payment: { amount: body.payment.amount } }, { status: 201 });
+  });
+  expect(await orderTransport(loadSession()!, () => 'test').send(batch, context)).toEqual({ kind: 'results',
+    results: [{ id: batch[0].id, status: 'applied', serverRefs: { orderId: '410', displayId: '410', totalMinor: 300 } }] });
+  return posted;
+}
 
 // Today's behaviour, not wanted: the till drops the method id `external` and any id over 64 characters, and the
 // connector then records Card. When TallyUI#3550 is cured, rows 1 and 2 change.
@@ -1156,23 +1178,34 @@ test.each([
   expect(payments).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300, ...sent })]);
   expect('methodId' in payments[0]).toBe('methodId' in sent);
 
-  // The same send again, through the app's real transport to a WCPOS 2.0.11 store.
-  const [batch, context] = send.mock.calls[0];
-  const posted: unknown[] = [];
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = `${init?.method} ${String(input).replace(`${home}/wp-json/wcpos/v2`, '')}`;
-    if (request === 'GET /site') return Response.json({ wcpos_version: '2.0.11' });
-    if (request === 'GET /payment-methods') return Response.json({ ...forkList, methods: rows });
-    if (request === 'POST /push/orders') {
-      return Response.json({ document: { id: 410, number: '410', total: '3.00' }, currentRevision: 'r1' }, { status: 201 });
-    }
-    if (request !== 'POST /orders/410/payments') throw new Error(`unexpected fetch ${request}`);
-    posted.push(JSON.parse(String(init?.body)));
-    return Response.json({ revision: 'r2' }, { status: 201 });
-  });
-  expect(await orderTransport(loadSession()!, () => 'test').send(batch, context)).toEqual({ kind: 'results',
-    results: [{ id: batch[0].id, status: 'applied', serverRefs: { orderId: '410', displayId: '410', totalMinor: 300 } }] });
-  expect(posted).toEqual([{ revision: 'r1', payment: expect.objectContaining({ method_id, amount: '3.00' }) }]);
+  expect(await postedTo(rows, send)).toEqual([{ revision: 'r1', payment: expect.objectContaining({ method_id, amount: '3.00' }) }]);
+}, 20_000);
+
+test('split, order.create 14: with cod gone from the list before the rest is taken, the order sent and stored still names cod, and the store is asked to record pos_card', async () => {
+  const { send, change } = await splitWith([cashRow, cardRow, cod], 14);
+  fireEvent.click(await screen.findByTestId('tender-method-cod'));
+  for (const key of ['clear', '1', '0', '0']) fireEvent.click(screen.getByTestId(`tender-keypad-key-${key}`));
+  await pressTake(true);
+  change([cashRow, cardRow]);
+  const connector = createWooCommerceConnector();
+  const context = () => ({ connectorId: 'woo', baseUrl: `${home}/wp-json/wcpos/v2`, headers: {} });
+  const orders = renderHook(() => useTillPaymentMethods(connector, context));
+  await waitFor(() => expect(orders.result.current.methods.map(method => method.id)).toEqual(['pos_cash', 'pos_card']));
+  await takeLeg(200);
+  const payments = [{ method: 'external', methodId: 'cod', amountMinor: 100 }, { method: 'cash', methodId: 'pos_cash', amountMinor: 200 }];
+  expect(await sentPayments(send)).toMatchObject(payments);
+  expect(await stored()).toMatchObject([{ totalMinor: 300, payments }]);
+  // The connector reads the list at the send, and names Card for an id that is not on it.
+  expect(await postedTo([cashRow, cardRow], send)).toMatchObject([
+    { payment: { method_id: 'pos_card', amount: '1.00' } }, { payment: { method_id: 'pos_cash', amount: '2.00' } }]);
+}, 20_000);
+
+test.each([false, true])('cash above what is due stores the amount handed over and the change, split %s', async multi => {
+  await startTender('Cash', undefined, multi);
+  if (multi) await takeLeg(1000);
+  else { press('clear', ...'1000'); await pressTake(false); }
+  await screen.findByTestId('receipt-order');
+  expect(await stored()).toMatchObject([{ payments: [{ method: 'cash', amountMinor: 300, tenderedMinor: 1000, changeMinor: 700 }] }]);
 }, 20_000);
 
 test('split, order.create 6 with only cod on: a message in place of the pane, until Try again brings Card', async () => {
@@ -2271,4 +2304,17 @@ test('#876 row 12 a scan that ends while the save runs leaves $15.00 paid, and t
   release();
   expect(await sentPayments(send)).toEqual(paidFifteen);
   expect(noticed()).toBe(false);
+}, 20_000);
+
+test("split: with a part payment held the pane still waits for the store's list, and shows once it is in", async () => {
+  const { sale, answer } = await freeSplitBeforeAnswer();
+  await screen.findByTestId('tender-complete');
+  act(() => addTwelve(sale()));
+  act(() => { sale().addTender({ method: 'cash', methodId: 'pos_cash', amountMinor: 400 }); });
+  expect(sale().order).toMatchObject({ totalMinor: 1200, balanceDueMinor: 800 });
+  expect(screen.queryByTestId('tender-methods-loading')).not.toBeNull();
+  expect(screen.queryByTestId('split-tender')).toBeNull();
+  await answer();
+  expect(await screen.findByTestId('split-tender')).not.toBeNull();
+  expect(screen.queryByTestId('tender-methods-loading')).toBeNull();
 }, 20_000);
