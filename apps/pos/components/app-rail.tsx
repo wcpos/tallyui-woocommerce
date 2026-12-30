@@ -21,12 +21,11 @@ import { RAIL_FOOT, RAIL_LABEL, RAIL_TOP, railKeyForPath } from '../lib/layout/r
 import type { RailKey } from '../lib/layout/rail-routes';
 import { useUnreadLogsCount } from '../lib/logs/unread-errors';
 import { VersionAbout } from './about-dialog';
-import { SupportIcon } from './icons';
+import { ReceiptIcon, SupportIcon } from './icons';
 import { UnreadBadge } from './unread-badge';
 
 const RegisterIcon = createSvgIcon('RegisterIcon', () => <><Rect x={3} y={9} width={18} height={12} rx={2} /><Line x1={7} y1={4} x2={17} y2={4} /><Line x1={12} y1={4} x2={12} y2={9} /><Line x1={7} y1={15} x2={17} y2={15} /></>);
 const ProductsIcon = createSvgIcon('ProductsIcon', () => <><Rect x={3} y={7} width={18} height={4} rx={1} /><Path d="M5 11v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9" /><Line x1={12} y1={7} x2={12} y2={22} /><Path d="M12 7H8.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" /><Path d="M12 7h3.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" /></>);
-const ReceiptIcon = createSvgIcon('ReceiptIcon', () => <><Path d="M6 2h12v20l-3-2-3 2-3-2-3 2z" /><Line x1={9} y1={7} x2={15} y2={7} /><Line x1={9} y1={11} x2={15} y2={11} /><Line x1={9} y1={15} x2={13} y2={15} /></>);
 const CouponsIcon = createSvgIcon('CouponsIcon', () => <><Circle cx={12} cy={12} r={9} /><Line x1={9} y1={15} x2={15} y2={9} /><Circle cx={9.5} cy={9.5} r={0.5} /><Circle cx={14.5} cy={14.5} r={0.5} /></>);
 const CustomersIcon = createSvgIcon('CustomersIcon', () => <><Circle cx={9} cy={8} r={3.5} /><Path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6" /><Path d="M16 4.5a3.5 3.5 0 0 1 0 7" /><Path d="M18 14c2.5.5 4 3 4 6" /></>);
 const ReportsIcon = createSvgIcon('ReportsIcon', () => <><Line x1={4} y1={20} x2={20} y2={20} /><Rect x={5} y={11} width={3} height={6} /><Rect x={10.5} y={6} width={3} height={11} /><Rect x={16} y={9} width={3} height={8} /></>);
