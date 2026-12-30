@@ -1,4 +1,4 @@
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { addRxPlugin } from 'rxdb';
@@ -9,6 +9,7 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
+import { useStockStop } from '../components/tender-pane';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
@@ -28,6 +29,7 @@ addRxPlugin(RxDBMigrationSchemaPlugin);
 const connector = createWooCommerceConnector();
 const S = 'Only 1 available for Espresso. Go back to the cart to change it.';
 const OUT = 'Espresso out of stock. Go back to the cart to change it.';
+const VOIDED = expect.stringMatching(/^Cash\$4\.00Voided/);
 type Pane = 'single' | 'split';
 let outbox: ReturnType<typeof useOutbox>;
 let pane: Pane;
@@ -87,14 +89,18 @@ async function openCheckout(shown: Pane = 'single', { status = 'online-website-a
 }
 type App = Awaited<ReturnType<typeof openCheckout>>;
 
-/** Refused with `text`: the tender is still open, the sale holds no payment, and the button can be pressed again. */
-async function refused(app: App, text = S) {
+/** The payments on the ledger, which stands in the cart column beside both panes: each one's texts in a row. */
+const ledger = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/).map(leg => leg.textContent);
+
+/** Refused with `text`: the tender is still open, the sale holds no payment (or only `payments`), and the button can be pressed again. */
+async function refused(app: App, text = S, payments: unknown[] = []) {
   expect(stopText()).toBe(text);
   expect(screen.getByTestId('checkout-stock-stop').getAttribute('role')).toBe('alert');
   // Long enough for a payment that was let through to be stored and sent.
   await act(() => new Promise(resolve => setTimeout(resolve, 50)));
   expect(screen.getByTestId(pane === 'split' ? 'tender-keypad' : 'checkout-keypad')).not.toBeNull();
   expect(screen.queryByTestId('receipt-order')).toBeNull();
+  expect(ledger()).toEqual(payments);
   expect(await stored()).toEqual([]);
   expect(app.send).not.toHaveBeenCalled();
   expect(question()).toBeNull();
@@ -180,7 +186,6 @@ test('row 8: the split pane refuses the first payment, and takes it once the sto
   app.stock(1);
   await takeLeg(900);
   await refused(app);
-  expect(screen.queryAllByTestId(/^checkout-leg-/)).toEqual([]);
   app.stock(3);
   expect(stopText()).toBeUndefined();
   await takeLeg(900);
@@ -241,4 +246,43 @@ test('row 16: Try again after a failed save is never refused', async () => {
   await completed(app);
   const [first, again] = insert.mock.calls.map(([order]) => (order as { id: string }).id);
   expect(again).toBe(first);
+});
+
+test('row 17: a payment taken and removed again no longer counts: the next one is refused, and taken once the stock is back', async () => {
+  const app = await openCheckout('split');
+  await takeLeg(400);
+  fireEvent.click(screen.getByTestId(/^checkout-remove-leg-/));
+  await waitFor(() => expect(ledger()).toEqual([VOIDED]));
+  app.stock(1);
+  await takeLeg(900);
+  await refused(app, S, [VOIDED]);
+  app.stock(3);
+  await takeLeg(900);
+  await completed(app);
+});
+
+type Sale = Parameters<typeof useStockStop>[0];
+/** The stock check on its own, for a sale with `payments`; `held` is the library's answer for each of them. */
+const stockStop = (payments: Partial<Sale['order']['payments'][number]>[], held: boolean, stop?: string) =>
+  renderHook(() => useStockStop({ order: { payments }, tenderHeld: () => held } as unknown as Sale, stop)).result;
+const cash = { id: 'p1', method: 'cash', amountMinor: 400 } as const;
+
+test.each([
+  ['no payment', [], false, true],
+  ['a captured payment that is not held (the library\'s preset for Card)', [{ ...cash, method: 'external', status: 'captured' }], false, true],
+  ['a held captured payment', [{ ...cash, status: 'captured' }], true, false],
+  ['a voided payment', [{ ...cash, status: 'voided' }], true, true],
+  // The library holds such a payment too; not held here, so that only its status can answer.
+  ['a payment waiting on a reader', [{ ...cash, method: 'external', status: 'pending' }], false, false],
+] as const)('row 18: with %s on the sale', (_name, payments, held, refuses) => {
+  const hook = stockStop([...payments], held, S);
+  expect(hook.current.text).toBeUndefined();
+  act(() => { expect(hook.current.refuses()).toBe(refuses); });
+  expect(hook.current.text).toBe(refuses ? S : undefined);
+});
+
+test('row 19: with enough stock nothing is refused', () => {
+  const hook = stockStop([], false);
+  act(() => { expect(hook.current.refuses()).toBe(false); });
+  expect(hook.current.text).toBeUndefined();
 });
