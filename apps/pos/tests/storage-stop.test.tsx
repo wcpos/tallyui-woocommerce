@@ -8,8 +8,9 @@ import { BehaviorSubject } from 'rxjs';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import { getStorageHealth, type StorageHealth, type TallyDatabase } from '@tallyui/database';
-import type { CommandTransport } from '@tallyui/pos';
+import { TaxProvider, useSale, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { CheckoutColumn } from '../components/checkout-column';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -18,6 +19,7 @@ import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import { useStorageStop } from '../lib/storage-health';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import products from './fixtures/products.json';
@@ -104,26 +106,30 @@ const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
 const press = async (testId: string) => { fireEvent.click(screen.getByTestId(testId)); await act(async () => {}); };
 const ledger = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/);
 
-/** The till with 3 Espresso ($9.00, or free) in the cart. */
+/** The till with 3 Espresso ($9.00, or free) in the cart. The function it gives draws the same till again with the other pane. */
 async function openTill(shown: Pane, { status = 'online-website-available', price = '3.00' }: { status?: OnlineStatus; price?: string } = {}) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 900 } })) }));
   const memory = getRxStorageMemory();
-  render(<OnlineStatusContext.Provider value={{ status }}><SessionProvider><CatalogueContext.Provider value={catalogue}>
-    <OutboxProvider transportFor={() => ({ send })} storage={memory}>
+  const transportFor = () => ({ send });
+  const till = (pane: Pane) => <OnlineStatusContext.Provider value={{ status }}><SessionProvider><CatalogueContext.Provider value={catalogue}>
+    <OutboxProvider transportFor={transportFor} storage={memory}>
       <Probe />
       <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={[{ ...products[0], price, regular_price: price }]}
-        storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={shown === 'split'} />
+        storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={pane === 'split'} />
       <PortalHost />
     </OutboxProvider>
-  </CatalogueContext.Provider></SessionProvider></OnlineStatusContext.Provider>);
+  </CatalogueContext.Provider></SessionProvider></OnlineStatusContext.Provider>;
+  const { rerender } = render(till(shown));
   await screen.findByText('Order store ready');
   for (let i = 0; i < 3; i++) fireEvent.click(screen.getByTestId('product-tile-80'));
+  return (pane: Pane) => rerender(till(pane));
 }
 async function openCheckout(shown: Pane, more?: Parameters<typeof openTill>[1]) {
-  await openTill(shown, more);
+  const redraw = await openTill(shown, more);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId(shown === 'split' ? more?.price ? 'tender-complete' : 'tender-method-pos_cash' : more?.price ? 'checkout-commit' : 'checkout-method-pos_card');
+  return redraw;
 }
 /** The press was refused: the toast says why, and nothing is stored. */
 async function refused() {
@@ -306,6 +312,38 @@ test('G-20: Try again after an overdue save hides the notice again, until a limi
   await completed([['cash', 900]]);
 });
 
+/** The column on its own, drawn from the real sale once `shown`: it has started no save, and the till remembers none. */
+function LateColumn({ shown, save, onSale }: { shown: boolean; save: () => Promise<void>; onSale: (sale: ReturnType<typeof useSale>) => void }) {
+  const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 5 }, onSaleCompleted: save });
+  const storage = useStorageStop(db);
+  onSale(sale);
+  const props = { sale, storage, outbox: true, multi: false, wide: true, cancel: { cancelling: false }, offlineLegs: { ids: new Set() },
+    singleSave: { completing: false }, scanEnds: { current: null }, singleMethods: APP_PAYMENT_METHODS };
+  return shown ? <CheckoutColumn {...props as unknown as Parameters<typeof CheckoutColumn>[0]} /> : null;
+}
+
+test('N-1: a column drawn while a save it did not start runs shows no notice, and shows it once that save has failed', async () => {
+  let sale!: ReturnType<typeof useSale>;
+  let fail!: (error: Error) => void;
+  const save = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  const till = (shown: boolean) => <TaxProvider ratesPpm={{}} pricesIncludeTax={false}><LateColumn shown={shown} save={save} onSale={now => { sale = now; }} /></TaxProvider>;
+  const { rerender } = render(till(false));
+  act(() => { sale.addCustomLine({ name: 'Bag', priceMinor: 900 }); });
+  act(() => { sale.startTender('cash'); });
+  act(() => { sale.setTender({ method: 'cash', amountMinor: 900 }); });
+  act(() => { void sale.complete(); });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  storage('stalled');
+  rerender(till(true));
+  expect([sale.saving, sale.error]).toEqual([true, null]);
+  expect(screen.getByTestId('checkout-commit').textContent).toBe('Saving order…');
+  expect(notice()).toBeNull();
+  await act(async () => fail(new Error('disk full')));
+  await waitFor(() => expect(sale.error).toMatch(/disk full/));
+  expect(sale.saving).toBe(true);
+  expect(notice()).not.toBeNull();
+});
+
 test('G-17: Checkout pressed on a dead database does not open, and the cart keeps its line', async () => {
   await openTill('single');
   storage('dead');
@@ -348,4 +386,21 @@ test.each<Pane>(['single', 'split'])('G-14: the %s pane shows the notice while t
   }
   storage('ok');
   expect(notice()).toBeNull();
+});
+
+test('N-5: a payment held in the single pane: no notice over the Cancel payment question, and it is back after Keep going', async () => {
+  const redraw = await openCheckout('split');
+  await takeLeg(400);
+  await waitFor(() => expect(ledger()).toHaveLength(1));
+  // As a sale brought back at a store that takes one payment: the single pane then holds it.
+  redraw('single');
+  await screen.findByTestId('checkout-commit');
+  storage('stalled');
+  expect(notice()).not.toBeNull();
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  expect(screen.getByText('Cancel this payment?')).not.toBeNull();
+  expect(notice()).toBeNull();
+  fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
+  expect(screen.getByTestId('checkout-commit')).not.toBeNull();
+  expect(notice()).not.toBeNull();
 });
