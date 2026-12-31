@@ -1,5 +1,5 @@
 // #1008, PARITY row 7: the Reports route draws v2's sentence in place of the screen for a cashier without the reports right.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { PortalHost } from '@tallyui/primitives';
@@ -96,4 +96,22 @@ test('A-5: on a phone the Menu of the denied page leads to another area', () => 
   fireEvent.click(screen.getByTestId('reports-menu'));
   fireEvent.click(screen.getByTestId('drawer-item-orders'));
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith('reports', 'orders');
+});
+
+test('A-6: beside the rail the denied page has its title in the bar, gone when Reports opens', () => {
+  const { rerender } = open(LACKS);
+  expect(screen.getAllByTestId('reports-title')).toHaveLength(1);
+  expect(within(screen.getByTestId('reports-bar')).getByTestId('reports-title').textContent).toBe('Reports');
+  mocks.cashier = HOLDS;
+  rerender(route());
+  expectReports();
+  expect(screen.queryByTestId('reports-title')).toBeNull();
+});
+
+test('A-7: on a phone the denied page has one title, the bar\'s own', () => {
+  windowOf(390, 844);
+  open(LACKS, false);
+  expect(screen.queryByTestId('reports-title')).toBeNull();
+  expect(screen.queryByTestId('reports-bar-slot-row')).toBeNull();
+  expect(within(screen.getByTestId('reports-bar')).getAllByText('Reports')).toHaveLength(1);
 });
