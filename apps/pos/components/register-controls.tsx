@@ -131,9 +131,10 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         <ClosureSheet register={register} currency={currency} onDone={() => setShowClosure(false)} onPrint={() => {
           if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
         }} />
-        <Portal name="closure-print">
+        {/* The browser's own print command prints this page, so a blind cashier has none. */}
+        {!register.blind && <Portal name="closure-print">
           <ClosurePrint closure={register.lastClosure} storeName={storeName} currency={currency} locale={locale} />
-        </Portal>
+        </Portal>}
       </>}
     </View>
   );

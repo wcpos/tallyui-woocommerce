@@ -1708,3 +1708,40 @@ test('the right to see expected cash going makes a mounted till blind and takes 
   await act(async () => {});
   expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull();
 });
+
+/** Counts the untouched float and closes, up to the closing sheet. */
+async function closeToSheet() {
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  await screen.findByTestId('closure-number');
+  await settle();
+}
+
+test('B-9: a blind cashier\'s closing sheet has no printed page behind it, and Done brings the opening card back', async () => {
+  const app = start(lists(FRONT), { cashier: NO_RIGHT });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  expect(app.register.blind).toBe(true);
+  await closeToSheet();
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  fireEvent.click(screen.getByTestId('closure-done'));
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(screen.queryByTestId('closure-number')).toBeNull();
+}, 20_000);
+
+test('B-10: the printed page behind an open closing sheet goes with the right to see expected cash and comes back with it', async () => {
+  const app = start(lists(FRONT), { cashier: RIGHT });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  await closeToSheet();
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
+  app.setCashier(NO_RIGHT);
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  app.setCashier(RIGHT);
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+}, 20_000);
