@@ -118,6 +118,17 @@ test('receiptStoreLine maps pending to awaiting, a refused unsaved sale to not s
   expect(receiptStoreLine(undefined)).toBeNull();
 });
 
+// #994: the store made the order, then refused the sale.
+test('receiptStoreLine names the order a refusal left on the store, and only for a refused sale', () => {
+  const left = (data: Record<string, unknown>) => ({ error: { code: 'invalid_payload' as const, message: 'No.', data } });
+  const both = left({ orderId: '85', displayId: '1085' });
+  expect(receiptStoreLine({ syncStatus: 'rejected', ...both })).toBe('Not confirmed by the store · order #1085');
+  expect(receiptStoreLine({ syncStatus: 'rejected', ...left({ orderId: '85', storeCode: 'payments_short' }) })).toBe('Not confirmed by the store · order #85');
+  expect(receiptStoreLine({ syncStatus: 'pending', ...both })).toBe(AWAITING);
+  expect(receiptStoreLine({ syncStatus: 'applied', serverRefs: { orderId: '85', totalMinor: 300 }, ...both })).toBeNull();
+  expect(receiptStoreLine({ syncStatus: 'rejected', ...left({ orderId: '' }) })).toBe(NOT_SAVED);
+});
+
 test('the sale receipt stage opens with Awaiting store · not yet confirmed until the store confirms the sale', async () => {
   const { send, release } = gated(applied);
   await sellEspresso(send);

@@ -33,7 +33,7 @@ import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
 import { ReceiptTotalsNotice } from './receipt-totals-notice';
-import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
+import { canSyncOrder, isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
@@ -150,8 +150,10 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     const { id, clientOrderId } = opened.storeOrder;
     let active = true;
     void (async () => {
-      const sale = clientOrderId ? await localOrders.findOne(clientOrderId).exec() : null;
-      if (active) setEmailRow({ opened, id: sale ? sale.id : id, sale: sale?.toMutableJSON() });
+      let sale: PosOrder | undefined;
+      // A failed read counts as no sale here: the notice and the "not sent" lines are lost until the receipt is opened again.
+      try { if (clientOrderId) sale = (await localOrders.findOne(clientOrderId).exec())?.toMutableJSON(); } catch { sale = undefined; }
+      if (active) setEmailRow({ opened, id: sale ? sale.id : id, sale });
     })();
     return () => { active = false; };
   }, [opened, localOrders]);
@@ -319,7 +321,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             {buyer.note && <Text testID="receipt-buyer-note" className="pb-2 text-sm text-warning-text">{buyer.note}</Text>}
             {/* The order's own currency: the store's format only when it is the store's (a USD order on a EUR store reads $12.50). */}
             <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom
-              above={<ReceiptTotalsNotice order={liveOpened ?? behind?.sale} orders={localOrders} />}><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
+              above={<ReceiptTotalsNotice order={liveOpened ?? behind?.sale} orders={localOrders} canSave={canSyncOrder(liveOpened)} />}><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"

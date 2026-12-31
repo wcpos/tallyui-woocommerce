@@ -6,6 +6,7 @@ import { watchFresh, type PosOrder } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { totalsApart, totalsApartReason, useRefusedOrders } from '../lib/orders/use-refused-orders';
 import { totalChangedText, totalMismatchOf, useTotalMismatchOrders } from '../lib/orders/use-total-mismatch-orders';
+import { PRESS_SAVE } from './receipt-sync-order';
 
 // v2's STORE_LEVEL_DIVERGENCE_THRESHOLD: from this many sales on, the cause is the store's set-up, not one sale.
 const STORE_LEVEL_DIVERGENCE_THRESHOLD = 3;
@@ -43,16 +44,18 @@ function useStoredSale(sale: PosOrder | undefined, orders: RxCollection<PosOrder
  * sale at another total (WCPOS 1.10.x) or refused it over the total (2.x). Inline and not to be dismissed, so it is
  * still there when the cashier looks back from the customer; Handled on the Orders screen does not hide it here.
  * It is drawn as ReceiptZoom's `above`: the top margin clears the zoom buttons over that corner.
+ * `canSave`: is "Save to store" under this receipt; without it a refused sale is sent again in Health.
  */
-export function ReceiptTotalsNotice({ order: opened, orders }: {
-  order: PosOrder | undefined; orders: RxCollection<PosOrder> | null;
+export function ReceiptTotalsNotice({ order: opened, orders, canSave }: {
+  order: PosOrder | undefined; orders: RxCollection<PosOrder> | null; canSave: boolean;
 }): JSX.Element | null {
   const fmt = useFormatStoreMoney(), order = useStoredSale(opened, orders);
   // A reopened sale's figures are being changed, and a pending one has no answer to them yet: the old answer is stale.
   if (!order || order.reopenedAt !== undefined) return null;
   const changed = order.syncStatus === 'applied' ? totalMismatchOf(order) : undefined;
   const refused = order.syncStatus === 'rejected' ? totalsApart(order) : undefined;
-  const text = changed ? totalChangedText(changed, order.currency, fmt) : refused && totalsApartReason(refused, fmt);
+  const text = changed ? totalChangedText(changed, order.currency, fmt)
+    : refused && totalsApartReason(refused, fmt, canSave ? PRESS_SAVE : 'send this sale again in Health, under Database');
   if (!text) return null;
   return <View testID="receipt-totals-notice" className="border-warning/45 bg-warning-bg mb-3 mt-8 gap-1 rounded-lg border p-2">
     {/* The count below arrives later: outside the alert, so that it does not read the warning out again. */}
