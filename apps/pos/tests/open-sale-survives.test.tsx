@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { cashReturnId, createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -20,10 +20,10 @@ import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-sta
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import * as tenderStart from '../lib/sale/use-tender-start';
-import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { heldFor } from '../lib/till-hold';
-import { dismissToast } from '../lib/toast/toast';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -1256,4 +1256,198 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   expect({ asked, finished, orders: await storedOrders(), paidOut, voidRows: await voids() })
     .toEqual({ asked: 'Take $10.00 in Cash', finished: true, orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
   if (row === 'T2') await waitFor(() => expect(register.expected.cash).toBe(10600));
+});
+
+const draftRows = async () => (await orders().database.collections.drafts.find().exec()).map((doc: any) => doc.toJSON(true));
+/** #964: the split till took $4 of the $10 and the cashier left the sale screen. The order store stays open; the page's last write has ended. */
+async function leaveWithFourHeld() {
+  const page = await openPage({ multiplePayments: true });
+  await ringTen();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  page.show(null);
+  let last: unknown;
+  await waitFor(async () => {
+    const [before, now] = [last, await draftRows()];
+    last = now;
+    expect(now).toEqual(before);
+  }, { interval: 100 });
+  return page;
+}
+/** The sale is back on the sale screen: what the split till asks for, and the status of the stored $4. */
+async function askedOnReturn() {
+  await screen.findByTestId('cart-restored');
+  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  const [{ payments }] = await drafts();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
+  return [screen.getByTestId('tender-take').textContent, payments.map(p => [p.amountMinor, p.status === 'voided'])];
+}
+const cancelledFour = ['Take $10.00 in Cash', [[400, true]]];
+
+/** The $4 of an earlier session was paid out in a later one, which is closed and lists the payout. */
+async function paidOutOnly(draft: any) {
+  const books = orders().database.collections;
+  const [{ id: paymentId }] = draft.payments;
+  const [id, at, movement] = ['later', new Date().toISOString(), cashReturnId(paymentId, 0)];
+  draft.payments[0].sessionId = 'earlier';
+  await books.register_sessions.insert({ id, register_id: 'web', status: 'closed', opened_at_gmt: at, counted_float_minor: 0 });
+  await books.cash_movements.insert({ id: movement, session_id: id, type: 'paid_out', amountMinor: 400, reason: `Cash given back, sale ${draft.id}`, created_at_gmt: at });
+  await books.closures.insert({ id, session_id: id, register_id: 'web', number: 99, opened_at: at, closed_at: at, till_expected: {}, expected: {}, counted: {}, variance: {},
+    period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0, unsynced_count: 0,
+    unsynced_total_minor: 0, software_version: 'test', breakdowns: {}, order_ids: [], movement_ids: [movement], print_count: 0 });
+}
+
+test.each<[string, ((draft: any) => Promise<void>) | undefined, unknown[]]>([
+  ['A-1 a void row', voidRowOnly, cancelledFour],
+  ['A-2 a payout', paidOutOnly, cancelledFour],
+  ['A-3 no cancel', undefined, ['Take $6.00 in Cash', [[400, false]]]],
+])('#964 %s of the held $4 is on the sale when the cashier comes back to the sale screen', async (_row, cancel, expected) => {
+  const page = await leaveWithFourHeld();
+  if (cancel) await editDraft(cancel);
+  page.show({ multiplePayments: true });
+  expect(await askedOnReturn()).toEqual(expected);
+});
+
+test('#964 A-4 until the correction has ended no sale is put back and no draft is written', async () => {
+  const page = await leaveWithFourHeld();
+  await editDraft(voidRowOnly);
+  const before = await draftRows();
+  const journal = orders().database.collections.tender_voids;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const find = journal.findByIds.bind(journal);
+  const read = vi.spyOn(journal, 'findByIds').mockImplementationOnce((ids: string[]) => ({ exec: () => gate.then(() => find(ids).exec()) }) as any);
+  page.show({ multiplePayments: true });
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 500); }));
+  expect(read).toHaveBeenCalledOnce();
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(await draftRows()).toEqual(before);
+  await act(async () => { release(); });
+  expect(await askedOnReturn()).toEqual(cancelledFour);
+});
+
+/** A till without an open sale is left, after `before`; the correction of the next mount waits for `release`. Without a payment in a draft it reads the drafts alone. */
+async function leaveWithCorrectionHeld(before?: () => Promise<void>, opening = openPage({ multiplePayments: true })) {
+  const page = await opening;
+  await before?.();
+  page.show(null);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { drafts: stored } = orders().database.collections;
+  const find = stored.find.bind(stored);
+  const read = vi.spyOn(stored, 'find').mockImplementationOnce(() => ({ exec: () => gate.then(() => find().exec()) }) as any);
+  return { page, read, release };
+}
+const said = () => getToasts().map(({ title }) => title);
+const STARTING = 'The till is still starting. Try again in a moment.';
+
+test('#964 A-5 checkout waits for the correction, so a payment taken after it survives a reload', async () => {
+  const { page, read, release } = await leaveWithCorrectionHeld();
+  page.show({ multiplePayments: true });
+  await ringTen();
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await act(async () => {});
+  expect(said().filter(title => title === STARTING)).toHaveLength(1);
+  expect(screen.queryByTestId('checkout-title-bar')).toBeNull();
+  await act(async () => { release(); });
+  await waitFor(() => expect(said()).not.toContain(STARTING));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeLeg(400);
+  await draftSaved(400);
+  await page.close();
+  await openPage({ multiplePayments: true });
+  expect(await askedOnReturn()).toEqual(['Take $6.00 in Cash', [[400, false]]]);
+});
+
+test('#964 A-6 a correction that does not end by the limit: checkout says that the till cannot save sales', async () => {
+  const { page, read } = await leaveWithCorrectionHeld();
+  // Every step is synchronous here: the finders of testing-library wait on setTimeout.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    page.show({ multiplePayments: true });
+    const [espresso, coldBrew] = ['Espresso', 'Cold Brew'].map(name => screen.getByText(name));
+    for (const tile of [espresso, espresso, coldBrew]) fireEvent.click(tile);
+    expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+    act(() => { vi.advanceTimersByTime(ORDER_STORE_OPEN_LIMIT_MS - 1); });
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect([said().includes(STARTING), read.mock.calls.length]).toEqual([true, 1]);
+    act(() => { vi.advanceTimersByTime(1); });
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    expect(said()).toContain("This till can't save sales right now. Reload the page before you take payment. The items in this cart will have to be added again.");
+    expect(screen.queryByTestId('checkout-title-bar')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** Keeps the limits of ORDER_STORE_OPEN_LIMIT_MS off the clock; the answer lets the last one pass. */
+function holdLimit() {
+  const real = globalThis.setTimeout;
+  let limit: (() => void) | undefined;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+    ms === ORDER_STORE_OPEN_LIMIT_MS ? (limit = run, 0) : real(run, ms)) as unknown as typeof setTimeout);
+  return () => act(() => { limit!(); });
+}
+async function parkTen() {
+  await ringTen();
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+}
+const tapParked = () => act(async () => { fireEvent.click(parkedTabs()[0]); });
+
+test('#964 A-7 a check that never ends: the parked sale is refused, and comes back after a reload', async () => {
+  const { page } = await leaveWithCorrectionHeld(parkTen);
+  const passLimit = holdLimit();
+  page.show({ multiplePayments: true });
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  passLimit();
+  await tapParked();
+  expect(said()).toContain("This till can't open parked sales right now. Reload the page, then resume the sale.");
+  expect([await copies(), !!screen.queryByText(EMPTY_CART_TEXT)]).toEqual([1, true]);
+  await page.close();
+  await openPage({ multiplePayments: true });
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await tapParked();
+  await screen.findByLabelText('Edit quantity of Cold Brew');
+  expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([0, 0]));
+});
+
+test('#964 S-1 an order store that could not be opened at all: a parked sale comes back', async () => {
+  storage.createStorageInstance = async () => { throw new Error('storage failed'); };
+  render(till({}));
+  await waitFor(() => expect(outbox.enabled && outbox.openFailed).toBe(true));
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await tapParked();
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await waitFor(async () => expect(await copies()).toBe(0));
+});
+
+test('#964 S-2 after a first opening that ended late a return to the sale screen waits for its check alone', async () => {
+  let open!: () => void;
+  const late = new Promise<void>(resolve => { open = resolve; });
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => { await late; return create(params); };
+  const passLimit = holdLimit();
+  const opening = openPage({ multiplePayments: true });
+  await waitFor(() => { passLimit(); expect(outbox.enabled && outbox.openFailed).toBe(true); });
+  open();
+  const { page } = await leaveWithCorrectionHeld(parkTen, opening);
+  expect(outbox.enabled && outbox.openFailed).toBe(true);
+  page.show({ multiplePayments: true });
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  fireEvent.click(await screen.findByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await waitFor(() => expect(said()).toContain(STARTING));
+  expect(said().join()).not.toContain("can't save sales");
+  act(() => dismissToast());
+  await tapParked();
+  expect(said()).toContain(STARTING);
+  expect(await copies()).toBe(1);
 });

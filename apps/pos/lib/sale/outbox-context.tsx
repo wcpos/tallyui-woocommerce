@@ -17,7 +17,7 @@ import { storeVersion } from './store-version';
 const DEVICE_ID_KEY = 'tallywoo.device_id';
 // An order store still opening after this long counts as failed, so the cashier is told to reload; a late open still makes the till ready.
 // Kept apart from the register list's 15 s wait: tests tell the two timers apart by their delay.
-const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
+export const ORDER_STORE_OPEN_LIMIT_MS = 20_000;
 
 // After this many failed reads in a row the wait is not a hiccup, so the till says what to do at the store.
 const STORE_STUCK_READS = 4;
