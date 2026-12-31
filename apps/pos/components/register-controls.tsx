@@ -146,7 +146,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
         pickerSwitchHint
-        configuredFloatMinor={register.configuredFloatMinor} openCard={{ keypad: true, onChooseRegister: register.chooseAnotherRegister }}
+        configuredFloatMinor={register.configuredFloatMinor} openCard={{ keypad: true, onLastClosure: () => setPanelOpen(true), onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
           // RegisterCount draws its box and gap for any element, also one that renders nothing.
           notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
