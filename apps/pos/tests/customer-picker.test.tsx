@@ -659,3 +659,30 @@ test('P-8: a source that cannot page asks nothing at the end', async () => {
   expect(rows()).toHaveLength(20);
   expect(panel.queryByText(moreFailed)).toBeNull();
 });
+
+test('P-9: a page of the query before that fails says nothing over the new rows', async () => {
+  const searchPage = await openPages();
+  let fail!: (error: Error) => void;
+  searchPage.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  await scrollToEnd();
+  await act(async () => { typeQuery('gee'); });
+  expect(rows()).toEqual(names(people(1, 20, 'Gee')));
+  await act(async () => { fail(new Error('Offline')); });
+  expect(screen.queryByText(moreFailed)).toBeNull();
+  expect(rows()).toEqual(names(people(1, 20, 'Gee')));
+  expect(searchPage.mock.calls).toEqual([['', 2]]);
+});
+
+test('P-10: a page of the query before that answers ahead of the new query shows none of its rows', async () => {
+  const searchPage = await openPages();
+  const old = hanging();
+  let found!: (customers: Customer[]) => void;
+  searchPage.mockReturnValueOnce(old.page);
+  await scrollToEnd();
+  search.mockReturnValueOnce(new Promise(resolve => { found = resolve; }));
+  await act(async () => { typeQuery('gee'); });
+  await act(async () => { old.resolve({ customers: people(21, 5) }); });
+  expect(screen.queryAllByLabelText(/^Person /)).toEqual([]);
+  await act(async () => { found(people(1, 20, 'Gee')); });
+  expect(rows()).toEqual(names(people(1, 20, 'Gee')));
+});

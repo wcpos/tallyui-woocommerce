@@ -1469,6 +1469,17 @@ test('under another route nothing is read; back on screen the orders are read at
   expect(getMany).toHaveBeenCalledTimes(1);
 });
 
+test('once Orders is left, the browser tab coming to the front reads nothing', async () => {
+  const getMany = manyOf();
+  const { show } = await setupRefresh([copy('901', 'processing')], getMany, true);
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+  await act(async () => { show(false); });
+  await pass();
+  await tabTurns('visible');
+  expect(getMany).toHaveBeenCalledTimes(1);
+});
+
 test('a hidden browser tab reads nothing; in front again it reads at once', async () => {
   const getMany = manyOf([copy('901', 'completed')]);
   await setupRefresh([copy('901', 'processing')], getMany);
