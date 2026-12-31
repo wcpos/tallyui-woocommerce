@@ -25,13 +25,17 @@ export interface SaleScanDeps<Doc> {
 export interface SaleScanHandlers {
   onScan(code: string): 'clear' | 'search' | 'keep';
   onTenderScan(code: string): void;
+  /** No product, option or parent carries the code. False when the look-up fails, so that onScan reports the failure. */
+  matchesNothing(code: string): boolean;
 }
 
 /** The sale's scan protocol: look the code up, sound the result, add or search, and report it. */
 export function saleScanHandlers<Doc>(deps: SaleScanDeps<Doc>): SaleScanHandlers {
+  const lookUp = (code: string) => scanOutcome(deps.products, deps.traits, code, { currency: deps.currency }, { showOutOfStock: deps.showOutOfStock });
+
   function scan(code: string): 'clear' | 'search' | 'keep' {
     try {
-      const result = scanOutcome(deps.products, deps.traits, code, { currency: deps.currency }, { showOutOfStock: deps.showOutOfStock });
+      const result = lookUp(code);
       if (result.kind === 'add' || result.kind === 'out-of-stock') {
         const { label } = result;
         if (result.kind === 'out-of-stock') {
@@ -84,5 +88,9 @@ export function saleScanHandlers<Doc>(deps: SaleScanDeps<Doc>): SaleScanHandlers
   // v2 pos-columns.tsx:147 / tender-scans.tsx (#1438): checkout owns scans while the catalogue is absent.
   const onTenderScan = (code: string) => { scan(code); };
 
-  return { onScan, onTenderScan };
+  const matchesNothing = (code: string) => {
+    try { return lookUp(code).kind === 'none'; } catch { return false; }
+  };
+
+  return { onScan, onTenderScan, matchesNothing };
 }

@@ -72,7 +72,8 @@ export interface CatalogueViewProps {
   onSelect?(doc: any): void;
   /** Adds one variation from the drill-in (v2's useAddVariation); without it a variable product calls onSelect. */
   onAddEntry?(entry: CatalogueEntry<any>): void;
-  onScan?(code: string): 'clear' | 'search' | 'keep';
+  /** `typed`: the code was typed in the search box and Enter pressed, not scanned. */
+  onScan?(code: string, typed?: boolean): 'clear' | 'search' | 'keep';
   /** The till's waiting line above the search row, while a cashier switch waits; its other messages are toasts. */
   message?: string;
   /** The till's register lock: v2's products-locked-notice under the chips, and the products dimmed while counting. */
@@ -152,8 +153,8 @@ export function CatalogueView({
     onCustomise: () => setFilterBarOpen(true),
     onRemove: quickFilter => setBarStart({ mode: 'delete', quickFilter }),
   };
-  function scan(code: string) {
-    const result = onScan?.(code);
+  function scan(code: string, typed?: boolean) {
+    const result = onScan?.(code, typed);
     if (result === 'clear') dispatch({ type: 'search', term: '' });
     else if (result === 'search') dispatch({ type: 'search', term: code });
   }
@@ -391,7 +392,7 @@ export function CatalogueView({
     <View className="flex-row items-center gap-2">
       {/* h-11 matches both v2's control height `h-ctl`, 44 px (monorepo apps/main/global.css:40), and TallyUI's default. */}
       <SearchInput testID="catalogue-search" className="h-11 flex-1" value={draft} onChangeText={text => dispatch({ type: 'draft', draft: text })} placeholder="Search products"
-        onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code); }} />
+        onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code, true); }} />
       {/* v2 index.tsx:578-581: the camera button sits after the search, before the view toggle. */}
       {onScan ? <CameraScanButton open={scannerOpen} onPress={() => setScannerOpen(open => !open)} /> : null}
       <ViewModeToggle view={viewState.view} onChange={view => setViewState({ ...viewState, view })} />
