@@ -4,9 +4,10 @@ import { Pressable, View } from 'react-native';
 import { customerTraits } from '@tallyui/core';
 import type { Customer } from '@tallyui/core';
 import type { CustomerSummary } from '@tallyui/pos';
-import { CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@tallyui/components';
+import { Button, CustomerSelect, Popover, PopoverContent, PopoverTrigger, Text } from '@tallyui/components';
 import type { SvgIconProps } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
+import { CUSTOMERS_PAGE_SIZE } from '../lib/customers/customer-source';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { saleCustomer } from '../lib/customers/sale-customer';
 import { customerInitials } from '../lib/customers/customer-table';
@@ -78,6 +79,9 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
   const request = useRef(0);
   // The default list (search '') for this open, shared by the open and every short query until close.
   const defaults = useRef<Promise<Customer[]> | null>(null);
+  // The rows on the screen: their query, the last page read and what the next one does. Null until a first page is in.
+  const pages = useRef<{ query: string; read: number; next: 'ready' | 'loading' | 'failed' | 'none' } | null>(null);
+  const [moreFailed, setMoreFailed] = useState(false);
 
   function openPanel() {
     setOpen(true);
@@ -87,10 +91,12 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
   function close() {
     request.current++;
     defaults.current = null;
+    pages.current = null;
     setOpen(false);
     setResults([]);
     setEmpty(false);
     setError(undefined);
+    setMoreFailed(false);
   }
 
   useEffect(() => { if (disabled && open) close(); }, [disabled, open]);
@@ -115,17 +121,40 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
 
   async function load(query: string) {
     const current = ++request.current;
+    pages.current = null;
     setResults([]);
     setEmpty(false);
     setError(undefined);
+    setMoreFailed(false);
     try {
       const found = await (query ? source.search(query) : defaultList());
       if (current === request.current) {
+        pages.current = { query, read: 1, next: found.length < CUSTOMERS_PAGE_SIZE ? 'none' : 'ready' };
         setResults(found);
         setEmpty(found.length === 0);
       }
     } catch (cause) {
       if (current === request.current) setError(customerErrorMessage(cause, 'search'));
+    }
+  }
+
+  // v2 CustomerList onEndReached: the list calls this on every scroll near its end, so only a 'ready' page is asked;
+  // Try again asks a 'failed' one. A new query or a close replaces `pages`, so a late answer finds itself outdated.
+  async function loadMore(from: 'ready' | 'failed') {
+    const mine = pages.current;
+    if (!source.searchPage || mine?.next !== from) return;
+    mine.next = 'loading';
+    setMoreFailed(false);
+    try {
+      const { customers, total = Infinity } = await source.searchPage(mine.query, mine.read + 1);
+      if (mine !== pages.current) return;
+      mine.read++;
+      mine.next = customers.length < CUSTOMERS_PAGE_SIZE || mine.read * CUSTOMERS_PAGE_SIZE >= total ? 'none' : 'ready';
+      setResults(rows => [...new Map([...rows, ...customers].map(c => [c.id, c])).values()]);
+    } catch {
+      if (mine !== pages.current) return;
+      mine.next = 'failed';
+      setMoreFailed(true);
     }
   }
 
@@ -172,7 +201,12 @@ export function CustomerPicker({ source, customer, onChange, onPick, disabled, f
             <Text>Guest</Text>
           </Pressable>
           <CustomerSelect customers={results} selected={null} onSelect={pick} onSearch={search}
-            placeholder="Search Customers" traits={customerTraits} />
+            placeholder="Search Customers" traits={customerTraits}
+            onEndReached={source.searchPage && (() => { void loadMore('ready'); })} />
+          {moreFailed ? <>
+            <Text>More customers couldn't be loaded.</Text>
+            <Button testID="customer-select-more-retry" onPress={() => { void loadMore('failed'); }}><Text>Try again</Text></Button>
+          </> : null}
           {/* v2 common.no_customers_found */}
           {empty ? <Text>No customers found</Text> : null}
           {error ? <Text>{error}</Text> : null}
