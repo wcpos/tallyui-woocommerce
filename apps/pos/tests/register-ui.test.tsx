@@ -343,7 +343,7 @@ test('the last closure on the opening card opens the register panel, which shows
   expect(row.getAttribute('role')).toBe('button');
   expect(screen.queryByTestId('register-panel')).toBeNull();
   fireEvent.click(row);
-  expect(within(await screen.findByTestId('register-panel')).getByTestId('register-panel-last-closure').textContent).toContain('Closure #1');
+  expect(within(await screen.findByTestId('register-panel')).getByTestId('register-panel-last-closure').textContent).toContain('Closure 1');
 }, 20_000);
 
 test('a press on the last closure asks a parent that controls the panel to open it', async () => {
