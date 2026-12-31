@@ -258,7 +258,9 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
       </View>
       {notice}
       {/* Sort a copy for display only: the order builder's lineItems keep the add order (receipts, parking, the order). */}
-      <Cart {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
+      {/* Keyed by the discount permission: the library's price editor keeps a picked quick discount after its keys are
+          gone, so a change of that permission mounts the cart anew and closes the editor unwritten (#988). */}
+      <Cart key={canApplyDiscounts ? 'discounts' : 'no-discounts'} {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
         // The library cannot hide a line's Discount action, so without the permission its form shows the refusal; nor a
         // discount's remove control alone, so its press is refused too.
         sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED,
