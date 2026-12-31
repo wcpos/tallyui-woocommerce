@@ -25,6 +25,7 @@ import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailC
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
 import { logPulledBatches } from '../logs/pull-log';
 import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
+import { openInTurn } from '../open-in-turn';
 import { fetchStoreInfo } from './store-info';
 import type { StoreInfo } from './store-info';
 import { logCatalogueChecks } from '../logs/catalogue-check-log';
@@ -80,10 +81,26 @@ export function databaseName(session: Session): string {
   return `tallywoo_${(hash >>> 0).toString(16)}_${session.tokens.user.id}`;
 }
 
-export async function startCatalogue(
-  // onProgress gets the percent done as each step of the start ends; a failed start reports only the steps that ended.
-  session: Session, options: { storage?: unknown; fetchImpl?: typeof fetch; onProgress?: (percent: number) => void } = {},
-): Promise<Catalogue> {
+// onProgress gets the percent done as each step of the start ends; a failed start reports only the steps that ended.
+interface StartOptions { storage?: unknown; fetchImpl?: typeof fetch; onProgress?: (percent: number) => void }
+
+/** A start that fails after its database opened closes it again, so the next start of that name is not refused. */
+export async function startCatalogue(session: Session, options: StartOptions = {}): Promise<Catalogue> {
+  let close: (() => Promise<void>) | undefined;
+  try {
+    return await start(session, options, opened => { close = opened; });
+  } catch (error) {
+    await close?.().catch(() => {});
+    throw error;
+  }
+}
+
+/** Closes after the steps, also when one of them fails; that failure is then the one reported. */
+function closeAfter(steps: () => Promise<void>, close: () => Promise<void>): Promise<void> {
+  return steps().then(close, async error => { await close().catch(() => {}); throw error; });
+}
+
+async function start(session: Session, options: StartOptions, onOpen: (close: () => Promise<void>) => void): Promise<Catalogue> {
   const connector = createWooCommerceConnector();
   const requestMetrics = createRequestMetrics();
   // WCPOS sends the load as X-Server-Load (v2 engine-fetcher.ts:386).
@@ -119,11 +136,13 @@ export async function startCatalogue(
   // The connector swallows it, and without the store's answer the till would offer payment tiles the store may have switched off.
   if (unanswered) throw unanswered;
   options.onProgress?.(50);
-  const db = await createTallyDatabase({
-    connector, name: databaseName(session),
+  const name = databaseName(session);
+  const { db, close } = await openInTurn(name, () => createTallyDatabase({
+    connector, name,
     // SQLite-wasm per ADR 0004; tests pass memory storage explicitly.
     storage: options.storage ?? appStorage(),
-  });
+  }));
+  onOpen(close);
   options.onProgress?.(75);
   // House rule: local-only collections, never replicated.
   const {
@@ -139,11 +158,7 @@ export async function startCatalogue(
     [REQUEST_METRICS_COLLECTION]: requestMetricsCollection(),
   });
   // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
-  // Looked up before anything else holds the database, so a failed look leaves nothing open.
-  const noProducts = await db.products.findOne().exec().then(product => !product, async (error: unknown) => {
-    await db.close().catch(() => {});
-    throw error;
-  });
+  const noProducts = !await db.products.findOne().exec();
   const metricsStore = persistRequestMetrics(requestMetrics, request_metrics);
   const cadenceProfile = await readSyncCadence(syncCadence);
   // Also local only (v2 device-local schema); the Print Dialog stays in memory, never stored.
@@ -293,7 +308,7 @@ export async function startCatalogue(
       // The coupon check does not retry a refused sign-in, and a coupons reset waits for it.
       if (waiting.get('coupons')) couponReconcile.reconcile();
     },
-    stop: trackOpen(async () => {
+    stop: trackOpen(() => closeAfter(async () => {
       stopped = true;
       permissionsWatch.stop();
       await Promise.allSettled(swaps);
@@ -305,7 +320,6 @@ export async function startCatalogue(
       await replication.cancel();
       await couponReplication.cancel();
       await metricsStore.stop();
-      await db.close();
-    }),
+    }, close)),
   };
 }
