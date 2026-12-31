@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import { Receipt, SyncStatus, Text } from '@tallyui/components';
+import { Button, Receipt, SyncStatus, Text } from '@tallyui/components';
 import { catalogueEntries, legStatus, saleTaxContexts, TAX_ADDRESS_ORDER_CREATE_VERSION, TaxProvider, taxProviderProps, taxSettingsForLocation, useSale, useTax } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { StoreMoneyFor } from '../lib/money/store-money-for';
@@ -21,6 +21,8 @@ import { useIsSaleSplit } from '../lib/layout/wide';
 import { closeBeforeSwitching, useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { buildReceiptIdentity } from '../lib/receipts/receipt-identity';
+import { printReceipt } from '../lib/receipts/print-receipt';
+import { usePrintHold } from '../lib/receipts/use-print-hold';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
 import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
 import { useStoreZone } from '../lib/sale/store-settings-context';
@@ -244,6 +246,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const receiptOrderId = sale.stage.kind === 'receipt' ? sale.stage.posOrder.id : null;
   const printCount = useReceiptPrintCount(receiptOrderId);
   const [receiptSettings] = useReceiptSettings();
+  // The one rule for every exit of the receipt: they wait for the automatic print.
+  const { held, attempted } = usePrintHold(receiptOrderId, receiptSettings.autoPrint);
   const split = useIsSaleSplit();
   const [cartOpen, setCartOpen] = useState(false);
   const [cartDrawn, setCartDrawn] = useState(false);
@@ -608,22 +612,26 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         const paperWidth = receiptPaperWidth(storeHtml !== null ? shownTemplate : null);
         return (
         <>
-          <ReceiptPaidMoment posOrder={receiptOrder} locale={props.locale} onClose={sale.newSale} />
+          <ReceiptPaidMoment posOrder={receiptOrder} locale={props.locale} held={held} onClose={sale.newSale} />
           {/* v2's Template row sits above the paper, outside the zoom and the print (receipt-body.tsx:84-98). */}
           {storeHtml !== null && storeTemplates.status === 'ready' && shownTemplate ? <ReceiptTemplateRow
             templates={storeTemplates.templates} selectedId={shownTemplate.id} onSelect={id => setTemplatePick({ orderId, id })} /> : null}
           <ReceiptZoom paperWidth={paperWidth} above={<ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} canSave={canSyncOrder(receiptOrder)} />}>
           <ReceiptPrintSheet orderId={orderId} paperWidth={paperWidth} autoPrint={receiptSettings.autoPrint} printAgain={storeHtml === null}
             ready={storeTemplates.status !== 'loading' && (storeHtml === null || frameLoaded === orderId)}
-            onAutoPrinted={receiptSettings.autoShow ? undefined : sale.newSale}>
+            onAttempted={attempted} onAutoPrinted={receiptSettings.autoShow ? undefined : sale.newSale}>
           <ReceiptStoreLine posOrder={receiptOrder} />
-          {storeHtml !== null ? <StoreReceipt html={storeHtml} paper={paperWidth} doneLabel={doneLabel} onDone={sale.newSale} printed={printCount > 0}
+          {storeHtml !== null ? <StoreReceipt html={storeHtml} paper={paperWidth} doneLabel={doneLabel} onDone={sale.newSale} held={held} printed={printCount > 0}
             onLoad={() => setFrameLoaded(orderId)} /> : <>
           {/* The sale's own currency (the till's, so a no-op today), by the same rule as the Orders screen's receipt. */}
           <StoreMoneyFor currency={receiptCurrency}><Receipt order={{ ...finished, customer }} posOrder={receiptOrder} store={{ name: props.storeName }}
             formatDate={zone ? iso => formatPrintedAt(new Date(iso), zone) : undefined}
-            cashier={props.cashierName} registerId={REGISTER_ID} newSale={sale.newSale}
-            doneLabel={doneLabel} /></StoreMoneyFor>
+            cashier={props.cashierName} registerId={REGISTER_ID}
+            {...(held ? { actions: <>
+              {/* The library's own New sale has no disabled state, so both of its buttons are drawn here while the exits wait. */}
+              <Button variant="outline" onPress={() => { printReceipt(); }}><Text>Print receipt</Text></Button>
+              <Button disabled aria-busy><Text>{doneLabel}</Text></Button>
+            </> } : { newSale: sale.newSale, doneLabel })} /></StoreMoneyFor>
           {receiptCoupons.length ? (
             <View testID="receipt-coupons" className="gap-1 py-2">
               {receiptCoupons.map(coupon => (
