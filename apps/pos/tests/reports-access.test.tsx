@@ -37,7 +37,7 @@ vi.mock('../components/reports-screen', () => ({ ReportsScreen: () => <span data
 function windowOf(width: number, height: number) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height, scale: 1, fontScale: 1 });
 }
-beforeEach(() => { mocks.cashier = undefined; windowOf(1280, 800); });
+beforeEach(() => { mocks.cashier = undefined; onNavigate.mockClear(); windowOf(1280, 800); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const onNavigate = vi.fn();
