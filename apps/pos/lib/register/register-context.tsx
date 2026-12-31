@@ -147,8 +147,10 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
           // The store's last closure number comes along, so a day closed offline does not print a number the store has used.
           const row = registers.find(register => register.id === (bind ?? bound)?.id);
+          // Bound again after a rename, the till takes the number only: the store's totals would swallow its own unsent ones.
+          const counters = row?.counters && bind?.id === bound?.id ? { lastClosureNumber: row.counters.lastClosureNumber } : row?.counters;
           // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
-          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters: row.counters, currencyMismatch: row.currencyMismatch } : bind);
+          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters, currencyMismatch: row.currencyMismatch } : bind);
           else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
           // The number only, never the running totals; the till goes on without it when it cannot be saved.
           else if (row?.counters) await adoptStoreCounters(host, storeKey, row.id, [{ lastClosureNumber: row.counters.lastClosureNumber }]).catch(() => {});

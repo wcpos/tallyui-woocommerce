@@ -1678,11 +1678,11 @@ test.each([
   expect(app.register.boundRegisterId).toBe(FRONT.id);
 });
 
-test('#872 N-5: a till whose register was renamed at the store takes the new name and the last closure number', async () => {
-  await bindTo({ id: FRONT.id, name: 'Old name' });
-  const app = start(lists(numbered(FRONT, 12), BACK));
+test('#872 N-5: a till whose register was renamed at the store takes the new name and the last closure number, never the running totals', async () => {
+  await bindTo(numbered({ id: FRONT.id, name: 'Old name' }, 3, { counters: { lastClosureNumber: 3, perpetualSalesTotalMinor: 5300, perpetualRefundsTotalMinor: 200 } }));
+  const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } }), BACK));
   await listReady(app);
-  expect((await countersOf(app, FRONT.id))?.last_closure_number).toBe(12);
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5300, perpetual_refunds_total_minor: 200 });
   expect(await runningBinding(app)).toEqual(FRONT);
   expect(app.register.registerName).toBe(FRONT.name);
 });
@@ -1722,4 +1722,10 @@ test('#872 N-9: a list read again later leaves the till\'s own last closure numb
   await waitFor(() => expect(app.register.registers[0].counters).toEqual({ lastClosureNumber: 12 }));
   await settle();
   expect((await countersOf(app, FRONT.id))?.last_closure_number).toBe(3);
+});
+
+test('#872 N-10: a till with no register takes the number and both running totals of the only one', async () => {
+  const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } })));
+  await boundTo(app, FRONT.id);
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5400, perpetual_refunds_total_minor: 250 });
 });
