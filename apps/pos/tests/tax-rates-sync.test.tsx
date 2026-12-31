@@ -284,6 +284,7 @@ function Till({ connector }: { connector: Parameters<typeof SaleScreen>[0]['conn
     {outbox.enabled && outbox.orders ? <span>Order store ready</span> : null}
     <button data-testid="resync" onClick={refresh?.sync} />
     <span data-testid="held-back">{refresh?.waiting}</span>
+    <span data-testid="held-sentence">{refresh?.held}</span>
     <StoreSettingsGate store={store}>{settings => <SaleScreen storeSettings={settings} connector={connector} currency="USD" products={products} storeName="Store"
       cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} />}</StoreSettingsGate>
   </>;
@@ -352,6 +353,18 @@ test('W-4: a changed currency asks for a reload, whatever the empty cart holds',
   await addDiscount();
   await syncTo({ ...taxed(20), currency: 'EUR' });
   expect(heldText()).toBe(reload);
+});
+
+test('W-8: what the empty cart holds is named while the sale is waited for, not while a reload is', async () => {
+  await renderTill();
+  await addDiscount();
+  await syncTo(taxed(20));
+  expect(`${WAITS}. ${screen.getByTestId('held-sentence').textContent}`).toBe(DISCOUNT_HELD);
+  mocks.storeSettings.mockResolvedValue({ ...taxed(20), currency: 'EUR' });
+  sync();
+  await synced(3);
+  expect(screen.getByTestId('held-back').textContent).toBe('reload');
+  expect(screen.getByTestId('held-sentence').textContent).toBe('');
 });
 
 test('W-5: a product beside the discount shows the sale, so the line names nothing', async () => {
