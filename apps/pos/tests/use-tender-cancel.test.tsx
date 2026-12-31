@@ -543,7 +543,7 @@ test.each<Row>([
   { row: '9', payments: [{ ...H, sessionId: 'earlier' }, { ...R, sessionId: 'earlier' }], held: ['h'], journal: [[['r', 300]]], returned: ['r'], ends: 'complete' },
   { row: '10', payments: [{ ...H, locked: true }, R], held: ['h'], journal: [[['r', 300]]], voided: ['r'], ends: 'complete' },
   { row: '13', payments: [{ ...H, status: 'voided' }, R], held: ['h'], journal: [[['r', 300]]], voided: ['r'], ends: 'cancelTender' },
-  // No longer finished elsewhere, though the list still names it.
+  // A guard only: the library empties the held list as soon as no finished order is left (row 7).
   { row: '14', payments: [H], held: ['h'], finished: null, journal: [[['h', 400]]], voided: ['h'], ends: 'cancelTender' },
 ])('817c row $row: confirm gives back only what the finished order does not hold, then $ends', async ({ payments, held, finished, journal, voided = [], removed = [], returned = [], ends }) => {
   const { result, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert } = setupFinished(payments, held, finished);
