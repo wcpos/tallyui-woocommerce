@@ -5,6 +5,19 @@ import type { CashierCapabilities } from './capabilities';
 const RETRY_AFTER_MS = 60_000;
 const FINGERPRINT = /^[0-9a-f]{16}$/;
 
+/** What a read asked for by hand found. `granted` and `removed` count names; `kept`: the last list, still in use, is a known one. */
+export type PermissionsRead =
+  | { kind: 'updated'; granted: number; removed: number }
+  | { kind: 'unchanged' }
+  | { kind: 'offline' | 'expired' | 'refused' | 'failed'; kept: boolean };
+
+export interface PermissionsRefresh {
+  /** True while any read runs, automatic or by hand. */
+  reading$: Observable<boolean>;
+  /** Reads at once. Undefined when it did not read (one was running, or the watch had stopped) or was stopped meanwhile. */
+  refresh(): Promise<PermissionsRead | undefined>;
+}
+
 function same(a: CashierCapabilities, b: CashierCapabilities): boolean {
   return a.known && b.known && a.registry === b.registry && a.reports === b.reports && a.granted.length === b.granted.length
     && a.granted.every(capability => b.granted.includes(capability));
@@ -14,36 +27,43 @@ function same(a: CashierCapabilities, b: CashierCapabilities): boolean {
  *  X-WCPOS-Permissions (WCPOS 2.1.0 or later), or a 403. A read that fails keeps the last list, unlike v2. */
 export function watchPermissions({ cashier, read, now = Date.now }: {
   cashier: CashierCapabilities; read(): Promise<CashierCapabilities>; now?(): number;
-}): { cashier$: Observable<CashierCapabilities>; watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch; stop(): void } {
+}): PermissionsRefresh & { cashier$: Observable<CashierCapabilities>; watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch; stop(): void } {
   const cashier$ = new BehaviorSubject(cashier);
   let held: string | undefined; // the fingerprint the list in cashier$ was read for
   let startedAt: number | undefined;
   let failed = false;
-  let reading = false;
+  const reading$ = new BehaviorSubject(false);
   let stopped = false;
 
-  async function signal(fingerprint?: string) {
-    if (stopped || reading || (fingerprint !== undefined && fingerprint === held)) return;
+  async function signal(fingerprint?: string, byHand = false): Promise<PermissionsRead | undefined> {
+    if (stopped || reading$.value || (fingerprint !== undefined && fingerprint === held)) return;
     const at = now();
     // No timer: the next signal after the wait starts the read. A clock set back does not lengthen it.
-    if ((failed || fingerprint === undefined) && startedAt !== undefined && at >= startedAt && at - startedAt < RETRY_AFTER_MS) return;
+    if (!byHand && (failed || fingerprint === undefined) && startedAt !== undefined && at >= startedAt && at - startedAt < RETRY_AFTER_MS) return;
     startedAt = at;
-    reading = true;
+    reading$.next(true);
     const answer = await read().catch(() => undefined);
-    reading = false;
+    reading$.next(false);
     failed = !answer?.known;
-    if (stopped || !answer?.known) return;
+    if (stopped) return;
+    if (!answer?.known) return { kind: answer?.failure ?? 'failed', kept: cashier$.value.known };
     // Only a plugin with the registry sends a fingerprint.
     const reports = fingerprint !== undefined || cashier$.value.reports;
     const next = { ...answer, registry: fingerprint !== undefined || cashier$.value.registry, ...(reports !== undefined && { reports }) };
     const changed = !same(cashier$.value, next);
     // Another list after a 403 is not the held fingerprint's: the next fingerprint is read, also when it is that one again.
     if (fingerprint !== undefined || changed) held = fingerprint;
-    if (changed) cashier$.next(next);
+    if (!changed) return { kind: 'unchanged' };
+    const had = cashier$.value.known ? cashier$.value.granted : [];
+    cashier$.next(next);
+    const missing = (from: readonly string[], names: readonly string[]) => names.filter(name => !from.includes(name)).length;
+    return { kind: 'updated', granted: missing(had, answer.granted), removed: missing(answer.granted, had) };
   }
 
   return {
     cashier$,
+    reading$,
+    refresh: () => signal(undefined, true),
     watch: fetch => async (input, init) => {
       const response = await fetch(input, init);
       try {
