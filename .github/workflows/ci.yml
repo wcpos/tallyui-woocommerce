@@ -15,8 +15,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The tests alone take 10 to 14 minutes; 15 cut two green runs off during the build (#718).
-    timeout-minutes: 25
+    # The tests alone take 12 to 24 minutes, depending on the runner; 25 cut two green runs off during the build (#718).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
