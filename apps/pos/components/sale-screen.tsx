@@ -408,8 +408,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         }
       }
       const result = sale.add(entry, connector.traits.product);
-      if (typeof result !== 'string') cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
-      if (typeof result !== 'string' && stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
+      if (typeof result === 'string') {
+        sayAtTill(result);
+        return false;
+      }
+      cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
+      if (stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
       setVariants(undefined);
       return true;
     } catch (error) {
