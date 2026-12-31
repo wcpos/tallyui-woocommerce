@@ -153,7 +153,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           if (bind) {
             // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
             const info = row && row.currencyMismatch !== 'other'
-              ? { ...bind, counters: await withOwnClosures(collections.closures, storeKey, row.id, row.counters), currencyMismatch: row.currencyMismatch } : bind;
+              ? { ...bind, counters: await withOwnClosures(host, collections.closures, storeKey, row.id, row.counters), currencyMismatch: row.currencyMismatch } : bind;
             if (!live) return;
             await bindRegister(host, storeKey, info);
           } else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
@@ -161,7 +161,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
             // The totals of a row whose currency is not known to be the till's are never taken.
             const { lastClosureNumber } = row.counters;
             try {
-              await adoptStoreCounters(host, storeKey, row.id, [row.currencyMismatch ? { lastClosureNumber } : await withOwnClosures(collections.closures, storeKey, row.id, row.counters)]);
+              await adoptStoreCounters(host, storeKey, row.id, [row.currencyMismatch ? { lastClosureNumber } : await withOwnClosures(host, collections.closures, storeKey, row.id, row.counters)]);
             } catch { /* The till goes on without them when they cannot be read or saved. */ }
           }
           const stored = bind ?? (choice === 'choose' ? null : bound);
@@ -214,7 +214,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
-      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: await withOwnClosures(collections.closures, storeKey, picked.id, picked.counters), currencyMismatch: picked.currencyMismatch });
+      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: await withOwnClosures(host, collections.closures, storeKey, picked.id, picked.counters), currencyMismatch: picked.currencyMismatch });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
@@ -238,7 +238,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           toast({ type: 'error', title: `${target.name} is no longer available. Choose another register.` });
           return false;
         }
-        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: await withOwnClosures(collections.closures, storeKey, found.id, found.counters), currencyMismatch: found.currencyMismatch });
+        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: await withOwnClosures(host, collections.closures, storeKey, found.id, found.counters), currencyMismatch: found.currencyMismatch });
         if (latestHost.current === host) setBinding({ host, id: found.id, name: found.name });
         return true;
       });
@@ -267,8 +267,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
     registerId: boundRegisterId, storeRegister: boundRegister, enabled,
     // Asked only for a register listed without totals. The closures are read after the store's answer: one written meanwhile counts.
-    readStoreTotals: !deviceOnly && collections && listContext && catalogue?.connector.registerTotals
-      ? async id => withOwnClosures(collections.closures, storeKey, id, await catalogue.connector.registerTotals!(listContext, id)) : undefined,
+    readStoreTotals: !deviceOnly && host && collections && listContext && catalogue?.connector.registerTotals
+      ? async id => withOwnClosures(host, collections.closures, storeKey, id, await catalogue.connector.registerTotals!(listContext, id)) : undefined,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
     labels: {
       // The closure's `register_name`: v2 stamps the bound register's name.
