@@ -11,8 +11,10 @@ export function useBoxScan() {
   useEffect(() => () => detector.reset(), [detector]);
   const onKeyPress: TextInputProps['onKeyPress'] = ({ nativeEvent }) => {
     const { key, ctrlKey, metaKey, altKey } = nativeEvent as typeof nativeEvent & Partial<KeyboardEvent>;
-    if (!ctrlKey && !metaKey && !altKey) detector.key(key);
+    // A browser's autofill can fire a keydown with no key.
+    if (typeof key === 'string' && !ctrlKey && !metaKey && !altKey) detector.key(key);
   };
-  /** Whether the box's text still ends with the scan. */
-  return { onKeyPress, scanned: (text: string) => last.current !== '' && text.endsWith(last.current) };
+  /** Whether the box's text still ends with the scan. Asking forgets it: a scan counts for one Enter. */
+  const scanned = (text: string) => { const scan = last.current; last.current = ''; return scan !== '' && text.endsWith(scan); };
+  return { onKeyPress, scanned };
 }

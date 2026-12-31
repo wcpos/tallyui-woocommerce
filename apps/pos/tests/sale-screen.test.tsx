@@ -288,6 +288,41 @@ test('a known barcode scanned into the search box adds its product once', () => 
   expect(cartLine('Espresso').quantity).toBe('1');
 });
 
+test('a scan in the search box counts for one Enter', async () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found' })]);
+  act(() => dismissToast());
+  fireEvent.change(input, { target: { value: '' } });
+  await productsPane().findByText('Espresso');
+  fireEvent.change(input, { target: { value: '999999999' } });
+  expect(productsPane().getByText('Espresso')).not.toBeNull();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(productsPane().queryByText('Espresso')).toBeNull();
+  expect(getToasts()).toEqual([]);
+  expect(input.value).toBe('999999999');
+});
+
+test('a keydown without a key in the search box does nothing', () => {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => { event.preventDefault(); errors.push(event.error); };
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  window.addEventListener('error', onError);
+  try {
+    act(() => { input.dispatchEvent(new Event('keydown', { bubbles: true })); });
+  } finally {
+    window.removeEventListener('error', onError);
+  }
+  expect(errors).toEqual([]);
+  burstInto(input, '2000000000015');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  openCartTab();
+  expect(cartLine('Espresso').quantity).toBe('1');
+});
+
 test('an out-of-stock barcode reports stock and adds nothing', () => {
   render(<SaleScreen {...props} products={[{ ...products[0], stock_status: 'outofstock', stock_quantity: 0 }]} />);
   const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
