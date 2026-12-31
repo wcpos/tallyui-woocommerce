@@ -204,3 +204,12 @@ test('C-6: a cashier who comes back is drawn with their second start only', asyn
   expect(last()).toMatchObject({ catalogue: second, cashier: { granted: ['second'] }, status: 'ready' });
   expect([first, other, second].map(({ stop }) => stop.mock.calls.length)).toEqual([1, 1, 0]);
 });
+
+test('C-7: a cashier whose user id is not a number is drawn with their own catalogue', async () => {
+  const first = readyCatalogue('first');
+  mocks.session = mocks.signedIn(NaN);
+  mocks.startCatalogue.mockResolvedValue(first);
+  const { last } = await drawEverySession();
+  expect(last()).toMatchObject({ catalogue: first, cashier: { granted: ['first'] }, status: 'ready' });
+  expect(mocks.startCatalogue).toHaveBeenCalledTimes(1);
+});

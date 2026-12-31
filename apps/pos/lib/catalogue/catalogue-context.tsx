@@ -135,7 +135,8 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
     }
   }, [value.catalogue, token]);
 
-  const owned = owner.home === home && owner.userId === userId;
+  // As React compares the effect's dependencies: the user id may be NaN.
+  const owned = owner.home === home && Object.is(owner.userId, userId);
   return <CatalogueContext.Provider value={owned ? value : NOTHING_STARTED}>{children}</CatalogueContext.Provider>;
 }
 
