@@ -153,3 +153,19 @@ test('L-5 (#779): that wait ends after 20 seconds too', async () => {
   await expect(third).rejects.toEqual(GAVE_UP);
   expect(three.open).not.toHaveBeenCalled();
 });
+
+test('L-6 (#779): of two that wait at once, the one with a limit gives up and the one without still gets its turn', async () => {
+  vi.useFakeTimers();
+  const name = newName();
+  const [two, three] = [fake(), fake()];
+  const first = await openInTurn(name, fake().open);
+  const second = openInTurn(name, two.open, 1_000);
+  second.catch(() => {});
+  const third = openInTurn(name, three.open, null);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect(second).rejects.toEqual(GAVE_UP);
+  expect(three.open).not.toHaveBeenCalled();
+  await first.close();
+  expect((await third).db).toBe(three.db);
+  expect(two.open).not.toHaveBeenCalled();
+});
