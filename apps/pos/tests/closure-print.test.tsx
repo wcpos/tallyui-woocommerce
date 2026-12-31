@@ -160,14 +160,16 @@ function spyPrint() {
   return { print, get documents() { return documents; } };
 }
 const pause = (ms = 100) => act(() => new Promise<void>(resolve => { setTimeout(resolve, ms); }));
-/** Done, then the next session with the same float. */
+/** Done, then the next session with the same float, up to its toast: that comes after the session reads open. */
 async function doneAndOpenAgain(app: Awaited<ReturnType<typeof setup>>) {
   fireEvent.click(screen.getByTestId('closure-done'));
   await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
   fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  dismissToast();
   fireEvent.click(screen.getByTestId('open-register-button'));
   await waitFor(() => expect(app.register.session?.status).toBe('open'));
   await screen.findByTestId('cart-empty');
+  await waitFor(() => expect(getToasts().some(({ title }) => title.startsWith('✓ Register open'))).toBe(true));
   await act(async () => {});
 }
 

@@ -1,7 +1,7 @@
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -1743,7 +1743,7 @@ test('B-10: the printed page behind an open closing sheet goes with the right to
   await openWithFloat(app);
   const print = vi.spyOn(window, 'print').mockImplementation(() => {});
   await closeToSheet();
-  expect(print).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByTestId('closure-print'));
   expect((await screen.findByTestId('closure-preview-document')).textContent).toContain('Expected');
   expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
@@ -1764,20 +1764,24 @@ test('the right to see expected cash going before the close has printed takes it
   await boundTo(app, FRONT.id);
   await openWithFloat(app);
   const print = vi.spyOn(window, 'print').mockImplementation(() => {});
-  // Holds the close's print for half a second, and leaves every other timer alone.
-  const real = globalThis.setTimeout;
-  const held = vi.fn();
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
-    if (!String(run).includes('printClosure')) return real(run, ms);
-    held();
-    return real(run, 500);
-  }) as typeof setTimeout);
+  // Holds the close's print far longer than the test runs, and leaves every other timer alone.
+  const { setTimeout: real, clearTimeout: clear } = globalThis;
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  onTestFinished(() => { timers.forEach(timer => clear(timer)); });
+  const held = vi.fn((run: () => void) => { timers.push(real(run, 30_000)); return timers.at(-1)!; });
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+    String(run).includes('printClosure') ? held(run) : real(run, ms)) as typeof setTimeout);
+  const cleared = vi.spyOn(globalThis, 'clearTimeout');
   await closeToSheet();
-  expect(held).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(held).toHaveBeenCalledTimes(1));
   app.setCashier(NO_RIGHT);
-  await settle();
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
   app.setCashier(RIGHT);
-  await act(() => new Promise<void>(resolve => { real(resolve, 700); }));
+  await screen.findByTestId('closure-print-document');
+  await settle();
+  // The app cancelled the print it had waiting, and the right's return started no new one.
+  expect(cleared.mock.calls.map(([timer]) => timer)).toContain(timers[0]);
+  expect(held).toHaveBeenCalledTimes(1);
   expect(print).not.toHaveBeenCalled();
 }, 20_000);
 
