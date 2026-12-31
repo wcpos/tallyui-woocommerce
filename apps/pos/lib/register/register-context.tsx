@@ -18,6 +18,7 @@ import { toast } from '../toast/toast';
 import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
 import { useRegisterSessionsSetting } from './register-setting';
+import { withOwnClosures } from './store-counters';
 
 type LiveSaleView = NonNullable<UseRegisterSessionOptions['liveSale']>;
 type Register = ReturnType<typeof useRegisterSession> & {
@@ -146,15 +147,23 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
           // Keeping nothing leaves the till without a register, so it takes its own.
           const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
-          // The store's last closure number comes along, so a day closed offline does not print a number the store has used.
+          // The store's counters come along, so a day closed offline does not print a number the store has used, and the
+          // running totals count the closures of other tills beside this till's own.
           const row = registers.find(register => register.id === (bind ?? bound)?.id);
-          // Bound again after a rename, the till takes the number only: the store's totals would swallow its own unsent ones.
-          const counters = row?.counters && bind?.id === bound?.id ? { lastClosureNumber: row.counters.lastClosureNumber } : row?.counters;
-          // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
-          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters, currencyMismatch: row.currencyMismatch } : bind);
-          else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
-          // The number only, never the running totals; the till goes on without it when it cannot be saved.
-          else if (row?.counters) await adoptStoreCounters(host, storeKey, row.id, [{ lastClosureNumber: row.counters.lastClosureNumber }]).catch(() => {});
+          if (bind) {
+            // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
+            const info = row && row.currencyMismatch !== 'other'
+              ? { ...bind, counters: await withOwnClosures(collections.closures, storeKey, row.id, row.counters), currencyMismatch: row.currencyMismatch } : bind;
+            if (!live) return;
+            await bindRegister(host, storeKey, info);
+          } else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
+          else if (row?.counters) {
+            // The totals of a row whose currency is not known to be the till's are never taken.
+            const { lastClosureNumber } = row.counters;
+            try {
+              await adoptStoreCounters(host, storeKey, row.id, [row.currencyMismatch ? { lastClosureNumber } : await withOwnClosures(collections.closures, storeKey, row.id, row.counters)]);
+            } catch { /* The till goes on without them when they cannot be read or saved. */ }
+          }
           const stored = bind ?? (choice === 'choose' ? null : bound);
           if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
@@ -201,11 +210,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const picking = useRef(new WeakSet<Host>());
   const pickRegister = (id: string) => {
     const picked = registers.find(register => register.id === id);
-    if (!host || !unbound || !picked || picked.currencyMismatch === 'other' || picking.current.has(host)) return;
+    if (!host || !collections || !unbound || !picked || picked.currencyMismatch === 'other' || picking.current.has(host)) return;
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
-      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: picked.counters, currencyMismatch: picked.currencyMismatch });
+      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: await withOwnClosures(collections.closures, storeKey, picked.id, picked.counters), currencyMismatch: picked.currencyMismatch });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
@@ -229,7 +238,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           toast({ type: 'error', title: `${target.name} is no longer available. Choose another register.` });
           return false;
         }
-        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: found.counters, currencyMismatch: found.currencyMismatch });
+        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: await withOwnClosures(collections.closures, storeKey, found.id, found.counters), currencyMismatch: found.currencyMismatch });
         if (latestHost.current === host) setBinding({ host, id: found.id, name: found.name });
         return true;
       });
@@ -257,6 +266,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     drafts: collections?.drafts ?? null,
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
     registerId: boundRegisterId, storeRegister: boundRegister, enabled,
+    // Asked only for a register listed without totals. The closures are read after the store's answer: one written meanwhile counts.
+    readStoreTotals: !deviceOnly && collections && listContext && catalogue?.connector.registerTotals
+      ? async id => withOwnClosures(collections.closures, storeKey, id, await catalogue.connector.registerTotals!(listContext, id)) : undefined,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
     labels: {
       // The closure's `register_name`: v2 stamps the bound register's name.
