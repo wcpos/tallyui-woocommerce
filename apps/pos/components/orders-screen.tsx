@@ -54,7 +54,7 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit, shown = true }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit, shown = true, storageRefuses }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
@@ -69,6 +69,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   receiptEmails?: ReceiptEmailCollection;
   /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
   mailer?: ReceiptMailer | null;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
   /** False while another route covers the screen: it stays mounted, and asks the store for nothing by itself. */
   shown?: boolean;
 }) {
@@ -336,7 +338,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               footerSlot={copies > 0 ? <ReceiptCopyLine count={copies} /> : undefined} />
             <ReceiptNotSent order={liveOpened ?? (emailRow?.opened === opened ? emailRow.sale : undefined)} />
             </ReceiptPrintSheet></ReceiptZoom></StoreMoneyFor>
-            <ReceiptSyncOrder posOrder={liveOpened} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
+            <ReceiptSyncOrder posOrder={liveOpened} storageRefuses={storageRefuses} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
               localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
