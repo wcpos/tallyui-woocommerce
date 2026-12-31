@@ -20,7 +20,7 @@ test('R6: status goes ready, syncing, ready around a products Clear and Refresh'
   const productsReady$ = new BehaviorSubject(false);
   mocks.startCatalogue.mockResolvedValue({
     db: { products: { find: () => ({ $: of([]) }) } },
-    notice$: of(undefined), productsReady$, productsDownloaded$: of(false), stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+    cashier$: of(), notice$: of(undefined), productsReady$, productsDownloaded$: of(false), stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
   });
   render(<CatalogueProvider><Status /></CatalogueProvider>);
   const status = () => screen.getByTestId('status').textContent;
@@ -40,7 +40,7 @@ async function startedCatalogue(downloaded: boolean) {
   const stored$ = new Subject<{ toJSON(): object }[]>();
   mocks.startCatalogue.mockResolvedValue({
     db: { products: { find: () => ({ $: stored$ }) } },
-    notice$: of(undefined), productsReady$, productsDownloaded$, stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+    cashier$: of(), notice$: of(undefined), productsReady$, productsDownloaded$, stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
   });
   render(<CatalogueProvider><Status /></CatalogueProvider>);
   await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('ready'));
@@ -94,4 +94,20 @@ test('T5: a Clear and Refresh of the products leaves them not loaded until their
   expect(loaded()).toBe('false');
   act(() => productsDownloaded$.next(true));
   expect(loaded()).toBe('true');
+});
+
+test('the context follows cashier$ on the same catalogue object', async () => {
+  const cashier$ = new BehaviorSubject({ known: true, granted: ['a'] });
+  const catalogue = {
+    db: { products: { find: () => ({ $: of([]) }) } }, cashier$,
+    notice$: of(undefined), productsReady$: of(true), productsDownloaded$: of(true), stop: vi.fn(async () => {}), setAccessToken: vi.fn(),
+  };
+  mocks.startCatalogue.mockResolvedValue(catalogue);
+  let context!: ReturnType<typeof useCatalogue>;
+  function Probe() { context = useCatalogue(); return null; }
+  render(<CatalogueProvider><Probe /></CatalogueProvider>);
+  await waitFor(() => expect(context.cashier).toEqual({ known: true, granted: ['a'] }));
+  act(() => cashier$.next({ known: true, granted: ['b'] }));
+  expect(context.cashier).toEqual({ known: true, granted: ['b'] });
+  expect(context.catalogue).toBe(catalogue);
 });
