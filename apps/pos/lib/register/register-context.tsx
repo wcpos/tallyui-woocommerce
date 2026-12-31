@@ -255,11 +255,12 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const closeTime = boundRegister?.expectedCloseTime;
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
-  // A store without registers is never blind: its plugin (1.10.x) has no such permission, so nobody could be granted the
-  // figure. While the store cannot be read, a till on the device's own register counts as one at such a store.
+  // A store without registers is not blind: a 1.10.x plugin has no such permission, so nobody could be granted the figure.
+  // While the store cannot be read, a till on the device's own register counts as one there. A plugin known to have the
+  // reports permission (`reports`) ends both: a 2.x store with its registers switched off can grant it.
   const storeUnread = catalogueValue.status === 'error' || (!!catalogue && !catalogue.capabilities);
-  const blind = catalogueValue !== NO_CATALOGUE && !withoutRegisters
-    && !(storeUnread && !!own && boundRegisterId === own.id) && !canViewExpectedCash(catalogueValue.cashier);
+  const blind = catalogueValue !== NO_CATALOGUE && !canViewExpectedCash(catalogueValue.cashier)
+    && (catalogueValue.cashier?.reports === true || !(withoutRegisters || (storeUnread && !!own && boundRegisterId === own.id)));
   const hookResult = useRegisterSession({
     sessions: host, movements: collections?.cash_movements ?? null,
     closures: collections?.closures ?? null, orders, register: host, storeKey,
