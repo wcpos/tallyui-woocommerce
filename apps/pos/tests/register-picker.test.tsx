@@ -209,6 +209,22 @@ test('T4: a list that fails with nothing stored draws the unreachable card; Try 
   expect(screen.queryByTestId('register-picker-unreachable')).toBeNull();
 });
 
+test('G-1: the unreachable card links to the register guide, and a press leaves the till as it was', async () => {
+  const open = vi.spyOn(ReactNative.Linking, 'openURL').mockResolvedValue(true);
+  const list = vi.fn<ListRegisters>().mockRejectedValue(new Error('offline'));
+  start(list);
+  const guide = await screen.findByTestId('register-picker-unreachable-guide');
+  expect(guide.getAttribute('role')).toBe('link');
+  expect(guide.textContent).toBe('Register guide');
+  await act(async () => {});
+  fireEvent.click(guide);
+  await act(async () => {});
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://docs.wcpos.com/stores/registers-and-devices#choosing-a-store-and-a-register');
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('register-picker-unreachable')).not.toBeNull();
+  open.mockRestore();
+});
+
 test('a failed list is asked for again when the till comes back online', async () => {
   const list = lists(FRONT).mockRejectedValueOnce(new Error('offline'));
   const app = start(list);

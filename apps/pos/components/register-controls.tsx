@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Linking, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { RegisterMovementStrandedError, RegisterSessionClosedError, RegisterSessionRequiredError, type PosOrder } from '@tallyui/pos';
 import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
@@ -13,6 +13,7 @@ import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
 import { CountNotices, useUnsyncedSales } from './count-notices';
+import { REGISTER_DOCS_URL } from './docs-link';
 import { PrintSheet } from './print-sheet';
 
 const MOVEMENT_NAMES = { paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale' };
@@ -145,6 +146,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         <RegisterColumn register={withToasts} registerId={register.boundRegisterId}
         registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
+        onOpenRegisterGuide={() => { void Linking.openURL(REGISTER_DOCS_URL); }}
         pickerSwitchHint
         configuredFloatMinor={register.configuredFloatMinor} openCard={{ keypad: true, onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
