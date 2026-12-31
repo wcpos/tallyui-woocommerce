@@ -32,14 +32,17 @@ const ALIGN: Partial<Record<OrdersColumnId, string>> = { number: 'items-center',
 const ICON_COLUMNS: readonly OrdersColumnId[] = ['customer_note', 'created_via', 'receipt'];
 const ICON_CELL = 'w-[46px] flex-none px-0';
 // v2's orders flex (initial-settings.json:381): Status takes 1.6, an address 2 and Cashier 1.4, head and cells alike;
-// the rest keep the default 1 from TableHead's and TableCell's own `flex-1`.
-const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6]', billing: 'flex-[2]', shipping: 'flex-[2]', customer_note: ICON_CELL,
-  created_via: ICON_CELL, cashier: 'flex-[1.4]', receipt: ICON_CELL };
+// the rest keep the default 1 from TableHead's and TableCell's own `flex-1`. Three have a least width, so that
+// their cells break no word with the default columns: 100 px holds "Completed" beside its dot and "Wed 30 Dec ·" above
+// the time, 60 px "Cash". The other dates have none: with all fifteen columns on, the least widths and the padding
+// already come to 670 px, and in a window narrower than that the open arrow is cut off.
+const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6] min-w-[100px]', billing: 'flex-[2]', shipping: 'flex-[2]', customer_note: ICON_CELL,
+  date_created_gmt: 'min-w-[100px]', created_via: ICON_CELL, cashier: 'flex-[1.4]', payment_method: 'min-w-[60px]', receipt: ICON_CELL };
 // v2's body cell (components/src/table/index.tsx:129, `flex-col justify-center px-3 py-1.5`): every cell centres its
 // content on the row, as the 32 px chip already sat. The row is v2's order row: its list sizes one at 56
 // (orders/index.tsx:203 `estimatedItemSize`) under the row's 1 px rule (data-table/rows.tsx:116 `border-b`), the
 // demo's 57; TallyUI's cell `py-4` made 64.
-const CELL = 'justify-center py-1.5';
+const CELL = 'justify-center px-3 py-1.5';
 const ROW = 'min-h-[57px]';
 // v2's SYNCING_SKELETON_ROWS (data-table/index.tsx:199-202): the rows an empty list shows while it loads.
 const SKELETON_ROWS = Array.from({ length: 5 }, (_, i) => i);
@@ -143,7 +146,7 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
     case 'customer_note': return <TableCell key={id} testID={`${rowId}-note`} className={`${CELL} ${FLEX[id]} ${ALIGN[id]}`}>
       {cells.note && /[^\s\p{Cc}\p{Cf}]/u.test(cells.note) ? <TipIcon icon={NoteIcon} label={`Customer note: ${cells.note}`} tip={cells.note} /> : null}
     </TableCell>;
-    case 'date_created_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date`} className={CELL}><Text>{cells.date}</Text></TableCell>;
+    case 'date_created_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date`} className={`${CELL} ${FLEX[id]}`}><Text>{cells.date}</Text></TableCell>;
     case 'date_modified_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-modified`} className={CELL}><Text>{cells.dateModified}</Text></TableCell>;
     case 'date_completed_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-completed`} className={CELL}><Text>{cells.dateCompleted}</Text></TableCell>;
     case 'date_paid_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-paid`} className={CELL}><Text>{cells.datePaid}</Text></TableCell>;
@@ -168,7 +171,7 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
           : <View testID={`${rowId}-cashier-chip`} className={chip}>{text}</View>}
       </TableCell>;
     }
-    case 'payment_method': return <TableCell key={id} style={style} testID={`${rowId}-payment`} className={CELL}><Text>{cells.payment}</Text></TableCell>;
+    case 'payment_method': return <TableCell key={id} style={style} testID={`${rowId}-payment`} className={`${CELL} ${FLEX[id]}`}><Text>{cells.payment}</Text></TableCell>;
     case 'total': return <TableCell key={id} style={style} testID={`${rowId}-total`} className={`${CELL} ${ALIGN.total}`}><OrderTotal cells={cells} orderId={row.order.id} payment={showPayment ? cells.payment : undefined} /></TableCell>;
     // v2's cells/receipt.tsx: the receipt at once, for an order the store has.
     case 'receipt': return <TableCell key={id} testID={`${rowId}-receipt`} className={`${CELL} ${FLEX[id]} ${ALIGN[id]}`}>
@@ -236,12 +239,12 @@ function headCell({ id, label }: AreaColumn<OrdersColumnId>, resize: ReturnType<
   if (ICON_COLUMNS.includes(id)) return <TableHead key={id} testID={`orders-head-${id}`} accessibilityLabel={label} className={FLEX[id]} />;
   const pressed = onSort && sortable(id) ? () => onSort(id) : undefined;
   if (pressed || id !== 'date_created_gmt' || sort.field !== id) {
-    return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...(pressed && ariaSort(sort, id))} className={[ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
+    return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...(pressed && ariaSort(sort, id))} className={['px-3', ALIGN[id], FLEX[id]].filter(Boolean).join(' ')}>
       {pressed ? <SortHead id={id} label={label} sort={sort} onSort={pressed} chevronTestID="orders-sort-chevron" /> : <Text>{label}</Text>}
       {resize.handle('orders', id, label)}
     </TableHead>;
   }
-  return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...ariaSort({ field: id, direction: 'desc' }, id)}>
+  return <TableHead key={id} testID={`orders-head-${id}`} {...resize.head(id, label)} {...ariaSort({ field: id, direction: 'desc' }, id)} className={`px-3 ${FLEX[id]}`}>
     <View testID={`data-table-sort-${id}-desc`} className="max-w-full flex-row items-center gap-1">
       <Text numberOfLines={1} className="shrink">{label}</Text>
       <SortDownIcon testID="orders-sort-chevron" size={14} strokeWidth={1.5} className="text-foreground" />

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { ReportsHero, type HeroFigures } from '../components/reports-hero';
+import { StoreMoneyContext } from '../lib/money/store-money';
 
 // react-native-web drops className from the DOM, so read it off the component that took the testID. The node keeps
 // the fiber it was created with, which after an update can be the stale alternate: take the one holding its props.
@@ -146,4 +147,15 @@ test('the compare chip and chart toggle share a row when wide; narrow, the chip 
 test('the hero is v2\'s Card: the card fill on the page, its border and radius (hero/index.tsx:491)', () => {
   renderHero(today, today);
   expect(classesOf('reports-hero')).toEqual(expect.arrayContaining(['rounded-lg', 'border', 'border-border', 'bg-card', 'p-4']));
+});
+
+test("inside the store's settings the counts and the percentage read in the store's number format", () => {
+  render(
+    <StoreMoneyContext.Provider value={{ currency: 'USD', format: { position: 'left', thousandSeparator: '.', decimalSeparator: ',' } }}>
+      <ReportsHero today={{ count: 1234, totalMinor: 1125, averageMinor: 1, items: 2345 }} previous={{ count: 123, totalMinor: 1000, averageMinor: 1, items: 4690 }}
+        comparisonLabel="vs yesterday" money={money} onOpenOrders={() => {}} />
+    </StoreMoneyContext.Provider>,
+  );
+  expect(['orders', 'orders-delta', 'items', 'items-delta', 'delta'].map(id => text(`hero-${id}`)))
+    .toEqual(['1.234', '+1.111', '2.345', '−2.345', '+12,5% vs yesterday']);
 });

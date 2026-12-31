@@ -161,16 +161,21 @@ test("row 9: after a refusal the store's own list is no change", async () => {
   closedUnsaved();
 });
 
-test.each([
+test.each<[string, Partial<Customer>, string?]>([
   ['without the new one', { taxIds: [PIVA] }],
   ['with one that was not sent', { taxIds: [NEW_VAT, PIVA], unlistedTaxIds: [X] }],
-])('row 10: a store that answers %s is reported, and the dialog closes', async (_, answer) => {
+  ['with one of them twice', { taxIds: [NEW_VAT, PIVA, PIVA] }],
+  // The store counts the two spellings as one ID, so its answer is as long as the list sent.
+  ['with one that was not sent in place of a second spelling', { taxIds: [NEW_VAT, PIVA, X] }, 'DE 999999999'],
+])('row 10: a store that answers %s is reported, and the dialog closes', async (_, answer, spelling) => {
   const saved = { ...bare, ...answer };
   update.mockResolvedValue(saved);
   mount();
   type(0, 'DE999999999');
+  if (spelling) { add(); type(2, spelling); }
   save();
   await closed();
+  expect(update.mock.calls[0][1].taxIds).toEqual([NEW_VAT, PIVA, ...(spelling ? [{ ...NEW_VAT, value: spelling }] : [])]);
   const toast = within(screen.getByTestId('warning-toast'));
   expect(toast.getByText('Hal Holder saved')).toBeTruthy();
   expect(toast.getByText("The store holds other tax IDs than the ones here. Check them in the store's admin.")).toBeTruthy();
@@ -447,4 +452,127 @@ test('row 35: a read that answers after the dialog went to another customer send
   expect(numbers()).toEqual([X.value]);
   expect(onClose).not.toHaveBeenCalled();
   noToast();
+});
+
+// Closing with typed changes asks first (#851, point 9).
+const cancel = () => press('customer-editor-cancel');
+const escape = () => fireEvent.keyDown(input('Phone number'), { key: 'Escape' });
+// The scrim has no testID: it is the element before the panel, and its child is the overlay that takes the press.
+const scrim = () => fireEvent.click(screen.getByTestId('edit-customer-dialog').previousElementSibling!.firstElementChild!);
+/** The question is there, over a dialog that is still open. */
+function asked() {
+  const question = within(screen.getByTestId('customer-unsaved'));
+  expect(question.getByText('Leave without saving?')).toBeTruthy();
+  expect(question.getByText('What you changed for this customer is not saved yet.')).toBeTruthy();
+  expect(screen.getByTestId('customer-unsaved-keep').textContent).toBe('Keep editing');
+  expect(screen.getByTestId('customer-unsaved-leave').textContent).toBe('Leave without saving');
+  expect(screen.getByTestId('edit-customer-dialog')).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+}
+function askedAfterPhone() {
+  mount();
+  typeInto('Phone number', '456');
+  cancel();
+  asked();
+}
+
+test('U-1: Cancel with a typed phone asks first', () => {
+  askedAfterPhone();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test.each([['Escape', escape], ['the scrim', scrim]])('U-2: %s with a typed phone asks first, and untouched closes at once', async (_, leave) => {
+  mount();
+  typeInto('Phone number', '456');
+  leave();
+  asked();
+  cleanup();
+  mount();
+  leave();
+  await closed();
+  absent('customer-unsaved');
+});
+
+test.each([
+  ['Keep editing', () => press('customer-unsaved-keep')],
+  ['Escape on the question', () => fireEvent.keyDown(screen.getByTestId('customer-unsaved'), { key: 'Escape' })],
+])('U-3: %s keeps what was typed, and Save then closes without a question', async (_, keep) => {
+  askedAfterPhone();
+  keep();
+  absent('customer-unsaved');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(input('Phone number').value).toBe('456');
+  save();
+  await closed();
+  absent('customer-unsaved');
+  expect(update.mock.calls).toStrictEqual([['7', { phone: '456' }]]);
+});
+
+test('U-4: Leave without saving closes once and sends nothing', async () => {
+  askedAfterPhone();
+  press('customer-unsaved-leave');
+  await closed();
+  absent('customer-unsaved');
+  absent('edit-customer-dialog');
+  expect(update).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
+  noToast();
+});
+
+const HOME = { address1: 'Weg 1', city: 'Berlin', country: 'DE' };
+const city = (side: string) => () => {
+  press(`customer-editor-form-addresses-${side}-edit`);
+  fireEvent.change(field(`customer-editor-form-addresses-${side}-city`), { target: { value: 'Bonn' } });
+};
+test.each<[string, () => void, Customer?]>([
+  ['a company', () => fireEvent.change(screen.getByText('Company').parentElement!.querySelector('input')!, { target: { value: 'Holder Co' } })],
+  ['an emptied email', () => typeInto('email@example.com', '')],
+  ['an email that is not valid', () => typeInto('email@example.com', 'hal@')],
+  ['a changed tax ID', () => type(0, NEW_VAT.value)],
+  ['a removed tax ID', () => press(row(0, 'remove'))],
+  ['a billing city', city('billing'), { ...holder, billing: HOME }],
+  ['a shipping city', city('shipping'), { ...holder, shipping: HOME }],
+])('U-5: Cancel after %s asks first', (_, change, customer) => {
+  mount(customer);
+  change();
+  cancel();
+  asked();
+});
+
+test.each<[string, () => void, Customer?]>([
+  ['nothing', () => {}],
+  ['an added empty tax ID row', add],
+  ['a phone typed and typed back', () => { typeInto('Phone number', '456'); typeInto('Phone number', '123'); }],
+  ['a space after the phone', () => typeInto('Phone number', '123 ')],
+  ['nothing on a stored name with spaces round it', () => {}, { ...holder, firstName: ' Hal ' }],
+])('U-6: Cancel after %s closes at once', async (_, change, customer) => {
+  mount(customer);
+  change();
+  cancel();
+  absent('customer-unsaved');
+  await closed();
+});
+
+test('U-7: Cancel after a save the store refused asks first', async () => {
+  update.mockRejectedValue(new CustomerServiceError('invalid', 'No'));
+  mount();
+  typeInto('Phone number', '456');
+  save();
+  expect(await errorText()).toBe('The store refused: No');
+  cancel();
+  asked();
+});
+
+test("U-8: after the store's tax IDs changed only the cashier's own number is a change", async () => {
+  mountReading([VAT, PIVA, OTHER]);
+  type(1, NEW_PIVA.value);
+  save();
+  expect(await errorText()).toBe(CHANGED);
+  cancel();
+  asked();
+  press('customer-unsaved-keep');
+  press(row(3, 'remove'));
+  cancel();
+  absent('customer-unsaved');
+  await closed();
 });

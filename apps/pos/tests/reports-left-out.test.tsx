@@ -10,10 +10,12 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { LeftOutChip } from '../components/report-chips';
 import { ReportsScreen } from '../components/reports-screen';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import { StoreMoneyContext } from '../lib/money/store-money';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import products from './fixtures/products.json';
@@ -83,7 +85,8 @@ async function twoSales(second = { tile: 'product-tile-80', name: 'Espresso', qu
     fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
     await screen.findByText(EMPTY_CART_TEXT);
   }
-  await waitFor(() => expect(text('hero-total')).toBe(second.total));
+  // A loaded CI runner needs more than waitFor's default second for both sales to reach the reports (#990).
+  await waitFor(() => expect(text('hero-total')).toBe(second.total), { timeout: 10_000 });
   if (!outbox.enabled || !outbox.orders) throw new Error('Order store not ready');
   const orders = await outbox.orders.find().exec();
   const small = orders.find(order => order.totalMinor === 300)!.id;
@@ -200,3 +203,12 @@ test('a left-out order leaves Top products and Categories, and comes back when t
   expect(topProducts()).toEqual([['Cold Brew', '$4.00'], ['Espresso', '$3.00']]);
   expect(text('card-categories-donut-row-25-value')).toBe('$7.00');
 }, 30_000);
+
+test("the left-out chip counts in the store's number format", () => {
+  render(
+    <StoreMoneyContext.Provider value={{ currency: 'USD', format: { position: 'left', thousandSeparator: '.', decimalSeparator: ',' } }}>
+      <LeftOutChip count={1234} onOpen={() => {}} onClear={() => {}} />
+    </StoreMoneyContext.Provider>,
+  );
+  expect(text('hero-chip-left-out')).toBe('1.234 orders left out');
+});

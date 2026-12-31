@@ -163,6 +163,50 @@ test('Orders keeps the changed width when another column is hidden', () => {
   expectWidths(/^history-row-/, [126, 125, 130, null, 140, 150, 'flex', null]);
 });
 
+// The padding and least-width classes a head or cell hands to its View, merged: those of the nearest component above
+// `element` that has a className (react-native-web keeps it off the DOM, where the `div` has its own `css-` classes).
+type Fiber = { memoizedProps?: { className?: unknown }; return?: Fiber };
+function widthClasses(element: HTMLElement): string[] {
+  const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))!;
+  let fiber = (element as unknown as Record<string, Fiber>)[key].return;
+  while (fiber && typeof fiber.memoizedProps?.className !== 'string') fiber = fiber.return;
+  return String(fiber?.memoizedProps?.className).split(/\s+/).filter(name => /^(px-|min-w-)/.test(name)).sort();
+}
+// The default Orders columns in order: the head's id, and the classes its head and cells hold.
+const orderClasses: [string, string[]][] = [['status', ['min-w-[100px]', 'px-3']], ['number', ['px-3']], ['customer_id', ['px-3']], ['billing', ['px-3']],
+  ['customer_note', ['px-0']], ['date_created_gmt', ['min-w-[100px]', 'px-3']], ['created_via', ['px-0']], ['cashier', ['px-3']],
+  ['payment_method', ['min-w-[60px]', 'px-3']], ['total', ['px-3']]];
+const cellClasses = (row: string) => within(screen.getByTestId(row)).getAllByRole('cell').map(widthClasses);
+
+test("Orders heads and cells hold v2's px-3, icon columns px-0, and Status, Date Created and Payment Method alone a least width", () => {
+  render(<OrdersTable local={[]} store={store.slice(0, 1)} onOpen={vi.fn()} />);
+  expect(orderClasses.map(([id]) => [id, widthClasses(screen.getByTestId(`orders-head-${id}`))])).toEqual(orderClasses);
+  expect(widthClasses(screen.getAllByRole('columnheader')[orderClasses.length])).toEqual(['px-4']);
+  // The last cell holds the open button.
+  expect(cellClasses('history-row-901')).toEqual([...orderClasses.map(([, classes]) => classes), ['px-0']]);
+});
+
+test('Orders skeleton cells hold the same padding and least widths', () => {
+  render(<OrdersTable local={[]} store={[]} placeholder onOpen={vi.fn()} />);
+  expect(cellClasses('orders-skeleton-row-0')).toEqual([...orderClasses.map(([, classes]) => classes), ['px-4']]);
+});
+
+test('a resized Orders table takes the least width off Status and Date Created', () => {
+  render(<OrdersTable local={[]} store={store} onOpen={vi.fn()} />);
+  measure(orderWidths);
+  widen('orders-resize-number', 'Order Number');
+  for (const id of ['orders-head-status', 'history-901-status', 'orders-head-date_created_gmt', 'history-901-date']) {
+    expect(screen.getByTestId(id).style.minWidth, id).toBe('0px');
+  }
+});
+
+test.each([['static', undefined], ['pressed', vi.fn()]])('the %s Date Created head holds px-3 and its least width', (_, onSort) => {
+  render(<OrdersTable local={[]} store={store} onSort={onSort} onOpen={vi.fn()}
+    sorts={[{ key: 'date', direction: 'asc' }, { key: 'date', direction: 'desc' }]} />);
+  expect(screen.queryByTestId('data-table-header-date_created_gmt') !== null).toBe(onSort !== undefined);
+  expect(widthClasses(screen.getByTestId('orders-head-date_created_gmt'))).toEqual(['min-w-[100px]', 'px-3']);
+});
+
 test('Enter and ArrowDown on an Orders handle leave the focused order alone', () => {
   const onOpen = vi.fn();
   render(<OrdersTable local={[]} store={store} onOpen={onOpen} />);

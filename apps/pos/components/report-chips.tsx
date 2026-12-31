@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { Circle, Path, Rect } from 'react-native-svg';
 import { Button, createSvgIcon, IconButton, ShoppingCartIcon, Text } from '@tallyui/components';
+import { useStoreNumbers } from '../lib/money/store-number';
 import type { Compare } from '../lib/reports/sales-room';
 import { chipInkClassName } from './catalogue-filter-chips';
 import { chipFaceClassName, MenuChip } from './menu-chip';
@@ -66,11 +67,12 @@ export function ReportChips({ cashiers, cashierId, onCashier, allLabel = 'Everyo
  *  its clear, "Put them back", ticks every order again. */
 export function LeftOutChip({ count, onOpen, onClear }: { count: number; onOpen(): void; onClear(): void }) {
   const ink = chipInkClassName(true);
+  const numbers = useStoreNumbers();
   return (
     <View testID="hero-chip-left-out-face" className={chipFaceClassName(true)}>
       <Pressable testID="hero-chip-left-out" accessibilityRole="button" onPress={onOpen} className="h-full flex-row items-center gap-1.5 px-3">
         <ShoppingCartIcon size={18} className={ink} />
-        <Text className={`text-base font-normal ${ink}`}>{`${count} ${count === 1 ? 'order' : 'orders'} left out`}</Text>
+        <Text className={`text-base font-normal ${ink}`}>{`${numbers.count(count)} ${count === 1 ? 'order' : 'orders'} left out`}</Text>
       </Pressable>
       <Pressable testID="hero-chip-left-out-clear" accessibilityRole="button" accessibilityLabel="Put them back" onPress={onClear} className="h-full justify-center pr-3">
         <Text className={`text-sm ${ink}`}>✕</Text>

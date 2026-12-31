@@ -89,7 +89,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | NOT PLANNED | behaviour | L | No notification feed: the app keeps its own notices (ruled 26 Dec 2026) |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
-| 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
+| 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | MATCH | – | – | v2's grip and three dots, their colours at rest, under the pointer and while dragged, and the dots kept in sight on a touch screen; v2's wider invisible touch area around the handle is not built |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | v2's progress bar shows above "Connecting to…" and moves as each step of the start ends. Left: the mark above it, once the app has one of its own (ruled 26 Dec 2026) |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
@@ -187,7 +187,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 91 | Totals-changed banner | cart/totals-changed-banner.tsx | W/components/receipt-totals-notice.tsx | PARTIAL | money | S | On the receipt instead of the cart, because this till sends a sale when it is paid: the store took the sale at another total (WCPOS 1.10.x) or refused it over the total (2.x). From three such sales on it points to the store's settings. It names the two totals only (v2 also tax, discount and shipping), links to no docs page and has no warning about unreadable calculation inputs |
 | 92 | Cart header, customer pill, add menu | cart-header.tsx | W cart-add-menu.tsx:77 | MATCH | – | – | Look not checkable from code |
 | 93 | Pay button and its states | cart/buttons/pay.tsx | L CartFoot | PARTIAL | behaviour | S | With no outbox the tender reads "Taking payment arrives in the next update" (sale-screen.tsx:393) |
-| 94 | Currency and decimal formatting on the sale | – | W/lib/money/store-money.ts | UNVISITED | – | – | |
+| 94 | Currency and decimal formatting on the sale | hooks/use-currency-format.tsx, use-number-format.ts, reports/use-report-formats.ts | W/lib/money/store-money.ts, store-number.ts | PARTIAL | look | S | Money, counts, quantities and shares follow the store's separators, decimals and currency position; a share always has one decimal (12.5%, 50.0%), as in v2. Open, because the app follows the library's money formatter: v2 shows a true minus sign, the library a hyphen; Indian and East Asian grouping; an exact half below zero rounds the other way |
 
 ### Tender, split tender, rounding, change
 
@@ -351,7 +351,7 @@ it until the ruling changes.
 
 ## Counts
 
-- Counted from the table on 30 Dec 2026. 181 rows: 74 MATCH, 71 PARTIAL, 30 MISSING, 3 UNVISITED, 3 NOT PLANNED. MATCH is 74 of 175 judged, 42%.
+- Counted from the table on 31 Dec 2026. 181 rows: 76 MATCH, 72 PARTIAL, 30 MISSING, 0 UNVISITED, 3 NOT PLANNED. MATCH is 76 of 178 judged, 43%.
 - The 101 open rows by kind: 55 behaviour, 28 money, 18 look (look is under-counted: code shows structure, not pixels).
 - By size: 42 S, 42 M, 17 L.
 - The 17 L rows: translations (21), health database (32), mini-apps (36), customer display (43), store gateway tiles (95), order-pay webview (96), smart readers (103), on-device readers (104), real printer output (126), refunds (131), orders on the device (142), order edit (157), product price edit (160), product edit dialog (162), customer open and edit (170), coupon add and edit (175), report scope (176).

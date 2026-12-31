@@ -138,6 +138,7 @@ const GB_VAT = { type: 'gb_vat', value: 'GB123456789', country: 'GB' };
 test.each([
   ['the first only is reported', [VAT], false],
   ['the second only is reported', [GB_VAT], false],
+  ['the first and one that was not sent is reported', [VAT, { ...VAT, value: 'DE111111111' }], false],
   ['both, second first, is saved', [GB_VAT, VAT], true],
 ])('row 14: of two IDs sent, a store that answers %s', async (_, taxIds, kept) => {
   create.mockResolvedValue({ id: '9', name: 'Ann Example', email: EMAIL, taxIds });

@@ -7,6 +7,7 @@ import {
 } from '@tallyui/components';
 import { woocommerceTax, type StoreSettings, type StoreTaxRate } from '@tallyui/core';
 import { useIsWide } from '../../lib/layout/wide';
+import { storeNumbers, useStoreNumbers, type StoreNumbers } from '../../lib/money/store-number';
 import { useStoreSettingsSync } from '../../lib/sale/store-settings-context';
 import { taxClassOptions } from '../../lib/sale/tax-classes';
 import { SHEET_TITLE, SheetCloseButton } from '../sheet';
@@ -15,9 +16,9 @@ import { SyncButton } from '../table-surface';
 import { SETTINGS_HELP_CLASS, SETTINGS_KEY_CLASS } from './settings-form';
 
 // WooCommerce sends rates as 4-decimal strings: "10.0000" reads 10%, "8.2500" 8.25%.
-export function ratePercent(rate: string): string {
+export function ratePercent(rate: string, numbers: StoreNumbers = storeNumbers()): string {
   const trimmed = rate.includes('.') ? rate.replace(/0+$/, '').replace(/\.$/, '') : rate;
-  return `${trimmed}%`;
+  return `${numbers.decimal(trimmed)}%`;
 }
 
 // @tallyui/core's woocommerceTax namespace exports these two as values only, so they are read off StoreSettings.
@@ -94,6 +95,7 @@ const HEADS: Array<[keyof typeof COLUMNS, string]> = [
 // v2 rate-table.tsx:57-183; a phone gets v2's list rows (:87-115). A row is `selected` only when marked (:92-99,148-156).
 function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: ReadonlySet<string> | null }) {
   const wide = useIsWide();
+  const numbers = useStoreNumbers();
   // v2 rate-table.tsx:62-70, en core.json tax_rates.none_in_class.
   if (rates.length === 0) return <Text testID="tax-rates-empty" className="p-8 text-center text-muted-foreground">No rates in this class</Text>;
   // v2 rate-table.tsx:87-115 and list-row/index.tsx:54-58: ListRow with px-0; TallyUI has no ListRow.
@@ -110,7 +112,7 @@ function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: 
               <Text testID={`tax-rates-row-${rate.id}-location`} numberOfLines={1} className={SETTINGS_KEY_CLASS}>{phoneLocation(rate)}</Text>
               {tags ? <Text testID={`tax-rates-row-${rate.id}-tags`} className={SETTINGS_HELP_CLASS}>{tags}</Text> : null}
             </View>
-            <Text testID={`tax-rates-row-${rate.id}-rate`} className="font-semibold tabular-nums">{ratePercent(rate.rate)}</Text>
+            <Text testID={`tax-rates-row-${rate.id}-rate`} className="font-semibold tabular-nums">{ratePercent(rate.rate, numbers)}</Text>
           </View>
         );
       })}
@@ -138,7 +140,7 @@ function TaxRateTable({ rates, appliesTo }: { rates: StoreTaxRate[]; appliesTo: 
               <TableCell className={`px-0 ${COLUMNS.state}`}><Location value={rate.location.region} /></TableCell>
               <TableCell className={`px-0 ${COLUMNS.postcode}`}><Location value={rate.location.postcodes} /></TableCell>
               <TableCell className={`px-0 ${COLUMNS.city}`}><Location value={rate.location.cities} /></TableCell>
-              <TableCell className={`px-0 ${COLUMNS.rate}`}><Text className="text-right tabular-nums">{ratePercent(rate.rate)}</Text></TableCell>
+              <TableCell className={`px-0 ${COLUMNS.rate}`}><Text className="text-right tabular-nums">{ratePercent(rate.rate, numbers)}</Text></TableCell>
               <TableCell className={`px-0 ${COLUMNS.name}`}>
                 <Text>{rate.name}</Text>
                 {tags ? <Text className={SETTINGS_HELP_CLASS}>{tags}</Text> : null}
@@ -242,7 +244,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
               <SyncButton testID="tax-rates-sync" className="h-6 w-6" active={sync?.active ?? false} onSync={sync?.sync} />
             </View>
             {sync?.waiting ? <Text testID="tax-rates-held" className={SETTINGS_KEY_CLASS}>{sync.waiting === 'reload'
-              ? 'Store currency changed; reload the till to use the new settings' : 'Store settings changed; this applies after the current sale'}</Text> : null}
+              ? 'Store currency changed; reload the till to use the new settings' : `Store settings changed; this applies after the current sale${sync.held ? `. ${sync.held}` : ''}`}</Text> : null}
           </View>
           <SheetCloseButton testID="tax-rates-close" onPress={onClose} />
         </DialogFooter>

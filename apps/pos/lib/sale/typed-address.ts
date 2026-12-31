@@ -21,14 +21,18 @@ const unshown = ({ discounts, coupons }: Unshown) => [named('discount', discount
 export const clearedWithoutProducts = (order: Unshown): string | undefined =>
   unshown(order).some(Boolean) ? `Cleared from the empty sale: ${listed(unshown(order))}.` : undefined;
 
-/** Why a sale without products, nothing typed, stays open; null when it need not. No control shows a discount or a coupon there, so + (`clearing`) may take them. */
-export function heldWithoutProducts({ fees, shipping, discounts, coupons, note, meta }: Parameters<typeof moreThanAddress>[0], clearing: boolean): string | null {
+/** Why a sale without products, nothing typed, stays open; null when it need not. No control shows a discount or a coupon there, so + (`clearing`) may take them, unless something typed keeps it from that (`kept`). */
+export function heldWithoutProducts({ fees, shipping, discounts, coupons, note, meta }: Parameters<typeof moreThanAddress>[0], clearing: boolean, kept = false): string | null {
   const names = listed([named('fee', fees), shipping?.length && 'shipping', ...unshown({ discounts, coupons }), note.trim() && 'a note', named('custom field', meta)]);
   const shown = !!(fees?.length || shipping?.length || note.trim() || meta?.length);
   if (!names || (clearing && !shown)) return null;
-  const way = shown ? ' to park it' : `, or press + to clear ${discounts.length + (coupons?.length ?? 0) > 1 ? 'them' : 'it'}`;
+  const way = shown || kept ? ' to park it' : `, or press + to clear ${discounts.length + (coupons?.length ?? 0) > 1 ? 'them' : 'it'}`;
   return `This sale has ${names} but no products yet. Add a product${way}.`;
 }
+
+/** What an open sale without products holds and how to end it, for a till that waits for its end; undefined when a product or a payment shows the sale. */
+export const openWithoutProducts = (order: Parameters<typeof typedOnSale>[0] & Parameters<typeof moreThanAddress>[0] & Pick<Order, 'lineItems' | 'payments'>): string | undefined =>
+  order.lineItems.length || order.payments.length ? undefined : heldWithoutProducts(order, false, typedOnSale(order)) ?? undefined;
 
 /**
  * + has something to do on a sale without products: clear it, or say why it stays. Not the rule for a parked sale taking its

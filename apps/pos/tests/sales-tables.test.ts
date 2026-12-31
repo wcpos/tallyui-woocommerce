@@ -8,6 +8,7 @@ import { mergeRoomOrders } from '../lib/reports/room-orders';
 import { inStoreRange, salesRoom, salesRoomOf, type Period } from '../lib/reports/sales-room';
 import { productFigures } from '../lib/reports/product-figures';
 import { cashierLabel, cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
+import { storeNumbers } from '../lib/money/store-number';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 
 afterAll(() => {
@@ -405,4 +406,50 @@ test("refunds table lists a store order joined to the till's own sale once, on t
   const alone = refundsOf([dayBefore]);
   expect(alone.rows).toEqual([]);
   expect(alone.total[2]).toBe('$0.00');
+});
+
+const eu = storeNumbers({ thousandSeparator: '.', decimalSeparator: ',' });
+const busy: Period = { ...today, count: 1234, totalMinor: 160000,
+  byMethod: [{ method: 'cash', label: 'Cash', count: 1233, totalMinor: 100000 }, { method: 'external', label: 'Card terminal', count: 1, totalMinor: 60000 }],
+  byCashier: [{ cashierRef: '7', count: 1233, totalMinor: 123300 }, { cashierRef: '9', count: 1, totalMinor: 36700 }] };
+const cellsOf = (table: ReturnType<typeof paymentsTable>) => table.rows.map(row => row.cells);
+
+test("the payments, where sold, taxes and cashiers tables read counts and shares in the store's number format", () => {
+  const status = '1.234 orders · $1,600.00';
+  const payments = paymentsTable(busy, money, eu);
+  expect(cellsOf(payments)).toEqual([['Cash', '1.233', '$1,000.00', '62,5%'], ['Card terminal', '1', '$600.00', '37,5%']]);
+  expect(payments.total[1]).toBe('1.234');
+  const whereSold = whereSoldTable(busy, money, eu);
+  expect(cellsOf(whereSold)).toEqual([['In store', '1.234', '$1,600.00', '100,0%']]);
+  expect(whereSold.total).toEqual(['Total', '1.234', '$1,600.00', '100,0%']);
+  const cashiers = cashiersTable(busy, [{ id: '7', name: 'Alex' }], money, eu);
+  expect(cellsOf(cashiers).map(row => row[1])).toEqual(['1.233', '1']);
+  expect(cashiers.total[1]).toBe('1.234');
+  expect([payments, whereSold, cashiers, taxesTable(busy, money, eu)].map(table => table.status)).toEqual([status, status, status, status]);
+  expect(whereSoldTable({ ...busy, totalMinor: 0 }, money, eu).total[3]).toBe('—');
+});
+
+test("the products and categories tables read quantities and shares in the store's number format", () => {
+  const many = Array.from({ length: 1000 }, (_, index) => ({ key: `p${index}`, productId: `p${index}`, name: 'Item', quantity: index ? 1 : 1234.5, amountMinor: 1 }));
+  const products = productsTable(busy, many, money, false, eu);
+  expect(products.rows[0].cells).toEqual(['Item', '1.234,5', '$0.01']);
+  expect(products.total[1]).toBe('2.233,5');
+  expect(products.status).toBe('1.234 orders · $1,600.00');
+  expect(productsTable(busy, many, money, true, eu).status).toBe('1.000 products · $10.00');
+  const parts = [{ key: '25', label: 'Coffee', amountMinor: 100000, quantity: 1234 }, { key: '26', label: 'Tea', amountMinor: 60000, quantity: 1 }];
+  for (const group of ['categories', 'brands'] as const) {
+    const table = categoriesTable(busy, { unknownLines: 0, totalLines: 2, parts }, money, group, eu);
+    expect(cellsOf(table)).toEqual([['Coffee', '1.234', '$1,000.00', '62,5%'], ['Tea', '1', '$600.00', '37,5%']]);
+    expect(table.total[1]).toBe('1.235');
+    expect(table.status).toBe('1.234 orders · $1,600.00');
+  }
+});
+
+test("the orders and refunds statuses count in the store's number format", () => {
+  const many = Array.from({ length: 1234 }, (_, index): PosOrder => ({ ...base, id: `N${index}`, totalMinor: 100, syncStatus: 'applied', payments: [] }));
+  const options = { range: day.range, currency: 'USD', money, numbers: eu };
+  expect(ordersTable(many, options).status).toBe('1.234 of 1.234 counted');
+  expect(ordersTable(many, { ...options, leftOut: new Set(['N0']) }).status).toBe('1.233 of 1.234 counted · the numbers follow');
+  const refunds = many.map(({ id }) => ({ id, amountMinor: 100 }));
+  expect(refundsTable(mergeRoomOrders([storeOrder({ refunds })], [], 'done'), options).status).toBe('1.234 refunds · $1,234.00');
 });

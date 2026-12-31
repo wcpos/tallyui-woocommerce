@@ -7,6 +7,7 @@ import type { ParkedCartStore } from './use-parked-carts';
 import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, typedAddress, typedOnSale } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
+const STUCK = "This till can't open parked sales right now.";
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
 const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
@@ -67,6 +68,10 @@ export interface ParkAndResumeContext {
   drafts?: { collection: RxCollection | undefined; parked: ParkedCart[] };
   /** Where a held cart's id is kept across a redirect; undefined turns holding-for-later off. */
   heldCartKey: string | undefined;
+  /** `opening`: the order store is not handed over yet; `stuck`: it is open, but the check of its drafts has not ended in time;
+   *  undefined: it is there, could not be opened at all, or there is none. The wait ends by itself when the check ends, late or
+   *  with an error; when it never answers, a reload opens the store anew. */
+  storeWait: 'opening' | 'stuck' | undefined;
   /** props.status === 'ready': the catalogue has synced. */
   catalogueReady: boolean;
   say(message: string | undefined): void;
@@ -193,6 +198,12 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const draft = drafts.find(cart => cart.id === id);
     if (draft) return resumeDraft(draft);
     if (paying.current) return PAYING;
+    // Its parked copy would be gone before the library can store the open sale.
+    if (context.storeWait === 'opening') return 'The till is still starting. Try again in a moment.';
+    if (context.storeWait) {
+      return `${STUCK} Reload the page, then resume the sale.`
+        + (currentOrder.current?.lineItems.length ? ' The items in this cart will have to be added again.' : '');
+    }
     // The 3.3.0 product schema v2 resyncs the catalogue once; resuming before it finishes would drop lines.
     if (!context.catalogueReady) {
       return 'The catalogue is still syncing. Try again in a moment.';
@@ -232,10 +243,11 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   async function resumeCart(selected: ParkedCart): Promise<string | null> {
     const { id } = selected;
-    const { store, catalogueReady } = latest.current;
+    const { store, storeWait, catalogueReady } = latest.current;
     // Pressed again while this same sale comes back: storing it again would leave it both open and parked.
     if (running.current === id) return BUSY;
-    const refusal = running.current ? 'Another sale is being parked or resumed.' : paying.current ? PAYING : catalogueReady ? '' : 'The catalogue is still syncing.';
+    const refusal = running.current ? 'Another sale is being parked or resumed.' : paying.current ? PAYING
+      : storeWait ? storeWait === 'stuck' ? STUCK : 'The till is still starting.' : catalogueReady ? '' : 'The catalogue is still syncing.';
     if (refusal) {
       try {
         if (!store.parked.some(cart => cart.id === id)) await store.park(selected);
@@ -243,7 +255,9 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         return error instanceof Error ? error.message : String(error);
       }
       if (refusal === PAYING) return PAYING;
-      return `${refusal} The sale is in Parked sales: resume it in a moment.`;
+      return refusal === STUCK ? `${STUCK} The sale is in Parked sales: reload the page, then resume it.`
+          + (currentOrder.current?.lineItems.length ? ' The items in this cart will have to be added again.' : '')
+        : `${refusal} The sale is in Parked sales: resume it in a moment.`;
     }
     setResumingId(id);
     const failure = await alone(() => swapIn(selected), id);
@@ -311,14 +325,14 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   }
 
   useEffect(() => {
-    if (!context.heldCartKey || !heldAtMount.current || !context.catalogueReady
+    if (!context.heldCartKey || !heldAtMount.current || context.storeWait || !context.catalogueReady
       || sale.stage.kind !== 'cart' || sale.order.lineItems.length || context.cartRestore.restoring || sale.switching) return;
     const cart = context.store.parked.find(cart => cart.id === heldAtMount.current);
     if (!cart) return;
     heldAtMount.current = null;
     try { localStorage.removeItem(context.heldCartKey); } catch {}
     void resumeCart(cart).then(error => { if (typeof error === 'string') context.say(error); });
-  }, [context.store.parked, context.catalogueReady, sale.stage.kind, sale.order.lineItems.length, context.cartRestore.restoring, sale.switching]);
+  }, [context.store.parked, context.storeWait, context.catalogueReady, sale.stage.kind, sale.order.lineItems.length, context.cartRestore.restoring, sale.switching]);
 
   async function discard(id: string) {
     try {

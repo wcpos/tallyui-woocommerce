@@ -32,6 +32,7 @@ import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
+import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
@@ -51,7 +52,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { holdsSomething } from '../lib/sale/typed-address';
+import { holdsSomething, openWithoutProducts } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -83,7 +84,7 @@ import { ReceiptPaidMoment } from './receipt-paid-moment';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
 import { ReceiptTotalsNotice } from './receipt-totals-notice';
-import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
+import { canSyncOrder, isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
 import { CheckoutColumn, leaveCheckout } from './checkout-column';
@@ -177,7 +178,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   // The cashier's receipt template pick, in memory and for one order (v2 use-template-renderer.ts:267-285).
   const [templatePick, setTemplatePick] = useState<{ orderId: string; id: string } | null>(null);
-  const outboxOrders = outbox.enabled ? outbox.orders : null;
+  const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null);
+  // Null while it waits, as while the store opens: useSale takes undefined for a till without one.
+  const outboxOrders = corrected.orders ?? null;
+  // The store itself is open: only the check of its drafts is waited for, however late the opening ended.
+  const checking = outbox.enabled && !!outbox.orders && !outboxOrders;
+  const orderStore = !outbox.enabled || outboxOrders ? 'ready' : (checking ? corrected.failed : outbox.openFailed) ? 'failed' : 'opening';
   const discountCodes = useMemo(() => props.couponCollections && outboxOrders
     ? saleDiscountCodes({ ...props.couponCollections, orders: outboxOrders }) : undefined, [props.couponCollections, outboxOrders]);
   const capabilities: ServerCapabilities = props.capabilities ?? DEFAULT_CAPABILITIES;
@@ -220,7 +226,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   useLayoutEffect(() => paying ? holdTill('payment') : undefined, [paying]);
   const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
     canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
-  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
+  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings,
+    sale.stage.kind === 'cart' ? openWithoutProducts(sale.order) : undefined);
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
   useEffect(() => { bindLiveSale?.(() => saleRef.current.registerView()); }, [bindLiveSale, sale.order.payments, sale.stage.kind]);
@@ -277,11 +284,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
-    catalogueReady: props.status === 'ready', say: sayAtTill,
+    storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
-  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill,
-    orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
   const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;
@@ -408,8 +414,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         }
       }
       const result = sale.add(entry, connector.traits.product);
-      if (typeof result !== 'string') cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
-      if (typeof result !== 'string' && stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
+      if (typeof result === 'string') {
+        sayAtTill(result);
+        return false;
+      }
+      cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
+      if (stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
       setVariants(undefined);
       return true;
     } catch (error) {
@@ -596,7 +606,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* v2's Template row sits above the paper, outside the zoom and the print (receipt-body.tsx:84-98). */}
           {storeHtml !== null && storeTemplates.status === 'ready' && shownTemplate ? <ReceiptTemplateRow
             templates={storeTemplates.templates} selectedId={shownTemplate.id} onSelect={id => setTemplatePick({ orderId, id })} /> : null}
-          <ReceiptZoom paperWidth={paperWidth} above={<ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} />}>
+          <ReceiptZoom paperWidth={paperWidth} above={<ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} canSave={canSyncOrder(receiptOrder)} />}>
           <ReceiptPrintSheet orderId={orderId} paperWidth={paperWidth} autoPrint={receiptSettings.autoPrint} printAgain={storeHtml === null}
             ready={storeTemplates.status !== 'loading' && (storeHtml === null || frameLoaded === orderId)}
             onAutoPrinted={receiptSettings.autoShow ? undefined : sale.newSale}>

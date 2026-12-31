@@ -232,3 +232,14 @@ test("a till sale not yet at the store joins the store's two rows by code (#981)
 test('two store taxes of one percentage without a name take their codes (#981)', () => {
   expect(taxRowsOf(twoTaxes('', ''))).toEqual([['Tax 5% (CA-BC-PST-2)', null, 500], ['Tax 5% (CA-GST-1)', null, 500]]);
 });
+
+const twoRates = (low: string, high: string): StoreOrder => ({ ...twoTaxes('', ''),
+  taxLines: [{ label: high, code: 'AA-1', ratePpm: 80000, amountMinor: 800 }, { label: low, code: 'ZZ-2', ratePpm: 50000, amountMinor: 500 }] });
+
+test('two store taxes are sorted by percentage before code', () => {
+  expect(taxRowsOf(twoRates('City', 'State'))).toEqual([['City', null, 500], ['State', null, 800]]);
+});
+
+test('two store taxes of one name at different percentages do not take their codes', () => {
+  expect(taxRowsOf(twoRates('VAT', 'VAT'))).toEqual([['VAT', null, 500], ['VAT', null, 800]]);
+});

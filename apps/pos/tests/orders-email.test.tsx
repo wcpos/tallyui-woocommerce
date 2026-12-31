@@ -187,6 +187,19 @@ test('no button until the local sale is looked up, and a late answer for a close
   expect(await rows()).toEqual([{ id: '902', email: emailOf('902'), status: 'queued', storeOrderId: '902' }]);
 });
 
+test.each([
+  ['rejects', () => ({ exec: () => Promise.reject(new Error('storage')) })],
+  ['throws', () => { throw new Error('storage'); }],
+])("a look-up of the local sale that %s leaves the store order's own email button", async (_name, read) => {
+  await setup([{ ...storeOrder, clientOrderId: 'sale' }]);
+  await addSale('sale', '901');
+  const findOne = vi.spyOn(sales!, 'findOne').mockImplementationOnce(read as never);
+  await openStoreReceipt('901');
+  expect(findOne).toHaveBeenCalledWith('sale');
+  await sendEmail(emailOf('901'));
+  expect(await rows()).toEqual([{ id: '901', email: emailOf('901'), status: 'queued', storeOrderId: '901' }]);
+});
+
 test('without a mailer Orders offers no email', async () => {
   await setup([storeOrder], null);
   await addSale('sent', '115');

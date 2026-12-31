@@ -376,11 +376,15 @@ test('a hand-picked range stays as picked over midnight', async () => {
   expect(periodText()).toBe('3–5 Nov');
 }, 20_000);
 
-test("the Closures room's Today moves on at the store's midnight", async () => {
+test("the Closures room's Today moves on at the store's midnight, and its picker", async () => {
   const { tick } = await openOvernight();
   fireEvent.click(screen.getByTestId('till-closures'));
   await screen.findByTestId('closures-scope-row');
   expect(periodText()).toBe('Today · Wed 11 Nov');
   await tick(afterMidnight);
   expect(periodText()).toBe('Today · Thu 12 Nov');
+  fireEvent.click(screen.getByTestId('reports-period'));
+  const disabled = (date: string) => screen.getByTestId(`reports-period-calendar-day-2026-11-${date}`).getAttribute('aria-disabled');
+  expect(disabled('12')).not.toBe('true');
+  expect(disabled('13')).toBe('true');
 }, 20_000);
