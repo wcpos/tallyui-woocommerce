@@ -19,11 +19,12 @@ import {
 import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
 import { fetchCashierCapabilities, fetchPluginRights, type CashierCapabilities } from '../auth/capabilities';
-import { watchPermissions } from '../auth/permissions-refresh';
+import { watchPermissions, type PermissionsRefresh } from '../auth/permissions-refresh';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
 import { logPulledBatches } from '../logs/pull-log';
+import { watchClock } from '../online/clock-skew';
 import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
 import { openInTurn } from '../open-in-turn';
 import { fetchStoreInfo } from './store-info';
@@ -48,6 +49,10 @@ export interface Catalogue {
   cashier: CashierCapabilities;
   // Those of now: they start as `cashier` and follow the store while signed in.
   cashier$: Observable<CashierCapabilities>;
+  // Reads them again by hand (Store health > Database).
+  permissions: PermissionsRefresh;
+  // Seconds the store's clock is ahead of this device's (negative: behind); undefined while they agree within a minute.
+  clockSkew$: Observable<number | undefined>;
   capabilities?: ServerCapabilities;
   replication: TallyReplicationState<any>;
   // The coupons' replication; the Database page's Check for changes now resumes it.
@@ -105,12 +110,13 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   const requestMetrics = createRequestMetrics();
   // WCPOS sends the load as X-Server-Load (v2 engine-fetcher.ts:386).
   const metering = { serverLoadHeader: 'X-Server-Load' };
+  const clock = watchClock();
   const context: SyncContext = {
     connectorId: connector.id,
     baseUrl: session.site.wcposApiUrl,
     headers: { ...connector.auth.getHeaders({ token: session.tokens.accessToken }) },
     // The arrow looks fetch up per request. No limit here: the downloads and the checks may take long.
-    fetch: meteredFetch((input, init) => globalThis.fetch(input, init), requestMetrics, metering),
+    fetch: meteredFetch(clock.watch((input, init) => globalThis.fetch(input, init)), requestMetrics, metering),
   };
   const store = await fetchStoreInfo(session, context.headers, options.fetchImpl);
   options.onProgress?.(25);
@@ -284,6 +290,8 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   return {
     db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
     connector, store, cashier, cashier$: permissionsWatch.cashier$, capabilities, requestMetrics, syncCadence, cadence,
+    permissions: { reading$: permissionsWatch.reading$, refresh: permissionsWatch.refresh },
+    clockSkew$: clock.skew$,
     get replication() { return replication; },
     get couponReplication() { return couponReplication; },
     notice$: products$.pipe(switchMap(state => state.notice$)),
