@@ -264,6 +264,83 @@ test('the closing sheet opens its document before it prints again, and closing t
   await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
 }, 20_000);
 
+/** A till closed once and open again, with that closure's view and its print sheet open over the register panel. */
+async function openCopy() {
+  const app = await setup();
+  await openRegister();
+  const printer = spyPrint();
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTestId('closure-print'));
+  await waitFor(() => expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print again'));
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  await doneAndOpenAgain(app);
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-open-closure'));
+  fireEvent.click(await screen.findByTestId('closure-reprint'));
+  await screen.findByTestId('closure-written-print-sheet');
+  await screen.findByTestId('closure-print-document');
+  await act(async () => {});
+  return { app, printer };
+}
+const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+test('#1008 L-7, L-11: the closure opened from the panel prints as a copy, the prints of the close itself do not', async () => {
+  const { printer } = await openCopy();
+  expect(printer.print).toHaveBeenCalledTimes(2);
+  for (const page of printer.documents) expect(page).not.toContain('Copy');
+  const sheet = within(screen.getByTestId('closure-written-print-sheet'));
+  expect(sheet.getByTestId('closure-preview-document').textContent).toContain('Copy');
+  expect(sheet.getByTestId('print-sheet-print').textContent).toBe('Print closure');
+  expect(screen.getAllByTestId('closure-print-document')).toHaveLength(1);
+  fireEvent.click(sheet.getByTestId('print-sheet-print'));
+  expect(printer.print).toHaveBeenCalledTimes(3);
+  for (const part of ['closure: ', 'Closure #1', 'Copy', 'Counted: $100.00']) expect(printer.documents[2]).toContain(part);
+  expect(sheet.getByTestId('print-sheet-print').textContent).toBe('Print again');
+  // Escape takes one layer at a time: the print sheet, the view, then the panel.
+  escape();
+  await waitFor(() => expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull());
+  expect(screen.getByTestId('closure-panel')).not.toBeNull();
+  escape();
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  expect(screen.getByTestId('register-panel')).not.toBeNull();
+  escape();
+  await waitFor(() => expect(screen.queryByTestId('register-panel')).toBeNull());
+}, 30_000);
+
+test('#1008 L-8: the view and its print sheet go with the panel, and neither is on the next panel or closing sheet', async () => {
+  const { printer } = await openCopy();
+  fireEvent.click(screen.getByTestId('register-panel-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  await openRegisterPanel();
+  expect(await screen.findByTestId('register-panel-open-closure')).not.toBeNull();
+  await pause();
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  fireEvent.click(screen.getByTestId('register-panel-dismiss'));
+  await waitFor(() => expect(screen.queryByTestId('register-panel')).toBeNull());
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(3));
+  await pause();
+  expect(screen.getByTestId('closure-title').textContent).toBe('Closure #2 written');
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  expect(printer.documents[2]).not.toContain('Copy');
+}, 30_000);
+
+test('#1008 R-5: another last closure takes the view and its print sheet away for good', async () => {
+  const { app } = await openCopy();
+  const closure = app.register.lastClosure!;
+  act(() => setLag({ ...closure, id: 'another', number: 7 }));
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  act(() => setLag(null));
+  await pause();
+  expect(screen.getByTestId('register-panel-open-closure').textContent).toContain('Closure 1');
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+}, 30_000);
+
 test('Done before the close has printed takes its print away', async () => {
   await setup();
   await openRegister();

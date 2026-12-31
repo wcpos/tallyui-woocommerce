@@ -1812,6 +1812,78 @@ test('B-9: a blind cashier\'s closing sheet has no printed page behind it, and D
   expect(screen.queryByTestId('closure-title')).toBeNull();
 }, 20_000);
 
+/** A till closed once, with its register panel open. `become` gives the till and its sale screen another list. */
+async function closedAtPanel(cashier: CashierCapabilities) {
+  vi.spyOn(window, 'print').mockImplementation(() => {});
+  const props = { cashier };
+  const app = start(lists(FRONT), { cashier, props });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  await closeToSheet(app.register.blind ? 'Close register' : undefined);
+  fireEvent.click(screen.getByTestId('closure-done'));
+  fireEvent.click(await screen.findByTestId('open-register-last-closure'));
+  const row = await screen.findByTestId('register-panel-open-closure');
+  await settle();
+  return { app, row, note: () => screen.queryByTestId('register-panel-closure-note')?.textContent,
+    become: async (next: CashierCapabilities) => { props.cashier = next; app.setCashier(next); await settle(); } };
+}
+const BLIND_NOTE = 'Closure details are restricted while blind counting is on';
+const REPORTS_NOTE = 'You need the Reports permission to see closure details.';
+
+test.each([
+  ['L-4: lacks the Reports right', registryWith('view_woocommerce_pos_expected_cash'), false, REPORTS_NOTE],
+  ['L-4: lacks the Reports right and counts blind', LACKS, true, REPORTS_NOTE],
+  ['L-5: whose rights are unread', { ...UNREAD, reports: true } as CashierCapabilities, true, 'Unavailable Reload the app to try again.'],
+])('#1008 %s: the last closure cannot be opened, shows no cash and says why', async (_name, cashier, blind, reason) => {
+  const { app, row, note } = await closedAtPanel(cashier);
+  expect(app.register.blind).toBe(blind);
+  expect(row.getAttribute('aria-disabled')).toBe('true');
+  expect(row.textContent).toMatch(/^Closure 1 · Today \d\d:\d\d$/);
+  expect(note()).toBe(reason);
+  fireEvent.click(row);
+  await settle();
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+}, 20_000);
+
+test('#1008 L-6: a cashier who counts blind opens the last closure without its result, its print button or a printed page', async () => {
+  const { app, row, note } = await closedAtPanel(registryWith('view_woocommerce_pos_reports'));
+  expect(app.register.blind).toBe(true);
+  expect(row.textContent).toMatch(/^Closure 1 · Today \d\d:\d\d$/);
+  expect(note()).toBe(BLIND_NOTE);
+  fireEvent.click(row);
+  expect((await screen.findByTestId('closure-panel-title')).textContent).toBe('Closure 1');
+  await settle();
+  for (const id of ['closure-result-word', 'closure-figure-expected', 'closure-reprint', 'closure-print-document']) expect(screen.queryByTestId(id)).toBeNull();
+}, 20_000);
+
+test('#1008 L-9: a cashier who starts to count blind keeps the view without its figures and loses the print sheet for good', async () => {
+  const { row, become } = await closedAtPanel(HOLDS);
+  expect(row.textContent).toContain(' · $100.00');
+  fireEvent.click(row);
+  expect(await screen.findByTestId('closure-result-word')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('closure-reprint'));
+  expect(await screen.findByTestId('closure-written-print-sheet')).not.toBeNull();
+  expect(await screen.findByTestId('closure-print-document')).not.toBeNull();
+  await become(registryWith('view_woocommerce_pos_reports'));
+  for (const id of ['closure-written-print-sheet', 'closure-print-document', 'closure-result-word']) expect(screen.queryByTestId(id)).toBeNull();
+  expect(screen.getByTestId('closure-panel')).not.toBeNull();
+  await become(HOLDS);
+  expect(screen.getByTestId('closure-result-word')).not.toBeNull();
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+}, 20_000);
+
+test('#1008 L-10: the Reports right going takes the open view away for good', async () => {
+  const { row, note, become } = await closedAtPanel(HOLDS);
+  fireEvent.click(row);
+  expect(await screen.findByTestId('closure-panel')).not.toBeNull();
+  await become(registryWith('view_woocommerce_pos_expected_cash'));
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(note()).toBe(REPORTS_NOTE);
+  await become(HOLDS);
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  expect(note()).toBeUndefined();
+}, 20_000);
+
 test('B-10: the printed page behind an open closing sheet goes with the right to see expected cash and comes back with it', async () => {
   const app = start(lists(FRONT), { cashier: RIGHT });
   await boundTo(app, FRONT.id);

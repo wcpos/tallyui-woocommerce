@@ -5,7 +5,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import type { CommandTransport } from '@tallyui/pos';
+import { formatClosureDate, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { RegisterControls } from '../components/register-controls';
 import { SaleScreen } from '../components/sale-screen';
@@ -357,6 +357,55 @@ test('a press on the last closure asks a parent that controls the panel to open 
 test('a register that was never closed has no last closure on its opening card', async () => {
   await setupControls();
   expect(screen.queryByTestId('open-register-last-closure')).toBeNull();
+}, 20_000);
+
+/** The panel's own row to the last closure, as v2 writes it. */
+async function closureRow(app: Awaited<ReturnType<typeof setupControls>>) {
+  const { time } = formatClosureDate(app.register.lastClosure!.closed_at, { timezone: app.register.timezone, locale: 'en-US' });
+  const row = await within(await screen.findByTestId('register-panel')).findByTestId('register-panel-open-closure');
+  expect(row.textContent).toBe(`Closure 1 · Today ${time} · $100.00`);
+  return row;
+}
+
+test('#1008 L-1: the register panel opens the last closure over itself, and Close and Escape each lead back to the panel', async () => {
+  const app = await setupControls();
+  fireEvent.click(await closeOnce(app));
+  const row = await closureRow(app);
+  expect(row.getAttribute('role')).toBe('button');
+  expect(classesOf('register-panel-open-closure')).toContain('min-h-11');
+  expect(screen.queryByTestId('register-panel-closure-note')).toBeNull();
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+  for (const leave of [
+    () => fireEvent.click(screen.getByTestId('closure-panel-close')),
+    () => fireEvent.click(screen.getByTestId('closure-panel-x')),
+    () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' }),
+  ]) {
+    fireEvent.click(screen.getByTestId('register-panel-open-closure'));
+    expect((await screen.findByTestId('closure-panel-title')).textContent).toBe('Closure 1');
+    await act(async () => {});
+    leave();
+    await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+    expect(screen.getByTestId('register-panel')).not.toBeNull();
+  }
+}, 20_000);
+
+test('#1008 L-2: with the next session open the panel still opens the last closure', async () => {
+  const app = await setupControls();
+  fireEvent.click(await closeOnce(app));
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(await screen.findByTestId('register-panel-close')).not.toBeNull();
+  fireEvent.click(await closureRow(app));
+  expect((await screen.findByTestId('closure-panel-title')).textContent).toBe('Closure 1');
+}, 20_000);
+
+test('#1008 L-3: the panel of a register that was never closed has no row and no empty box for it', async () => {
+  const app = await setupControls({ panelOpen: true, onPanelOpenChange: () => {} });
+  // The library draws no panel at all before the first session.
+  await act(async () => { await app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  expect(await screen.findByTestId('register-panel')).not.toBeNull();
+  expect(screen.queryByTestId('register-panel-open-closure')).toBeNull();
+  expect(screen.queryByTestId('register-panel-notices')).toBeNull();
 }, 20_000);
 
 const pressKeys = (pad: string, keys: string) => {

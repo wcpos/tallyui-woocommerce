@@ -20,6 +20,12 @@ export function drawerResultClass(varianceMinor: number): string {
   return varianceMinor < 0 ? 'text-destructive' : varianceMinor > 0 ? 'text-success' : 'text-muted-foreground';
 }
 
+/** A closure's day as the till names it: "Today", "Yesterday" or "Wed 31 Dec". */
+export function closureDay(closed: ReturnType<typeof formatClosureDate>, context: { timezone: string; locale: string }): string {
+  const today = formatClosureDate(new Date().toISOString(), context).date_ymd;
+  return closed.date_ymd === today ? 'Today' : closed.date_ymd === dayBefore(today) ? 'Yesterday' : `${closed.weekday_short} ${Number(closed.day)} ${closed.month_short}`;
+}
+
 export function TillStrip({ orders, currency, locale, resolveCashierName, onPrintXReport, onReprint, onOpenClosure, onOpenClosures }: {
   orders: RxCollection<PosOrder> | null;
   currency: string; locale: string;
@@ -95,11 +101,7 @@ export function TillStrip({ orders, currency, locale, resolveCashierName, onPrin
   }
 
   const f = closure ? formatClosureDate(closure.closed_at, { timezone, locale }) : null;
-  let heading = '';
-  if (f) {
-    const today = formatClosureDate(new Date().toISOString(), { timezone, locale }).date_ymd;
-    heading = f.date_ymd === today ? 'Today' : f.date_ymd === dayBefore(today) ? 'Yesterday' : `${f.weekday_short} ${Number(f.day)} ${f.month_short}`;
-  }
+  const heading = f ? closureDay(f, { timezone, locale }) : '';
   const since = active
     ? `since ${openedAtLabel(session.opened_at_gmt, locale, zone)} · ${session.opened_by ? resolveCashierName(session.opened_by) : 'Cashier'}`
     : closure && f ? `Closed ${f.time} · ${closure.closed_by ? resolveCashierName(closure.closed_by) : 'Cashier'}` : '';
