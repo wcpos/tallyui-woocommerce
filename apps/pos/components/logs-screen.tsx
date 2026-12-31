@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useMemo, useState, type JSX } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { Button, SearchInput, Text } from '@tallyui/components';
 import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
@@ -8,7 +8,7 @@ import { errorCodeDocUrl } from '../lib/logs/error-code-docs';
 import { useIsWide } from '../lib/layout/wide';
 import type { LogCollection, LogRecord } from '../lib/logs/log-store';
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter,
-  outboxSyncStats, type LevelKind, type LogPreset, type OutboxSyncStats } from '../lib/logs/log-view';
+  outboxSyncStats, withoutDrawerFigures, type LevelKind, type LogPreset, type OutboxSyncStats } from '../lib/logs/log-view';
 import { useVerboseDiagnostics } from '../lib/logs/verbose';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { useSearchTerm } from '../lib/search-term';
@@ -127,7 +127,7 @@ function RowDetail({ row, phone, copyText }: { row: LogRecord; phone: boolean; c
 
 export function LogsScreen({ collection, storeName, siteUrl,
   copyText = typeof navigator !== 'undefined' && navigator.clipboard?.writeText
-    ? text => navigator.clipboard.writeText(text) : null, now = Date.now, sync, runner, siteInfo,
+    ? text => navigator.clipboard.writeText(text) : null, now = Date.now, sync, runner, siteInfo, hideDrawerFigures = false,
 }: {
   collection: LogCollection; storeName: string; siteUrl: string;
   copyText?: ((text: string) => Promise<void>) | null; now?: () => number;
@@ -137,16 +137,19 @@ export function LogsScreen({ collection, storeName, siteUrl,
   runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'> & Partial<Pick<SyncCadenceTicker, 'lastTick'>>;
   /** The store's versions for Copy debug info, once the page has read them. */
   siteInfo?: WooSiteInfo;
+  /** The cashier counts the drawer blind: register entries are shown and copied without their figures. */
+  hideDrawerFigures?: boolean;
 }): JSX.Element {
   const phone = !useIsWide();
-  const [rows, setRows] = useState<LogRecord[]>([]);
+  const [stored, setStored] = useState<LogRecord[]>([]);
+  const rows = useMemo(() => hideDrawerFigures ? stored.map(withoutDrawerFigures) : stored, [stored, hideDrawerFigures]);
   const [preset, setPreset] = useState<LogPreset>('all');
   const [kind, setKind] = useState<LevelKind>();
   const { verbose, setVerbose } = useVerboseDiagnostics(now);
   const connectivity = useOnlineStatus().status;
   useEffect(() => {
     const subscription = collection.find({ sort: [{ id: 'desc' }] }).$.subscribe(
-      docs => setRows(docs.map(doc => doc.toJSON())));
+      docs => setStored(docs.map(doc => doc.toJSON())));
     return () => subscription.unsubscribe();
   }, [collection]);
   const { term, query: search, type } = useSearchTerm();

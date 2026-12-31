@@ -4,7 +4,8 @@ import HealthLogs from '../app/health/logs';
 import { loadLogsLastViewed } from '../lib/logs/unread-errors';
 import { memoryStorage } from './memory-storage';
 
-const mocks = vi.hoisted(() => ({ catalogue: null as any, outbox: { enabled: false } as any, sync: undefined as any }));
+const mocks = vi.hoisted(() => ({ catalogue: null as any, outbox: { enabled: false } as any, sync: undefined as any,
+  register: null as { blind: boolean } | null, hideDrawerFigures: undefined as unknown }));
 vi.mock('expo-router', () => ({
   Redirect: ({ href }: { href: string }) => <span data-testid="redirect" data-href={href} />,
 }));
@@ -13,11 +14,15 @@ vi.mock('../lib/auth/session-context', () => ({
 }));
 vi.mock('../lib/catalogue/catalogue-context', () => ({ useCatalogue: () => ({ catalogue: mocks.catalogue, error: 'x' }) }));
 vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => mocks.outbox }));
-vi.mock('../components/logs-screen', () => ({ LogsScreen: ({ sync }: { sync: unknown }) => { mocks.sync = sync; return null; } }));
+vi.mock('../lib/register/register-context', () => ({ useRegister: () => mocks.register }));
+vi.mock('../components/logs-screen', () => ({ LogsScreen: ({ sync, hideDrawerFigures }: { sync: unknown; hideDrawerFigures: unknown }) => {
+  Object.assign(mocks, { sync, hideDrawerFigures });
+  return null;
+} }));
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
-  Object.assign(mocks, { catalogue: null, outbox: { enabled: false }, sync: undefined });
+  Object.assign(mocks, { catalogue: null, outbox: { enabled: false }, sync: undefined, register: null, hideDrawerFigures: undefined });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -36,4 +41,18 @@ test("the Logs page counts a sale that waits for the store's settings as stuck, 
   view.rerender(<HealthLogs />);
   expect(mocks.sync.stuck).toBe(0);
   expect(mocks.sync.storeWaits).toBeUndefined();
+});
+
+test('the Logs page hides the drawer figures only while the cashier counts blind', () => {
+  mocks.catalogue = { logs: {}, store: { name: 'Shop' } };
+  mocks.register = { blind: true };
+  const view = render(<HealthLogs />);
+  expect(mocks.hideDrawerFigures).toBe(true);
+  mocks.register = { blind: false };
+  view.rerender(<HealthLogs />);
+  expect(mocks.hideDrawerFigures).toBe(false);
+  mocks.register = null;
+  mocks.hideDrawerFigures = undefined;
+  view.rerender(<HealthLogs />);
+  expect(mocks.hideDrawerFigures).toBe(false);
 });

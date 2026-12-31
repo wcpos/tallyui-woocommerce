@@ -55,6 +55,23 @@ export function buildLogEntryReport(row: LogRecord): string {
   ].filter(Boolean).join('\n');
 }
 
+const DRAWER_FIGURES = ['amount', 'counted', 'variance', 'threshold'];
+/** The row without the drawer figures of a register entry, for a cashier who counts blind. The stored row keeps them. */
+export function withoutDrawerFigures(row: LogRecord): LogRecord {
+  if (!row.detail) return row;
+  let data: any;
+  try { data = JSON.parse(row.detail); } catch {
+    // A detail cut at LOG_DETAIL_MAX_CHARS could still hold a figure.
+    if (!row.detail.includes('"type":"register.')) return row;
+    const { detail: _cut, ...rest } = row;
+    return rest;
+  }
+  const context = data?.context;
+  if (typeof context?.type !== 'string' || !context.type.startsWith('register.')) return row;
+  const kept = Object.fromEntries(Object.entries(context).filter(([key]) => !DRAWER_FIGURES.includes(key)));
+  return { ...row, detail: JSON.stringify({ ...data, context: kept }) };
+}
+
 export function startOfLocalDay(now: number): number {
   const date = new Date(now);
   date.setHours(0, 0, 0, 0);
