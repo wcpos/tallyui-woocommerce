@@ -249,7 +249,7 @@ test('T5, T6: a session open at the device\'s own register keeps the till until 
   fireEvent.click(await screen.findByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  expect((await screen.findByTestId('closure-title')).textContent).toBe('Closure #1 written');
   // Still the old register's: the cashier is looking at its closure.
   expect(app.register.boundRegisterId).toBe(own);
   app.stop();
@@ -483,12 +483,12 @@ test('N5: a list that answers after the session closed keeps the till; the next 
   fireEvent.click(await screen.findByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  await screen.findByTestId('closure-number');
+  await screen.findByTestId('closure-title');
   await waitFor(() => expect(app.register.session).toBeNull());
   await reconnect();
   expect(app.register.registers).toEqual([FRONT]);
   expect(app.register.boundRegisterId).toBe(GONE.id);
-  expect(screen.getByTestId('closure-number').textContent).toBe('Closure #1');
+  expect(screen.getByTestId('closure-title').textContent).toBe('Closure #1 written');
   app.stop();
   expect(await storedBinding()).toEqual(GONE);
 
@@ -1127,7 +1127,7 @@ test('C5: a session open at a register in another currency goes on, and is count
   fireEvent.click(await screen.findByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  expect((await screen.findByTestId('closure-title')).textContent).toBe('Closure #1 written');
   await act(async () => {
     await expect(app.register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 })).rejects.toMatchObject({ name: 'RegisterOtherCurrencyError' });
   });
@@ -1233,7 +1233,7 @@ async function closeAfterSale(app: ReturnType<typeof start>) {
   fireEvent.click(screen.getByTestId('register-panel-close'));
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '103.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  await screen.findByTestId('closure-number');
+  await screen.findByTestId('closure-title');
   fireEvent.click(screen.getByTestId('closure-done'));
   await screen.findByTestId('open-register-card');
   await waitFor(() => expect(app.register.session).toBeNull());
@@ -1710,12 +1710,13 @@ test('the right to see expected cash going makes a mounted till blind and takes 
 });
 
 /** Counts the untouched float and closes, up to the closing sheet. */
-async function closeToSheet() {
+async function closeToSheet(button = 'Close & print') {
   await openRegisterPanel();
   fireEvent.click(await screen.findByTestId('register-panel-close'));
+  expect((await screen.findByTestId('count-close')).textContent).toBe(button);
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  await screen.findByTestId('closure-number');
+  await screen.findByTestId('closure-title');
   await settle();
 }
 
@@ -1724,26 +1725,60 @@ test('B-9: a blind cashier\'s closing sheet has no printed page behind it, and D
   await boundTo(app, FRONT.id);
   await openWithFloat(app);
   expect(app.register.blind).toBe(true);
-  await closeToSheet();
-  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  await closeToSheet('Close register');
+  expect(print).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('closure-print')).toBeNull();
+  expect(screen.queryByTestId('closure-drawer-ledger')).toBeNull();
+  expect(screen.getByTestId('closure-title')).not.toBeNull();
   expect(screen.queryByTestId('closure-print-document')).toBeNull();
   fireEvent.click(screen.getByTestId('closure-done'));
   expect(await screen.findByTestId('open-register-card')).not.toBeNull();
-  expect(screen.queryByTestId('closure-number')).toBeNull();
+  expect(screen.queryByTestId('closure-title')).toBeNull();
 }, 20_000);
 
 test('B-10: the printed page behind an open closing sheet goes with the right to see expected cash and comes back with it', async () => {
   const app = start(lists(FRONT), { cashier: RIGHT });
   await boundTo(app, FRONT.id);
   await openWithFloat(app);
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
   await closeToSheet();
+  expect(print).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('closure-print'));
+  expect((await screen.findByTestId('closure-preview-document')).textContent).toContain('Expected');
   expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
   app.setCashier(NO_RIGHT);
   await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
-  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  expect(screen.getByTestId('closure-title')).not.toBeNull();
   app.setCashier(RIGHT);
   expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
-  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  expect(screen.getByTestId('closure-title')).not.toBeNull();
+  await settle();
+  expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test('the right to see expected cash going before the close has printed takes its print away for good', async () => {
+  const app = start(lists(FRONT), { cashier: RIGHT });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  // Holds the close's print for half a second, and leaves every other timer alone.
+  const real = globalThis.setTimeout;
+  const held = vi.fn();
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+    if (!String(run).includes('printClosure')) return real(run, ms);
+    held();
+    return real(run, 500);
+  }) as typeof setTimeout);
+  await closeToSheet();
+  expect(held).toHaveBeenCalledTimes(1);
+  app.setCashier(NO_RIGHT);
+  await settle();
+  app.setCashier(RIGHT);
+  await act(() => new Promise<void>(resolve => { real(resolve, 700); }));
+  expect(print).not.toHaveBeenCalled();
 }, 20_000);
 
 /** A till bound to Front Counter, opened at 10:00 on the device's clock and drawn again, from a new list, at 12:00. */

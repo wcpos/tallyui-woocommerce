@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -17,7 +18,21 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeCash } from './tender-helpers';
 import { openRegisterPanel, sessionsOff, toggleRegisterSessions } from './cart-head-helpers';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+
+// While `lag` holds a closure, the screens read it as the last one, as in a snapshot from before the newer close.
+let lag: Closure | null = null;
+const readers = new Set<() => void>();
+const setLag = (closure: Closure | null) => { lag = closure; readers.forEach(read => read()); };
+vi.mock('../lib/register/register-context', async original => {
+  const real = await original<typeof import('../lib/register/register-context')>();
+  return { ...real, useRegister: () => {
+    const register = real.useRegister();
+    const lastClosure = useSyncExternalStore(read => { readers.add(read); return () => { readers.delete(read); }; }, () => lag);
+    return lastClosure ? { ...register, lastClosure } : register;
+  } };
+});
 
 beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
@@ -38,7 +53,7 @@ beforeEach(() => {
 // Browse by now opens on category tiles; these tests drive the flat product grid, so they browse All products.
 beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' })); });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); lag = null; dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function setup() {
   let register!: ReturnType<typeof useRegister>;
@@ -135,25 +150,175 @@ test('ClosurePrint renders the figures from a real float, paid-out movement and 
   expect(getComputedStyle(root).display).toBe('none');
 }, 20_000);
 
-test('the closure sheet prints once with the complete document already in the DOM', async () => {
-  await setup();
-  await openRegister();
-  await closeRegister('100.00');
-  const printedDocuments: (HTMLElement | null)[] = [];
+/** A stubbed print dialog that keeps the text and mark of the document in the page at each print. */
+function spyPrint() {
+  let documents: string[] = [];
   const print = vi.spyOn(window, 'print').mockImplementation(() => {
-    printedDocuments.push(screen.queryByTestId('closure-print-document'));
+    const page = screen.queryByTestId('closure-print-document');
+    documents = [...documents, `${page?.getAttribute('data-print')}: ${page?.textContent}`];
   });
-  fireEvent.click(screen.getByTestId('closure-print'));
-  expect(print).toHaveBeenCalledTimes(1);
-  const [printedDocument] = printedDocuments;
-  expect(printedDocument).not.toBeNull();
-  expect(printedDocument!.textContent).toContain(stores[0].name);
-  expect(printedDocument!.textContent).toContain('Closure #1');
-  expect(printedDocument!.textContent).toContain('Counted: $100.00');
-  expect(printedDocument!.getAttribute('data-print')).toBe('closure');
-  await waitFor(() => expect(screen.getByTestId('closure-print').getAttribute('aria-disabled')).not.toBe('true'));
+  return { print, get documents() { return documents; } };
+}
+const pause = (ms = 100) => act(() => new Promise<void>(resolve => { setTimeout(resolve, ms); }));
+/** Done, then the next session with the same float. */
+async function doneAndOpenAgain(app: Awaited<ReturnType<typeof setup>>) {
   fireEvent.click(screen.getByTestId('closure-done'));
   await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  await screen.findByTestId('cart-empty');
+  await act(async () => {});
+}
+
+test('the count names the register, the store, the opening time and the cashier, and its button closes and prints', async () => {
+  const app = await setup();
+  await openRegister();
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  expect((await screen.findByTestId('count-title')).textContent).toBe(`Close ${app.register.registerName}`);
+  const { time } = formatClosureDate(app.register.session!.opened_at_gmt, { timezone: 'device', locale: 'en-US' });
+  expect(time).toMatch(/^\d\d:\d\d$/);
+  expect(screen.getByTestId('count-description').textContent).toBe(`${stores[0].name} · open since ${time} · Paul`);
+  expect(screen.getByTestId('count-close').textContent).toBe('Close & print');
+}, 20_000);
+
+test('a close prints once with the complete document already in the DOM, and so does the next one', async () => {
+  const app = await setup();
+  await openRegister();
+  const printer = spyPrint();
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalled());
+  await pause();
+  expect(printer.print).toHaveBeenCalledTimes(1);
+  for (const part of ['closure: ', stores[0].name, 'Closure #1', 'Counted: $100.00']) expect(printer.documents[0]).toContain(part);
+  await doneAndOpenAgain(app);
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(2));
+  await pause();
+  expect(printer.print).toHaveBeenCalledTimes(2);
+  expect(printer.documents[1]).toContain('Closure #2');
+}, 30_000);
+
+test('a close whose print fails keeps its sheet, says why, and offers the first print from there', async () => {
+  const app = await setup();
+  await openRegister();
+  const { print } = spyPrint();
+  await closeRegister('100.00');
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  await doneAndOpenAgain(app);
+  dismissToast();
+  print.mockImplementation(() => { throw new Error('no printer'); });
+  const failed = [expect.objectContaining({ title: 'The closure did not print: no printer', type: 'error' })];
+  await closeRegister('100.00');
+  await waitFor(() => expect(getToasts()).toEqual(failed));
+  expect(screen.getByTestId('closure-title').textContent).toBe('Closure #2 written');
+  fireEvent.click(screen.getByTestId('closure-print'));
+  expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print closure');
+  dismissToast();
+  fireEvent.click(screen.getByTestId('print-sheet-print'));
+  expect(getToasts()).toEqual(failed);
+  expect(screen.getByTestId('print-sheet-print').textContent).toBe('Print closure');
+}, 30_000);
+
+test('a close that is refused prints nothing and draws no closing sheet', async () => {
+  const app = await setup();
+  await openRegister();
+  const { print } = spyPrint();
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+  const session = await app.orders.database.collections.register_sessions!.findOne(app.register.session!.id).exec();
+  vi.spyOn(session!, 'incrementalModify').mockRejectedValue(new Error('disk full'));
+  fireEvent.click(screen.getByTestId('count-close'));
+  expect((await screen.findByTestId('count-error')).textContent).not.toBe('');
+  await pause();
+  expect(print).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('closure-sheet')).toBeNull();
+}, 20_000);
+
+test('the closing sheet opens its document before it prints again, and closing that leaves the sheet', async () => {
+  const app = await setup();
+  await openRegister();
+  const printer = spyPrint();
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTestId('closure-print'));
+  const sheet = within(await screen.findByTestId('closure-written-print-sheet'));
+  expect(sheet.getByTestId('closure-preview-document').textContent).toContain('Closure #1');
+  const closed = formatClosureDate(app.register.lastClosure!.closed_at, { timezone: 'device', locale: 'en-US' }).datetime;
+  expect(sheet.getByTestId('print-sheet-description').textContent).toBe(`${app.register.registerName} · ${closed}`);
+  await pause();
+  expect(sheet.getByTestId('print-sheet-print').textContent).toBe('Print again');
+  expect(printer.print).toHaveBeenCalledTimes(1);
+  fireEvent.click(sheet.getByTestId('print-sheet-print'));
+  expect(printer.print).toHaveBeenCalledTimes(2);
+  for (const part of ['closure: ', stores[0].name, 'Closure #1', 'Counted: $100.00']) expect(printer.documents[1]).toContain(part);
+  fireEvent.click(sheet.getByTestId('print-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull());
+  expect(screen.getByTestId('closure-sheet')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('closure-done'));
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+}, 20_000);
+
+test('Done before the close has printed takes its print away', async () => {
+  await setup();
+  await openRegister();
+  const { print } = spyPrint();
+  // Holds the close's print for half a second, and leaves every other timer alone.
+  const real = globalThis.setTimeout;
+  const held = vi.fn();
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+    if (!String(run).includes('printClosure')) return real(run, ms);
+    held();
+    return real(run, 500);
+  }) as typeof setTimeout);
+  await closeRegister('100.00');
+  await waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTestId('closure-done'));
+  await pause(700);
+  expect(print).not.toHaveBeenCalled();
+}, 20_000);
+
+test('a close prints its own closure, never the older one its sheet may start with', async () => {
+  const app = await setup();
+  await openRegister();
+  const printer = spyPrint();
+  await closeRegister('100.00');
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(1));
+  const older = app.register.lastClosure!;
+  await doneAndOpenAgain(app);
+  act(() => setLag(older));
+  await closeRegister('100.00');
+  await pause(300);
+  expect(screen.getByTestId('closure-title').textContent).toBe('Closure #1 written');
+  expect(printer.print).toHaveBeenCalledTimes(1);
+  act(() => setLag(null));
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(2));
+  expect(printer.documents[1]).toContain('Closure #2');
+}, 30_000);
+
+test('the closing sheet adds the drawer up and counts the sales of the session', async () => {
+  const app = await setup();
+  await openRegister();
+  for (const [kind, amount, expected] of [['in', '10.00', '$110.00'], ['out', '20.00', '$90.00']] as const) {
+    await openRegisterPanel();
+    fireEvent.click(await screen.findByTestId(`register-panel-paid-${kind}`));
+    fireEvent.change(await screen.findByTestId('movement-amount'), { target: { value: amount } });
+    fireEvent.change(screen.getByTestId('movement-reason'), { target: { value: 'Change' } });
+    fireEvent.click(screen.getByTestId('movement-confirm'));
+    await waitFor(() => expect(within(screen.getByTestId('register-panel-expected')).getByText(expected)).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('movement-confirm')).toBeNull());
+    fireEvent.click(screen.getByTestId('register-panel-dismiss'));
+  }
+  await payCash();
+  await waitFor(() => expect(app.register.salesCount).toBe(1));
+  await closeRegister('93.00');
+  expect(screen.getByTestId('closure-title').textContent).toBe('Closure #1 written');
+  expect(['float', 'cash-sales', 'paid-in', 'paid-out', 'expected', 'counted'].map(key => screen.getByTestId(`closure-ledger-${key}`).textContent)).toEqual([
+    'Float$100.00', 'Cash sales$3.00', 'Paid in$10.00', 'Paid out−$20.00', 'Expected$93.00', 'Counted$93.00']);
+  expect(screen.getByTestId('closure-session-sales').textContent).toBe('Sales1');
 }, 20_000);
 
 test('a closure without sales prints no Sales section', async () => {

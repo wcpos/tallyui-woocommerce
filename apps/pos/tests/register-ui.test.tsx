@@ -291,7 +291,7 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '83.00' } });
   expect(screen.queryByTestId('cart-checkout')).toBeNull();
   fireEvent.click(screen.getByTestId('count-close'));
-  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  expect((await screen.findByTestId('closure-title')).textContent).toBe('Closure #1 written');
   expect(screen.getByTestId('closure-counted-cash').textContent).toBe('$83.00');
   expect(screen.getByTestId('closure-expected-cash').textContent).toBe('$83.00');
   expect(screen.getByTestId('closure-variance-cash').textContent).toBe('$0.00');
@@ -431,7 +431,7 @@ test('with no cart open and every sale sent the count has no notice, and closes'
   expect(screen.queryByTestId('count-notices')).toBeNull();
   fireEvent.change(screen.getByTestId('count-amount'), { target: { value: '103.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
-  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+  expect((await screen.findByTestId('closure-title')).textContent).toBe('Closure #1 written');
 }, 20_000);
 
 test('the count names a sale the store has not answered, until it answers', async () => {

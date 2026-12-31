@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import { RegisterMovementStrandedError, RegisterSessionClosedError, RegisterSessionRequiredError, type PosOrder } from '@tallyui/pos';
+import { RegisterMovementStrandedError, RegisterSessionClosedError, RegisterSessionRequiredError, formatClosureDate, type PosOrder } from '@tallyui/pos';
 import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
 import { Portal } from '@tallyui/primitives';
 import { useSession } from '../lib/auth/session-context';
@@ -71,6 +71,15 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   const printXReport = () => setXPrint(n => n + 1);
   // A print that has not run yet goes with its sheet: later it would print the page without the document.
   const closeXReport = () => { setShowXReport(false); setXPrint(0); };
+  // The session whose close is to print, set by "Close & print"; a closing sheet of any other session prints nothing.
+  const [closingId, setClosingId] = useState<string | null>(null);
+  const [closurePrinted, setClosurePrinted] = useState(false);
+  const [closurePreview, setClosurePreview] = useState(false);
+  const printClosure = () => {
+    const failure = printReceipt('closure');
+    if (failure) toast({ type: 'error', title: failure });
+    else setClosurePrinted(true);
+  };
   const hadCounting = useRef(false);
   useEffect(() => {
     if (!register?.session || showClosure || register.blind) closeXReport();
@@ -97,12 +106,30 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       hadCounting.current = false;
     }
   }, [register?.enabled, register?.session?.status, register?.lastClosure]);
+  const sessionId = register?.session?.id;
+  const closedId = register?.lastClosure?.session_id;
+  useEffect(() => {
+    // The page carries the expected cash: a blind cashier gets no print and no preview, also not when the right comes back.
+    if (register?.blind) setClosurePreview(false);
+    // A close that ended after Done leaves its id behind; the next session drops it.
+    if (register?.blind || (sessionId && sessionId !== closingId)) setClosingId(null);
+    else if (showClosure && closingId && closedId === closingId) {
+      // As the X-report: Portal publishes the document in an effect.
+      const timer = setTimeout(() => { setClosingId(null); printClosure(); }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [showClosure, closingId, closedId, sessionId, register?.blind]);
   // An unbound till never draws the cart: with no register there is no session to sell in.
   if (!register?.enabled && !register?.unbound) return <>{children}</>;
+  const tillName = register.registerName ?? 'This till';
+  const stamp = (at: string) => formatClosureDate(at, { timezone: register.timezone, locale: (locale ?? 'en-US').replaceAll('_', '-') });
+  const counted = register.session?.status === 'open' ? null : register.session;
+  const written = register.lastClosure && { closure: register.lastClosure, storeName, currency, locale };
+  const finishClosure = () => { setShowClosure(false); setClosingId(null); setClosurePrinted(false); setClosurePreview(false); };
   // The X-report's sheet and its print document are mounted together, so the browser's own print command prints it too.
   const xReport = showXReport && !showClosure && !register.blind && register.session && {
     kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
-    registerName: register.registerName ?? 'This till',
+    registerName: tillName,
     resolveCashierName: (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id),
   };
   // v2 open-register-card.tsx:62-70: the toast follows the cashier's own open, once openSession resolves
@@ -147,7 +174,9 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
         pickerSwitchHint
         configuredFloatMinor={register.configuredFloatMinor} openCard={{ keypad: true, onChooseRegister: register.chooseAnotherRegister }}
-        currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
+        currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency} registerName={tillName}
+          description={counted ? [storeName, `open since ${stamp(counted.opened_at_gmt).time}`, opener].filter(Boolean).join(' · ') : undefined}
+          onPrint={register.blind || !counted ? undefined : () => setClosingId(counted.id)}
           // RegisterCount draws its box and gap for any element, also one that renders nothing.
           notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
         {children}
@@ -165,13 +194,16 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       {xReport && <Portal name="x-report-print">
         <ClosurePrint {...xReport} />
       </Portal>}
-      {showClosure && register.lastClosure && <>
-        <ClosureSheet register={register} currency={currency} onDone={() => setShowClosure(false)} onPrint={() => {
-          if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
-        }} />
+      {showClosure && written && <>
+        <ClosureSheet register={register} currency={currency} presentation="side" onDone={finishClosure} onPrint={() => setClosurePreview(true)} />
+        {closurePreview && !register.blind && <PrintSheet testID="closure-written-print-sheet" title="Closure" printLabel="Print closure"
+          description={`${tillName} · ${stamp(written.closure.closed_at).datetime}`}
+          printed={closurePrinted} onPrint={printClosure} onClose={() => setClosurePreview(false)}>
+          <ClosurePrint {...written} preview />
+        </PrintSheet>}
         {/* The browser's own print command prints this page, so a blind cashier has none. */}
         {!register.blind && <Portal name="closure-print">
-          <ClosurePrint closure={register.lastClosure} storeName={storeName} currency={currency} locale={locale} />
+          <ClosurePrint {...written} />
         </Portal>}
       </>}
     </View>

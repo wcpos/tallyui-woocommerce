@@ -281,6 +281,20 @@ const deviceClock = (iso: string) => {
   const at = new Date(iso);
   return [at.getHours(), at.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
 };
+test("the count says since when the register is open on the store's clock", async () => {
+  const opened = '2026-11-10T15:30Z';
+  const [storeZone, since] = deviceClock(opened) === '00:30' ? [losAngeles, '07:30'] as const : [tokyo, '00:30'] as const;
+  expect(deviceClock(opened)).not.toBe(since);
+  setNow(opened);
+  const till = await start(<SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency="USD" products={products}
+    storeName="Shop" cashierName="Paul" cashierRef="2" status="ready" onSignOut={vi.fn()} onSwitchCashier={async () => null} cashiers={[]} />, storeZone);
+  act(() => till.register.setSetting(true));
+  await act(async () => { await till.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(till.register.session?.status).toBe('open'));
+  await act(async () => { await till.register.actions.startCounting(); });
+  expect((await screen.findByTestId('count-description')).textContent).toBe(`Shop · open since ${since} · Paul`);
+}, 20_000);
+
 test.each<[Zone, string, string, string]>([
   [tokyo, '17:00', '2026-11-10T07:30Z', '2026-11-10T08:00Z'],
   [tokyo, '17:00', '2026-11-10T08:30Z', '2026-11-11T08:00Z'],
