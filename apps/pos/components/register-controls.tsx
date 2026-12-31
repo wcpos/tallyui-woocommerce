@@ -11,9 +11,12 @@ import { useRegister } from '../lib/register/register-context';
 import { printReceipt } from '../lib/receipts/print-receipt';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
+import { ClosurePanel } from './closure-panel';
 import { ClosurePrint } from './closure-print';
 import { CountNotices, useUnsyncedSales } from './count-notices';
 import { REGISTER_DOCS_URL } from './docs-link';
+import { ListErrorBoundary } from './inline-error-boundary';
+import { LastClosureRow } from './last-closure-row';
 import { PrintSheet } from './print-sheet';
 
 const MOVEMENT_NAMES = { paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale' };
@@ -48,12 +51,14 @@ function OpeningScroll({ opening, children }: { opening: boolean; children: Reac
   return <ScrollView testID="open-register-scroll" className="flex-1" contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
-export function RegisterControls({ currency, storeName, locale, cartEmpty, children, panelOpen: controlledOpen, onPanelOpenChange, openCarts = 0, orders }: {
+export function RegisterControls({ currency, storeName, locale, cartEmpty, children, panelOpen: controlledOpen, onPanelOpenChange, openCarts = 0, orders, closureDenied }: {
   currency: string; storeName: string; locale?: string; cartEmpty: boolean; children: ReactNode;
   /** Given together, the parent controls the panel (the cashier sheet's drawer door opens it); otherwise the panel keeps its own state. */
   panelOpen?: boolean; onPanelOpenChange?: (open: boolean) => void;
   /** What the count's notices tell: the carts still open, and the orders its unsent sales are read from. */
   openCarts?: number; orders?: RxCollection<PosOrder> | null;
+  /** Why this cashier may not open the last closure: the panel's row then says so and cannot be pressed. */
+  closureDenied?: string;
 }) {
   const formatMoney = useFormatStoreMoney();
   const register = useRegister();
@@ -81,6 +86,12 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     if (failure) toast({ type: 'error', title: failure });
     else setClosurePrinted(true);
   };
+  // The closure opened from the panel. Its view and print preview go together, and neither comes back by itself.
+  const [openClosureId, setOpenClosureId] = useState<string | null>(null);
+  const viewing = !!openClosureId && !!register?.enabled && panelOpen && !showClosure && !closureDenied && register.lastClosure?.id === openClosureId;
+  useEffect(() => {
+    if (!viewing) { setOpenClosureId(null); setClosurePreview(false); setClosurePrinted(false); }
+  }, [viewing]);
   const hadCounting = useRef(false);
   useEffect(() => {
     if (!register?.session || showClosure || register.blind) closeXReport();
@@ -123,15 +134,17 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   // An unbound till never draws the cart: with no register there is no session to sell in.
   if (!register?.enabled && !register?.unbound) return <>{children}</>;
   const tillName = register.registerName ?? 'This till';
-  const stamp = (at: string) => formatClosureDate(at, { timezone: register.timezone, locale: (locale ?? 'en-US').replaceAll('_', '-') });
+  const when = { timezone: register.timezone, locale: (locale ?? 'en-US').replaceAll('_', '-') };
+  const stamp = (at: string) => formatClosureDate(at, when);
+  const resolveCashierName = (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id);
   const counted = register.session?.status === 'open' ? null : register.session;
-  const written = register.lastClosure && { closure: register.lastClosure, storeName, currency, locale };
+  const written = register.lastClosure && { closure: register.lastClosure, storeName, currency, locale, copy: viewing };
   const finishClosure = () => { setShowClosure(false); setClosingId(null); setClosurePrinted(false); setClosurePreview(false); };
   // The X-report's sheet and its print document are mounted together, so the browser's own print command prints it too.
   const xReport = showXReport && !showClosure && !register.blind && register.session && {
     kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
     registerName: tillName,
-    resolveCashierName: (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id),
+    resolveCashierName,
   };
   // v2 open-register-card.tsx:62-70: the toast follows the cashier's own open, once openSession resolves
   // (core.json register.register_open_toast); a reload's hydration never calls it, so it never toasts.
@@ -161,7 +174,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     return row;
   } } };
   return (
-    <View className="flex-1" dataSet={showClosure || xReport ? { print: 'hide' } : undefined}>
+    <View className="flex-1" dataSet={showClosure || xReport || viewing ? { print: 'hide' } : undefined}>
       {/* No row of its own over the column: v2 draws one bar over the cart (cart/index.tsx RegisterBar), so the
           register's pill is RegisterBarShell's and the way into the panel is the cashier sheet's drawer door.
           registerName only when the store has more than one register: with a single one RegisterPanel titles
@@ -187,7 +200,10 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       <RegisterPanel register={withToasts} movementKeypad currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
         registerName={register.registers?.length > 1 ? register.registerName ?? undefined : undefined}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
-        openedBy={opener ? { name: opener } : undefined} />
+        openedBy={opener ? { name: opener } : undefined}
+        notices={register.lastClosure ? <LastClosureRow closure={register.lastClosure} {...when} disabled={!!closureDenied} onPress={() => setOpenClosureId(register.lastClosure!.id)}
+          counted={register.blind || closureDenied ? null : formatMoney({ amount: register.lastClosure.counted.cash ?? 0, currency }, locale)}
+          note={closureDenied ?? (register.blind ? 'Closure details are restricted while blind counting is on' : undefined)} /> : null} />
       {xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
         description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}
         printed={printed} onPrint={printXReport} onClose={closeXReport}>
@@ -196,8 +212,12 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
       {xReport && <Portal name="x-report-print">
         <ClosurePrint {...xReport} />
       </Portal>}
-      {showClosure && written && <>
-        <ClosureSheet register={register} currency={currency} presentation="side" onDone={finishClosure} onPrint={() => setClosurePreview(true)} />
+      {viewing && written && <ListErrorBoundary key={openClosureId} onDismiss={() => setOpenClosureId(null)}>
+        <ClosurePanel closure={written.closure} storeName={storeName} currency={currency} locale={when.locale} blind={register.blind}
+          resolveCashierName={resolveCashierName} onReprint={() => setClosurePreview(true)} onClose={() => setOpenClosureId(null)} />
+      </ListErrorBoundary>}
+      {(showClosure || viewing) && written && <>
+        {showClosure && <ClosureSheet register={register} currency={currency} presentation="side" onDone={finishClosure} onPrint={() => setClosurePreview(true)} />}
         {closurePreview && !register.blind && <PrintSheet testID="closure-written-print-sheet" title="Closure" printLabel="Print closure"
           description={`${tillName} · ${stamp(written.closure.closed_at).datetime}`}
           printed={closurePrinted} onPrint={printClosure} onClose={() => setClosurePreview(false)}>

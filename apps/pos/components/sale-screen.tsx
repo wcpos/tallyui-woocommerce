@@ -8,7 +8,7 @@ import { plainMoney, useFormatStoreMoney, useStoreMoney } from '../lib/money/sto
 import { StoreMoneyFor } from '../lib/money/store-money-for';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { CatalogueEntry, CustomerSummary, OutboxState } from '@tallyui/pos';
-import { createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, type CashierCapabilities } from '../lib/auth/capabilities';
+import { createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, reportsBlockedReason, type CashierCapabilities } from '../lib/auth/capabilities';
 import { useRequestContext } from '../lib/auth/request-context';
 import { useSession } from '../lib/auth/session-context';
 import { drawerFigureText, drawerVerbs, sheetMoney } from '../lib/cashier/sheet-figures';
@@ -169,6 +169,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [groupWidth, setGroupWidth] = useState(0);
   const effective: CashierCapabilities = props.cashier ?? { known: false, reason: 'Your permissions have not been read from the store.' };
   const selling = deriveSellingCapabilities(effective);
+  const closureDenied = reportsBlockedReason(effective) && (effective.known ? 'You need the Reports permission to see closure details.' : reportsBlockedReason(effective));
   const outbox = useOutbox();
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const register = useRegister();
@@ -659,7 +660,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cart = (
     <View className="flex-1">
       <RegisterControls currency={currency} storeName={props.storeName} locale={props.locale} cartEmpty={cartEmpty}
-        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen} openCarts={openCarts} orders={outboxOrders}>{cartPane}</RegisterControls>
+        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen} openCarts={openCarts} orders={outboxOrders} closureDenied={closureDenied}>{cartPane}</RegisterControls>
       <KeyboardShortcutsSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} enabled={shortcuts} />
     </View>
   );
