@@ -222,6 +222,72 @@ test('a typed word plus Enter filters at once, with no toast, tone or log', () =
   expect(cartTabCount()).toBe('New');
 });
 
+/** Keys sent to the search box as a browser does, `gap` ms apart, without the Enter. Only Date is faked. */
+function burstInto(input: HTMLInputElement, code: string, gap = 5) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    for (const key of code) {
+      fireEvent.keyDown(input, { key });
+      fireEvent.change(input, { target: { value: input.value + key } });
+      vi.setSystemTime(Date.now() + gap);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+test('an unknown code scanned into the search box is reported and stays in it', () => {
+  const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', type: 'warning', title: 'Barcode not found', description: '999999999 — not in this store' })]);
+  expect(feedback.mock.calls).toEqual([['failure']]);
+  expect(input.value).toBe('999999999');
+});
+
+test('a scan into the search box whose Enter comes late is still reported', async () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  await act(() => new Promise(resolve => setTimeout(resolve, 250)));
+  expect(getToasts()).toEqual([]);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found' })]);
+});
+
+test('the same code typed by hand into the search box is a silent search', () => {
+  const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999', 100);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([]);
+  expect(feedback).not.toHaveBeenCalled();
+  expect(input.value).toBe('999999999');
+});
+
+test('a scan in the search box that the cashier then edits is a silent search', () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Backspace' });
+  fireEvent.change(input, { target: { value: '99999999' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([]);
+});
+
+test('a known barcode scanned into the search box adds its product once', () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '2000000000015');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input.value).toBe('');
+  openCartTab();
+  expect(cartLine('Espresso').quantity).toBe('1');
+});
+
 test('an out-of-stock barcode reports stock and adds nothing', () => {
   render(<SaleScreen {...props} products={[{ ...products[0], stock_status: 'outofstock', stock_quantity: 0 }]} />);
   const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
@@ -1197,7 +1263,7 @@ test('Checkout waits for the order store, then starts in the open session on the
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
 }, 20_000);
 
-test('on a closed till a typed word is a search; a typed barcode is refused', async () => {
+test('on a closed till a typed word is a search; a typed barcode and a scanned unknown code are refused', async () => {
   const home = `https://shop.example/${crypto.randomUUID()}`;
   saveSession({
     site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
@@ -1221,6 +1287,12 @@ test('on a closed till a typed word is a search; a typed barcode is refused', as
   expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-price-check-refused', type: 'info' })]);
   expect(input.value).toBe('2000000000015');
   expect(cartTabCount()).toBe('New');
+  act(() => dismissToast());
+  fireEvent.change(input, { target: { value: '' } });
+  burstInto(input, '999999999');
+  expect(getToasts()).toEqual([]);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-price-check-refused', type: 'info' })]);
 }, 20_000);
 
 test('Checkout says to reload when the order store has been opening for 20 seconds, and starts once it opens (#799)', async () => {

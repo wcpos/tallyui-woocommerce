@@ -23,6 +23,7 @@ import { useFilterPrice } from '../lib/catalogue/filter-price';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
 import { useStorageDegraded } from '../lib/storage-health';
+import { useBoxScan } from '../lib/scan/use-box-scan';
 import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
@@ -158,6 +159,7 @@ export function CatalogueView({
     if (result === 'clear') dispatch({ type: 'search', term: '' });
     else if (result === 'search') dispatch({ type: 'search', term: code });
   }
+  const boxScan = useBoxScan();
   const ownsScan = useWedgeScanner(scan, Boolean(onScan) && scanActive !== false);
   // v2 pos/products/index.tsx:331: the inline camera scanner; its decodes take the wedge's scan path.
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -392,7 +394,8 @@ export function CatalogueView({
     <View className="flex-row items-center gap-2">
       {/* h-11 matches both v2's control height `h-ctl`, 44 px (monorepo apps/main/global.css:40), and TallyUI's default. */}
       <SearchInput testID="catalogue-search" className="h-11 flex-1" value={draft} onChangeText={text => dispatch({ type: 'draft', draft: text })} placeholder="Search products"
-        onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code, true); }} />
+        onKeyPress={boxScan.onKeyPress}
+        onSubmitEditing={() => { const code = draft.trim(); if (code && onScan) scan(code, !boxScan.scanned(draft)); }} />
       {/* v2 index.tsx:578-581: the camera button sits after the search, before the view toggle. */}
       {onScan ? <CameraScanButton open={scannerOpen} onPress={() => setScannerOpen(open => !open)} /> : null}
       <ViewModeToggle view={viewState.view} onChange={view => setViewState({ ...viewState, view })} />
