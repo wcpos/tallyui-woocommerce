@@ -23,6 +23,7 @@ vi.mock('../components/closure-stats', async importOriginal => ({ ...await impor
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { useState, type ReactNode } from 'react';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -37,6 +38,7 @@ import { ReportsScreen } from '../components/reports-screen';
 import { SalesSummaryPrint } from '../components/sales-summary-print';
 import { SaleScreen } from '../components/sale-screen';
 import { drawerResultClass } from '../components/till-strip';
+import type { CashierCapabilities } from '../lib/auth/capabilities';
 import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { StoreMoneyContext, type StoreMoney } from '../lib/money/store-money';
@@ -88,8 +90,14 @@ async function choose(name: 'cashier' | 'compare' | 'scope' | 'status', value: s
   expect(screen.queryByTestId(`hero-${name}-menu`)).toBeNull();
 }
 
-/** `synced` stands in for the catalogue's synced products; without it ReportsScreen reads the default empty catalogue. */
-async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = false, synced, connector, storeMoney }: { multiplePayments?: boolean; storeSettings?: StoreSettings; rail?: boolean; synced?: any[]; connector?: TallyConnector; storeMoney?: StoreMoney } = {}) {
+// A store with registers and no permission registry, where the reports right shows the expected cash.
+const registerStore = { connector: { ...createWooCommerceConnector(), listRegisters: async () => [] }, capabilities: { orderCreate: 1, register: 1 } };
+const SIGHTED: CashierCapabilities = { known: true, granted: ['view_woocommerce_pos_reports'], registry: false };
+const BLIND: CashierCapabilities = { known: true, granted: [], registry: false };
+
+/** `synced` stands in for the catalogue's synced products; without it ReportsScreen reads the default empty catalogue.
+ *  `rights`: the till is at `registerStore` with that cashier, until `setRights`; without it at no store. */
+async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = false, synced, connector, storeMoney, rights }: { multiplePayments?: boolean; storeSettings?: StoreSettings; rail?: boolean; synced?: any[]; connector?: TallyConnector; storeMoney?: StoreMoney; rights?: CashierCapabilities } = {}) {
   let register!: ReturnType<typeof useRegister>;
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
@@ -97,6 +105,12 @@ async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = f
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
   const onBack = vi.fn();
+  let setRights!: (next: CashierCapabilities) => void;
+  function Store({ children }: { children: ReactNode }) {
+    const [cashier, setCashier] = useState(rights);
+    setRights = setCashier;
+    return cashier ? <CatalogueContext.Provider value={{ catalogue: registerStore as never, cashier, products: [], status: 'ready' }}>{children}</CatalogueContext.Provider> : children;
+  }
   const reports = (
     <StoreMoneyContext.Provider value={storeMoney}>
       <ReportsScreen storeName={stores[0].name} currency={stores[0].currency} locale={stores[0].locale} onBack={onBack} />
@@ -105,7 +119,7 @@ async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = f
   const view = render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
-        <RegisterProvider>
+        <Store><RegisterProvider>
           <Probe />
           <SaleScreen multiplePayments={multiplePayments} storeSettings={storeSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
             storeName={stores[0].name} locale={stores[0].locale} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
@@ -118,13 +132,13 @@ async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = f
               : reports}
           </AppRailShown.Provider>
           <PortalHost />
-        </RegisterProvider>
+        </RegisterProvider></Store>
       </OutboxProvider>
     </SessionProvider>,
   );
   await waitFor(() => expect(register.boundRegisterId).not.toBeNull());
   if (!outbox.enabled || !outbox.orders) throw new Error('Order store not ready');
-  return { ...view, get register() { return register; }, orders: outbox.orders, onBack };
+  return { ...view, get register() { return register; }, orders: outbox.orders, onBack, setRights: (next: CashierCapabilities) => act(() => setRights(next)) };
 }
 
 async function payCash() {
@@ -2728,3 +2742,39 @@ test("the printed summary counts in the store's number format", () => {
   expect(text('sales-summary-orders-row-items')).toBe('Items sold — 1.234');
   expect(text('sales-summary-sales-row-orders')).toBe('Orders — 1.235');
 });
+
+test('an open X-report and an open closure print close when the right to see expected cash goes, and the export goes too', async () => {
+  const app = await setup({ rights: SIGHTED, synced: [] });
+  await openRegister();
+  fireEvent.click(screen.getByTestId('till-xreport'));
+  expect(await screen.findByTestId('reports-print-sheet')).not.toBeNull();
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected: $100.00');
+  app.setRights(BLIND);
+  expect(app.register.blind).toBe(true);
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  expect(screen.queryByTestId('till-xreport')).toBeNull();
+  app.setRights(SIGHTED);
+  await closeRegister('100.00');
+  await enterClosures();
+  expect(screen.getByTestId('closures-csv')).not.toBeNull();
+  fireEvent.click(await screen.findByTestId(`closure-open-${app.register.lastClosure!.id}`));
+  fireEvent.click(await screen.findByTestId('closure-reprint'));
+  expect(await screen.findByTestId('reports-print-sheet')).not.toBeNull();
+  app.setRights(BLIND);
+  await waitFor(() => expect(screen.queryByTestId('reports-print-sheet')).toBeNull());
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  expect(screen.queryByTestId('closure-reprint')).toBeNull();
+  expect(screen.queryByTestId('closures-csv')).toBeNull();
+  expect(screen.getByTestId('closures-scope-row')).not.toBeNull();
+}, 20_000);
+
+test('an open sales summary stays when the right to see expected cash goes', async () => {
+  const app = await setup({ rights: SIGHTED, synced: [] });
+  fireEvent.click(await screen.findByTestId('reports-print-summary'));
+  expect(await screen.findByTestId('reports-print-sheet')).not.toBeNull();
+  app.setRights(BLIND);
+  await act(async () => {});
+  expect(app.register.blind).toBe(true);
+  expect(screen.getByTestId('reports-print-sheet')).not.toBeNull();
+}, 20_000);

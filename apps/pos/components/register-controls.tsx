@@ -59,8 +59,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   const closeXReport = () => { setShowXReport(false); setXPrint(0); };
   const hadCounting = useRef(false);
   useEffect(() => {
-    if (!register?.session || showClosure) closeXReport();
-  }, [register?.session, showClosure]);
+    if (!register?.session || showClosure || register.blind) closeXReport();
+  }, [register?.session, showClosure, register?.blind]);
   useEffect(() => {
     if (!xPrint) return;
     // Portal publishes to its host in an effect; print after that DOM update.
@@ -86,7 +86,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   // An unbound till never draws the cart: with no register there is no session to sell in.
   if (!register?.enabled && !register?.unbound) return <>{children}</>;
   // The X-report's sheet and its print document are mounted together, so the browser's own print command prints it too.
-  const xReport = showXReport && !showClosure && register.session && {
+  const xReport = showXReport && !showClosure && !register.blind && register.session && {
     kind: 'x' as const, closure: register.session, expected: register.expected, storeName, currency, locale,
     registerName: register.registerName ?? 'This till',
     resolveCashierName: (id: string) => cashierNameFor(deviceCashiers(auth?.session ?? null, auth?.cashiers ?? []), id),

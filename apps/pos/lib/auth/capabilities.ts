@@ -113,6 +113,13 @@ export function canViewOthersSales(cashier: CashierCapabilities): boolean {
   return cashier.registry !== true || (cashier.known && cashier.granted.includes('view_others_woocommerce_pos_sales'));
 }
 
+/** Whether the cashier may see what the drawer should hold (v2 canViewExpectedCash): its own permission with the registry,
+ *  the reports one before it. An unread list gives false both times. */
+export function canViewExpectedCash(cashier: CashierCapabilities | undefined): boolean {
+  return !!cashier?.known && cashier.granted.includes(
+    cashier.registry === true ? 'view_woocommerce_pos_expected_cash' : 'view_woocommerce_pos_reports');
+}
+
 export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabilities {
   const granted = new Set(cashier.known ? cashier.granted : []);
   // Unknown fails closed by ADR 0006, where v2 fails open.

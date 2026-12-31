@@ -158,7 +158,7 @@ export function ClosurePanel({ closure, corrections = [], storeName, currency, l
         </ScrollView>
         <View testID="closure-panel-footer" className={wide ? 'flex-row justify-end gap-2 border-t border-border px-4 pt-4' : 'flex-col gap-2 border-t border-border px-4 pt-4'}>
           {wide && <SheetCloseButton testID="closure-panel-close" onPress={onClose} />}
-          <Button testID="closure-reprint" variant="outline" className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={() => onReprint(closure)}><Text>Print closure</Text></Button>
+          {!blind && <Button testID="closure-reprint" variant="outline" className={wide ? 'h-11 border-border' : 'h-11 w-full border-border'} onPress={() => onReprint(closure)}><Text>Print closure</Text></Button>}
         </View>
         </ListErrorBoundary>
       </DialogContent>

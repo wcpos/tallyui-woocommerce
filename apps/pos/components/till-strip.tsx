@@ -103,7 +103,7 @@ export function TillStrip({ orders, currency, locale, resolveCashierName, onPrin
   const since = active
     ? `since ${openedAtLabel(session.opened_at_gmt, locale, zone)} · ${session.opened_by ? resolveCashierName(session.opened_by) : 'Cashier'}`
     : closure && f ? `Closed ${f.time} · ${closure.closed_by ? resolveCashierName(closure.closed_by) : 'Cashier'}` : '';
-  const printable = bound && (active ? !register.blind : !!closure);
+  const printable = bound && !register.blind && (active || !!closure);
   const lastLine = closure && f && <Text testID={onOpenClosure ? undefined : 'till-last-closure'} className="text-muted-foreground">
     {`Last closure #${closure.number} · ${heading} ${f.time}`}
     {!register.blind && <>{' · '}<Text testID="till-last-result" className={resultColor}>{resultText}</Text></>}
@@ -142,7 +142,7 @@ export function TillStrip({ orders, currency, locale, resolveCashierName, onPrin
     {!!note && <Text testID="till-note" className="text-muted-foreground">{note}</Text>}
   </View>;
   const actions = (printable || onOpenClosures) && <View testID="till-actions" className={`flex-row items-center gap-2 ${phone ? (printable ? 'justify-between' : 'justify-end') : ''}`}>
-    {/* A blind cashier gets no X-report, as on the session card: the X print carries the expected cash. */}
+    {/* A blind cashier gets neither, as on the session card: both prints carry the expected cash. */}
     {printable && (active
       // v2 till-strip.tsx: one print button, `<Icon name="print" />` before its label, for both.
       ? <Button testID="till-xreport" variant="outline" onPress={onPrintXReport}><PrintIcon testID="till-xreport-icon" size={16} /><Text>Print X-report</Text></Button>
