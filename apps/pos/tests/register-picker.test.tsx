@@ -551,6 +551,17 @@ function holdReads(collection: Collections[keyof Collections], which: (selector:
   });
   return { held, release };
 }
+/** Makes the storage reads of `collection` that `which` names fail until `mend`. */
+function failReads(collection: Collections[keyof Collections], which: (selector: string) => boolean) {
+  const { storageInstance } = collection;
+  const query = storageInstance.query.bind(storageInstance);
+  const failed = vi.fn();
+  const reads = vi.spyOn(storageInstance, 'query').mockImplementation(async prepared => {
+    if (which(JSON.stringify(prepared.query.selector))) { failed(); throw new Error('disk error'); }
+    return await query(prepared as never) as never;
+  });
+  return { failed, mend: () => { reads.mockRestore(); } };
+}
 const settle = () => act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
 
 /** A till with `register` stored and its open card drawn, while the store's list is still on its way. */
@@ -1809,6 +1820,17 @@ test("the close time of another register does not make this till's overdue", asy
   expect(screen.queryByTestId('register-column-overdue')).toBeNull();
 }, 20_000);
 
+test.each([
+  ["the first one's", '11:00', undefined, false],
+  ['its own', undefined, '11:00', true],
+] as const)('a till at the second register listed goes by its own close time, here with %s past', async (_whose, first, own, overdue) => {
+  const app = await openTenToNoon({ ...BACK, expectedCloseTime: first }, { ...FRONT, expectedCloseTime: own });
+  expect(app.register.registers.map(({ id }) => id)).toEqual([BACK.id, FRONT.id]);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(app.register.overdue).toBe(overdue);
+  expect(screen.queryByTestId('register-column-overdue') !== null).toBe(overdue);
+}, 20_000);
+
 test.each(['an empty', 'a filled'])('past its close time, with %s cart, the till offers Close register while the cart is empty', async cart => {
   const app = await openTenToNoon({ ...FRONT, expectedCloseTime: '11:00' }, BACK);
   expect(app.register.overdue).toBe(true);
@@ -2041,4 +2063,51 @@ test('#872 W-13: a first pick at a till with no closure of its own takes the sto
   fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
   await boundTo(app, FRONT.id);
   expect(await figures(app)).toEqual([12, 5400, 250]);
+});
+
+/** The read of the till's own closures for FRONT, which goes on top of the store's totals. */
+const ownClosures = (selector: string) => selector.includes(FRONT.id);
+
+test('#872 W-14: a till that leaves while its own closures are read binds nothing', async () => {
+  let closures!: ReturnType<typeof holdReads>;
+  const app = start(async () => { closures = holdReads(app.collections.closures, ownClosures); return [totalled(FRONT)]; });
+  await waitFor(() => expect(closures?.held).toHaveBeenCalledTimes(1));
+  app.stop();
+  await act(async () => closures.release());
+  await settle();
+  expect(await storedBinding()).toBeNull();
+});
+
+test('#872 W-15: a till with no register whose own closures cannot be read binds nothing; Try again takes both totals', async () => {
+  await ownAtFront();
+  await atRest((collections, storeKey) => unbindRegister(collections.register_sessions, storeKey));
+  let closures!: ReturnType<typeof failReads>;
+  const list = lists(totalled(FRONT)).mockImplementationOnce(async () => { closures = failReads(app.collections.closures, ownClosures); return [totalled(FRONT)]; });
+  const app = start(list);
+  const retry = await screen.findByTestId('register-picker-unreachable-retry');
+  expect(closures.failed).toHaveBeenCalledTimes(1);
+  expect(await runningBinding(app)).toBeNull();
+  expect(await figures(app)).toEqual([4, 4000, 50]);
+  closures.mend();
+  fireEvent.click(retry);
+  await boundTo(app, FRONT.id);
+  await listReady(app);
+  expect(await runningBinding(app)).toEqual(FRONT);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 W-16: a till that has its register starts there though its own closures cannot be read', async () => {
+  await ownAtFront();
+  // The library reads the same rows for the opening card, so that read is done before the reads start to fail.
+  const { app, answer } = await waitingAt(FRONT);
+  const adopted = vi.mocked(adoptStoreCounters).mock.calls.length;
+  const closures = failReads(app.collections.closures, ownClosures);
+  answer(totalled(FRONT), BACK);
+  await waitFor(() => expect(app.register.registerList).not.toBe('loading'));
+  expect(app.register.registerList).toBe('ready');
+  expect(closures.failed).toHaveBeenCalled();
+  expect(adoptStoreCounters).toHaveBeenCalledTimes(adopted);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(await figures(app)).toEqual([4, 4000, 50]);
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
 });

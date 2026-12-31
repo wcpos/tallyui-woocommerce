@@ -289,6 +289,8 @@ test.each<[Zone, string, string, string]>([
   ['Asia/Kolkata', '21:15', '2026-11-10T15:30Z', '2026-11-10T15:45Z'],
   // The clocks go back that night.
   ['Europe/Berlin', '17:00', '2026-10-24T22:30Z', '2026-10-25T16:00Z'],
+  // The clocks went forward since the store last showed that time.
+  ['America/New_York', '01:00', '2026-03-08T15:00Z', '2026-03-09T05:00Z'],
   [unknown, '17:00', local(10, 9), local(10, 17)],
   [undefined, '17:00', local(10, 9), local(10, 17)],
 ])('in zone %s the store clock next shows %s after %s at %s, told on the device clock', (storeZone, time, now, at) => {

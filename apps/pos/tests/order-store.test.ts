@@ -428,3 +428,15 @@ test('O-4: a store opened again has a new health', async () => {
   expect(statuses(second)).toEqual(['ok']);
   await second.close();
 });
+
+test('the hand-over to another tab closes an open order store', async () => {
+  // The hand-over closes the storage for good, so this test has the modules to itself.
+  vi.resetModules();
+  const { closeAppStorage } = await import('../lib/app-storage');
+  const fresh = await import('../lib/sale/order-store');
+  const { orders, close } = await fresh.openOrderStore(`tallywoo_orders_${crypto.randomUUID()}`, getRxStorageMemory());
+  expect(orders.database.closed).toBe(false);
+  await closeAppStorage();
+  expect(orders.database.closed).toBe(true);
+  await close();
+});

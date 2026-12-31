@@ -237,3 +237,15 @@ test('L-4 (#779): after a check that gave up, the order store still opens only o
   expect(again.orders.database.closed).toBe(false);
   await again.close();
 });
+
+test('the hand-over to another tab closes a database the check holds open', async () => {
+  // The hand-over closes the storage for good, so this test has the modules to itself.
+  vi.resetModules();
+  const { closeAppStorage } = await import('../lib/app-storage');
+  const check = await import('../lib/local-data-check');
+  const { db, close } = await check.openOrdersForCheck(ordersDatabaseName(cashier(1, 'Ann')), memory);
+  expect(db.closed).toBe(false);
+  await closeAppStorage();
+  expect(db.closed).toBe(true);
+  await close();
+});
