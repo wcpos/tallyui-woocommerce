@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
-import { bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
 import { NO_CATALOGUE, useCatalogue } from '../catalogue/catalogue-context';
@@ -145,8 +145,13 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
           // Keeping nothing leaves the till without a register, so it takes its own.
           const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
-          if (bind) await bindRegister(host, storeKey, bind);
+          // The store's last closure number comes along, so a day closed offline does not print a number the store has used.
+          const row = registers.find(register => register.id === (bind ?? bound)?.id);
+          // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
+          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters: row.counters, currencyMismatch: row.currencyMismatch } : bind);
           else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
+          // The number only, never the running totals; the till goes on without it when it cannot be saved.
+          else if (row?.counters) await adoptStoreCounters(host, storeKey, row.id, [{ lastClosureNumber: row.counters.lastClosureNumber }]).catch(() => {});
           const stored = bind ?? (choice === 'choose' ? null : bound);
           if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
@@ -197,7 +202,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
-      await bindRegister(host, storeKey, { id: picked.id, name: picked.name });
+      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: picked.counters, currencyMismatch: picked.currencyMismatch });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
