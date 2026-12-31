@@ -184,7 +184,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 88 | Save the open order to the server | order-sheet save-to-server | none | MISSING | behaviour | M | Carts are local until checkout |
 | 89 | Park and resume: open-order tabs | cart/tabs.tsx, open-orders-list.tsx | W/components/open-order-tabs.tsx, parked-carts | PARTIAL | behaviour | M | Tabs, ages, new order are there; local to this device, no server pos-open orders |
 | 90 | Void with Undo | use-void-order | W use-void-sale.ts | MATCH | – | – | |
-| 91 | Totals-changed banner | cart/totals-changed-banner.tsx | – | UNVISITED | – | – | |
+| 91 | Totals-changed banner | cart/totals-changed-banner.tsx | W/components/receipt-totals-notice.tsx | PARTIAL | money | S | On the receipt instead of the cart, because this till sends a sale when it is paid: the store took the sale at another total (WCPOS 1.10.x) or refused it over the total (2.x). From three such sales on it points to the store's settings. It names the two totals only (v2 also tax, discount and shipping), links to no docs page and has no warning about unreadable calculation inputs |
 | 92 | Cart header, customer pill, add menu | cart-header.tsx | W cart-add-menu.tsx:77 | MATCH | – | – | Look not checkable from code |
 | 93 | Pay button and its states | cart/buttons/pay.tsx | L CartFoot | PARTIAL | behaviour | S | With no outbox the tender reads "Taking payment arrives in the next update" (sale-screen.tsx:393) |
 | 94 | Currency and decimal formatting on the sale | – | W/lib/money/store-money.ts | UNVISITED | – | – | |
