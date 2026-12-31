@@ -224,3 +224,20 @@ test('N4: a till with no register starts no tender, says to choose one and logs 
   expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
   expect(info).not.toHaveBeenCalled();
 });
+
+test.each([
+  { row: 'G-4: a database stopped at the press', method: 'cash', stopsUnderWait: false },
+  { row: 'G-4: a database stopped at the press', method: 'external', stopsUnderWait: false },
+  { row: 'G-5: a database that stops during the wait for the register session', method: 'cash', stopsUnderWait: true },
+] as const)('$row starts no $method tender', async ({ method, stopsUnderWait }) => {
+  let stopped = !stopsUnderWait;
+  const register = { enabled: true, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn(async () => { stopped = true; return { id: 'at-checkout' }; }) };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(), order: { payments: [], totalMinor: 1234, lineItems: [{}, {}] } };
+  const say = vi.fn();
+  const { result } = renderHook(() => useTenderStart(sale as never, { register: register as never, say, storageRefuses: () => stopped }));
+  await act(async () => { await result.current(method); });
+  expect(register.requireSaleSession).toHaveBeenCalledTimes(stopsUnderWait ? 1 : 0);
+  expect(sale.startTender).not.toHaveBeenCalled();
+  expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
+  expect(say).not.toHaveBeenCalled();
+});
