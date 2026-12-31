@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Pressable, Text } from 'react-native';
-import { RegisterSessionClosedError, RegisterSessionRequiredError } from '@tallyui/pos';
+import { RegisterMovementStrandedError, RegisterSessionClosedError, RegisterSessionRequiredError } from '@tallyui/pos';
 import { RegisterControls } from '../components/register-controls';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 
@@ -158,4 +158,16 @@ test.each([
   dismissToast();
   await act(async () => { onPress(); });
   expect(getToasts()).toEqual([expect.objectContaining({ type: 'error', title, description })]);
+});
+
+test("an Undo written as the session closed: one warning that it was undone, and the error's own message", async () => {
+  mountOpen();
+  recordMovement.mockResolvedValue({ id: 'm1' });
+  const error = new RegisterMovementStrandedError({ id: 'v1', session_id: 's1' });
+  voidMovement.mockRejectedValue(error);
+  await press('paid_in');
+  const { onPress } = getToasts()[0].action!;
+  dismissToast();
+  await act(async () => { onPress(); });
+  expect(getToasts()).toEqual([expect.objectContaining({ type: 'warning', title: 'Paid in was undone.', description: error.message })]);
 });

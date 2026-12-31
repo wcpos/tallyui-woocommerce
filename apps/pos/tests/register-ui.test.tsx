@@ -321,6 +321,21 @@ test('the opening card takes the float from its keypad as from typing, and the o
   await waitFor(() => expect(app.register.session?.counted_float_minor).toBe(15000));
 }, 20_000);
 
+test('only the opening card stands in a scroller of its own, not the open cart or the count', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  const app = await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(within(screen.getByTestId('open-register-scroll')).getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  expect(screen.queryByTestId('open-register-scroll')).toBeNull();
+  await act(async () => {});
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  await screen.findByTestId('count-amount');
+  expect(screen.queryByTestId('open-register-scroll')).toBeNull();
+}, 20_000);
+
 test("cash paid in by keys raises the drawer's expected amount, and its toast's Undo takes it back", async () => {
   await openRegister();
   await openRegisterPanel();

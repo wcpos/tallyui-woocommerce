@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import { RegisterSessionClosedError, RegisterSessionRequiredError, type PosOrder } from '@tallyui/pos';
+import { RegisterMovementStrandedError, RegisterSessionClosedError, RegisterSessionRequiredError, type PosOrder } from '@tallyui/pos';
 import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
 import { Portal } from '@tallyui/primitives';
 import { useSession } from '../lib/auth/session-context';
@@ -39,6 +39,12 @@ export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
       </View>
     </View>
   );
+}
+
+/** v2 draws the opening card in a ScrollView; the cart and the count scroll by themselves. */
+function OpeningScroll({ opening, children }: { opening: boolean; children: ReactNode }) {
+  if (!opening) return <>{children}</>;
+  return <ScrollView testID="open-register-scroll" className="flex-1" contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
 export function RegisterControls({ currency, storeName, locale, cartEmpty, children, panelOpen: controlledOpen, onPanelOpenChange, openCarts = 0, orders }: {
@@ -112,6 +118,11 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
     const name = MOVEMENT_NAMES[input.type];
     const amount = register.blind || input.type === 'no_sale' ? '' : ` ${formatMoney({ amount: input.amountMinor, currency }, locale) ?? ''}`;
     const undo = () => register.actions.voidMovement(row.id).catch((error: unknown) => {
+      // The undo was written; the session closed while it was saved.
+      if (error instanceof RegisterMovementStrandedError) {
+        toast({ type: 'warning', title: `${name} was undone.`, description: error.message });
+        return;
+      }
       // These two errors' messages are codes, not sentences.
       const notOpen = error instanceof RegisterSessionRequiredError || error instanceof RegisterSessionClosedError;
       toast({ type: 'error', title: `${name} was not undone.`, description: notOpen
@@ -130,7 +141,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
           register-panel.tsx:280-317, 615-660. */}
       {register.unbound && register.registerList === 'loading' ? <View testID="register-list-loading" className="gap-2 p-2">
         <Skeleton shape="row" /><Skeleton shape="row" /><Skeleton shape="row" />
-      </View> : <RegisterColumn register={withToasts} registerId={register.boundRegisterId}
+      </View> : <OpeningScroll opening={register.boundRegisterId !== null && !register.loading && !register.session}>
+        <RegisterColumn register={withToasts} registerId={register.boundRegisterId}
         registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
         pickerSwitchHint
@@ -139,7 +151,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
           // RegisterCount draws its box and gap for any element, also one that renders nothing.
           notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
         {children}
-      </RegisterColumn>}
+        </RegisterColumn>
+      </OpeningScroll>}
       <RegisterPanel register={withToasts} movementKeypad currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
         registerName={register.registers?.length > 1 ? register.registerName ?? undefined : undefined}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
