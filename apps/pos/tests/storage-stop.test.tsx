@@ -1,23 +1,24 @@
 import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
-import { addRxPlugin } from 'rxdb';
+import { addRxPlugin, type RxStorage, type RxStorageInstanceCreationParams } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { BehaviorSubject } from 'rxjs';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { getStorageHealth, type StorageHealth, type TallyDatabase } from '@tallyui/database';
+import { getStorageHealth, WEB_STORAGE_ENGINE, type StorageHealth, type TallyDatabase } from '@tallyui/database';
 import { TaxProvider, useSale, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CheckoutColumn } from '../components/checkout-column';
 import { SaleScreen } from '../components/sale-screen';
-import { SessionProvider } from '../lib/auth/session-context';
-import { saveSession } from '../lib/auth/session';
+import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
+import { getOrdersHealth } from '../lib/sale/order-store';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
@@ -115,15 +116,14 @@ const press = async (testId: string) => { fireEvent.click(screen.getByTestId(tes
 const ledger = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/);
 
 /** The till with 3 Espresso ($9.00, or free) in the cart. `redraw` draws the same till again with the other pane. */
-async function openTill(shown: Pane, { status = 'online-website-available', price = '3.00', refuseFirst = false }: { status?: OnlineStatus; price?: string; refuseFirst?: boolean } = {}) {
+async function openTill(shown: Pane, { status = 'online-website-available', price = '3.00', refuseFirst = false, storage = getRxStorageMemory() }: { status?: OnlineStatus; price?: string; refuseFirst?: boolean; storage?: RxStorage<any, any> } = {}) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 900 } })) }));
   if (refuseFirst) send.mockImplementationOnce(async batch => ({ kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'rejected',
     error: { code: 'store_configuration', message: 'A store setting needs changing.' } })) }));
-  const memory = getRxStorageMemory();
   const transportFor = () => ({ send });
   const till = (pane: Pane) => <OnlineStatusContext.Provider value={{ status }}><SessionProvider><CatalogueContext.Provider value={catalogue}>
-    <OutboxProvider transportFor={transportFor} storage={memory}>
+    <OutboxProvider transportFor={transportFor} storage={storage}>
       <Probe />
       <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={[{ ...products[0], price, regular_price: price }]}
         storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={pane === 'split'} />
@@ -272,12 +272,12 @@ test.each<[string, Pane, string]>([['G-16', 'single', 'checkout-commit'], ['G-16
   await completed([['cash', 900]]);
 });
 
-/** Keeps the callback of every 65 s timer, to be run by hand: the library's own 60 s limit never fires. Every other timer is real. */
-function holdLimits() {
+/** Keeps the callback of every timer of `limit` ms (65 s), to be run by hand: the library's own 60 s limit never fires. Every other timer is real. */
+function holdLimits(limit = 65_000) {
   const real = globalThis.setTimeout;
   const limits: (() => void)[] = [];
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
-    if (ms !== 65_000) return real(run, ms, ...rest as []);
+    if (ms !== limit) return real(run, ms, ...rest as []);
     limits.push(run);
     return real(() => {}, 0);
   }) as typeof setTimeout);
@@ -432,4 +432,129 @@ test("S-4: Save to store on the till's receipt is refused and leaves the sale as
   storage('ok');
   await press('receipt-sync-order-button');
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+});
+
+/** A memory storage with the web engine's mark, so its writes are watched. `hold` keeps the next write to a collection waiting until `answer`. */
+function webStorage() {
+  const memory = getRxStorageMemory();
+  let next = '';
+  let answer!: () => void;
+  const storage: RxStorage<any, any> = Object.assign(Object.create(memory), { tallyEngine: WEB_STORAGE_ENGINE,
+    createStorageInstance: async (params: RxStorageInstanceCreationParams<any, any>) => {
+      const instance = await memory.createStorageInstance(params);
+      const write = instance.bulkWrite.bind(instance);
+      instance.bulkWrite = async (...args) => {
+        if (params.collectionName === next) { next = ''; await new Promise<void>(resolve => { answer = resolve; }); }
+        return write(...args);
+      };
+      return instance;
+    } });
+  return { storage, hold: (collection: string) => { next = collection; }, answer: () => answer() };
+}
+
+/** Holds a write of our own on the orders database. `pass` runs its 10 s limit out, `answer` lets it through. */
+async function holdOrdersWrite(web: ReturnType<typeof webStorage>) {
+  const limits = holdLimits(10_000);
+  web.hold('cash_movements');
+  const write = orders().database.collections.cash_movements.insert({ id: crypto.randomUUID(), session_id: 's1', type: 'no_sale', amountMinor: 0, reason: '', created_at_gmt: '2026-12-31T09:00:00' });
+  await waitFor(() => expect(limits).toHaveLength(1));
+  return { pass: () => limits[0](), answer: () => act(async () => { web.answer(); await write; }) };
+}
+/** `useStorageStop` beside the real order store, without a till. */
+async function openHook(web: ReturnType<typeof webStorage>) {
+  const transport = { send: async () => ({ kind: 'results' as const, results: [] }) };
+  const { result } = renderHook(() => { outbox = useOutbox(); return { ...useStorageStop(db), session: useSession() }; }, { wrapper: ({ children }) =>
+    <SessionProvider><OutboxProvider transportFor={() => transport} storage={web.storage}>{children}</OutboxProvider></SessionProvider> });
+  await waitFor(() => expect(outbox.enabled && outbox.orders).toBeTruthy());
+  return { stop: () => [result.current.degraded, result.current.refuses()], session: () => result.current.session };
+}
+
+test.each<Pane>(['single', 'split'])('D-1: %s pane, a stopped orders database refuses a payment, and takes it once the write is answered', async shown => {
+  const web = webStorage();
+  await openCheckout(shown, { storage: web.storage });
+  const write = await holdOrdersWrite(web);
+  act(write.pass);
+  const take = shown === 'split' ? takeLeg : takeCash;
+  await take(900);
+  await refused();
+  expect(ledger()).toEqual([]);
+  expect(notice()).not.toBeNull();
+  await write.answer();
+  expect(notice()).toBeNull();
+  await take(900);
+  await completed([['cash', 900]]);
+});
+
+test("D-2: a stopped orders database refuses Checkout without the products side's banner, which the catalogue alone draws", async () => {
+  const web = webStorage();
+  await openTill('single', { storage: web.storage });
+  const write = await holdOrdersWrite(web);
+  act(write.pass);
+  expect(screen.queryByTestId('storage-outage-banner')).toBeNull();
+  await press('cart-checkout');
+  await settle();
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(stops()).toEqual([[STOP, 'error']]);
+  expect(screen.getByTestId('cart-checkout').textContent).toBe('Checkout $9.00');
+  storage('dead');
+  expect(screen.getByTestId('storage-outage-banner')).not.toBeNull();
+  await write.answer();
+});
+
+test('D-3: with both databases stopped, one coming back is not enough', async () => {
+  const web = webStorage();
+  const { stop } = await openHook(web);
+  const write = await holdOrdersWrite(web);
+  act(write.pass);
+  storage('dead');
+  expect(stop()).toEqual([true, true]);
+  await write.answer();
+  expect(stop()).toEqual([true, true]);
+  storage('ok');
+  expect(stop()).toEqual([false, false]);
+});
+
+test("D-4: a sale's own save that outlasts the write limit shows no notice, and completes when it is answered", async () => {
+  const web = webStorage();
+  await openCheckout('single', { storage: web.storage });
+  const limits = holdLimits(10_000);
+  web.hold('pos_orders');
+  await takeCash(900);
+  await waitFor(() => expect(limits).toHaveLength(1));
+  act(() => limits[0]());
+  let status = '';
+  getOrdersHealth(orders())!.subscribe(now => { status = now.status; }).unsubscribe();
+  expect(status).toBe('stalled');
+  expect([notice(), stops()]).toEqual([null, []]);
+  await act(async () => web.answer());
+  await completed([['cash', 900]]);
+  expect(stops()).toEqual([]);
+});
+
+test('D-5: an orders database that stalls refuses before the till has drawn it', async () => {
+  const web = webStorage();
+  const { stop } = await openHook(web);
+  const write = await holdOrdersWrite(web);
+  act(() => {
+    write.pass();
+    expect(stop()).toEqual([false, true]);
+  });
+  expect(stop()).toEqual([true, true]);
+  await write.answer();
+});
+
+test('D-6: after a cashier switch the stopped orders database of the one before no longer counts', async () => {
+  const web = webStorage();
+  const { site, tokens } = loadSession()!;
+  saveCashiers({ [site.home]: [{ site, tokens: { ...tokens, user: { id: 3, uuid: 'other', displayName: 'Ann' } } }] });
+  const { stop, session } = await openHook(web);
+  const before = orders();
+  const write = await holdOrdersWrite(web);
+  act(write.pass);
+  expect(stop()).toEqual([true, true]);
+  await act(async () => { await session().switchCashier('other'); });
+  await waitFor(() => expect(outbox.enabled && outbox.orders).toBeTruthy());
+  expect(orders()).not.toBe(before);
+  expect(stop()).toEqual([false, false]);
+  await write.answer();
 });
