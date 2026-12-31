@@ -5,12 +5,17 @@ import { PortalHost } from '@tallyui/primitives';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { StoreOrder } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
-import { OrdersTable } from '../components/orders-table';
+import { ORDERS_COLUMNS, OrdersTable } from '../components/orders-table';
 import { CARD_CLASSES, classesOf } from './classes-of';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
 import { dateTimeLabel, dayHeading, dayLabel, orderRowCells, orderTableItems, storeTone } from '../lib/orders/order-days';
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+// The store's time zone, which the app reads from its settings; undefined (the till's own) unless a test sets it.
+const settings = vi.hoisted(() => ({ zone: undefined as string | undefined }));
+vi.mock('../lib/sale/store-settings-context', async original => ({
+  ...await original<typeof import('../lib/sale/store-settings-context')>(), useStoreZone: () => settings.zone }));
+
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); settings.zone = undefined; });
 
 const setWidth = (width: number) => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 844, scale: 1, fontScale: 1 });
 // jsdom's window is narrower than NARROW_WIDTH, so every test starts on the wide table; the phone tests set 390.
@@ -504,6 +509,21 @@ test('six heads can be pressed, Date Paid cannot', () => {
   expect(screen.getByTestId('orders-head-date_created_gmt').contains(screen.getByTestId('orders-resize-date_created_gmt'))).toBe(true);
 });
 
+// Each head by its label with its own attribute; the last one, over the open button, has no label.
+const headSorts = () => screen.getAllByRole('columnheader').map(head => [head.getAttribute('aria-label') ?? head.textContent, head.getAttribute('aria-sort')]);
+
+test('each head that can be pressed tells its sort, and no other head has aria-sort', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts} sort={{ field: 'total', direction: 'desc' }} onSort={vi.fn()} onOpen={vi.fn()}
+    now={() => now} visible={['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total']} />);
+  expect(headSorts()).toEqual([['Status', 'none'], ['Order Number', 'none'], ['Customer', 'none'], ['Date Created', 'none'], ['Date paid', null],
+    ['Created Via', null], ['Cashier', null], ['Payment Method', 'none'], ['Total', 'descending'], ['', null]]);
+});
+
+test('where the store does not sort by date, the Date Created head reads descending', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} now={() => now} visible={['number', 'date_created_gmt', 'total']} />);
+  expect(headSorts()).toEqual([['Order Number', null], ['Date Created', 'descending'], ['Total', null], ['', null]]);
+});
+
 test.each(['asc', 'desc'])('a head with only one direction stays plain (%s)', only => {
   render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key, direction }) => key !== 'total' || direction === only)}
     onSort={vi.fn()} onOpen={vi.fn()} now={() => now} />);
@@ -522,4 +542,113 @@ test("`last` sales stand after the store's rows, `local` ones before them, and n
     .toEqual(['order-row-before', 'order-row-reached', 'history-row-901', 'order-row-after-new', 'order-row-after-old']);
   // Only the sale that is not synced is missing from the store's 40.
   expect(screen.getByTestId('data-table-count').textContent).toBe('Showing 5 of 41');
+});
+
+// v2's Billing Address, Shipping Address, Customer note, Date Modified, Date Completed and Receipt columns (PARITY 143).
+const ALL = ORDERS_COLUMNS.map(column => column.id);
+const drawn = (testID: string) => Array.from(screen.getByTestId(testID).children).map(node => node.textContent);
+const damrak = { firstName: 'Vera', lastName: 'Vat', company: 'Tulip BV', address1: 'Damrak 1', address2: 'Unit 4', city: 'Amsterdam', postcode: '1012 LG', country: 'NL' };
+const DAMRAK = ['Tulip BV', 'Damrak 1', 'Unit 4', '1012 LG Amsterdam', 'NL'];
+
+test("the columns are v2's fifteen, in its order, with its defaults", () => {
+  expect(ORDERS_COLUMNS.map(({ id, visible }) => [id, visible])).toEqual([['status', true], ['number', true], ['customer_id', true], ['billing', true],
+    ['shipping', false], ['customer_note', true], ['date_created_gmt', true], ['date_modified_gmt', false], ['date_completed_gmt', false],
+    ['date_paid_gmt', false], ['created_via', true], ['cashier', true], ['payment_method', true], ['total', true], ['receipt', false]]);
+});
+
+test('Billing Address draws the address a line each, without the name, the phone or the e-mail; no address is an empty cell', () => {
+  const billingAddress = { ...damrak, phone: '020 555 0100', email: 'vera@example.invalid' };
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, id: 'billed', billingAddress }, storeOrder]} onOpen={vi.fn()} now={() => now} />);
+  expect(drawn('history-billed-billing')).toEqual(DAMRAK);
+  expect(screen.getByTestId('history-901-billing').textContent).toBe('');
+  for (const id of ['orders-head-billing', 'history-billed-billing']) expect(classesOf(id), id).toContain('flex-[2]');
+});
+
+test('Shipping Address draws its own address beside the billing one', () => {
+  const shippingAddress = { firstName: 'Sam', lastName: 'Ship', address1: 'Torstr. 9', city: 'Berlin', postcode: '10115', country: 'DE' };
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, billingAddress: damrak, shippingAddress }]} visible={ALL} onOpen={vi.fn()} now={() => now} />);
+  expect(drawn('history-901-billing')).toEqual(DAMRAK);
+  expect(drawn('history-901-shipping')).toEqual(['Torstr. 9', '10115 Berlin', 'DE']);
+});
+
+test('an address with only a state draws that line, and one whose every part is blank draws nothing', () => {
+  const blank = { firstName: '', lastName: '', company: '', address1: ' ', address2: '', city: '', state: '', postcode: '', country: '', phone: '' };
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, id: 'state', billingAddress: { ...blank, state: 'NSW' } }, { ...storeOrder, id: 'blank', billingAddress: blank }]}
+    onOpen={vi.fn()} now={() => now} />);
+  expect(drawn('history-state-billing')).toEqual(['NSW']);
+  expect(drawn('history-blank-billing')).toEqual([]);
+});
+
+test('Customer note is an icon named with the note; a note that shows nothing has none', () => {
+  const notes = ['Leave at the door', '  ', undefined, '\u200b\u2060\u0007'];
+  render(<OrdersTable local={[]} store={notes.map((customerNote, i) => ({ ...storeOrder, id: `n${i}`, customerNote }))} onOpen={vi.fn()} now={() => now} />);
+  expect(within(screen.getByTestId('history-n0-note')).getByRole('img', { name: 'Customer note: Leave at the door' })).not.toBeNull();
+  expect(notes.map((_, i) => screen.getByTestId(`history-n${i}-note`).childElementCount)).toEqual([1, 0, 0, 0]);
+});
+
+test("Date Modified and Date Completed read in the store's zone; an order without them and a till sale leave them empty", () => {
+  settings.zone = 'Asia/Tokyo'; // 01:40 on the 11th there, still the 10th in UTC.
+  render(<OrdersTable local={[posOrder({ id: 'local-1' })]} visible={ALL} onOpen={vi.fn()} now={() => new Date('2026-11-10T16:40:00Z')}
+    store={[{ ...storeOrder, id: 'done', modifiedAt: '2026-11-10T16:30:00Z', completedAt: '2026-11-10T14:30:00Z' }, storeOrder]} />);
+  const texts = (cell: string) => ['history-done', 'history-901', 'order-local-1'].map(row => screen.getByTestId(`${row}-${cell}`).textContent);
+  expect(texts('date-modified')).toEqual(['Today · 01:30', '', '']);
+  expect(texts('date-completed')).toEqual(['Yesterday · 23:30', '', '']);
+});
+
+test("a till row draws its customer's billing address and its note", () => {
+  render(<OrdersTable local={[posOrder({ id: 'local-1', customer: { billing: damrak }, note: 'Ring twice' })]} store={[]} onOpen={vi.fn()} now={() => now} />);
+  expect(drawn('order-local-1-billing')).toEqual(DAMRAK);
+  expect(within(screen.getByTestId('order-local-1-note')).getByRole('img', { name: 'Customer note: Ring twice' })).not.toBeNull();
+});
+
+test('a press on Receipt hands over its row once and does not open the order', () => {
+  const onOpen = vi.fn(), onReceipt = vi.fn();
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, id: '902' }, storeOrder]} visible={ALL} onReceipt={onReceipt} onOpen={onOpen} now={() => now} />);
+  fireEvent.click(within(screen.getByTestId('history-901-receipt')).getByRole('button', { name: 'Receipt' }));
+  expect(onReceipt.mock.calls).toEqual([[{ type: 'order', id: 'store-901', kind: 'store', order: storeOrder }]]);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("Enter on the Receipt button of the focused row does not open the order; the row's own Enter does", () => {
+  const onOpen = vi.fn();
+  render(<OrdersTable local={[]} store={[storeOrder]} visible={ALL} onReceipt={vi.fn()} onOpen={onOpen} now={() => now} />);
+  fireEvent.keyDown(screen.getByTestId('orders-keyboard'), { key: 'ArrowDown' });
+  const button = screen.getByTestId('history-901-receipt-open');
+  act(() => button.focus());
+  expect(document.activeElement).toBe(button);
+  fireEvent.keyDown(button, { key: 'Enter' });
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByTestId('history-keyrow-901'), { key: 'Enter' });
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
+test('a till row has a Receipt button only once the store has the order', () => {
+  render(<OrdersTable local={[posOrder({ id: 'new' }), posOrder({ id: 'sent', serverRefs: { orderId: '305' } as PosOrder['serverRefs'] })]} store={[]}
+    visible={ALL} onReceipt={vi.fn()} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('order-new-receipt').childElementCount).toBe(0);
+  expect(within(screen.getByTestId('order-sent-receipt')).getByRole('button', { name: 'Receipt' })).not.toBeNull();
+});
+
+test('without onReceipt the Receipt cell is there and empty', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} visible={ALL} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('history-901-receipt').childElementCount).toBe(0);
+});
+
+test('none of the six new heads can be pressed, whatever the store sorts by', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts} onSort={vi.fn()} visible={ALL} onOpen={vi.fn()} now={() => now} />);
+  expect(pressable()).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method', 'total']);
+  expect(headSorts().filter(([, sort]) => sort === null).map(([name]) => name)).toEqual(['Billing Address', 'Shipping Address', 'Customer note',
+    'Date Modified', 'Date Completed', 'Date paid', 'Created Via', 'Cashier', 'Receipt', '']);
+});
+
+test('the heads of the three icon columns are named, draw no text and are not resized', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} visible={ALL} onOpen={vi.fn()} now={() => now} />);
+  const icons = [['customer_note', 'Customer note', 'note'], ['created_via', 'Created Via', 'created-via'], ['receipt', 'Receipt', 'receipt']];
+  for (const [id, label, cell] of icons) {
+    const head = screen.getByTestId(`orders-head-${id}`);
+    expect([head.getAttribute('aria-label'), head.textContent]).toEqual([label, '']);
+    expect(screen.queryByTestId(`orders-resize-${id}`), id).toBeNull();
+    for (const testID of [`orders-head-${id}`, `history-901-${cell}`]) expect(classesOf(testID), testID).toEqual(expect.arrayContaining(['w-[46px]', 'flex-none']));
+  }
+  expect(screen.getByTestId('orders-resize-billing')).not.toBeNull();
 });

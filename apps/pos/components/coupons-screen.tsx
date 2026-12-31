@@ -31,7 +31,7 @@ import { dayLabel } from '../lib/orders/order-days';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import { zoneParts } from '../lib/time/store-zone';
 import { useSearchTerm } from '../lib/search-term';
-import { nextSort } from '../lib/table-sort';
+import { ariaSort, nextSort } from '../lib/table-sort';
 import type { TableSort } from '../lib/table-sort';
 import { AreaDisplayOptions } from './area-display-options';
 import { AreaToolbar, useAreaGutter } from './area-header';
@@ -437,7 +437,7 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
         )) : <Table className={resize.className}>
           <TableHeader><TableRow>
             {columns.map(({ id, label, className }) => (
-              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)} {...resize.head(id, label)}>
+              <TableHead key={id} testID={`coupons-head-${id}`} className={classes(HEAD, ALIGN[id], className)} {...resize.head(id, label)} {...(sortable(id) && ariaSort(sort, id))}>
                 {sortable(id)
                   ? <SortHead id={id} label={label} sort={sort} chevronTestID="coupons-sort-chevron" onSort={() => sortBy(id)} />
                   : <Text testID={`coupons-header-${id}`}>{label}</Text>}

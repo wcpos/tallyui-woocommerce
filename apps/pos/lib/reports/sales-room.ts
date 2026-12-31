@@ -28,7 +28,9 @@ export const isMultiDay = (range: DayRange, preset?: DatePreset) =>
 /** The day a live day is compared with: yesterday, or the same weekday a week before (v2 reports/context.tsx `cmp`). */
 export type Compare = 'yesterday' | 'lastweek';
 export type MethodTile = { method: string; label: string; count: number; totalMinor: number };
-export type TaxRateRow = { ratePpm: number; label: string; netMinor: number | null; taxMinor: number; grossMinor: number | null };
+export type TaxRateRow = { ratePpm: number; code?: string; label: string; netMinor: number | null; taxMinor: number; grossMinor: number | null };
+/** One tax's identity in a period: two taxes can share a percentage, so the store's rate code tells them apart. */
+export const taxRowKey = ({ ratePpm, code }: Pick<TaxRateRow, 'ratePpm' | 'code'>) => code ? `${ratePpm}-${code}` : String(ratePpm);
 export type CashierFigure = { cashierRef: string; count: number; totalMinor: number };
 export type Period = {
   count: number; totalMinor: number; taxMinor: number; averageMinor: number;
@@ -150,10 +152,10 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
         methods.add(payment.method);
         tile.totalMinor += payment.amountMinor;
       }
-      for (const { ratePpm, label, netMinor, taxMinor } of order.taxRates) {
-        let row = period.taxRates.find(row => row.ratePpm === ratePpm);
+      for (const { ratePpm, code, label, netMinor, taxMinor } of order.taxRates) {
+        let row = period.taxRates.find(row => taxRowKey(row) === taxRowKey({ ratePpm, code }));
         if (!row) {
-          row = { ratePpm, label, netMinor: 0, taxMinor: 0, grossMinor: 0 };
+          row = { ratePpm, code, label, netMinor: 0, taxMinor: 0, grossMinor: 0 };
           period.taxRates.push(row);
         }
         if (row.label === `Tax ${ratePpm / 1e4}%`) row.label = label;
@@ -191,7 +193,11 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
     period.medianMinor = totals.length === 0 ? 0
       : totals.length % 2 ? totals[middle] : Math.round((totals[middle - 1] + totals[middle]) / 2);
     period.largestMinor = totals.length === 0 ? null : totals[totals.length - 1];
-    period.taxRates.sort((a, b) => a.ratePpm - b.ratePpm);
+    period.taxRates.sort((a, b) => a.ratePpm - b.ratePpm || (a.code ?? '').localeCompare(b.code ?? ''));
+    // Taxes that read the same take their code; the labels are compared before any code is added.
+    const alike = period.taxRates.filter(row => row.code && period.taxRates.some(other =>
+      other !== row && other.ratePpm === row.ratePpm && other.label === row.label));
+    for (const row of alike) row.label = `${row.label} (${row.code})`;
     period.byCashier.sort((a, b) => b.totalMinor - a.totalMinor);
     return period;
   });

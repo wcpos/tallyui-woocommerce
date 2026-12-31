@@ -1,5 +1,5 @@
 import type { StoreOrder } from '@tallyui/core';
-import { replacedOrderIds, taxLinesByRate, type PosOrder } from '@tallyui/pos';
+import { replacedOrderIds, taxedLinesFor, taxLinesByRate, type PosOrder } from '@tallyui/pos';
 
 export type ReportStatusMode = 'done' | 'all';
 /** v2 reports/context.tsx:174-177: the order statuses each mode counts. */
@@ -8,7 +8,7 @@ export const REPORT_STATUSES: Record<ReportStatusMode, readonly string[]> = {
   all: ['completed', 'processing', 'pending', 'on-hold'],
 };
 export type RoomPayment = { method: string; label: string; amountMinor: number; cash: boolean };
-export type RoomTaxRate = { ratePpm: number; label: string; netMinor: number | null; taxMinor: number };
+export type RoomTaxRate = { ratePpm: number; code?: string; label: string; netMinor: number | null; taxMinor: number };
 export type RoomOrder = {
   key: string; at: Date; currency: string; totalMinor: number; taxMinor: number; discountMinor: number;
   items: number; cashierRef: string | null;
@@ -24,7 +24,6 @@ export type RoomOrder = {
 export function roomOrdersFromLocal(orders: readonly PosOrder[], replaced: ReadonlySet<string> = replacedOrderIds(orders)): RoomOrder[] {
   // The outbox's own rule: a refused order a later sale replaced counts through that sale; the caller may pass the replaced set it worked out from more orders than these.
   return orders.filter(order => order.syncStatus !== 'rejected' || !replaced.has(order.id)).map(order => {
-    const lines = order.lines.map(line => ({ ...line, taxInclusive: line.taxInclusive ?? order.pricesIncludeTax }));
     return {
       key: order.id, at: new Date(order.createdAt), currency: order.currency,
       totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
@@ -33,10 +32,12 @@ export function roomOrdersFromLocal(orders: readonly PosOrder[], replaced: Reado
       payments: order.payments.map(({ method, amountMinor }) => ({
         method, label: method === 'cash' ? 'Cash' : 'Card terminal', amountMinor, cash: method === 'cash',
       })),
-      taxRates: taxLinesByRate([
-        ...lines, ...[...order.fees ?? [], ...order.shipping ?? []].map(c => ({ ...c, taxInclusive: order.pricesIncludeTax })),
-      ], order.taxMinor, undefined, order.taxRounding).map(({ ratePpm, netMinor, amountMinor }) => ({
-        ratePpm, label: `Tax ${ratePpm / 1e4}%`, netMinor, taxMinor: amountMinor,
+      // WooCommerce rounds a line's tax in the store's price mode, whatever mode its price was typed in (#975).
+      taxRates: taxLinesByRate(
+        taxedLinesFor(order.lines, [...order.fees ?? [], ...order.shipping ?? []], order.pricesIncludeTax, order.taxRounding),
+        order.taxMinor, undefined, order.taxRounding,
+      ).map(({ ratePpm, code, netMinor, amountMinor }) => ({
+        ratePpm, code, label: `Tax ${ratePpm / 1e4}%`, netMinor, taxMinor: amountMinor,
       })),
       refundedMinor: 0,
     };
@@ -61,8 +62,8 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
     currency: order.currency, totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
     items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? order.cashierId ?? null,
     state: 'store', counted, payments,
-    taxRates: order.taxLines.map(({ ratePpm, label, amountMinor }) => ({
-      ratePpm, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
+    taxRates: order.taxLines.map(({ ratePpm, code, label, amountMinor }) => ({
+      ratePpm, code, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
     })),
     // v2 counts every refund in the period, whatever its order's status (report/sales-figures.ts:63-89).
     refundedMinor: order.refunds.reduce((sum, refund) => sum + refund.amountMinor, 0),

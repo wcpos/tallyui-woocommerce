@@ -70,22 +70,24 @@ async function renderCustomers() {
 
 test('Orders: Move up on Total draws it before Payment Method, stores it, keeps it over a remount, and Restore undoes it', async () => {
   await renderOrders();
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Billing Address', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
   expect(cells('history-row-901').slice(-2)).toEqual(['Cash', '$6.00']);
-  const moved = ['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Total', 'Payment Method'];
+  const moved = ['Status', 'Order Number', 'Customer', 'Billing Address', 'Date Created', 'Cashier', 'Total', 'Payment Method'];
   open('orders');
   move('orders', 'total', 'up');
   expect(headers()).toEqual(moved);
   expect(cells('history-row-901').slice(-2)).toEqual(['$6.00', 'Cash']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'total', 'payment_method']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'billing', 'shipping', 'customer_note', 'date_created_gmt', 'date_modified_gmt',
+    'date_completed_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'total', 'payment_method', 'receipt']);
 
   cleanup();
   await renderOrders();
   expect(headers()).toEqual(moved);
   open('orders');
   fireEvent.click(screen.getByTestId('orders-display-restore'));
-  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
-  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total']);
+  expect(headers()).toEqual(['Status', 'Order Number', 'Customer', 'Billing Address', 'Date Created', 'Cashier', 'Payment Method', 'Total']);
+  expect(storedIds('orders')).toEqual(['status', 'number', 'customer_id', 'billing', 'shipping', 'customer_note', 'date_created_gmt', 'date_modified_gmt',
+    'date_completed_gmt', 'date_paid_gmt', 'created_via', 'cashier', 'payment_method', 'total', 'receipt']);
 });
 
 test('Customers: Move down on First Name puts Last Name first, in the header and the cells', async () => {
@@ -126,7 +128,7 @@ test("the first row's up and the last row's down are disabled, and follow a move
   open('orders');
   expect([disabled('orders', 'status', 'up'), disabled('orders', 'status', 'down')]).toEqual([true, false]);
   expect([disabled('orders', 'number', 'up'), disabled('orders', 'number', 'down')]).toEqual([false, false]);
-  expect([disabled('orders', 'total', 'up'), disabled('orders', 'total', 'down')]).toEqual([false, true]);
+  expect([disabled('orders', 'receipt', 'up'), disabled('orders', 'receipt', 'down')]).toEqual([false, true]);
   expect(screen.getByRole('button', { name: 'Move Order Number up' })).toBe(button('orders', 'number', 'up'));
   expect(screen.getByRole('button', { name: 'Move Order Number down' })).toBe(button('orders', 'number', 'down'));
   move('orders', 'number', 'up');

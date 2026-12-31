@@ -1,5 +1,5 @@
 // Glyphs drawn in more than one component: one definition each.
-import { Circle, Path, Rect } from 'react-native-svg';
+import { Circle, Line, Path, Rect } from 'react-native-svg';
 import { createSvgIcon } from '@tallyui/components';
 
 // v2's `customer` glyph, tabler `user` (monorepo packages/components/scripts/icons/maps/tabler.json:38, src/icon/svg/tabler/customer.svg).
@@ -77,3 +77,6 @@ export const FiltersIcon = createSvgIcon('FiltersIcon', () => <Path d="M12 6a2 2
 // v2's `address` glyph, tabler `map-pin`.
 export const AddressIcon = createSvgIcon('AddressIcon', () => <><Path d="M9 11a3 3 0 1 0 6 0 3 3 0 0 0-6 0" />
   <Path d="M17.657 16.657 13.414 20.9a2 2 0 0 1-2.827 0l-4.244-4.243a8 8 0 1 1 11.314 0" /></>);
+// v2's tabler `note` glyph (monorepo packages/components/src/icon/svg/tabler/note.svg).
+export const NoteIcon = createSvgIcon('NoteIcon', () => <Path d="m13 20l7-7m-7 7v-6a1 1 0 0 1 1-1h6V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z" />);
+export const ReceiptIcon = createSvgIcon('ReceiptIcon', () => <><Path d="M6 2h12v20l-3-2-3 2-3-2-3 2z" /><Line x1={9} y1={7} x2={15} y2={7} /><Line x1={9} y1={11} x2={15} y2={11} /><Line x1={9} y1={15} x2={13} y2={15} /></>);

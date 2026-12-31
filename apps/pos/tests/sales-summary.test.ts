@@ -55,6 +55,17 @@ test('taxes appear only with tax, use a label fallback and sum tax collected by 
   ], subtotal: { key: 'total', cells: ['Tax collected', '', '$0.40'] } });
 });
 
+test('two taxes of one percentage are two summary rows with their own keys, summed in Tax collected (#981)', () => {
+  const summary = salesSummary({ ...period, taxMinor: 700, taxRates: [
+    { ratePpm: 50000, code: 'CA-BC-PST-2', label: 'PST', netMinor: 4000, taxMinor: 200, grossMinor: 4200 },
+    { ratePpm: 50000, code: 'CA-GST-1', label: 'GST', netMinor: 10000, taxMinor: 500, grossMinor: 10500 },
+  ] }, fmt);
+  expect(summary.groups[2]).toEqual({ key: 'taxes', label: 'Taxes', rows: [
+    { key: '50000-CA-BC-PST-2', cells: ['PST', '', '$2.00'] },
+    { key: '50000-CA-GST-1', cells: ['GST', '', '$5.00'] },
+  ], subtotal: { key: 'total', cells: ['Tax collected', '', '$7.00'] } });
+});
+
 test('cashiers appear only when more than one sold, with names, counts and summed amounts', () => {
   expect(salesSummary(period, fmt).groups.some(group => group.key === 'cashiers')).toBe(false);
   const summary = salesSummary({ ...period, taxMinor: 30, byCashier: [
@@ -100,4 +111,21 @@ test('Taken leaves out what orders still owe', () => {
     { key: 'unpaid', cells: ['Unpaid', '', '$2.00'] },
   ]);
   expect(payments.subtotal?.cells).toEqual(['Taken', '', '$4.00']);
+});
+
+test('Taken leaves out an order whose payments could not be read, and still lists it', () => {
+  const unread = { method: 'unknown', label: 'Not read', count: 1, totalMinor: 300 };
+  const payments = salesSummary({ ...period, byMethod: [
+    { method: 'cash', label: 'Cash', count: 1, totalMinor: 400 }, unread,
+    { method: 'unpaid', label: 'Unpaid', count: 1, totalMinor: 200 },
+  ] }, fmt).groups[1];
+  expect(payments.rows).toEqual([
+    { key: 'cash', cells: ['Cash', '', '$4.00'] },
+    { key: 'unknown', cells: ['Not read', '', '$3.00'] },
+    { key: 'unpaid', cells: ['Unpaid', '', '$2.00'] },
+  ]);
+  expect(payments.subtotal?.cells).toEqual(['Taken', '', '$4.00']);
+  const alone = salesSummary({ ...period, byMethod: [unread] }, fmt).groups[1];
+  expect(alone.rows).toEqual([{ key: 'unknown', cells: ['Not read', '', '$3.00'] }]);
+  expect(alone.subtotal?.cells).toEqual(['Taken', '', '$0.00']);
 });
