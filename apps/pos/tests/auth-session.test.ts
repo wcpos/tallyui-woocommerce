@@ -53,6 +53,8 @@ test.each<[string, unknown]>([
   ['a session without its user', { ...session, tokens: { ...session.tokens, user: undefined } }],
   ['a session whose site.home is a number', { ...session, site: { ...session.site, home: 5 } }],
   ['a session whose user is null', { ...session, tokens: { ...session.tokens, user: null } }],
+  ['a session whose user is a string', { ...session, tokens: { ...session.tokens, user: 'Paul' } }],
+  ['a session whose user is a number', { ...session, tokens: { ...session.tokens, user: 5 } }],
 ])('D-1: %s in storage is no session, and stays stored', (_name, value) => {
   const storage = memoryStorage();
   const text = JSON.stringify(value);

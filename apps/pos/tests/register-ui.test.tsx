@@ -8,6 +8,7 @@ import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -299,6 +300,67 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   await waitFor(() => expect(screen.queryByTestId('closure-sheet')).toBeNull());
   expect(screen.getByTestId('open-register-card')).not.toBeNull();
   expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('83.00');
+}, 20_000);
+
+const pressKeys = (pad: string, keys: string) => {
+  for (const key of keys) fireEvent.click(screen.getByTestId(`${pad}-key-${key}`));
+};
+const toastTitles = () => getToasts().map(item => item.title);
+
+test('the opening card takes the float from its keypad as from typing, and the open toast names it', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  const app = await setup();
+  const amount = await screen.findByTestId('open-register-amount') as HTMLInputElement;
+  fireEvent.change(amount, { target: { value: '150' } });
+  const typed = amount.value;
+  fireEvent.change(amount, { target: { value: '' } });
+  pressKeys('open-register-keypad', '150');
+  expect(amount.value).toBe(typed);
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await waitFor(() => expect(toastTitles()).toEqual(['✓ Register open · float $150.00']));
+  await waitFor(() => expect(app.register.session?.counted_float_minor).toBe(15000));
+}, 20_000);
+
+test('only the opening card stands in a scroller of its own, not the open cart or the count', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  const app = await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(within(screen.getByTestId('open-register-scroll')).getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  expect(screen.queryByTestId('open-register-scroll')).toBeNull();
+  await act(async () => {});
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  await screen.findByTestId('count-amount');
+  expect(screen.queryByTestId('open-register-scroll')).toBeNull();
+}, 20_000);
+
+test("cash paid in by keys raises the drawer's expected amount, and its toast's Undo takes it back", async () => {
+  await openRegister();
+  await openRegisterPanel();
+  render(<Toaster />);
+  act(() => dismissToast());
+  const expected = () => screen.getByTestId('register-panel-expected').textContent;
+  await waitFor(() => expect(expected()).toContain('$100.00'));
+  fireEvent.click(screen.getByTestId('register-panel-paid-in'));
+  await screen.findByTestId('movement-keypad');
+  pressKeys('movement-keypad', '20');
+  fireEvent.change(screen.getByTestId('movement-reason'), { target: { value: 'Change' } });
+  fireEvent.click(screen.getByTestId('movement-confirm'));
+  await waitFor(() => expect(expected()).toContain('$120.00'));
+  await waitFor(() => expect(toastTitles()).toEqual(['Paid in $20.00']));
+  fireEvent.click(screen.getByTestId('toast-action'));
+  await waitFor(() => expect(expected()).toContain('$100.00'));
+  expect(getToasts()).toEqual([]);
+}, 20_000);
+
+test('a no sale has no amount, so its sheet has no keypad', async () => {
+  await openRegister();
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-no-sale'));
+  await screen.findByTestId('movement-confirm');
+  expect(screen.queryByTestId('movement-keypad')).toBeNull();
 }, 20_000);
 
 // The count's notices (v2 register-count.tsx:448-461).

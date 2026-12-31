@@ -6,7 +6,7 @@ const RETRY_AFTER_MS = 60_000;
 const FINGERPRINT = /^[0-9a-f]{16}$/;
 
 function same(a: CashierCapabilities, b: CashierCapabilities): boolean {
-  return a.known && b.known && a.registry === b.registry && a.granted.length === b.granted.length
+  return a.known && b.known && a.registry === b.registry && a.reports === b.reports && a.granted.length === b.granted.length
     && a.granted.every(capability => b.granted.includes(capability));
 }
 
@@ -34,7 +34,8 @@ export function watchPermissions({ cashier, read, now = Date.now }: {
     failed = !answer?.known;
     if (stopped || !answer?.known) return;
     // Only a plugin with the registry sends a fingerprint.
-    const next = { ...answer, registry: fingerprint !== undefined || cashier$.value.registry };
+    const reports = fingerprint !== undefined || cashier$.value.reports;
+    const next = { ...answer, registry: fingerprint !== undefined || cashier$.value.registry, ...(reports !== undefined && { reports }) };
     const changed = !same(cashier$.value, next);
     // Another list after a 403 is not the held fingerprint's: the next fingerprint is read, also when it is that one again.
     if (fingerprint !== undefined || changed) held = fingerprint;

@@ -83,7 +83,7 @@ export function useAutoComplete(sale: ReturnType<typeof useSale>, voiding: () =>
 type Asking = { methodId: string; amountMinor: number; settle: (ok: boolean) => void };
 
 /** The split (multi-tender) path: the library TenderPane with the app's offline confirm, keys and plan strip. */
-export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, picker, onRecordedOffline, voiding, stockStop }: {
+export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch, scanned, typed, onAsking }, picker, onRecordedOffline, voiding, stockStop, storageRefuses }: {
   sale: ReturnType<typeof useSale>;
   /** Held by the till (`useSplitTender`), so it outlives this pane. */
   tender: SplitTender;
@@ -91,6 +91,8 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   picker?: TenderPicker;
   onRecordedOffline: (paymentId: string) => void; voiding: () => boolean;
   stockStop?: string;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   const fmt = (amount: number) => formatMoney({ amount, currency: sale.order.currency }) ?? '';
@@ -117,7 +119,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   const pendingAsk = useRef<Asking | null>(null);
   const beforeTake = useCallback(({ methodId, amountMinor }: { methodId: string; amountMinor: number }) => {
     // Asked at the press, and again when the cashier answers: the sale can start saving or be finished elsewhere in between.
-    const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere || stockRefuses();
+    const barred = () => saleNow.current.saving || !!saleNow.current.finishedElsewhere || !!storageRefuses?.() || stockRefuses();
     if (barred()) return false;
     if (onlineNow.current) return true;
     const due = saleNow.current.order.balanceDueMinor;
@@ -142,7 +144,10 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
       setAsking(ask);
       onAsking(true);
     });
-  }, [onAsking]);
+  }, [onAsking, storageRefuses]);
+  // Complete sale. Not refused while the sale is being saved: its payment is taken, and Retry only writes it once more.
+  const guarded = useMemo(() => ({ ...sale,
+    complete: () => !saleNow.current.saving && storageRefuses?.() ? Promise.resolve() : sale.complete() }), [sale, storageRefuses]);
   useEffect(() => () => {
     if (!pendingAsk.current) return;
     pendingAsk.current.settle(false);
@@ -203,7 +208,7 @@ export function SplitTenderPane({ sale, tender: { methods: base, state, dispatch
   return <View ref={pane} testID="split-tender" className="web:outline-none" {...(Platform.OS === 'web' ? keys as ViewProps : {})}>
     {scanned && balance > 0 && <Text testID="checkout-scan-cleared" accessibilityRole="alert" className="text-center text-warning-text">{SCAN_CLEARED}</Text>}
     {/* The app handles Escape, Backspace and digits so Escape goes Back. */}
-    <TenderPane sale={sale} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
+    <TenderPane sale={guarded} state={state} dispatch={dispatch} methods={offered} back={false} ledger={false} percentSplit physicalKeys={false}
       beforeTake={beforeTake} onTaken={onTaken} offline={!online}
       pickList={picker ? <CheckoutPickList picker={picker} order={sale.order} methods={base} onShown={onListShown} /> : undefined} />
     {stockText ? <Text accessibilityRole="alert" testID="checkout-stock-stop" className="text-center text-destructive">{stockText}</Text> : null}
