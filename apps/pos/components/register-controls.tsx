@@ -12,7 +12,7 @@ import { printReceipt } from '../lib/receipts/print-receipt';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
-import { CountNotices } from './count-notices';
+import { CountNotices, useUnsyncedSales } from './count-notices';
 import { PrintSheet } from './print-sheet';
 
 /** `inset` false drops the p-4 a settings group wants (the cart settings sheet's plain rows have none). */
@@ -48,6 +48,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
 }) {
   const formatMoney = useFormatStoreMoney();
   const register = useRegister();
+  const unsynced = useUnsyncedSales(orders, register?.session?.id);
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const opener = auth && register?.session?.opened_by
     ? cashierNameFor(deviceCashiers(auth.session, auth.cashiers), register.session.opened_by) : undefined;
@@ -118,7 +119,8 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         pickerSwitchHint
         configuredFloatMinor={register.configuredFloatMinor} openCard={{ onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
-          notices={<CountNotices orders={orders} sessionId={register.session?.id} openCarts={openCarts} />} />}>
+          // RegisterCount draws its box and gap for any element, also one that renders nothing.
+          notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
         {children}
       </RegisterColumn>}
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}

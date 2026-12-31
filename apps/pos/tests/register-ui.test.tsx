@@ -366,6 +366,7 @@ test('with no cart open and every sale sent the count has no notice, and closes'
   await act(async () => {});
   expect(screen.queryByTestId('count-unsynced')).toBeNull();
   expect(screen.queryByTestId('count-open-carts')).toBeNull();
+  expect(screen.queryByTestId('count-notices')).toBeNull();
   fireEvent.change(screen.getByTestId('count-amount'), { target: { value: '103.00' } });
   fireEvent.click(screen.getByTestId('count-close'));
   expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
@@ -380,6 +381,7 @@ test('the count names a sale the store has not answered, until it answers', asyn
   expect(screen.queryByTestId('count-open-carts')).toBeNull();
   answer();
   await waitFor(() => expect(screen.queryByTestId('count-unsynced')).toBeNull());
+  expect(screen.queryByTestId('count-notices')).toBeNull();
   expect(await syncStatuses(app)).toEqual(['applied']);
   expect(screen.getByTestId('count-amount')).not.toBeNull();
 }, 20_000);

@@ -5,7 +5,7 @@ import type { PosOrder } from '@tallyui/pos';
 import { Text } from '@tallyui/components';
 
 /** Live number of this session's sales the store has not answered yet: the ones the closure counts as unsynced. */
-function useUnsyncedSales(orders: RxCollection<PosOrder> | null | undefined, sessionId: string | undefined): number {
+export function useUnsyncedSales(orders: RxCollection<PosOrder> | null | undefined, sessionId: string | undefined): number {
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!orders || !sessionId) return;
@@ -16,8 +16,7 @@ function useUnsyncedSales(orders: RxCollection<PosOrder> | null | undefined, ses
 }
 
 /** v2's two notices of the count (register-count.tsx:448-461). They inform only. @tallyui/components has no Notice. */
-export function CountNotices({ orders, sessionId, openCarts }: { orders?: RxCollection<PosOrder> | null; sessionId?: string; openCarts: number }) {
-  const unsynced = useUnsyncedSales(orders, sessionId);
+export function CountNotices({ unsynced, openCarts }: { unsynced: number; openCarts: number }) {
   return <>
     {unsynced > 0 && <View testID="count-unsynced" className="rounded-lg border border-border bg-card px-3 py-2.5">
       <Text className="font-medium text-foreground">{unsynced === 1
