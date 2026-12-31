@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, editCustomersBlockedReason, fetchCashierCapabilities, fetchPermissionRegistry } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, editCustomersBlockedReason, fetchCashierCapabilities, fetchPluginRights, REPORTS_DENIED, reportsBlockedReason } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -151,10 +151,14 @@ test.each(Object.entries(SELLING))('%s opens on %s alone', (gate, capability) =>
   expect(deriveSellingCapabilities({ known: true, granted: [capability], registry: true })).toEqual(gates(g => g === gate));
 });
 
-test.each<{ name: string; reply: () => Response; registry: boolean }>([
-  ...['2.1.0', '2.1.0-beta.1', '3.0.0', '10.0.0', 'v2.1.0', ' 2.1.0', ' v2.1.0 ', 'V2.1.0', 'nonsense', '', 'v', '2', 1.9]
+test.each<{ name: string; reply: () => Response; registry: boolean; reports?: true }>([
+  ...['2.1.0', '2.1.0-beta.1', '3.0.0', '10.0.0', 'v2.1.0', ' 2.1.0', ' v2.1.0 ', 'V2.1.0']
+    .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: true, reports: true as const })),
+  ...['nonsense', '', 'v', '2', 1.9]
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: true })),
-  ...['2.0.9', '1.9.0', 'v2.0.9', ' 1.9.0 ']
+  ...['2.0.0', '2.0.9', 'v2.0.9']
+    .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: false, reports: true as const })),
+  ...['1.10.20', '1.9.0', ' 1.9.0 ']
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: false })),
   { name: 'a missing field', reply: () => Response.json({ name: 'Store' }), registry: false },
   { name: 'HTTP 404', reply: () => Response.json({ wcpos_version: '2.1.0' }, { status: 404 }), registry: false },
@@ -166,10 +170,28 @@ test.each<{ name: string; reply: () => Response; registry: boolean }>([
   { name: 'a null body', reply: () => Response.json(null), registry: true },
   { name: 'an array body', reply: () => Response.json([]), registry: true },
   { name: 'a string body', reply: () => Response.json('2.0.9'), registry: true },
-])('the permission registry on $name is $registry', async ({ reply, registry }) => {
+])('C-1: the plugin rights on $name are registry $registry, reports $reports', async ({ reply, registry, reports }) => {
   const fetchImpl = vi.fn<typeof fetch>(async () => reply());
-  expect(await fetchPermissionRegistry(session, headers, fetchImpl as unknown as typeof fetch)).toBe(registry);
+  expect(await fetchPluginRights(session, headers, fetchImpl as unknown as typeof fetch)).toStrictEqual({ registry, ...(reports && { reports }) });
   expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${session.site.wcposApiUrl}/site`, { headers });
+});
+
+const VIEW_REPORTS = 'view_woocommerce_pos_reports';
+const UNREAD = 'Could not read your permissions from the store (HTTP 500).';
+test.each<{ name: string; cashier: CashierCapabilities; reason: string | undefined }>([
+  { name: 'reports absent, right lacking', cashier: { known: true, granted: [] }, reason: undefined },
+  { name: 'reports absent, right held', cashier: { known: true, granted: [VIEW_REPORTS] }, reason: undefined },
+  { name: 'reports absent, unread list', cashier: { known: false, reason: UNREAD }, reason: undefined },
+  { name: 'reports false, right lacking', cashier: { known: true, granted: [], reports: false }, reason: undefined },
+  { name: 'reports false, unread list', cashier: { known: false, reason: UNREAD, reports: false }, reason: undefined },
+  { name: 'reports true, right held', cashier: { known: true, granted: [VIEW_REPORTS], reports: true }, reason: undefined },
+  { name: 'reports true, right lacking', cashier: { known: true, granted: ['edit_users'], reports: true },
+    reason: 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access.' },
+  { name: 'reports true, unread list', cashier: { known: false, reason: UNREAD, reports: true }, reason: `${UNREAD} Reload the app to try again.` },
+  { name: 'a registry without reports, right held', cashier: { known: true, granted: [VIEW_REPORTS], registry: true }, reason: undefined },
+  { name: 'reports true, only expected cash held', cashier: { known: true, granted: ['view_woocommerce_pos_expected_cash'], reports: true }, reason: REPORTS_DENIED },
+])('C-2: Reports with $name', ({ cashier, reason }) => {
+  expect(reportsBlockedReason(cashier)).toBe(reason);
 });
 
 const VIEW_OTHERS = 'view_others_woocommerce_pos_sales';
