@@ -55,19 +55,22 @@ export function sheetMoney(minor: number, currency: string, locale?: string, sto
   return formatStoreMoney({ amount: minor, currency }, store, (locale ?? 'en-US').replaceAll('_', '-')) ?? plainMoney({ amount: minor, currency });
 }
 
-/** The "In the drawer" value, or undefined when the sheet shows no drawer. */
+/** The "In the drawer" value, or undefined when the sheet shows no drawer. A blind cashier reads the number of sales (v2 user sheet). */
 export function drawerFigureText(
   register: {
     enabled: boolean;
     session: { status: string } | null;
     expected: Record<string, number>;
     lastClosure?: { number: number } | null;
+    blind?: boolean;
+    salesCount?: number;
   } | null,
   money: (minor: number) => string,
 ): string | undefined {
   if (!register?.enabled) return undefined;
   if (register.session?.status === 'open' || register.session?.status === 'counting') {
-    return money(register.expected.cash ?? 0);
+    const sales = register.salesCount ?? 0;
+    return register.blind ? `${sales} ${sales === 1 ? 'sale' : 'sales'}` : money(register.expected.cash ?? 0);
   }
   // The register is open, though not on this till (RegisterSessionConflictError in @tallyui/pos).
   if (register.session?.status === 'conflict') return 'Open on another till';

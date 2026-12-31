@@ -59,7 +59,7 @@ import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
-import { useStorageStop } from '../lib/storage-health';
+import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -644,7 +644,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <ReceiptNotSent order={receiptOrder} />
           </ReceiptPrintSheet>
           </ReceiptZoom>
-          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
+          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} storageRefuses={() => storage.refuses(SENDING_A_SALE)} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
           {mailer && receiptEmails && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmail collection={receiptEmails}
             orderId={sale.stage.posOrder.id} defaultEmail={receiptOrder.customer?.email ?? ''}
             localOnly={!receiptOrder.serverRefs?.orderId} /> : null}

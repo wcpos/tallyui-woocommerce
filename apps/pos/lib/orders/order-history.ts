@@ -13,6 +13,8 @@ export interface OrderHistorySource {
   list(page: number, search?: string, filters?: Pick<ListOrdersQuery, OrderFilterField>, sort?: OrderSort): Promise<StoreOrderPage>;
   /** One order by store id, through the connector's getOrders; undefined when the store has no such order. */
   get?(id: string): Promise<StoreOrder | undefined>;
+  /** Up to 100 orders in one request; those the store does not have are left out. */
+  getMany?(ids: readonly string[]): Promise<StoreOrder[]>;
   buyer?(id: string): Promise<OrderEditSnapshot | null>;
   /** A customer's account, through the connector's getCustomer; null when the store has none. */
   account?(id: string): Promise<Customer | null>;
@@ -32,7 +34,8 @@ export function orderHistorySource(connector: TallyConnector, context: () => Syn
     list: (page, search, filters, sort) => connector.listOrders!(context(), { page, perPage: 25, ...(search ? { search } : {}), ...filters, ...(sort ? { sort } : {}) }),
     ...(connector.orderEdit ? { buyer: (id: string) => connector.orderEdit!.read(context(), id) } : {}),
     ...(connector.getCustomer ? { account: async (id: string) => connector.getCustomer!(context(), id) } : {}),
-    ...(connector.getOrders ? { get: async (id: string) => (await connector.getOrders!(context(), [id])).find(order => order.id === id) } : {}) };
+    ...(connector.getOrders ? { get: async (id: string) => (await connector.getOrders!(context(), [id])).find(order => order.id === id),
+      getMany: async (ids: readonly string[]) => connector.getOrders!(context(), ids) } : {}) };
 }
 
 /** WooCommerce's created_via words for the store pill (v2 store-pill.tsx: POS, Online Store, WP Admin). */

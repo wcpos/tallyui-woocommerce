@@ -4,6 +4,7 @@ import type { StorageHealth, TallyDatabase } from '@tallyui/database';
 import { toast } from './toast/toast';
 
 const stopped = (health: StorageHealth) => health.status === 'stalled' || health.status === 'dead';
+export const SENDING_A_SALE = 'sending a sale to the store'; // The act for `refuses` where a refused sale is sent again.
 
 /**
  * v2 `packages/core/src/screens/main/hooks/use-storage-health.ts:59` (`useStorageDegraded`).
@@ -29,15 +30,15 @@ export function useStorageDegraded(db: TallyDatabase | undefined): boolean {
  * v2 `use-storage-health.ts` (`useStorageMoneyPathGuard`): while the local database is stopped no payment is taken and no sale
  * voided. `refuses` is asked at the press, says why in a toast, and keeps its identity.
  */
-export function useStorageStop(db: TallyDatabase | undefined): { degraded: boolean; refuses: () => boolean } {
+export function useStorageStop(db: TallyDatabase | undefined): { degraded: boolean; refuses: (act?: string) => boolean } {
   const degraded = useStorageDegraded(db);
   const dbNow = useRef(db);
   dbNow.current = db;
-  const refuses = useCallback(() => {
+  const refuses = useCallback((act = 'taking payment or voiding a sale') => {
     let refuse = false;
     // The health answers a new subscriber at once with its newest value, so the last render does not count.
     if (dbNow.current) getStorageHealth(dbNow.current)?.subscribe(health => { refuse = stopped(health); }).unsubscribe();
-    if (refuse) toast({ id: 'pos-storage-stop', type: 'error', title: 'Local database unavailable — reload the app before taking payment or voiding a sale.' });
+    if (refuse) toast({ id: 'pos-storage-stop', type: 'error', title: `Local database unavailable — reload the app before ${act}.` });
     return refuse;
   }, []);
   return { degraded, refuses };

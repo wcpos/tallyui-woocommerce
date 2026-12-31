@@ -103,6 +103,13 @@ test('a blind cashier gets no X-report, as on the session card', () => {
   expect(screen.queryByTestId('till-xreport')).toBeNull();
 });
 
+test('a blind cashier gets no Print closure either, and still opens the closures', () => {
+  register({ status: 'closed', lastClosure: closure, blind: true });
+  render(<TillStrip orders={null} currency="USD" locale="en-US" resolveCashierName={id => id} onReprint={vi.fn()} onOpenClosures={vi.fn()} />);
+  expect(screen.queryByTestId('till-reprint')).toBeNull();
+  expect(screen.getByTestId('till-closures')).not.toBeNull();
+});
+
 test('the last closure line is a button that opens that closure, with its text unchanged', () => {
   register({ status: 'closed', lastClosure: closure });
   const handlers = strip();
