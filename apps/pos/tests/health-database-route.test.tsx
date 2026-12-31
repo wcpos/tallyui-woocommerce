@@ -1,5 +1,6 @@
 import { cleanup, render } from '@testing-library/react';
 import type { ComponentProps } from 'react';
+import { BehaviorSubject } from 'rxjs';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { PermissionsRead } from '../lib/auth/permissions-refresh';
 import type { HealthScreen } from '../components/health-screen';
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     couponReplication: { resume: vi.fn(async () => {}) },
     clearAndSync: vi.fn(async (_key: string) => {}),
     permissions: { reading$: {}, refresh: vi.fn<() => Promise<PermissionsRead | undefined>>() },
+    clockSkew$: undefined as BehaviorSubject<number | undefined> | undefined,
   },
   token: 't1',
   hold: vi.fn(),
@@ -52,6 +54,12 @@ test('each Clear action clears its own collection, and parked sales have none', 
   await collections.find(row => row.key === 'products')!.onClear!();
   expect(mocks.catalogue.clearAndSync.mock.calls).toEqual([['coupons'], ['products']]);
   expect(collections.find(row => row.key === 'parked')!.onClear).toBeUndefined();
+});
+
+test('R-11: the screen gets the catalogue\'s own clock skew', () => {
+  mocks.catalogue.clockSkew$ = new BehaviorSubject<number | undefined>(300);
+  render(<HealthDatabase />);
+  expect(mocks.props!.clockSkew$).toBe(mocks.catalogue.clockSkew$);
 });
 
 test.each<[PermissionsRead['kind'], string[][]]>([['expired', [['t1']]], ['refused', []]])(

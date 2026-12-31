@@ -13,7 +13,7 @@ export default function HealthDatabase() {
   if (!catalogue) return (
     <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />
   );
-  return <HealthScreen receiptEmails={catalogue.receiptEmails} runner={catalogue.cadence}
+  return <HealthScreen receiptEmails={catalogue.receiptEmails} runner={catalogue.cadence} clockSkew$={catalogue.clockSkew$}
     permissions={{ ...catalogue.permissions, refresh: async () => {
       // The token of the press: a sign-in renewed during the read is not the one the store refused.
       const { accessToken } = session.tokens;

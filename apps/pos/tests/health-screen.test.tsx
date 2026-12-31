@@ -218,6 +218,19 @@ test('online: no offline notice', async () => {
   expect(screen.queryByTestId('db-offline-notice')).toBeNull();
 });
 
+test('R-10: offline with a clock skew shows both notices, the clock first; without the prop no clock notice', () => {
+  const offlineScreen = (clockSkew$?: BehaviorSubject<number | undefined>) => <OnlineStatusContext.Provider value={{ status: 'offline' }}>
+    <HealthScreen receiptEmails={receiptEmails} collections={collections} clockSkew$={clockSkew$} /></OnlineStatusContext.Provider>;
+  const { rerender } = render(offlineScreen(new BehaviorSubject<number | undefined>(300)));
+  const clock = screen.getByTestId('db-clock-skew');
+  const offline = screen.getByTestId('db-offline-notice');
+  expect(clock.compareDocumentPosition(offline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(classesOf('db-clock-skew')).toEqual(classesOf('db-offline-notice'));
+  rerender(offlineScreen());
+  expect(screen.queryByTestId('db-clock-skew')).toBeNull();
+  expect(screen.getByTestId('db-offline-notice')).not.toBeNull();
+});
+
 // v2 database.tsx:815-863, the Freshness station.
 const toasts = () => getToasts().map(({ type, title, description }) => ({ type, title, description }));
 function checkRows(products: () => Promise<void>, coupons: () => Promise<void>): DatabaseCountRow[] {

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Loader, Text } from '@tallyui/components';
 import type { SyncCadenceRunner } from '@tallyui/database';
+import type { Observable } from 'rxjs';
 import type { PermissionsRefresh } from '../lib/auth/permissions-refresh';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { useStorageEstimate } from '../lib/health/use-storage-estimate';
@@ -10,6 +11,7 @@ import { useManualSync } from '../lib/health/use-manual-sync';
 import { useOutbox } from '../lib/sale/outbox-context';
 import { isReadyToSell } from '../lib/health/database-stats';
 import { useOnlineStatus } from '../lib/online/online-status';
+import { ClockSkewNotice } from './clock-skew-notice';
 import { QueuedEmailsPanel } from './queued-emails-panel';
 import { DatabaseCounts, type DatabaseCountRow } from './database-counts';
 import { DatabaseStats } from './database-stats';
@@ -20,11 +22,12 @@ import { DocsLink } from './docs-link';
 
 const HOW_SYNCING_WORKS_DOCS_URL = 'https://docs.wcpos.com/products/sync'; // v2 health/database.tsx:557
 
-export function HealthScreen({ receiptEmails, collections, runner, permissions }: {
+export function HealthScreen({ receiptEmails, collections, runner, permissions, clockSkew$ }: {
   receiptEmails: ReceiptEmailCollection; collections: DatabaseCountRow[];
   /** The catalogue polling runner, for the check line (as Logs reads it). */
   runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'>;
   permissions?: PermissionsRefresh;
+  clockSkew$?: Observable<number | undefined>;
 }) {
   const outbox = useOutbox();
   const orders = outbox.enabled ? outbox.orders : null;
@@ -53,6 +56,7 @@ export function HealthScreen({ receiptEmails, collections, runner, permissions }
         {/* v2 database.tsx: the attention panel follows the stat strip. */}
         <StuckRecordsBanner />
         <RejectedOrdersPanel orders={orders} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
+        {clockSkew$ && <ClockSkewNotice skew$={clockSkew$} />}
         {/* v2 database.tsx:708-715, a warning Notice (TallyUI has none): v2 notice band, warning tone. */}
         {offline && <View testID="db-offline-notice" className="rounded-lg border border-warning/45 bg-warning/15 px-3 py-2.5">
           <Text testID="db-offline-notice-title" className="font-medium text-foreground">{ready

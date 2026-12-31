@@ -1107,3 +1107,39 @@ test.each<[string, () => Response, boolean, { reports: true }?]>([
   expect(reads()).toHaveLength(2);
   expect(catalogue.cashier).toEqual(start);
 });
+
+test('R-9: a store whose clock is ten minutes ahead sets clockSkew$ and logs it once', async () => {
+  const store = fakeStore({});
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const response = await store(String(input), init);
+    response.headers.set('Date', new Date(Date.now() + 600_000).toUTCString());
+    return response;
+  }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    const seconds = await firstValueFrom(catalogue.clockSkew$.pipe(filter(value => value !== undefined)));
+    expect(seconds).toBeGreaterThanOrEqual(595);
+    expect(seconds).toBeLessThanOrEqual(605);
+    await catalogue.replication.awaitInitialReplication();
+    await vi.waitFor(async () => {
+      const rows = await catalogue.logs.find().exec();
+      expect(rows.filter(row => row.code === 'CLIENT171')).toHaveLength(1);
+    });
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R-9: answers without a Date leave clockSkew$ undefined', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const seen: (number | undefined)[] = [];
+  const subscription = catalogue.clockSkew$.subscribe(value => seen.push(value));
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    expect(seen).toEqual([undefined]);
+  } finally {
+    subscription.unsubscribe();
+    await catalogue.stop();
+  }
+});
