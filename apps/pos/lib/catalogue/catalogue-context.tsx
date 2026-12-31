@@ -30,10 +30,14 @@ interface CatalogueContextValue {
 /** The value outside a CatalogueProvider: compare with it to know that none is mounted. */
 export const NO_CATALOGUE: CatalogueContextValue = { catalogue: null, products: [], productsLoaded: false, status: 'idle' };
 export const CatalogueContext = createContext<CatalogueContextValue>(NO_CATALOGUE);
+/** The value inside a provider while nothing was started for the session's cashier. Not NO_CATALOGUE: a provider is mounted. */
+const NOTHING_STARTED: CatalogueContextValue = { ...NO_CATALOGUE };
 
 export function CatalogueProvider({ children }: { children: ReactNode }): JSX.Element {
   const { session, hold, ready } = useSession();
-  const [value, setValue] = useState<CatalogueContextValue>({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
+  const [value, setValue] = useState(NOTHING_STARTED);
+  // For whom `value` was set: a drawing for another cashier or store, or without a session, must not show it.
+  const [owner, setOwner] = useState<{ home?: string; userId?: number }>({});
   const [attempt, setAttempt] = useState(0);
   // The sign-in the store refused at the last start, until a start with another token follows it.
   const [refusal, setRefusal] = useState<{ home: string; userId: number; token: string } | null>(null);
@@ -49,10 +53,11 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
   useEffect(() => {
     // Whatever starts or ends here makes an earlier refusal history: another cashier or store gets this one start only.
     setRefusal(null);
+    setOwner({ home, userId });
     const initialSession = latestSession.current;
     // Start only after the first refresh settles, so a start never runs on a token that refresh is replacing.
     if (!initialSession || !ready) {
-      setValue({ catalogue: null, products: [], productsLoaded: false, status: 'idle' });
+      setValue(NOTHING_STARTED);
       return;
     }
     let disposed = false;
@@ -130,7 +135,9 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
     }
   }, [value.catalogue, token]);
 
-  return <CatalogueContext.Provider value={value}>{children}</CatalogueContext.Provider>;
+  // As React compares the effect's dependencies: the user id may be NaN.
+  const owned = owner.home === home && Object.is(owner.userId, userId);
+  return <CatalogueContext.Provider value={owned ? value : NOTHING_STARTED}>{children}</CatalogueContext.Provider>;
 }
 
 export function useCatalogue(): CatalogueContextValue {
