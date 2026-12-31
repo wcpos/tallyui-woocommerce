@@ -128,19 +128,21 @@ test('opens another name independently', async () => {
   }
 });
 
-test('R5 (#779): an opening stops waiting after 20 seconds, tries, and is refused while the earlier store is open', async () => {
+test('R5 (#779): an opening waits longer than 20 seconds for the earlier store, then opens', async () => {
   const name = `tallywoo_orders_${crypto.randomUUID()}`;
   const storage = getRxStorageMemory();
   const first = await openOrderStore(name, storage);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const refused = vi.fn();
-  void openOrderStore(name, storage).catch(refused);
-  await vi.advanceTimersByTimeAsync(19_999);
-  expect(refused).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
+  const settled = vi.fn();
+  const opening = openOrderStore(name, storage);
+  opening.then(settled, settled);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(settled).not.toHaveBeenCalled();
   vi.useRealTimers();
-  await vi.waitFor(() => expect(refused).toHaveBeenCalledWith(expect.objectContaining({ code: 'DB8' })));
   await first.close();
+  const second = await opening;
+  expect(second.orders.database.closed).toBe(false);
+  await second.close();
 });
 
 test('closes after a collection fails', async () => {

@@ -40,6 +40,7 @@ async function openNow(name: string, storage?: RxStorage<any, any>) {
 export async function openOrderStore(
   name: string, storage?: RxStorage<any, any>,
 ): Promise<{ orders: RxCollection<PosOrder>; close(): Promise<void> }> {
-  const { db, close } = await openInTurn(name, () => openNow(name, storage));
+  // No limit: outbox-context.tsx tells the cashier after 20 seconds, and a late close still makes the till ready.
+  const { db, close } = await openInTurn(name, () => openNow(name, storage), null);
   return { orders: db.orders, close: trackOpen(close) };
 }

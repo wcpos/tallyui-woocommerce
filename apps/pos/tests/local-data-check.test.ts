@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import type { RxCollection } from 'rxdb';
+import { createRxDatabase, type RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { openSession, type PosOrder } from '@tallyui/pos';
 import { CASHIERS_KEY, SESSION_KEY, type Session } from '../lib/auth/session';
@@ -195,13 +195,25 @@ test('L-2 (#779): the check waits for an order store that is closing, then count
   expect(await check).toEqual({ unsent: 1, localOnly: 0, unchecked: [] });
 });
 
-test('L-3 (#779): the check of a database that stays open tries after 5 seconds and names it as not checked', async () => {
+test('L-3 (#779): the check of a database that stays open gives up after 5 seconds and names it as not checked', async () => {
   const { store, check, done } = await checkWhileOpen();
   await vi.advanceTimersByTimeAsync(4_999);
   expect(done).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await check).toEqual({ unsent: 0, localOnly: 0, unchecked: ['Corner Café · Ann'] });
   vi.useRealTimers();
+  await store.close();
+});
+
+test('G-2 (#779): after a check that gave up, RxDB still refuses a second database of that name', async () => {
+  const { a, store, check } = await checkWhileOpen();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect((await check).unchecked).toEqual(['Corner Café · Ann']);
+  vi.useRealTimers();
+  const second = createRxDatabase({ name: ordersDatabaseName(a), storage: memory, multiInstance: false });
+  // One that does open is closed first, so nothing leaks into the next test.
+  await second.then(db => db.close(), () => {});
+  await expect(second).rejects.toMatchObject({ code: 'DB8' });
   await store.close();
 });
 
