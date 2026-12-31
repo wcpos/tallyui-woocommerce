@@ -73,9 +73,11 @@ test.each([390, 900])('signed out, /settings goes to the sign-in page at width %
 
 test.each([390, 900])('/settings waits for the stored session before it goes anywhere at width %i', width => {
   setWidth(width);
-  mocks.session = null;
   mocks.ready = false;
-  render(<SettingsIndex />);
+  const { rerender } = render(<SettingsIndex />);
+  expect(screen.queryByTestId('redirect')).toBeNull();
+  mocks.session = null;
+  rerender(<SettingsIndex />);
   expect(screen.queryByTestId('redirect')).toBeNull();
 });
 
