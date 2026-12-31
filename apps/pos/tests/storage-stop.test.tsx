@@ -256,6 +256,56 @@ test.each<[string, Pane, string]>([['G-16', 'single', 'checkout-commit'], ['G-16
   await completed([['cash', 900]]);
 });
 
+/** Keeps the callback of every 65 s timer, to be run by hand: the library's own 60 s limit never fires. Every other timer is real. */
+function holdLimits() {
+  const real = globalThis.setTimeout;
+  const limits: (() => void)[] = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== 65_000) return real(run, ms, ...rest as []);
+    limits.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  return limits;
+}
+
+test.each<Pane>(['single', 'split'])('G-19: %s pane, the notice comes back when a save outlasts its limit, and the save still completes', async shown => {
+  await openCheckout(shown);
+  const write = holdWrites();
+  const limits = holdLimits();
+  await (shown === 'split' ? takeLeg : takeCash)(900);
+  await write.held(1);
+  storage('stalled');
+  expect(notice()).toBeNull();
+  expect(limits).toHaveLength(1);
+  act(() => limits[0]());
+  expect(within(notice()!).getByText('Reload the app')).not.toBeNull();
+  expect(await stored()).toEqual([]);
+  await write.end();
+  await completed([['cash', 900]]);
+});
+
+test('G-20: Try again after an overdue save hides the notice again, until a limit of its own', async () => {
+  await openCheckout('single');
+  const write = holdWrites();
+  const limits = holdLimits();
+  await takeCash(900);
+  await write.held(1);
+  storage('stalled');
+  act(() => limits[0]());
+  expect(notice()).not.toBeNull();
+  await write.end(new Error('disk full'));
+  expect(notice()).not.toBeNull();
+  expect(limits).toHaveLength(1);
+  await press('checkout-commit');
+  await write.held(2);
+  expect(notice()).toBeNull();
+  expect(limits).toHaveLength(2);
+  act(() => limits[1]());
+  expect(notice()).not.toBeNull();
+  await write.end();
+  await completed([['cash', 900]]);
+});
+
 test('G-17: Checkout pressed on a dead database does not open, and the cart keeps its line', async () => {
   await openTill('single');
   storage('dead');

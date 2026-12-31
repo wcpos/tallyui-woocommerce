@@ -14,7 +14,10 @@ import { CheckoutTitleBar } from './checkout-title-bar';
 import { LedgerPane } from './ledger-pane';
 import { SplitTenderPane } from './split-tender-pane';
 import { StorageOutageBanner } from './storage-outage-banner';
-import { heldMinor, TenderPane, type useSingleSave } from './tender-pane';
+import { heldMinor, TenderPane, useElapsed, type useSingleSave } from './tender-pane';
+
+/** The library gives up on a write after 60 s, but a read before the write can hang for good: past this the notice is drawn again. */
+const SAVE_HIDES_NOTICE_MS = 65_000;
 
 /** Close and Escape: a tender with a held payment asks first; an untaken Card preset goes, so only held payments are listed and voided. */
 export function leaveCheckout(sale: ReturnType<typeof useSale>, multi: boolean, requestCancel: () => void): void {
@@ -77,7 +80,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   } }), [sale]);
   // Not while the sale is being saved: a stopped write can still go through, and "Reload the app" then could lose a sale whose cash is taken.
   const savingNow = singleSave.completing || saves > 0 || (sale.saving && !sale.error);
-  const storageLine = storage?.degraded && !savingNow ? <View testID="checkout-storage-unavailable"><StorageOutageBanner degraded /></View> : null;
+  const saveOverdue = useElapsed(savingNow, SAVE_HIDES_NOTICE_MS);
+  const storageLine = storage?.degraded && (!savingNow || saveOverdue) ? <View testID="checkout-storage-unavailable"><StorageOutageBanner degraded /></View> : null;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
   return outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
