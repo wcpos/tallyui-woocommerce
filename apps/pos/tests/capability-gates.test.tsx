@@ -256,6 +256,10 @@ test.each<[string, number, 'quantity' | 'price']>([
   expect(screen.queryByRole('button', { name: /^Remove discount/ })).toBeNull();
   expect(total().getByText('$3.00')).not.toBeNull();
   till.as(EVERYTHING);
+  // The refused form closes with the change; opened again, it applies.
+  expect(screen.queryByRole('group', { name: 'Discount on Espresso' })).toBeNull();
+  fireEvent.click(screen.getByLabelText(`Edit ${popover} of Espresso`));
+  fireEvent.click(screen.getByTestId(`${popover}-popover-action-discount`));
   discountLine();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: /^Remove discount/ })).not.toBeNull();
@@ -361,13 +365,17 @@ test('row 14: an open discount panel applies nothing once the permission has gon
   // It does not come back with the permission.
   till.as(EVERYTHING);
   expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
-  // The line's form stays and refuses.
+  // The line's form closes with the permission too, and its Apply, still in reach, writes nothing.
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   fireEvent.click(screen.getByTestId('price-popover-action-discount'));
+  const lineForm = within(screen.getByRole('group', { name: 'Discount on Espresso' }));
+  fireEvent.change(lineForm.getByLabelText('Discount value'), { target: { value: '10' } });
+  const applyToLine = lineForm.getByRole('button', { name: 'Apply' });
   till.as(without('discounts'));
-  discountLine();
-  expect(screen.getByRole('alert').textContent).toBe(DISCOUNTS_DENIED);
+  expect(screen.queryByRole('group', { name: 'Discount on Espresso' })).toBeNull();
+  fireEvent.click(applyToLine);
   expect(total().getByText('$3.00')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: /^Remove discount/ })).toBeNull();
 }, 20_000);
 
 test.each([
