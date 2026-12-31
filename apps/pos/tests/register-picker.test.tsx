@@ -6,7 +6,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities } from '@tallyui/core';
-import { advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
+import { adoptStoreCounters, advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
@@ -26,10 +26,10 @@ import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
 import { takeCash } from './tender-helpers';
 
-// The library's own binding writes and reads, wrapped so N7, R5, R8, S5, U1 and U2 can make one fail, and S8 and S9 can hold one.
+// The library's own binding writes and reads, wrapped so N7, R5, R8, S5, U1, U2 and N-8 can make one fail, and S8 and S9 can hold one.
 vi.mock('@tallyui/pos', async importOriginal => {
   const pos = await importOriginal<typeof import('@tallyui/pos')>();
-  return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister), readBoundRegister: vi.fn(pos.readBoundRegister) };
+  return { ...pos, ensureRegister: vi.fn(pos.ensureRegister), adoptStoreCounters: vi.fn(pos.adoptStoreCounters), bindRegister: vi.fn(pos.bindRegister), unbindRegister: vi.fn(pos.unbindRegister), readBoundRegister: vi.fn(pos.readBoundRegister) };
 });
 
 const FRONT = { id: '11111111-1111-4111-8111-111111111111', name: 'Front Counter' };
@@ -1641,4 +1641,91 @@ test.each([
   expect(screen.getByTestId('user-sheet-row-store').textContent).toBe(`Store${storeName}`);
   expect(screen.queryByTestId('user-sheet-row-register')).toBeNull();
   expect(screen.getByTestId('user-sheet-description').textContent).toBe(storeName);
+});
+
+/** `register` as the store lists it, or as the till has it stored, with its last closure number. */
+const numbered = (register: { id: string; name: string }, lastClosureNumber: number, more: Partial<RegisterInfo> = {}): RegisterInfo =>
+  ({ ...register, counters: { lastClosureNumber }, ...more });
+/** What the running till has stored for the register `id`. */
+const countersOf = async (app: ReturnType<typeof start>, id: string) =>
+  (await readRegister(app.collections.register_sessions))!.stores[ordersDatabaseName(loadSession()!)].registers?.[id];
+const listReady = (app: ReturnType<typeof start>) => waitFor(() => expect(app.register.registerList).toBe('ready'));
+
+test('#872 N-1: the register the cashier picks brings its last closure number from the store', async () => {
+  const app = start(lists(FRONT, numbered(BACK, 12)));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${BACK.id}`));
+  await boundTo(app, BACK.id);
+  expect((await countersOf(app, BACK.id))?.last_closure_number).toBe(12);
+  expect(await runningBinding(app)).toEqual(BACK);
+});
+
+test('#872 N-2: the only register, bound without asking, brings its last closure number', async () => {
+  const app = start(lists(numbered(FRONT, 12)));
+  await boundTo(app, FRONT.id);
+  expect((await countersOf(app, FRONT.id))?.last_closure_number).toBe(12);
+  expect(await runningBinding(app)).toEqual(FRONT);
+});
+
+test.each([
+  ['N-3: a till behind the store takes the store\'s last closure number', 3, 12],
+  ['N-4: a till ahead of the store keeps its own last closure number', 12, 3],
+])('#872 %s at the start, and stays at its register', async (_row, till, store) => {
+  await bindTo(numbered(FRONT, till));
+  const app = start(lists(numbered(FRONT, store), BACK));
+  await listReady(app);
+  expect((await countersOf(app, FRONT.id))?.last_closure_number).toBe(12);
+  expect(await runningBinding(app)).toEqual(FRONT);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+});
+
+test('#872 N-5: a till whose register was renamed at the store takes the new name and the last closure number, never the running totals', async () => {
+  await bindTo(numbered({ id: FRONT.id, name: 'Old name' }, 3, { counters: { lastClosureNumber: 3, perpetualSalesTotalMinor: 5300, perpetualRefundsTotalMinor: 200 } }));
+  const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } }), BACK));
+  await listReady(app);
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5300, perpetual_refunds_total_minor: 200 });
+  expect(await runningBinding(app)).toEqual(FRONT);
+  expect(app.register.registerName).toBe(FRONT.name);
+});
+
+test('#872 N-6: a till whose renamed register is in another currency still takes the new name', async () => {
+  await bindTo({ id: BACK.id, name: 'Old name' });
+  const app = start(lists(FRONT, numbered(BACK, 12, { currencyMismatch: 'other' })));
+  await listReady(app);
+  expect(await runningBinding(app)).toEqual(BACK);
+  expect(app.register.registerName).toBe(BACK.name);
+});
+
+test('#872 N-7: at the start the till takes the number only, never the running totals', async () => {
+  await bindTo(FRONT);
+  const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5000, perpetualRefundsTotalMinor: 0 } }), BACK));
+  await listReady(app);
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12 });
+});
+
+test('#872 N-8: a number that cannot be saved at the start changes nothing for the till', async () => {
+  await bindTo(FRONT);
+  const before = vi.mocked(adoptStoreCounters).mock.calls.length;
+  vi.mocked(adoptStoreCounters).mockRejectedValueOnce(new Error('disk full'));
+  const app = start(lists(numbered(FRONT, 12), BACK));
+  await listReady(app);
+  expect(adoptStoreCounters).toHaveBeenCalledTimes(before + 1);
+  await settle();
+  expect(app.register.registerList).toBe('ready');
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+  expect(getToasts()).toEqual([]);
+});
+
+test('#872 N-9: a list read again later leaves the till\'s own last closure number alone', async () => {
+  const list = lists(numbered(FRONT, 12), BACK).mockResolvedValueOnce([numbered(FRONT, 3), BACK]);
+  const app = await atFront(list);
+  act(() => app.register.refreshRegisters());
+  await waitFor(() => expect(app.register.registers[0].counters).toEqual({ lastClosureNumber: 12 }));
+  await settle();
+  expect((await countersOf(app, FRONT.id))?.last_closure_number).toBe(3);
+});
+
+test('#872 N-10: a till with no register takes the number and both running totals of the only one', async () => {
+  const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } })));
+  await boundTo(app, FRONT.id);
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5400, perpetual_refunds_total_minor: 250 });
 });
