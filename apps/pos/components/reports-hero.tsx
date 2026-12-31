@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, View, useWindowDimensions } from 'react-native';
 import { Text } from '@tallyui/components';
+import { useStoreNumbers } from '../lib/money/store-number';
 
 export type HeroFigures = { count: number; totalMinor: number; averageMinor: number; items: number };
 
@@ -39,7 +40,7 @@ export function ReportsHero({ today, previous, comparisonLabel, money, onOpenOrd
   // The percentage is rounded to its displayed tenth before the sign and tone are chosen.
   const percent = !compared || previous.totalMinor === 0 ? null
     : Math.round(((today.totalMinor - previous.totalMinor) / previous.totalMinor) * 1000) / 10;
-  const count = (value: number) => String(value);
+  const { count, tenth } = useStoreNumbers();
   const companions = [
     { id: 'orders', label: 'Orders', value: today.count, delta: today.count - previous.count, format: count },
     { id: 'average', label: 'Average order', value: today.averageMinor, delta: today.averageMinor - previous.averageMinor, format: money },
@@ -52,7 +53,7 @@ export function ReportsHero({ today, previous, comparisonLabel, money, onOpenOrd
         <View testID="hero-figure" className="gap-1">
           <Text testID="hero-total" className="text-4xl font-bold tabular-nums">{money(today.totalMinor)}</Text>
           <Difference testID="hero-delta" delta={percent}
-            text={percent === null ? '' : `${signed(percent, n => n.toFixed(1))}% ${comparisonLabel}`} />
+            text={percent === null ? '' : `${signed(percent, tenth)}% ${comparisonLabel}`} />
         </View>
         <View testID="hero-companions" className={`flex-row gap-4${wide ? ' flex-1' : ''}`}>
           {companions.map(item => {

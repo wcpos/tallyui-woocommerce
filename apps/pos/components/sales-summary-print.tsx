@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { Text } from '@tallyui/components';
 import { formatClosureDate } from '@tallyui/pos';
+import { useStoreMoney } from '../lib/money/store-money';
+import { useStoreNumbers } from '../lib/money/store-number';
 import type { Period } from '../lib/reports/sales-room';
 import { salesSummary } from '../lib/reports/sales-summary';
 
@@ -19,7 +21,8 @@ export function SalesSummaryPrint({ storeName, scope, date, period, money, cashi
     return () => style.remove();
   }, [preview]);
   const printed = formatClosureDate(new Date().toISOString(), { timezone: zone ?? 'device', locale: locale.replaceAll('_', '-') }).datetime;
-  const number = (n: number) => new Intl.NumberFormat(locale.replaceAll('_', '-')).format(n);
+  const numbers = useStoreNumbers();
+  const number = useStoreMoney() ? numbers.count : (n: number) => new Intl.NumberFormat(locale.replaceAll('_', '-')).format(n);
   const summary = salesSummary(period, { money, number, cashierName });
   // The preview's own ids: with the print mounted beside it, no id is on screen twice.
   const id = preview ? 'sales-summary-preview' : 'sales-summary';

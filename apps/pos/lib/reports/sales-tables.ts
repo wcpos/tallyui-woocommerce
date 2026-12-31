@@ -1,6 +1,7 @@
 import { orderReference } from '@tallyui/components';
 import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
+import { storeNumbers, type StoreNumbers } from '../money/store-number';
 import type { CategoryFigures, FigureGroup } from './category-figures';
 import type { ProductFigure } from './product-figures';
 import type { RoomOrder } from './room-orders';
@@ -19,11 +20,11 @@ export type SalesTable = {
 };
 
 /** A share of the total to one decimal, a dash when the total is nothing. */
-const percentOf = (minor: number, totalMinor: number) =>
-  totalMinor === 0 ? '—' : `${(Math.round(minor * 1000 / totalMinor) / 10).toFixed(1)}%`;
-const statusOf = (count: number, total: string) => `${count} ${count === 1 ? 'order' : 'orders'} · ${total}`;
+const percentOf = (numbers: StoreNumbers, minor: number, totalMinor: number) =>
+  totalMinor === 0 ? '—' : `${numbers.tenth(minor * 100 / totalMinor)}%`;
+const statusOf = (numbers: StoreNumbers, count: number, total: string) => `${numbers.count(count)} ${count === 1 ? 'order' : 'orders'} · ${total}`;
 
-export function paymentsTable(period: Period, money: (minor: number) => string | undefined): SalesTable {
+export function paymentsTable(period: Period, money: (minor: number) => string | undefined, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   return {
     title: 'Sales by payment method',
@@ -32,31 +33,31 @@ export function paymentsTable(period: Period, money: (minor: number) => string |
     align: ['left', 'right', 'right', 'right'],
     rows: [...period.byMethod].sort((a, b) => b.totalMinor - a.totalMinor || a.label.localeCompare(b.label)).map(row => ({
       key: row.method,
-      cells: [row.label, String(row.count), format(row.totalMinor), percentOf(row.totalMinor, period.totalMinor)],
+      cells: [row.label, numbers.count(row.count), format(row.totalMinor), percentOf(numbers, row.totalMinor, period.totalMinor)],
     })),
-    total: ['Total', String(period.count), format(period.totalMinor), ''],
-    status: `${period.count} ${period.count === 1 ? 'order' : 'orders'} · ${format(period.totalMinor)}`,
+    total: ['Total', numbers.count(period.count), format(period.totalMinor), ''],
+    status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
 
 // v2 panels/specs.ts:293-334 channels view: every Tally sale is in store.
-export function whereSoldTable(period: Period, money: (minor: number) => string | undefined): SalesTable {
+export function whereSoldTable(period: Period, money: (minor: number) => string | undefined, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
-  const share = period.totalMinor === 0 ? '—' : '100.0%';
+  const share = period.totalMinor === 0 ? '—' : `${numbers.tenth(100)}%`;
   return {
     title: 'Channels',
     empty: 'No sales in this period',
     head: ['Channel', 'Orders', 'Amount', 'Share'],
     align: ['left', 'right', 'right', 'right'],
     rows: period.count === 0 ? [] : [{
-      key: 'store', cells: ['In store', String(period.count), format(period.totalMinor), share],
+      key: 'store', cells: ['In store', numbers.count(period.count), format(period.totalMinor), share],
     }],
-    total: ['Total', String(period.count), format(period.totalMinor), period.count === 0 ? '' : share],
-    status: `${period.count} ${period.count === 1 ? 'order' : 'orders'} · ${format(period.totalMinor)}`,
+    total: ['Total', numbers.count(period.count), format(period.totalMinor), period.count === 0 ? '' : share],
+    status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
 
-export function taxesTable(period: Period, money: (minor: number) => string | undefined): SalesTable {
+export function taxesTable(period: Period, money: (minor: number) => string | undefined, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   return {
     title: 'Taxes collected',
@@ -68,7 +69,7 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
       cells: [row.label, row.netMinor === null ? '—' : format(row.netMinor), format(row.taxMinor), row.grossMinor === null ? '—' : format(row.grossMinor)],
     })),
     total: ['Total', format(period.totalMinor - period.taxMinor), format(period.taxMinor), format(period.totalMinor)],
-    status: `${period.count} ${period.count === 1 ? 'order' : 'orders'} · ${format(period.totalMinor)}`,
+    status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
 
@@ -76,9 +77,9 @@ export function ordersTable(
   orders: readonly PosOrder[],
   options: { range: DayRange; currency: string; money: (minor: number) => string | undefined; leftOut?: ReadonlySet<string>;
     zone?: string;
-    cashiers?: readonly { id: string; name: string }[] },
+    cashiers?: readonly { id: string; name: string }[]; numbers?: StoreNumbers },
 ): SalesTable {
-  const { range, currency, money, leftOut = new Set<string>(), cashiers = [] } = options;
+  const { range, currency, money, leftOut = new Set<string>(), cashiers = [], numbers = storeNumbers() } = options;
   const format = (minor: number) => money(minor) ?? '';
   // A refused order is no sale (sales-room.ts, sheet-figures.ts): not a row; the hero's "Not accepted" line counts it.
   const today = orders.filter(order => order.currency === currency && inStoreRange(new Date(order.createdAt), range, options.zone)
@@ -103,14 +104,15 @@ export function ordersTable(
     }),
     total: ['Counted', '', '', '', format(sum), ''],
     // v2 panel.tsx:254-259 `reports.orders_counted`, and `reports.orders_counted_left_out` when any is left out.
-    status: `${counted.length} of ${today.length} counted${counted.length < today.length ? ' · the numbers follow' : ''}`,
+    status: `${numbers.count(counted.length)} of ${numbers.count(today.length)} counted${counted.length < today.length ? ' · the numbers follow' : ''}`,
   };
 }
 
 /** v2 panels/specs.ts:380: a row per refund the Refunds card counts, whatever its order's status. v2's Time is left out:
  *  the store's order read does not say when a refund was made. */
 export function refundsTable(orders: readonly RoomOrder[],
-  { range, currency, money, zone }: { range: DayRange; currency: string; money: (minor: number) => string | undefined; zone?: string }): SalesTable {
+  { range, currency, money, zone, numbers = storeNumbers() }: { range: DayRange; currency: string; money: (minor: number) => string | undefined; zone?: string;
+    numbers?: StoreNumbers }): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   const refunds = orders.filter(order => order.currency === currency && inStoreRange(order.at, range, zone))
     .sort((a, b) => b.at.getTime() - a.at.getTime() || a.key.localeCompare(b.key))
@@ -125,13 +127,13 @@ export function refundsTable(orders: readonly RoomOrder[],
     align: ['left', 'left', 'right'],
     rows: refunds.map(({ key, reference, reason, amountMinor }) => ({ key, cells: [`#${reference}`, reason || '—', format(amountMinor)] })),
     total: ['Refunded', '', sum],
-    status: `${refunds.length} ${refunds.length === 1 ? 'refund' : 'refunds'} · ${sum}`,
+    status: `${numbers.count(refunds.length)} ${refunds.length === 1 ? 'refund' : 'refunds'} · ${sum}`,
   };
 }
 
 /** v2 panels/specs.ts:235-256: every product in the card's figures; the total sums the lines, not the orders. */
 export function productsTable(period: Period, products: readonly ProductFigure[], money: (minor: number) => string | undefined,
-  filtered = false): SalesTable {
+  filtered = false, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   const amount = format(products.reduce((sum, row) => sum + row.amountMinor, 0));
   return {
@@ -139,15 +141,16 @@ export function productsTable(period: Period, products: readonly ProductFigure[]
     empty: 'No sales in this period',
     head: ['Product', 'Qty', 'Amount'],
     align: ['left', 'right', 'right'],
-    rows: products.map(row => ({ key: row.key, cells: [row.name || 'Unknown', String(row.quantity), format(row.amountMinor)] })),
-    total: ['All products', String(products.reduce((sum, row) => sum + row.quantity, 0)), amount],
+    rows: products.map(row => ({ key: row.key, cells: [row.name || 'Unknown', numbers.count(row.quantity), format(row.amountMinor)] })),
+    total: ['All products', numbers.count(products.reduce((sum, row) => sum + row.quantity, 0)), amount],
     // v2 reports.products_status while a category narrows the rows: the rows shown and their amount.
-    status: filtered ? `${products.length} products · ${amount}` : statusOf(period.count, format(period.totalMinor)),
+    status: filtered ? `${numbers.count(products.length)} products · ${amount}` : statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
 
 /** v2 panels/specs.ts:257-291: the card's category parts, each sharing the period total as the card's donut does. */
-export function categoriesTable(period: Period, categories: CategoryFigures, money: (minor: number) => string | undefined, group: FigureGroup = 'categories'): SalesTable {
+export function categoriesTable(period: Period, categories: CategoryFigures, money: (minor: number) => string | undefined, group: FigureGroup = 'categories',
+  numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   const { parts } = categories;
   return {
@@ -156,11 +159,11 @@ export function categoriesTable(period: Period, categories: CategoryFigures, mon
     head: [group === 'brands' ? 'Brand' : 'Category', 'Qty', 'Amount', 'Share'],
     align: ['left', 'right', 'right', 'right'],
     rows: parts.map(row => ({
-      key: row.key, cells: [row.label, String(row.quantity), format(row.amountMinor), percentOf(row.amountMinor, period.totalMinor)],
+      key: row.key, cells: [row.label, numbers.count(row.quantity), format(row.amountMinor), percentOf(numbers, row.amountMinor, period.totalMinor)],
     })),
-    total: ['Total', String(parts.reduce((sum, row) => sum + row.quantity, 0)),
+    total: ['Total', numbers.count(parts.reduce((sum, row) => sum + row.quantity, 0)),
       format(parts.reduce((sum, row) => sum + row.amountMinor, 0)), ''],
-    status: statusOf(period.count, format(period.totalMinor)),
+    status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
 
@@ -171,7 +174,7 @@ export const cashierLabel = (cashiers: readonly { id: string; name: string }[], 
 
 /** v2 panels/specs.ts:335-355: each cashier's orders, average order and takings; the total row is the period's. */
 export function cashiersTable(period: Period, cashiers: readonly { id: string; name: string }[],
-  money: (minor: number) => string | undefined): SalesTable {
+  money: (minor: number) => string | undefined, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
   return {
     title: 'Sales by cashier',
@@ -180,10 +183,10 @@ export function cashiersTable(period: Period, cashiers: readonly { id: string; n
     align: ['left', 'right', 'right', 'right'],
     rows: period.byCashier.map(row => ({
       key: row.cashierRef || 'unknown',
-      cells: [cashierLabel(cashiers, row.cashierRef), String(row.count),
+      cells: [cashierLabel(cashiers, row.cashierRef), numbers.count(row.count),
         format(row.count ? Math.round(row.totalMinor / row.count) : 0), format(row.totalMinor)],
     })),
-    total: ['Total', String(period.count), format(period.averageMinor), format(period.totalMinor)],
-    status: statusOf(period.count, format(period.totalMinor)),
+    total: ['Total', numbers.count(period.count), format(period.averageMinor), format(period.totalMinor)],
+    status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }

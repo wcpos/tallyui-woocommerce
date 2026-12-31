@@ -4,6 +4,7 @@ import type { RxCollection } from 'rxdb';
 import { Path } from 'react-native-svg';
 import { createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
+import { useStoreNumbers } from '../lib/money/store-number';
 import {
   replacedOrderIds,
   formatClosureDate, presetRange, useStoreOrdersInRange, type Closure, type DatePreset, type DayRange, type PosOrder,
@@ -68,6 +69,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
 }) {
   const formatMoney = useFormatStoreMoney();
   const storeMoney = useStoreMoney();
+  const numbers = useStoreNumbers();
   const timezone = libraryZone(useStoreZone());
   const zone = timezone === 'device' ? undefined : timezone;
   const outbox = useOutbox();
@@ -148,7 +150,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const printDate = (day: string) => formatClosureDate(rangeBounds({ from: day, to: day }).startIso, { timezone: 'device', locale }).date;
   const money = (amount: number) => formatMoney({ amount, currency }, locale);
   // v2 reports/context.tsx:264-288: unticked orders in the period drop out of every figure; the comparison is untouched.
-  const ordersView = ordersTable(shown, { range, zone, currency, money, leftOut, cashiers: reportCashierRows });
+  const ordersView = ordersTable(shown, { range, zone, currency, money, leftOut, cashiers: reportCashierRows, numbers });
   const leftOutNow = new Set(ordersView.rows.filter(row => leftOut.has(row.key)).map(row => row.key));
   const counted = leftOutNow.size === 0 ? shown : shown.filter(order => !leftOutNow.has(order.id));
   // #628: the replaced set comes from every loaded order and their successors, not the cashier-, untick- or period-filtered list.
@@ -202,14 +204,14 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // A card or hero that broke is tried again when a choice that changes its figures does.
   const figuresKey = [range.from, range.to, cashierId, scope, statusMode].join(':');
   const closeTable = () => { setOpenTable(null); setProductCategory('all'); setProductBrand('all'); setPrintRequest(0); };
-  const table = openTable === 'payments' ? paymentsTable(room.today, money)
-    : openTable === 'products' ? productsTable(tillPeriod, shownProducts, money, !!(category || brand))
-    : openTable === 'categories' ? categoriesTable(tillPeriod, categories, money)
-    : openTable === 'brands' ? categoriesTable(tillPeriod, brands, money, 'brands')
-    : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money)
-    : openTable === 'taxes' ? taxesTable(room.today, money)
-    : openTable === 'where-sold' ? whereSoldTable(room.today, money)
-    : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money })
+  const table = openTable === 'payments' ? paymentsTable(room.today, money, numbers)
+    : openTable === 'products' ? productsTable(tillPeriod, shownProducts, money, !!(category || brand), numbers)
+    : openTable === 'categories' ? categoriesTable(tillPeriod, categories, money, 'categories', numbers)
+    : openTable === 'brands' ? categoriesTable(tillPeriod, brands, money, 'brands', numbers)
+    : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money, numbers)
+    : openTable === 'taxes' ? taxesTable(room.today, money, numbers)
+    : openTable === 'where-sold' ? whereSoldTable(room.today, money, numbers)
+    : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money, numbers })
     : openTable === 'orders' ? ordersView : null;
   const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${statusNote}`;
   // The sheet and the print both take their document from here, so they cannot differ.

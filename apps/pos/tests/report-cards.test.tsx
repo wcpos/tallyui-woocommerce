@@ -4,6 +4,7 @@ vi.mock('uniwind', () => ({ useCSSVariable: (names: string[]) => names.map(name 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Donut, ReportCards, type DonutPart } from '../components/report-cards';
+import { StoreMoneyContext, type StoreMoney } from '../lib/money/store-money';
 import type { CategoryFigures } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
 import type { Period } from '../lib/reports/sales-room';
@@ -107,7 +108,7 @@ test('one method reads 1 way and 1 order', () => {
   cards({ period: { ...period, count: 1, totalMinor: 300, byMethod: [{ method: 'cash', label: 'Cash', count: 1, totalMinor: 300 }] } });
   expect(within(screen.getByTestId('card-payments-donut')).getByText('1 way')).not.toBeNull();
   expect(within(screen.getByTestId('card-payments-donut-row-cash')).getByText('1 order')).not.toBeNull();
-  expect(within(screen.getByTestId('card-payments-donut-row-cash')).getByText('100%')).not.toBeNull();
+  expect(within(screen.getByTestId('card-payments-donut-row-cash')).getByText('100.0%')).not.toBeNull();
 });
 
 test('the Payments card keeps the split tenders line, and reads an empty period', () => {
@@ -213,7 +214,7 @@ test('the Top products card lists the four best sellers with amount, share bar a
   const fourth = within(screen.getByTestId('card-products-row-3'));
   expect(fourth.getByText('Bagel')).not.toBeNull();
   expect(fourth.getByText('$157.64')).not.toBeNull();
-  expect(fourth.getByText('10% · 2 sold')).not.toBeNull();
+  expect(fourth.getByText('10.0% · 2 sold')).not.toBeNull();
   expect((screen.getByTestId('card-products-row-0-bar').firstElementChild as HTMLElement).style.transform).toBe('translateX(-62.5%)');
   // v2 panels/specs.ts products: the card opens its table.
   fireEvent.click(screen.getByTestId('card-products-open'));
@@ -242,8 +243,8 @@ test('the Categories card shows a donut row per category with amount, share and 
   expect(donut.getAllByTestId(/^card-categories-donut-row-[a-z0-9]+$/).map(row => row.getAttribute('data-testid')))
     .toEqual(['card-categories-donut-row-10', 'card-categories-donut-row-20', 'card-categories-donut-row-uncategorised', 'card-categories-donut-row-unknown']);
   for (const [key, label, value, share, note] of [
-    ['10', 'Coffee', '$788.20', '50%', '3 sold'],
-    ['20', 'Bakery', '$394.10', '25%', '2 sold'],
+    ['10', 'Coffee', '$788.20', '50.0%', '3 sold'],
+    ['20', 'Bakery', '$394.10', '25.0%', '2 sold'],
     ['uncategorised', 'Uncategorised', '$197.05', '12.5%', '1 sold'],
     ['unknown', 'Unknown product', '$197.05', '12.5%', '1 sold'],
   ]) {
@@ -279,7 +280,7 @@ test('the Brands card is the Categories card by brand, counts real brands only, 
   expect(card.getAllByTestId(/^card-brands-donut-row-[a-z0-9]+$/).map(row => row.getAttribute('data-testid')))
     .toEqual(['51', 'nobrand', '52', 'unknown'].map(key => `card-brands-donut-row-${key}`));
   const zeta = within(screen.getByTestId('card-brands-donut-row-52'));
-  for (const content of ['Zeta', '$236.46', '15%', '4 sold']) expect(zeta.getByText(content)).not.toBeNull();
+  for (const content of ['Zeta', '$236.46', '15.0%', '4 sold']) expect(zeta.getByText(content)).not.toBeNull();
   expect(text('card-brands-unknown')).toBe('1 of 5 lines have no local product');
   fireEvent.click(screen.getByTestId('card-brands-open'));
   expect(onOpenTable).toHaveBeenCalledExactlyOnceWith('brands');
@@ -497,17 +498,17 @@ const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').childre
 // Period figures, then: refunded, orders, share kept, amount kept, bar. `uncounted` belongs to refunded or cancelled orders.
 test.each([
   ['A: one of four sales partly refunded', { totalMinor: 10000, count: 4, refundedMinor: 2500, refundedOrders: 1 },
-    '$25.00', '1 of 4', '75%', '$75.00', [['kept', '7500'], ['refunded', '2500']]],
+    '$25.00', '1 of 4', '75.0%', '$75.00', [['kept', '7500'], ['refunded', '2500']]],
   ['B: a whole sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 10000, refundedOrders: 1,
     uncountedRefundedTotalMinor: 10000, uncountedRefundedOrders: 1 },
-    '$100.00', '1 of 2', '50%', '$100.00', [['kept', '10000'], ['refunded', '10000']]],
+    '$100.00', '1 of 2', '50.0%', '$100.00', [['kept', '10000'], ['refunded', '10000']]],
   ['C: a partly refunded sale beside a refunded order', { totalMinor: 10000, count: 1, refundedMinor: 7000, refundedOrders: 2,
     uncountedRefundedTotalMinor: 5000, uncountedRefundedOrders: 1 },
     '$70.00', '2 of 2', '53.3%', '$80.00', [['kept', '8000'], ['refunded', '7000']]],
   ['D: no counted sale', { refundedMinor: 1200, refundedOrders: 2, uncountedRefundedTotalMinor: 1200, uncountedRefundedOrders: 2 },
-    '$12.00', '2 of 2', '0%', '$0.00', [['refunded', '1200']]],
+    '$12.00', '2 of 2', '0.0%', '$0.00', [['refunded', '1200']]],
   ['E: more given back than sold', { totalMinor: 1000, count: 1, refundedMinor: 1500, refundedOrders: 1 },
-    '$15.00', '1 of 1', '-50%', '$-5.00', [['refunded', '1500']]],
+    '$15.00', '1 of 1', '-50.0%', '$-5.00', [['refunded', '1500']]],
   ['G: an order on hold, partly given back', { refundedMinor: 500, refundedOrders: 1, uncountedRefundedTotalMinor: 3000, uncountedRefundedOrders: 1 },
     '$5.00', '1 of 1', '83.3%', '$25.00', [['kept', '2500'], ['refunded', '500']]],
   ['H: the same beside a whole sale', { totalMinor: 10000, count: 1, refundedMinor: 500, refundedOrders: 1,
@@ -554,4 +555,45 @@ test('the Refunds card comes last, after Taxes', () => {
   cards({ refundsRead: true });
   layout('reports-period-section', 1200);
   expect(rows().at(-1)).toEqual(['card-taxes', 'card-refunds', null]);
+});
+
+const euStore: StoreMoney = { currency: 'USD', format: { position: 'left', thousandSeparator: '.', decimalSeparator: ',' } };
+
+test("inside the store's settings every card reads its counts and shares in the store's number format", () => {
+  const busy: Period = { ...empty, count: 2468, items: 12345, totalMinor: 160000, splitCount: 1234, refundedMinor: 60000, refundedOrders: 1000,
+    byMethod: [{ method: 'cash', label: 'Cash', count: 2467, totalMinor: 100000 }, { method: 'external', label: 'Card terminal', count: 1, totalMinor: 60000 }],
+    byCashier: [{ cashierRef: '7', count: 2467, totalMinor: 100000 }, { cashierRef: '9', count: 1, totalMinor: 60000 }] };
+  const figures: CategoryFigures = { unknownLines: 1234, totalLines: 5678, parts: [{ key: '10', label: 'Coffee', amountMinor: 100000, quantity: 1234 }] };
+  render(
+    <StoreMoneyContext.Provider value={euStore}>
+      <ReportCards period={busy} money={money} moneyWhole={moneyWhole} onOpenTable={() => {}} refundsRead categories={figures} brands={figures}
+        products={[{ key: 'p1', productId: 'p1', name: 'Espresso', quantity: 1234.5, amountMinor: 100000 }]} />
+    </StoreMoneyContext.Provider>,
+  );
+  const reads = (testID: string, ...contents: string[]) => {
+    for (const content of contents) expect(within(screen.getByTestId(testID)).getByText(content), testID).not.toBeNull();
+  };
+  expect(['figure', 'items', 'items-per-order'].map(id => text(`card-orders-${id}`))).toEqual(['2.468', '12.345', '5,0']);
+  reads('card-payments', 'Split tenders: 1.234', '2 ways');
+  reads('card-payments-donut-row-cash', '2.467 orders', '62,5%');
+  reads('card-payments-donut-row-external', '1 order', '37,5%');
+  reads('card-where-sold-donut-row-store', '2.468 orders', '100,0%');
+  expect(text('card-products-figure')).toBe('12.345');
+  reads('card-products-row-0', '62,5% · 1.234,5 sold');
+  for (const id of ['categories', 'brands']) {
+    reads(`card-${id}-donut-row-10`, '1.234 sold', '62,5%');
+    expect(text(`card-${id}-unknown`)).toBe('1.234 of 5.678 lines have no local product');
+  }
+  reads('card-cashiers-donut-row-7', '2.467 orders', '62,5%');
+  reads('card-cashiers-donut-row-9', '1 order', '37,5%');
+  expect(['orders', 'kept'].map(id => text(`card-refunds-${id}`))).toEqual(['1.000 of 2.468', '62,5%']);
+});
+
+test("the donut's Other row reads its share in the store's number format", () => {
+  render(
+    <StoreMoneyContext.Provider value={euStore}>
+      <Donut testID="donut" parts={parts([100, 100, 100, 100, 100, 250, 50])} total={800} money={money} centre={{ figure: '$8', label: '7 ways' }} />
+    </StoreMoneyContext.Provider>,
+  );
+  expect(within(screen.getByTestId('donut-row-other')).getByText('37,5%')).not.toBeNull();
 });

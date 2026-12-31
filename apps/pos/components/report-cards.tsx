@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
 import { Progress, Text } from '@tallyui/components';
+import { useStoreNumbers } from '../lib/money/store-number';
 import type { CategoryFigures, FigureGroup } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
 import { cashierLabel } from '../lib/reports/sales-tables';
@@ -51,8 +52,13 @@ export function StatGrid({ items }: { items: { label: string; value: string; tes
 
 export type DonutPart = { key: string; label: string; note?: string; value: number; valueText: string; shareText: string };
 
-/** A share of the total as a percent with at most one decimal: `62.5%`, `100%`. */
-const shareText = (value: number, total: number) => `${total ? Math.round((value / total) * 1000) / 10 : 0}%`;
+/** The store's numbers and the cards' two phrases in them; `shareText` is a share of the total: `62.5%`, `100.0%`. */
+function useCardNumbers() {
+  const numbers = useStoreNumbers();
+  return { ...numbers,
+    shareText: (value: number, total: number) => `${numbers.tenth(total ? value * 100 / total : 0)}%`,
+    ordersNote: (count: number) => `${numbers.count(count)} ${count === 1 ? 'order' : 'orders'}` };
+}
 // r 46 with a 20 stroke leaves a 72-point hole for the centre figure and its label.
 const CIRCUMFERENCE = 2 * Math.PI * 46;
 /** Side by side from this measured width; stacked below it (v2 donut.tsx). */
@@ -65,6 +71,7 @@ export function Donut({ testID, parts, centre, total, money }: {
   // v2 donut.tsx:41-45: the ring takes the five chart colours (global.css --color-c1..c5, set per theme).
   const colors = useCSSVariable(['--color-c1', '--color-c2', '--color-c3', '--color-c4', '--color-c5']).map(value => value === undefined ? undefined : String(value));
   const [width, setWidth] = useState(0);
+  const { shareText } = useCardNumbers();
   const other = parts.slice(5).reduce((sum, part) => sum + part.value, 0);
   const rows: DonutPart[] = parts.length > 5
     ? [...parts.slice(0, 5), { key: 'other', label: 'Other', value: other, valueText: money(other), shareText: shareText(other, total) }]
@@ -112,21 +119,21 @@ export function Donut({ testID, parts, centre, total, money }: {
   );
 }
 
-const ordersNote = (count: number) => `${count} ${count === 1 ? 'order' : 'orders'}`;
 type CardProps = { period: Period; money: Money; moneyWhole: Money };
 
 /** v2 reports/cards/orders.tsx without the status bar: Tally's local orders carry no WooCommerce status. */
 export function OrdersCard({ period, money, onOpen, allLeftOut }: Omit<CardProps, 'moneyWhole'> & { onOpen(): void; allLeftOut?: boolean }) {
+  const numbers = useStoreNumbers();
   const stats = [
     ['average', 'Average order', money(period.averageMinor)],
     ['median', 'Median', money(period.medianMinor)],
     ['largest', 'Largest', period.largestMinor === null ? '—' : money(period.largestMinor)],
-    ['items', 'Items Sold', String(period.items)],
-    ['items-per-order', 'Items per order', String(period.count ? Math.round((period.items / period.count) * 10) / 10 : 0)],
+    ['items', 'Items Sold', numbers.count(period.items)],
+    ['items-per-order', 'Items per order', numbers.tenth(period.count ? period.items / period.count : 0)],
     ['discounts', 'Discounts', money(period.discountMinor)],
   ];
   return (
-    <ReportCard testID="card-orders" name="Orders" figure={String(period.count)} onOpen={onOpen}>
+    <ReportCard testID="card-orders" name="Orders" figure={numbers.count(period.count)} onOpen={onOpen}>
       {period.count === 0
         // v2 cards/orders.tsx:66-71: the period has orders but every one of them is unticked.
         ? <Text testID="card-orders-empty">{allLeftOut ? 'Every order is left out' : 'No orders in this period'}</Text>
@@ -137,24 +144,26 @@ export function OrdersCard({ period, money, onOpen, allLeftOut }: Omit<CardProps
 
 /** v2 reports/cards/payments.tsx: the period's takings by method. */
 export function PaymentsCard({ period, money, moneyWhole, onOpen }: CardProps & { onOpen(): void }) {
+  const { shareText, ordersNote, ...numbers } = useCardNumbers();
   const ways = period.byMethod.length;
   return (
     <ReportCard testID="card-payments" name="Payments" figure={money(period.totalMinor)} onOpen={onOpen}>
       {ways === 0
         ? <Text testID="card-payments-empty">No payments in this period</Text>
         : <Donut testID="card-payments-donut" total={period.totalMinor} money={money}
-          centre={{ figure: moneyWhole(period.totalMinor), label: `${ways} ${ways === 1 ? 'way' : 'ways'}` }}
+          centre={{ figure: moneyWhole(period.totalMinor), label: `${numbers.count(ways)} ${ways === 1 ? 'way' : 'ways'}` }}
           parts={period.byMethod.map(row => ({
             key: row.method, label: row.label, value: row.totalMinor, valueText: money(row.totalMinor),
             shareText: shareText(row.totalMinor, period.totalMinor), note: ordersNote(row.count),
           }))} />}
-      {period.splitCount > 0 && <Text>{`Split tenders: ${period.splitCount}`}</Text>}
+      {period.splitCount > 0 && <Text>{`Split tenders: ${numbers.count(period.splitCount)}`}</Text>}
     </ReportCard>
   );
 }
 
 /** v2 reports/cards/where-sold.tsx opens the channels table: every Tally order is an in-store POS sale. */
 export function WhereSoldCard({ period, money, moneyWhole, onOpen }: CardProps & { onOpen(): void }) {
+  const { shareText, ordersNote } = useCardNumbers();
   return (
     <ReportCard testID="card-where-sold" name="Where sold" figure={money(period.totalMinor)} onOpen={onOpen}>
       {period.count === 0
@@ -175,8 +184,9 @@ const noSales = (source?: string) => source ? 'No sales on this till in this per
 export function TopProductsCard({ period, money, products, source, onOpen }: {
   period: Period; money: Money; products: readonly ProductFigure[]; source?: string; onOpen(): void;
 }) {
+  const { shareText, ...numbers } = useCardNumbers();
   return (
-    <ReportCard testID="card-products" name="Top products" figure={String(period.items)} source={source} onOpen={onOpen}>
+    <ReportCard testID="card-products" name="Top products" figure={numbers.count(period.items)} source={source} onOpen={onOpen}>
       {products.length === 0
         ? <Text testID="card-products-empty">{noSales(source)}</Text>
         : products.slice(0, 4).map((row, index) => {
@@ -189,7 +199,7 @@ export function TopProductsCard({ period, money, products, source, onOpen }: {
               </View>
               <Progress testID={`card-products-row-${index}-bar`} className="h-2 bg-muted"
                 value={share > 0 ? Math.max(0.02, Math.min(1, share)) * 100 : 0} />
-              <Text className="text-sm text-muted-foreground">{`${shareText(row.amountMinor, period.totalMinor)} · ${row.quantity} sold`}</Text>
+              <Text className="text-sm text-muted-foreground">{`${shareText(row.amountMinor, period.totalMinor)} · ${numbers.count(row.quantity)} sold`}</Text>
             </View>
           );
         })}
@@ -205,19 +215,20 @@ const realParts = ({ parts }: CategoryFigures) => parts.filter(row => !['unknown
 export function CategoriesCard({ period, money, moneyWhole, categories, group = 'categories', source, onOpen }: CardProps & {
   categories: CategoryFigures; group?: FigureGroup; source?: string; onOpen(): void;
 }) {
+  const { shareText, ...numbers } = useCardNumbers();
   const n = realParts(categories), { name, one, other } = GROUP_WORDS[group], id = `card-${group}`;
   return (
     <ReportCard testID={id} name={name} figure={money(period.totalMinor)} source={source} onOpen={onOpen}>
       {categories.parts.length === 0
         ? <Text testID={`${id}-empty`}>{noSales(source)}</Text>
         : <Donut testID={`${id}-donut`} total={period.totalMinor} money={money}
-          centre={{ figure: moneyWhole(period.totalMinor), label: `${n} ${n === 1 ? one : other}` }}
+          centre={{ figure: moneyWhole(period.totalMinor), label: `${numbers.count(n)} ${n === 1 ? one : other}` }}
           parts={categories.parts.map(row => ({
             key: row.key, label: row.label, value: row.amountMinor, valueText: money(row.amountMinor),
-            shareText: shareText(row.amountMinor, period.totalMinor), note: `${row.quantity} sold`,
+            shareText: shareText(row.amountMinor, period.totalMinor), note: `${numbers.count(row.quantity)} sold`,
           }))} />}
       {categories.unknownLines > 0 && <Text testID={`${id}-unknown`} className="text-sm text-muted-foreground">
-        {`${categories.unknownLines} of ${categories.totalLines} lines have no local product`}
+        {`${numbers.count(categories.unknownLines)} of ${numbers.count(categories.totalLines)} lines have no local product`}
       </Text>}
     </ReportCard>
   );
@@ -227,13 +238,14 @@ export function CategoriesCard({ period, money, moneyWhole, categories, group = 
 export function CashiersCard({ period, money, moneyWhole, cashiers, onOpen }: CardProps & {
   cashiers: readonly ReportCashier[]; onOpen(): void;
 }) {
+  const { shareText, ordersNote, ...numbers } = useCardNumbers();
   const n = period.byCashier.length;
   return (
-    <ReportCard testID="card-cashiers" name="Cashiers" figure={String(period.byCashier.length)} onOpen={onOpen}>
+    <ReportCard testID="card-cashiers" name="Cashiers" figure={numbers.count(period.byCashier.length)} onOpen={onOpen}>
       {period.byCashier.length === 0
         ? <Text testID="card-cashiers-empty">No sales in this period</Text>
         : <Donut testID="card-cashiers-donut" total={period.totalMinor} money={money}
-          centre={{ figure: moneyWhole(period.totalMinor), label: `${n} ${n === 1 ? 'cashier' : 'cashiers'}` }}
+          centre={{ figure: moneyWhole(period.totalMinor), label: `${numbers.count(n)} ${n === 1 ? 'cashier' : 'cashiers'}` }}
           parts={period.byCashier.map(row => ({
             key: row.cashierRef || 'unknown',
             label: cashierLabel(cashiers, row.cashierRef),
@@ -278,6 +290,7 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
 
 /** v2 reports/cards/refunds.tsx: the money given back, the orders with a refund and the share of the sales kept. */
 export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole'> & { onOpen(): void }) {
+  const { shareText, ...numbers } = useCardNumbers();
   const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedTotalMinor, uncountedRefundedOrders } = period;
   // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
   // sides at its full total: what the shop still holds of it is kept, and a whole sale beside it stays kept.
@@ -288,7 +301,7 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
       {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
         <StatGrid items={[
           { label: 'Refunded', value: money(refundedMinor), testID: 'card-refunds-refunded' },
-          { label: 'Orders', value: `${refundedOrders} of ${count + uncountedRefundedOrders}`, testID: 'card-refunds-orders' },
+          { label: 'Orders', value: `${numbers.count(refundedOrders)} of ${numbers.count(count + uncountedRefundedOrders)}`, testID: 'card-refunds-orders' },
           { label: 'Kept', value: sold === 0 ? '—' : shareText(kept, sold), testID: 'card-refunds-kept' },
         ]} />
         <View testID="card-refunds-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
