@@ -273,7 +273,7 @@ test("without the price permission a line's price is read only", async () => {
   const priceAction = () => {
     openLineQuantity('Espresso');
     const found = screen.queryByTestId('quantity-popover-action-price') !== null;
-    fireEvent.click(screen.getByTestId('quantity-popover-cancel'));
+    fireEvent.keyDown(document, { key: 'Escape' });
     return found;
   };
   // Wide: the price is a popover when it can be edited.
@@ -409,27 +409,27 @@ test('row 16: an open price editor changes no price once the permission has gone
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   fireEvent.click(screen.getByTestId('price-popover-keypad-key-9'));
   expect(screen.getByTestId('price-popover-value').textContent).toBe('9');
-  const apply = screen.getByTestId('price-popover-apply');
+  const done = screen.getByTestId('price-popover-done');
   till.as(without('prices'));
-  fireEvent.click(apply);
+  fireEvent.click(done);
   await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
   expect(total().getByText('$3.00')).not.toBeNull();
 }, 20_000);
 
-/** Opens Espresso's price editor and presses −10% without Apply; returns Apply. */
+/** Opens Espresso's price editor and presses −10% without Done; returns Done. */
 function pickTenPercent() {
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   fireEvent.click(screen.getByTestId('price-discount-10'));
   expect(screen.getByTestId('price-discount-10').textContent).toBe('−10%');
   expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
-  return screen.getByTestId('price-popover-apply');
+  return screen.getByTestId('price-popover-done');
 }
 
 test('Q-1: a picked quick discount goes with the discount permission', async () => {
   const till = await renderTill(EVERYTHING);
-  const apply = pickTenPercent();
+  const done = pickTenPercent();
   till.as(without('discounts'));
-  fireEvent.click(apply);
+  fireEvent.click(done);
   await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
   expect(total().getByText('$3.00')).not.toBeNull();
 }, 20_000);
@@ -459,7 +459,7 @@ test('Q-2: a picked quick discount stays when another permission goes', async ()
   pickTenPercent();
   till.as(without('coupons'));
   expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
-  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  fireEvent.click(screen.getByTestId('price-popover-done'));
   await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
 }, 20_000);
 
@@ -471,6 +471,6 @@ test('Q-3: after the discount permission goes the price can still be typed, with
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   expect(screen.queryAllByTestId(/^price-discount-/)).toHaveLength(0);
   fireEvent.click(screen.getByTestId('price-popover-keypad-key-2'));
-  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  fireEvent.click(screen.getByTestId('price-popover-done'));
   await waitFor(() => expect(total().getByText('$2.00')).not.toBeNull());
 }, 20_000);

@@ -918,7 +918,8 @@ function typeOnKeypad(kind: 'price' | 'quantity', digits: string) {
   for (const key of digits) fireEvent.click(screen.getByTestId(`${kind}-popover-keypad-key-${key === '.' ? 'decimal' : key}`));
 }
 
-const popoverValue = (kind: 'price' | 'quantity') => text(screen.getByTestId(`${kind}-popover-value`));
+// The typed quantity shows between − and +, the price in a row of its own.
+const popoverValue = (kind: 'price' | 'quantity') => text(screen.getByTestId(kind === 'price' ? 'price-popover-value' : 'quantity-popover-qty-value'));
 
 test('wide: each line offers a price popover instead of the Price action, and keeps Discount', () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
@@ -933,14 +934,14 @@ test('wide: each line offers a price popover instead of the Price action, and ke
     expect(item.getAllByLabelText(`Edit quantity of ${name}`)).toHaveLength(1);
     openLineQuantity(name);
     expect(screen.queryByTestId('quantity-popover-action-price')).toBeNull();
-    fireEvent.click(screen.getByTestId('quantity-popover-cancel'));
+    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(item.getByLabelText(`Edit price of ${name}`));
     expect(screen.getAllByTestId('price-popover-action-discount')).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('price-popover-cancel'));
+    fireEvent.keyDown(document, { key: 'Escape' });
   }
   fireEvent.click(screen.getByLabelText('Edit price of Cold Brew'));
   expect(screen.getByTestId('price-popover').getAttribute('aria-label')).toBe('Price for Cold Brew');
-  fireEvent.click(screen.getByTestId('price-popover-cancel'));
+  fireEvent.keyDown(document, { key: 'Escape' });
   removeLine('Cold Brew');
   expect(screen.getAllByTestId('price-popover-trigger')).toHaveLength(1);
   removeLine('Espresso');
@@ -958,7 +959,7 @@ test('wide: the price popover shows the price and the −5%, −10% and −15% k
   expect(popover.getAllByTestId(/^price-discount-/).map(text)).toEqual(['−5%', '−10%', '−15%']);
   fireEvent.click(popover.getByTestId('price-discount-10'));
   expect(popoverValue('price')).toBe('$2.70');
-  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  fireEvent.click(screen.getByTestId('price-popover-done'));
   expect(screen.queryByTestId('price-popover')).toBeNull();
   expect(cartLine('Espresso')).toEqual({ quantity: '2', unitPrice: '$2.70', total: '$5.40' });
   expect(within(summaryRow('Total')).getByText('$5.40')).not.toBeNull();
@@ -972,20 +973,20 @@ test('wide: the quantity popover sets the quantity typed on its keypad and the l
   expect(screen.getByTestId('quantity-popover').getAttribute('aria-label')).toBe('Quantity for Espresso');
   typeOnKeypad('quantity', '3');
   expect(popoverValue('quantity')).toBe('3');
-  fireEvent.click(screen.getByTestId('quantity-popover-apply'));
+  fireEvent.click(screen.getByTestId('quantity-popover-done'));
   expect(screen.queryByTestId('quantity-popover')).toBeNull();
   expect(cartLine('Espresso')).toEqual({ quantity: '3', unitPrice: '$3.00', total: '$9.00' });
   expect(within(summaryRow('Total')).getByText('$9.00')).not.toBeNull();
 });
 
-test('wide: Cancel closes the price popover and writes nothing', () => {
+test('wide: Escape closes the price popover and writes nothing', () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   render(<SaleScreen {...props} />);
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   typeOnKeypad('price', '1');
   expect(popoverValue('price')).toBe('1');
-  fireEvent.click(screen.getByTestId('price-popover-cancel'));
+  fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.queryByTestId('price-popover')).toBeNull();
   expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: '$3.00', total: '$3.00' });
   expect(within(summaryRow('Total')).getByText('$3.00')).not.toBeNull();
@@ -997,7 +998,7 @@ test('wide: a price the library refuses stays in the open popover and changes no
   fireEvent.click(screen.getByText('Espresso'));
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   typeOnKeypad('price', '9007199254740992');
-  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  fireEvent.click(screen.getByTestId('price-popover-done'));
   expect(within(screen.getByTestId('price-popover')).getByRole('alert').textContent).toBe('That number is too large. Nothing was changed.');
   expect(cartLine('Espresso')).toEqual({ quantity: '1', unitPrice: '$3.00', total: '$3.00' });
   expect(within(summaryRow('Total')).getByText('$3.00')).not.toBeNull();
@@ -1015,7 +1016,7 @@ test('narrow: each quantity popover offers one Price action and an empty cart of
     openLineQuantity(name);
     expect(priceActions()).toHaveLength(1);
     actions.push(...priceActions());
-    fireEvent.click(screen.getByTestId('quantity-popover-cancel'));
+    fireEvent.keyDown(document, { key: 'Escape' });
   }
   expect(actions).toHaveLength(2);
   // Cart Settings sorts newest at top by default (v2), so Cold Brew, added last, is the first line.
@@ -1026,7 +1027,7 @@ test('narrow: each quantity popover offers one Price action and an empty cart of
   removeLine('Cold Brew');
   openLineQuantity('Espresso');
   expect(priceActions()).toEqual([screen.getByRole('button', { name: 'Price Espresso' })]);
-  fireEvent.click(screen.getByTestId('quantity-popover-cancel'));
+  fireEvent.keyDown(document, { key: 'Escape' });
   removeLine('Espresso');
   expect(priceActions()).toEqual([]);
 });
@@ -1067,7 +1068,7 @@ test.each([
     setLineQuantity('Espresso', 2);
     fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
     typeOnKeypad('price', value);
-    fireEvent.click(screen.getByTestId('price-popover-apply'));
+    fireEvent.click(screen.getByTestId('price-popover-done'));
     expect(screen.queryByTestId('price-popover')).toBeNull();
     expect(cartLine('Espresso')).toEqual({ quantity: '2', unitPrice: unit, total });
     expect(within(screen.getByText('Subtotal').parentElement!).getByText(total)).not.toBeNull();
@@ -1076,7 +1077,7 @@ test.each([
     typeOnKeypad('price', invalid);
     fireEvent.keyDown(document, { key: '.' });
     expect(popoverValue('price')).toBe(typed);
-    fireEvent.click(screen.getByTestId('price-popover-apply'));
+    fireEvent.click(screen.getByTestId('price-popover-done'));
     expect(cartLine('Espresso')).toEqual({ quantity: '2', unitPrice: unit, total });
     expect(within(screen.getByText('Subtotal').parentElement!).getByText(total)).not.toBeNull();
   },
@@ -1090,10 +1091,10 @@ test('a real setUnitPrice refusal stays in the price popover without closing it'
   act(() => result.current.add(catalogueEntries([products[0]], props.connector.traits.product, { currency: 'USD' })[0], props.connector.traits.product));
   const sale = result.current;
   act(() => result.current.newSale());
-  render(<><Cart sale={sale} canEditPrice lineEditor="popover" /><PortalHost /></>);
+  render(<><Cart sale={sale} canEditPrice lineEditor="popover" lineCommit="close" /><PortalHost /></>);
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   typeOnKeypad('price', '2.5');
-  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  fireEvent.click(screen.getByTestId('price-popover-done'));
   const popover = screen.getByTestId('price-popover');
   expect(within(popover).getByRole('alert').textContent).toBe(`Unknown line ${sale.order.lineItems[0].id}`);
   expect(within(popover).getByTestId('price-popover-keypad')).not.toBeNull();

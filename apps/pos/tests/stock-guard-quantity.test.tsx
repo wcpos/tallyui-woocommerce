@@ -43,7 +43,7 @@ afterEach(() => {
 function setLineQuantity(name: string, quantity: number) {
   fireEvent.click(screen.getByLabelText(`Edit quantity of ${name}`));
   for (const digit of String(quantity)) fireEvent.click(screen.getByTestId(`quantity-popover-keypad-key-${digit}`));
-  fireEvent.click(screen.getByTestId('quantity-popover-apply'));
+  fireEvent.click(screen.getByTestId('quantity-popover-done'));
 }
 
 test('with prevent overselling on, raising a line past stock is refused with Only 1 available', () => {
@@ -53,8 +53,8 @@ test('with prevent overselling on, raising a line past stock is refused with Onl
   setLineQuantity('Espresso', 2);
   expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toBe('1');
   expect(getToasts()).toEqual([expect.objectContaining({ type: 'warning', title: 'Only 1 available for Espresso' })]);
-  // The refused Apply keeps the popover open (components 4ed594c).
-  expect(screen.queryByTestId('quantity-popover-apply')).not.toBeNull();
+  // The refused Done keeps the popover open (components 4ed594c).
+  expect(screen.queryByTestId('quantity-popover-done')).not.toBeNull();
 });
 
 test('raising a line whose product left the device is refused as not loaded', () => {
@@ -67,7 +67,7 @@ test('raising a line whose product left the device is refused as not loaded', ()
   expect(getToasts()).toEqual([expect.objectContaining({
     type: 'warning', title: "Stock for Espresso hasn't loaded on this device yet. Try again in a moment.",
   })]);
-  expect(screen.queryByTestId('quantity-popover-apply')).not.toBeNull();
+  expect(screen.queryByTestId('quantity-popover-done')).not.toBeNull();
 });
 
 test('lowering a line whose product left the device is not checked', () => {
@@ -79,7 +79,7 @@ test('lowering a line whose product left the device is not checked', () => {
   setLineQuantity('Espresso', 1);
   expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toBe('1');
   expect(getToasts()).toEqual([]);
-  expect(screen.queryByTestId('quantity-popover-apply')).toBeNull();
+  expect(screen.queryByTestId('quantity-popover-done')).toBeNull();
 });
 
 test('with prevent overselling off, a line can be raised past stock', () => {
