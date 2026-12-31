@@ -57,6 +57,7 @@ test.each<[string, PosOrder | undefined]>([
   ['applied without warnings', sale({ ...CHANGED, warnings: undefined })],
   ['applied with a broken warning', sale({ ...CHANGED, warnings: [{ code: 'total_mismatch', expectedMinor: 1200, serverMinor: '1210' } as never] })],
   ['refused for another reason', sale({ syncStatus: 'rejected', error: { code: 'store_configuration', message: 'No.' } })],
+  ['refused for another reason with the same figures', sale({ ...REFUSED, error: { ...REFUSED.error!, data: { ...REFUSED.error!.data, storeCode: 'stock_changed' } } })],
   ['pending with an older warning', sale({ ...CHANGED, syncStatus: 'pending' })],
   ['pending with an older refusal', sale({ ...REFUSED, syncStatus: 'pending' })],
   ['changed, then reopened', sale({ ...CHANGED, ...REOPENED })],
@@ -107,6 +108,12 @@ test('an old pending copy: the notice comes once the store took the stored sale 
   await act(async () => { await (await orders.findOne('s1').exec())!.incrementalPatch(CHANGED); });
   expect((await screen.findByTestId(`${NOTICE}-text`)).textContent)
     .toBe('The store recorded $12.10 for this sale, but the till charged $12.00.');
+});
+
+test('an old pending copy finds its own stored sale, not the one stored before it', async () => {
+  await orders.bulkInsert([sale({ id: 's0', createdAt: '2026-12-29T09:00:00.000Z', syncStatus: 'applied' }), sale(CHANGED)]);
+  await renderBeside(sale({}), '1 sale needs attention');
+  await waitFor(() => expect(text(`${NOTICE}-text`)).toBe('The store recorded $12.10 for this sale, but the till charged $12.00.'));
 });
 
 test('another sale never shows the earlier one\'s row, not in its first render either', async () => {

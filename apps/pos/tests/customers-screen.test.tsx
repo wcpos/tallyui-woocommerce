@@ -13,7 +13,7 @@ import { CREATE_CUSTOMERS_DENIED, EDIT_CUSTOMERS_DENIED } from '../lib/auth/capa
 import type { CustomerSource } from '../lib/customers/customer-source';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
-import { CARD_CLASSES, classesOf, textPropsOf } from './classes-of';
+import { CARD_CLASSES, classesOf, propsOf, textPropsOf } from './classes-of';
 import { memoryStorage } from './memory-storage';
 import { COARSE, FINE, stubMatchMedia } from './match-media';
 
@@ -790,8 +790,13 @@ test('without edit_users no greyed Open customer wrapper is a tab stop', async (
   expect(screen.getAllByTestId('customer-open-trigger').map(trigger => trigger.getAttribute('tabindex'))).toEqual(['-1', '-1']);
 });
 
-test('an allowed Open customer arrow has no tooltip wrapper', async () => {
-  await findRows(undefined, { update: vi.fn(), canEditCustomers: true });
+test('the greyed Open customer arrow carries the reason as its accessibility hint', async () => {
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([gee]), { update: vi.fn(), editBlockedReason: EDIT_CUSTOMERS_DENIED });
+  expect(propsOf('customer-open-button').map(props => props.accessibilityHint)).toContain(EDIT_CUSTOMERS_DENIED);
+});
+
+test.each([undefined, EDIT_CUSTOMERS_DENIED])('an allowed Open customer arrow has no tooltip wrapper (reason given: %s)', async editBlockedReason => {
+  await findRows(undefined, { update: vi.fn(), canEditCustomers: true, editBlockedReason });
   expect(screen.getAllByTestId('customer-open-button').map(open => open.getAttribute('aria-disabled'))).not.toContain('true');
   expect(screen.queryByTestId('customer-open-trigger')).toBeNull();
 });
