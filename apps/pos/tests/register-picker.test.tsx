@@ -1710,6 +1710,10 @@ test.each([
 
 // #1008, the truth table of `blind`. `at`: the register the till is bound to, stored before the start.
 const noList = () => vi.fn<ListRegisters>(async () => { throw new Error('offline'); });
+// The rights at a plugin known to have the reports right (2.0.0 or later), then at one with the permission registry (2.1.0) too.
+const HOLDS: CashierCapabilities = { ...RIGHT, reports: true };
+const LACKS: CashierCapabilities = { ...NO_RIGHT, reports: true };
+const registryWith = (...granted: string[]): CashierCapabilities => ({ known: true, granted, registry: true, reports: true });
 test.each<{ name: string; at: 'own' | 'front'; list?: ListRegisters; options: Parameters<typeof start>[1]; blind: boolean }>([
   { name: 'no catalogue provider', at: 'own', options: { context: 'none' }, blind: false },
   { name: 'a connector that cannot list, right missing', at: 'own', options: { cashier: NO_RIGHT }, blind: false },
@@ -1728,6 +1732,14 @@ test.each<{ name: string; at: 'own' | 'front'; list?: ListRegisters; options: Pa
   { name: 'capabilities unread, store register, right granted', at: 'front', list: noList(), options: { unread: true, cashier: RIGHT }, blind: false },
   { name: 'catalogue error, store register, no list yet', at: 'front', options: { context: 'error', cashier: null }, blind: true },
   { name: 'catalogue error, store register, right granted', at: 'front', options: { context: 'error', cashier: RIGHT }, blind: false },
+  { name: 'registers switched off, reports right missing', at: 'own', list: lists(), options: { capable: false, cashier: LACKS }, blind: true },
+  { name: 'registers switched off, list unread', at: 'own', list: lists(), options: { capable: false, cashier: { ...UNREAD, registry: false, reports: true } }, blind: true },
+  { name: 'registers switched off, reports right granted', at: 'own', list: lists(), options: { capable: false, cashier: HOLDS }, blind: false },
+  { name: 'registers switched off, registry, only the reports right', at: 'own', list: lists(), options: { capable: false, cashier: registryWith('view_woocommerce_pos_reports') }, blind: true },
+  { name: 'registers switched off, registry, only the expected cash right', at: 'own', list: lists(), options: { capable: false, cashier: registryWith('view_woocommerce_pos_expected_cash') }, blind: false },
+  { name: 'a connector that cannot list, reports right known and missing', at: 'own', options: { cashier: LACKS }, blind: true },
+  { name: 'capabilities unread, own register, reports right known and missing', at: 'own', list: noList(), options: { unread: true, cashier: LACKS }, blind: true },
+  { name: 'a store without registers, the plugin\'s rights unread', at: 'own', list: lists(), options: { capable: false, cashier: { ...NO_RIGHT, registry: true } }, blind: false },
 ])('blind: $name gives $blind', async ({ at, list, options, blind }) => {
   const id = at === 'front' ? FRONT.id : await atRest(async ({ register_sessions }, key) => {
     const own = await ensureRegister(register_sessions, REGISTER_ID);
@@ -1742,6 +1754,16 @@ test.each<{ name: string; at: 'own' | 'front'; list?: ListRegisters; options: Pa
   expect(app.register.boundRegisterId).toBe(id);
   expect(app.register.blind).toBe(blind);
 });
+
+test('a store with registers switched off: the cashier sheet shows the number of sales and no cash to a cashier without the reports right', async () => {
+  const app = start(lists(), { capable: false, cashier: LACKS });
+  await openWithFloat(app);
+  await openSheet();
+  expect((await screen.findByTestId('user-sheet-drawer-figure')).textContent).toBe('0 sales');
+  expect(screen.getByTestId('user-sheet').textContent).not.toContain('100.00');
+  app.setCashier(HOLDS);
+  await waitFor(() => expect(screen.getByTestId('user-sheet-drawer-figure').textContent).toBe('$100.00'));
+}, 20_000);
 
 test('the right to see expected cash going makes a mounted till blind and takes its open X-report away', async () => {
   const app = start(lists(FRONT));
