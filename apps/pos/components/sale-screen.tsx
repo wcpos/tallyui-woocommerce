@@ -59,6 +59,7 @@ import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
+import { useStorageStop } from '../lib/storage-health';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -286,7 +287,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
-  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });
+  const { catalogue } = useCatalogue();
+  // Asked at every press that takes money, finishes or voids a sale (#1006).
+  const storage = useStorageStop(catalogue?.db);
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore, storageRefuses: storage.refuses });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
   const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;
@@ -324,7 +328,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
-  const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt });
+  const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt, storageRefuses: storage.refuses });
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
     hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
@@ -345,7 +349,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
   const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
-  const storeCountry = useCatalogue().catalogue?.store?.address?.country;
+  const storeCountry = catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
   const chordBusy = useRef(false);
@@ -520,7 +524,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
-    stockStop={stockStopText(unmet)}
+    stockStop={stockStopText(unmet)} storage={storage}
     methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   const syncLine = outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">

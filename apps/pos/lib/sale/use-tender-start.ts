@@ -10,6 +10,8 @@ export interface TenderStartContext {
   register: ReturnType<typeof useRegister> | undefined;
   say(message: string | undefined): void;
   unsay?(message: string): void;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
 }
 
 /** Opens the tender: behind the register's sale session when sessions are on, and tells the register a payment is in progress. */
@@ -45,13 +47,13 @@ export function useTenderStart(sale: ReturnType<typeof useSale>, context: Tender
           + (sale.order.lineItems.length ? ' The items in this cart will have to be added again.' : '') : '';
       if (store.message) { context.say(store.message); return true; }
     }
-    if (storeRefused()) return;
+    if (context.storageRefuses?.() || storeRefused()) return;
     // With no register the sale would belong to no session, and its cash would miss every closure.
     if (register?.unbound) { context.say(LOCKED_COPY.unbound); return; }
     if (!register?.enabled) { register?.setTenderInProgress(true); return beginTender(method); }
     try {
       const session = await register.requireSaleSession();
-      if (storeRefused()) return;
+      if (context.storageRefuses?.() || storeRefused()) return;
       register?.setTenderInProgress(true);
       beginTender(method, { session: session ?? undefined });
     } catch (error) {
