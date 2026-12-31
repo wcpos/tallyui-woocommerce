@@ -97,6 +97,20 @@ test('a start reports each step it finishes, and a refused store info reports no
   expect(onProgress).not.toHaveBeenCalled();
 });
 
+test('E-2: a started catalogue reads the permissions again by hand', async () => {
+  const fetchImpl = fakeStore({});
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const reads = () => fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
+  try {
+    expect(reads()).toHaveLength(1);
+    await expect(catalogue.permissions.refresh()).resolves.toEqual({ kind: 'unchanged' });
+    expect(reads()).toHaveLength(2);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
 test('a store below WCPOS 2.1.0 has no permission registry', async () => {
   const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '2.0.9' }) });
   vi.stubGlobal('fetch', fetchImpl);
@@ -1196,4 +1210,40 @@ test.each<[string, () => Response, boolean, { reports: true }?]>([
   expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true, ...proved }]);
   expect(reads()).toHaveLength(2);
   expect(catalogue.cashier).toEqual(start);
+});
+
+test('R-9: a store whose clock is ten minutes ahead sets clockSkew$ and logs it once', async () => {
+  const store = fakeStore({});
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const response = await store(String(input), init);
+    response.headers.set('Date', new Date(Date.now() + 600_000).toUTCString());
+    return response;
+  }));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    const seconds = await firstValueFrom(catalogue.clockSkew$.pipe(filter(value => value !== undefined)));
+    expect(seconds).toBeGreaterThanOrEqual(595);
+    expect(seconds).toBeLessThanOrEqual(605);
+    await catalogue.replication.awaitInitialReplication();
+    await vi.waitFor(async () => {
+      const rows = await catalogue.logs.find().exec();
+      expect(rows.filter(row => row.code === 'CLIENT171')).toHaveLength(1);
+    });
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('R-9: answers without a Date leave clockSkew$ undefined', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const seen: (number | undefined)[] = [];
+  const subscription = catalogue.clockSkew$.subscribe(value => seen.push(value));
+  try {
+    await catalogue.replication.awaitInitialReplication();
+    expect(seen).toEqual([undefined]);
+  } finally {
+    subscription.unsubscribe();
+    await catalogue.stop();
+  }
 });

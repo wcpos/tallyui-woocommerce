@@ -23,9 +23,13 @@ test('reads and normalises the cashier capabilities using the given headers', as
 
 test.each([
   { name: 'fetch rejects', fetchImpl: async () => { throw new Error('offline'); },
-    reason: 'Could not read your permissions from the store.' },
+    reason: 'Could not read your permissions from the store.', failure: 'offline' },
+  { name: 'HTTP 401', fetchImpl: async () => new Response(null, { status: 401 }),
+    reason: 'Could not read your permissions from the store (HTTP 401).', failure: 'expired' },
   { name: 'HTTP 403', fetchImpl: async () => new Response(null, { status: 403 }),
-    reason: 'Could not read your permissions from the store (HTTP 403).' },
+    reason: 'Could not read your permissions from the store (HTTP 403).', failure: 'refused' },
+  { name: 'HTTP 500', fetchImpl: async () => new Response(null, { status: 500 }),
+    reason: 'Could not read your permissions from the store (HTTP 500).' },
   { name: 'invalid JSON', fetchImpl: async () => new Response('<html>', { status: 200 }),
     reason: 'The store sent an unreadable permission list.' },
   { name: 'null body', fetchImpl: async () => Response.json(null),
@@ -36,8 +40,8 @@ test.each([
     reason: 'The store sent an unreadable permission list.' },
   { name: 'absent capabilities', fetchImpl: async () => Response.json({ id: 2 }),
     reason: "This store's WCPOS plugin does not report your permissions. Update the plugin to unlock this." },
-])('returns the exact unknown reason for $name', async ({ fetchImpl, reason }) => {
-  expect(await fetchCashierCapabilities(session, headers, fetchImpl)).toEqual({ known: false, reason });
+])('returns the exact unknown reason for $name', async ({ fetchImpl, reason, failure }) => {
+  expect(await fetchCashierCapabilities(session, headers, fetchImpl)).toStrictEqual({ known: false, reason, ...(failure && { failure }) });
 });
 
 test.each<CashierCapabilities>([
@@ -186,7 +190,7 @@ test.each<{ name: string; cashier: CashierCapabilities; reason: string | undefin
   { name: 'reports false, unread list', cashier: { known: false, reason: UNREAD, reports: false }, reason: undefined },
   { name: 'reports true, right held', cashier: { known: true, granted: [VIEW_REPORTS], reports: true }, reason: undefined },
   { name: 'reports true, right lacking', cashier: { known: true, granted: ['edit_users'], reports: true },
-    reason: 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access.' },
+    reason: 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access. Then press Refresh permissions in Store health > Database.' },
   { name: 'reports true, unread list', cashier: { known: false, reason: UNREAD, reports: true }, reason: `${UNREAD} Reload the app to try again.` },
   { name: 'a registry without reports, right held', cashier: { known: true, granted: [VIEW_REPORTS], registry: true }, reason: undefined },
   { name: 'reports true, only expected cash held', cashier: { known: true, granted: ['view_woocommerce_pos_expected_cash'], reports: true }, reason: REPORTS_DENIED },
