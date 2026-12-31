@@ -161,16 +161,21 @@ test("row 9: after a refusal the store's own list is no change", async () => {
   closedUnsaved();
 });
 
-test.each([
+test.each<[string, Partial<Customer>, string?]>([
   ['without the new one', { taxIds: [PIVA] }],
   ['with one that was not sent', { taxIds: [NEW_VAT, PIVA], unlistedTaxIds: [X] }],
-])('row 10: a store that answers %s is reported, and the dialog closes', async (_, answer) => {
+  ['with one of them twice', { taxIds: [NEW_VAT, PIVA, PIVA] }],
+  // The store counts the two spellings as one ID, so its answer is as long as the list sent.
+  ['with one that was not sent in place of a second spelling', { taxIds: [NEW_VAT, PIVA, X] }, 'DE 999999999'],
+])('row 10: a store that answers %s is reported, and the dialog closes', async (_, answer, spelling) => {
   const saved = { ...bare, ...answer };
   update.mockResolvedValue(saved);
   mount();
   type(0, 'DE999999999');
+  if (spelling) { add(); type(2, spelling); }
   save();
   await closed();
+  expect(update.mock.calls[0][1].taxIds).toEqual([NEW_VAT, PIVA, ...(spelling ? [{ ...NEW_VAT, value: spelling }] : [])]);
   const toast = within(screen.getByTestId('warning-toast'));
   expect(toast.getByText('Hal Holder saved')).toBeTruthy();
   expect(toast.getByText("The store holds other tax IDs than the ones here. Check them in the store's admin.")).toBeTruthy();
