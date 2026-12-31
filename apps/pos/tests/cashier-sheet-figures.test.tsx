@@ -98,6 +98,18 @@ test('drawerFigureText shows the expected cash while a session is open or counti
   expect(drawerFigureText({ enabled: true, session: { status: 'open' }, expected: {} }, money)).toBe('$0.00');
 });
 
+test('drawerFigureText gives a blind cashier the number of sales in place of the expected cash', () => {
+  const money = (m: number) => `$${(m / 100).toFixed(2)}`;
+  const open = { enabled: true, session: { status: 'open' }, expected: { cash: 10300 }, lastClosure: { number: 4 }, blind: true };
+  expect(drawerFigureText({ ...open, salesCount: 1 }, money)).toBe('1 sale');
+  expect(drawerFigureText({ ...open, salesCount: 3 }, money)).toBe('3 sales');
+  expect(drawerFigureText({ ...open, session: { status: 'counting' }, salesCount: 3 }, money)).toBe('3 sales');
+  expect(drawerFigureText(open, money)).toBe('0 sales');
+  expect(drawerFigureText({ ...open, blind: false, salesCount: 3 }, money)).toBe('$103.00');
+  expect(drawerFigureText({ ...open, session: null, salesCount: 3 }, money)).toBe('Register closed · last closure 4');
+  expect(drawerFigureText({ ...open, session: { status: 'conflict' }, salesCount: 3 }, money)).toBe('Open on another till');
+});
+
 test('drawerFigureText shows the last closure when the register is closed and nothing otherwise', () => {
   const money = (m: number) => `$${(m / 100).toFixed(2)}`;
   expect(drawerFigureText({ enabled: true, session: null, expected: {}, lastClosure: { number: 4 } }, money))

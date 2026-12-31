@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
 import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { canViewExpectedCash } from '../auth/capabilities';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
 import { NO_CATALOGUE, useCatalogue } from '../catalogue/catalogue-context';
@@ -105,8 +106,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const own = host && device?.host === host ? device : null;
   // The device's own register serves a store that offers no list, and a till whose catalogue could not start.
   // Capabilities that could not be read are undefined, which is not "no registers": the store is asked for its list.
-  const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error'
-    || (!!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register)));
+  const withoutRegisters = !!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register));
+  const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error' || withoutRegisters;
   const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
   const registers = list?.registers ?? NO_REGISTERS;
   const registerList = list?.state ?? (host && !own && failedHost === host ? 'unreachable' : 'loading');
@@ -245,6 +246,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const closeTime = boundRegister?.expectedCloseTime;
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
+  // A store without registers is never blind: its plugin (1.10.x) has no such permission, so nobody could be granted the
+  // figure. While the store cannot be read, a till on the device's own register counts as one at such a store.
+  const storeUnread = catalogueValue.status === 'error' || (!!catalogue && !catalogue.capabilities);
+  const blind = catalogueValue !== NO_CATALOGUE && !withoutRegisters
+    && !(storeUnread && !!own && boundRegisterId === own.id) && !canViewExpectedCash(catalogueValue.cashier);
   const hookResult = useRegisterSession({
     sessions: host, movements: collections?.cash_movements ?? null,
     closures: collections?.closures ?? null, orders, register: host, storeKey,
@@ -258,7 +264,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       resolveCashierName: id => cashierNameFor(deviceCashiers(session, cashiers), id),
     },
     // The business day a session opens with; an open one keeps its own.
-    timezone: libraryZone(zone), softwareVersion: SOFTWARE_VERSION, tenderInProgress,
+    timezone: libraryZone(zone), softwareVersion: SOFTWARE_VERSION, tenderInProgress, blind,
     // The store's local time; the library reads it on the device's clock.
     expectedCloseTime: closeTime && deviceTime(closeTime, zone, new Date()),
   });
