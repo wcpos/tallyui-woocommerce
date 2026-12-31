@@ -212,13 +212,21 @@ test.each(lists.flatMap(([kept, start]) => ([
   ['refused', () => new Response(null, { status: 403 })],
   ['failed', () => new Response(null, { status: 500 })],
   ['offline', () => { throw new TypeError('Failed to fetch'); }],
-  ['failed', () => Response.json({})],
+  // A failed list is replaced by this answer: the test below.
+  ...(kept ? [['failed', () => Response.json({})]] : []),
 ] as [string, () => Response][]).map(([kind, response]) => ({ kind, response, kept, start }))))(
   'R-5: a read by hand that ends $kind keeps the last list, known: $kept', async ({ kind, response, kept, start }) => {
     const { refresh, seen } = watched(start, readOf(response)());
     expect(await refresh()).toEqual({ kind, kept });
     expect(seen).toEqual([start]);
   });
+
+test('R-5b: a read by hand answered without permissions replaces a list that failed', async () => {
+  const { refresh, seen } = watched(now(FAILED), readOf(() => Response.json({}))());
+  expect(await refresh()).toEqual({ kind: 'failed', kept: false });
+  expect(seen).toStrictEqual([now(FAILED), now({ known: false, unreported: true,
+    reason: "This store's WCPOS plugin does not report your permissions. Update the plugin to unlock this." })]);
+});
 
 test('R-5: a read that throws is failed', async () => {
   expect(await watched(now(A)).refresh()).toEqual({ kind: 'failed', kept: true });
