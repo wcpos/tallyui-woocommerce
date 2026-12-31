@@ -42,7 +42,10 @@ export function useWedgeScanner(onScan: (code: string) => void, active: boolean,
     claim.current = token;
     const wedge$ = new Subject<ScanEvent>();
     const scans = merge(wedge$, hub.events$).pipe(dedupeScans(SCAN_DEDUP_WINDOW_MS, scanTimeOf)).subscribe(event => {
-      if (owners[owners.length - 1] === token) latestOnScan.current(event.code);
+      if (owners[owners.length - 1] !== token) return;
+      // The detector already dropped it for a keyboard scan; a second Escape would close what lies below the keypad.
+      if (event.source.kind !== 'wedge') dropKeypadEntry();
+      latestOnScan.current(event.code);
     });
     const detector = createWedgeDetector(code => {
       // Another scanner can claim the scans before the timer ends a scan without Enter.

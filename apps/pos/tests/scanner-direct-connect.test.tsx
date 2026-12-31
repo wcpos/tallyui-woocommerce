@@ -18,6 +18,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { AppScanHub } from '../lib/scan/app-scan-hub';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { dismissToast, getToasts } from '../lib/toast/toast';
+import { openLineQuantity } from './cart-line-helpers';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -208,4 +209,60 @@ test('a chooser closed by the cashier shows no error toast; a refused connect sh
     expect.objectContaining({ type: 'error', title: 'Couldn’t connect the scanner', description: 'Failed to open the device.' }),
   ]));
   expect(hid.requests).toBe(2);
+});
+
+/** The till at the split width with a listening device scanner and one Espresso in the cart. */
+async function deviceTill(also?: ReactNode) {
+  vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 1000, height: 800, scale: 1, fontScale: 1 });
+  const collection = await scannerProfiles();
+  await savedProfile(collection);
+  const device = fakeDevice();
+  render(withHub(collection, fakeHid(device, { granted: true }), <><SaleScreen {...tillProps} />{also}</>));
+  await waitFor(() => expect(device.listening()).toBe(true));
+  fireEvent.click(screen.getByText('Espresso'));
+  return device;
+}
+
+const quantities = () => Object.fromEntries(screen.getAllByLabelText(/^Edit quantity of /).map(line => [line.getAttribute('aria-label')!.slice('Edit quantity of '.length), line.textContent]));
+
+function typeSeven() {
+  expect(quantities()).toEqual({ Espresso: '1' });
+  openLineQuantity('Espresso');
+  fireEvent.click(screen.getByTestId('quantity-popover-keypad-key-7'));
+  expect(screen.getByTestId('quantity-popover-qty-value').textContent).toBe('7');
+}
+
+test.each([
+  { scan: 'another product', code: '2000000000039', expected: { Espresso: '1', 'Cold Brew': '1' } },
+  { scan: 'the same product', code: ESPRESSO, expected: { Espresso: '2' } },
+])('D-1: a device scan of $scan closes an open quantity keypad without saving what is typed in it (#1016)', async ({ code, expected }) => {
+  const device = await deviceTill();
+  typeSeven();
+  act(() => device.report(code));
+  expect(screen.queryByTestId('quantity-popover-keypad')).toBeNull();
+  expect(quantities()).toEqual(expected);
+});
+
+test('D-2: a device scan that another screen owns closes the keypad once, for its owner: the till sends nothing (#1016)', async () => {
+  const onScan = vi.fn();
+  const device = await deviceTill(<Claimer onScan={onScan} />);
+  const escapes = vi.fn();
+  const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') escapes(); };
+  // Before the keypad opens: it stops its Escape at the window.
+  window.addEventListener('keydown', listen, true);
+  typeSeven();
+  act(() => device.report('2000000000039'));
+  window.removeEventListener('keydown', listen, true);
+  expect(onScan.mock.calls).toEqual([['2000000000039']]);
+  expect(escapes).toHaveBeenCalledTimes(1);
+  expect(quantities()).toEqual({ Espresso: '1' });
+});
+
+test('D-3: a device scan with no keypad open leaves an open menu open (#1016)', async () => {
+  const device = await deviceTill();
+  fireEvent.click(screen.getByTestId('cart-add-menu'));
+  expect(screen.getByTestId('cart-add-menu-discount')).not.toBeNull();
+  act(() => device.report('2000000000039'));
+  expect(quantities()).toEqual({ Espresso: '1', 'Cold Brew': '1' });
+  expect(screen.getByTestId('cart-add-menu-discount')).not.toBeNull();
 });
