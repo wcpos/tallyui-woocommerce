@@ -20,7 +20,7 @@ afterEach(() => {
 
 const AUTO_PRINT = 'Automatically print receipt after checkout';
 
-function sheet(props: { orderId: string | null; autoPrint?: boolean }) {
+function sheet(props: { orderId: string | null; autoPrint?: boolean; onAttempted?: (orderId: string) => void; onAutoPrinted?: () => void }) {
   return <ReceiptPrintSheet {...props}><Text>Receipt body</Text></ReceiptPrintSheet>;
 }
 
@@ -126,6 +126,29 @@ test('a receipt closed while its auto print waits prints nothing and keeps its a
   await closeReport();
   expect(print).not.toHaveBeenCalled();
   render(sheet({ orderId, autoPrint: true }));
+  expect(print).toHaveBeenCalledTimes(1);
+});
+
+test('the sheet reports its attempt once the report document is gone, before it reports the print', async () => {
+  const orderId = crypto.randomUUID();
+  vi.spyOn(window, 'print').mockImplementation(() => {});
+  const onAttempted = vi.fn(), onAutoPrinted = vi.fn();
+  const closeReport = mountReport();
+  render(sheet({ orderId, autoPrint: true, onAttempted, onAutoPrinted }));
+  expect(onAttempted).not.toHaveBeenCalled();
+  await closeReport();
+  expect(onAttempted.mock.calls).toEqual([[orderId]]);
+  expect(onAttempted.mock.invocationCallOrder[0]).toBeLessThan(onAutoPrinted.mock.invocationCallOrder[0]);
+});
+
+test('a second mount for an order whose attempt is used reports it and does not print', () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  render(sheet({ orderId, autoPrint: true })).unmount();
+  const onAttempted = vi.fn(), onAutoPrinted = vi.fn();
+  render(sheet({ orderId, autoPrint: true, onAttempted, onAutoPrinted }));
+  expect(onAttempted.mock.calls).toEqual([[orderId]]);
+  expect(onAutoPrinted).not.toHaveBeenCalled();
   expect(print).toHaveBeenCalledTimes(1);
 });
 

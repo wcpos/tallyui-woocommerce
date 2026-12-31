@@ -25,8 +25,8 @@ export function paidMomentFigures(payments: readonly PosOrderPayment[]): PaidMom
 }
 
 // v2's PaidMoment (checkout/receipt-stage/receipt-stage.tsx): the tick, the headline, what paid, and whether the store has the sale.
-export function ReceiptPaidMoment({ posOrder, locale, onClose }: {
-  posOrder: Pick<PosOrder, 'payments' | 'currency' | 'syncStatus'>; locale?: string; onClose(): void;
+export function ReceiptPaidMoment({ posOrder, locale, held = false, onClose }: {
+  posOrder: Pick<PosOrder, 'payments' | 'currency' | 'syncStatus'>; locale?: string; held?: boolean; onClose(): void;
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const money = (minor: number) => formatMoney({ amount: minor, currency: posOrder.currency }, locale) ?? plainMoney({ amount: minor, currency: posOrder.currency });
@@ -43,7 +43,7 @@ export function ReceiptPaidMoment({ posOrder, locale, onClose }: {
     <View testID="checkout-paid" className="relative">
       {/* v2 lifts the X above the banner that follows it (receipt-stage.tsx:262, z-10), or the banner takes its click. */}
       <IconButton testID="receipt-close" accessibilityLabel="Close" variant="ghost" size="sm"
-        className="absolute top-2 right-2 z-10" onPress={onClose}><XIcon size={18} /></IconButton>
+        className="absolute top-2 right-2 z-10" disabled={held} onPress={onClose}><XIcon size={18} /></IconButton>
       <View testID="receipt-paid-banner" className="items-center gap-3 p-4">
         <View testID="receipt-paid-disc" dataSet={{ tone: awaiting ? 'warning' : 'ok' }}
           accessibilityLabel={awaiting ? 'Awaiting store' : 'Paid'}
