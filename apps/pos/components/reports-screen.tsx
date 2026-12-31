@@ -364,7 +364,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             room.today.rejectedCashMinor > 0 ? ` · ${money(room.today.rejectedCashMinor) ?? ''} cash taken` : ''}`}</Text>}
           {room.today.count === 0 && <Text>{preset === 'today' ? 'No sales yet today.' : 'No sales in this period.'}</Text>}
         </ReportsHero>}</ListErrorBoundary>
-        <ReportCards resetKey={figuresKey} period={room.today} linePeriod={tillPeriod} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
+        <ReportCards resetKey={figuresKey} period={room.today} linePeriod={tillPeriod} lineSource={storeOrders ? tillName : undefined} money={minor => money(minor) ?? ''} moneyWhole={moneyWhole} onOpenTable={setOpenTable} cashiers={reportCashierRows} products={products}
           categories={categories} brands={brands} allLeftOut={ordersView.rows.length > 0 && leftOutNow.size === ordersView.rows.length} refundsRead={!!storeOrders} />
         </ScrollView>
       </>}

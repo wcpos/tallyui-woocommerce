@@ -306,6 +306,41 @@ test('the Categories card reads an empty period', () => {
   expect(screen.queryByTestId('card-categories-unknown')).toBeNull();
 });
 
+const sources = () => screen.queryAllByTestId(/-source$/).map(line => [line.getAttribute('data-testid'), line.textContent]);
+
+test('with a line source and no sales, Top products and Categories name the till and say "on this till"', () => {
+  cards({ period: empty, lineSource: 'Front till' });
+  expect(sources()).toEqual([['card-products-source', 'Front till'], ['card-categories-source', 'Front till']]);
+  for (const id of ['products', 'categories']) expect(text(`card-${id}-empty`)).toBe('No sales on this till in this period');
+  // The other cards count the store, so their words stay.
+  for (const id of ['where-sold', 'cashiers']) expect(text(`card-${id}-empty`)).toBe('No sales in this period');
+});
+
+test('with a line source and sales, only Top products, Categories and Brands name the till, and no figure changes', () => {
+  const ids = ['orders', 'payments', 'where-sold', 'products', 'categories', 'brands', 'cashiers', 'taxes', 'refunds'];
+  const props = { products, categories, brands, refundsRead: true, linePeriod: { ...period, items: 9, totalMinor: 78820 } };
+  cards(props);
+  expect(sources()).toEqual([]);
+  const before = ids.map(id => text(`card-${id}`));
+  cleanup();
+  cards({ ...props, lineSource: 'Front till' });
+  const named = ['products', 'categories', 'brands'];
+  expect(sources()).toEqual(named.map(id => [`card-${id}-source`, 'Front till']));
+  expect(ids.map(id => text(`card-${id}`)!.replace('Front till', ''))).toEqual(before);
+  for (const id of named) {
+    expect(classesOf(`card-${id}-source`)).toEqual(expect.arrayContaining(['text-sm', 'text-muted-foreground']));
+    // Outside the button, whose name stays the card's.
+    expect(screen.getByTestId(`card-${id}-open`).contains(screen.getByTestId(`card-${id}-source`))).toBe(false);
+  }
+  expect(screen.getByRole('button', { name: 'Top products' })).toBe(screen.getByTestId('card-products-open'));
+});
+
+test('without a line source no card names a till, and the empty words stay', () => {
+  cards({ period: empty });
+  expect(sources()).toEqual([]);
+  for (const id of ['products', 'categories']) expect(text(`card-${id}-empty`)).toBe('No sales in this period');
+});
+
 test('the Cashiers card shows a donut row per cashier with their name, amount, share and orders', () => {
   const onOpenTable = cards({ cashiers: [{ id: '7', name: 'Alex' }, { id: '9', name: 'Sam' }] });
   expect(text('card-cashiers-figure')).toBe('2');
