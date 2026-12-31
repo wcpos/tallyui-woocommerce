@@ -313,7 +313,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
         {listing ? <CaptionRowInset><TableCount shown={shown.length} total={total} active={searching || more === 'loading'} onSync={retry} /></CaptionRowInset> : null}
         {adding ? <AddCustomerDialog source={source} defaultCountry={defaultCountry} onSavedLate={retry} onClose={() => { setAdding(false); retry(); }} /> : null}
         {/* Every save starts a new generation: the store may have moved the customer, and an answer on its way may hold the old values. */}
-        {editing && source?.update ? <EditCustomerDialog customer={editing} update={source.update} defaultCountry={defaultCountry}
+        {editing && source?.update ? <EditCustomerDialog customer={editing} get={source.get} update={source.update} defaultCountry={defaultCountry}
           onClose={() => setEditing(null)} onSaved={saved => { setResults(rows => rows.map(old => old.id === saved.id ? saved : old)); load(); }} /> : null}
       </> : <Text testID="customers-unavailable" className={`py-4 text-muted-foreground ${gutter}`}>Customers show once the store is connected.</Text>}
     </View>

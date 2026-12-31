@@ -636,6 +636,22 @@ test('opening a customer shows the fresh record', async () => {
   expect((within(dialog).getByPlaceholderText('First name') as HTMLInputElement).value).toBe('Fresh');
 });
 
+test('row 31: a changed tax ID reads the customer once more before the save', async () => {
+  stubMatchMedia({ ...FINE });
+  const holder: Customer = { ...gee, taxIds: [{ type: 'other', value: '77' }] };
+  const get = vi.fn<NonNullable<CustomerSource['get']>>().mockResolvedValue(holder);
+  const update = vi.fn<NonNullable<CustomerSource['update']>>().mockResolvedValue({ ...holder, taxIds: [{ type: 'other', value: '78' }] });
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([holder]), { get, update, canEditCustomers: true });
+  fireEvent.click(screen.getByTestId('customer-open-button'));
+  fireEvent.change(await screen.findByTestId('customer-tax-ids-0-value'), { target: { value: '78' } });
+  expect(get).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByTestId('customer-editor-save'));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(get.mock.calls).toEqual([['7'], ['7']]);
+  expect(get.mock.invocationCallOrder[1]).toBeLessThan(update.mock.invocationCallOrder[0]);
+  await waitFor(() => expect(screen.queryByTestId('edit-customer-dialog')).toBeNull());
+});
+
 test('a missing customer shows an error toast without opening the editor', async () => {
   stubMatchMedia({ ...FINE });
   const get = vi.fn<NonNullable<CustomerSource['get']>>().mockResolvedValue(null);

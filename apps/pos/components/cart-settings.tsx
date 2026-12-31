@@ -18,6 +18,7 @@ import type { CartSettings } from '../lib/sale/cart-settings';
 import { AutoPrintReceiptSetting } from './auto-print-setting';
 import { RECEIPT_SETTINGS_DEFAULTS, saveReceiptSettings } from '../lib/receipts/receipt-settings';
 import { DISCOUNTS_DENIED, type SellingCapabilities } from '../lib/auth/capabilities';
+import { toast } from '../lib/toast/toast';
 import { withRemovedToasts } from '../lib/toast/removed-from-cart-toast';
 import { SlideOver } from './slide-over';
 
@@ -258,8 +259,10 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
       {notice}
       {/* Sort a copy for display only: the order builder's lineItems keep the add order (receipts, parking, the order). */}
       <Cart {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
-        // The library cannot hide a line's Discount action, so without the permission its form shows the refusal.
-        sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED }), order: sortCartOrder(sale.order, settings.sortLines) }} />
+        // The library cannot hide a line's Discount action, so without the permission its form shows the refusal; nor a
+        // discount's remove control alone, so its press is refused too.
+        sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED,
+          removeDiscount: () => { toast({ type: 'warning', title: DISCOUNTS_DENIED }); } }), order: sortCartOrder(sale.order, settings.sortLines) }} />
       {note}
     </View>
     {!top && openOrdersStrip}
