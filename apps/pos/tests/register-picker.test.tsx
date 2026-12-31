@@ -724,8 +724,9 @@ test('R8: a binding that cannot be removed stays drawn, and an empty list then k
 });
 
 /** A closure of this till at register `at`: its session is closed and its row written; the close is finished once its
- *  reservation is applied. The register document is written by the library's own calls, in the order `writeClosure` makes them. */
-const seedClosure = async (id: string, at: string, sales = 0, refunds = 0, { applied = true, store_key }: { applied?: boolean; store_key?: string } = {}) => {
+ *  reservation is applied. The register document is written by the library's own calls, in the order `writeClosure` makes them.
+ *  `written: false` stops after the first of them: the closure has its number, but no row, and nothing is applied. */
+const seedClosure = async (id: string, at: string, sales = 0, refunds = 0, { applied = true, written = true, store_key }: { applied?: boolean; written?: boolean; store_key?: string } = {}) => {
   await seedSession(id, at, 'closed');
   await atRest(async ({ register_sessions, closures }, ownKey) => {
     const storeKey = store_key ?? ownKey;
@@ -737,6 +738,7 @@ const seedClosure = async (id: string, at: string, sales = 0, refunds = 0, { app
       unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test',
       breakdowns: {}, order_ids: [], movement_ids: [], print_count: 0,
     } as unknown as Closure);
+    if (!written) return;
     const { row } = (await readRegister(register_sessions))!.stores[storeKey].registers![at].closure_reservation!;
     await closures.insert({ ...row, order_ids: [], movement_ids: [] });
     if (applied) await advancePerpetual(register_sessions, storeKey, at, { salesMinor: sales, refundsMinor: refunds, closureId: id });
@@ -2101,6 +2103,56 @@ test('#872 W-13: a first pick at a till with no closure of its own takes the sto
   const app = start(lists(totalled(FRONT), BACK));
   fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
   await boundTo(app, FRONT.id);
+  expect(await figures(app)).toEqual([12, 5400, 250]);
+});
+
+test('#872 X-1: a closure with its number but no row yet counts once, before and after its close is finished', async () => {
+  await ownAtFront(FRONT.name, { written: false });
+  // Finishing needs the time the session closed.
+  await atRest(async ({ register_sessions }) => {
+    await (await register_sessions.findOne('own').exec())!.incrementalPatch({ closed_at_gmt: '2026-12-01T17:00:00Z', counted: { cash: 10000 } });
+  });
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
+  expect(await readFresh(app.collections.closures, { selector: {} })).toEqual([]);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+  fireEvent.click(await screen.findByTestId('register-column-finish-close-button'));
+  await waitFor(async () => expect((await countersOf(app, FRONT.id))?.closure_reservation?.applied).toBe(true));
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+  expect(await readFresh(app.collections.closures, { selector: {} })).toEqual([expect.objectContaining({ id: 'own', number: 4 })]);
+});
+
+test('#872 X-2: totals the list leaves out stand beside a closure with its number but no row yet', async () => {
+  await ownAtFront(FRONT.name, { written: false });
+  const app = start(lists(numbered(FRONT, 12), BACK), { registerTotals: async () => STORE_TOTALS });
+  await expectFigures(app, 12, 6400, 300);
+});
+
+test('#872 X-3: a closure written and applied just after the till read its closures still counts once', async () => {
+  await ownAtFront(FRONT.name, { written: false });
+  const slow = pending();
+  const app = start(slow.list);
+  // The session's snapshot reads the closures of this register too: it is through before the reads are held.
+  await screen.findByTestId('register-column-finish-close-button');
+  await waitFor(() => expect(slow.list).toHaveBeenCalledTimes(1));
+  await settle();
+  const closures = holdReads(app.collections.closures, selector => selector.includes(FRONT.id));
+  slow.answer(totalled(FRONT), BACK);
+  await waitFor(() => expect(closures.held).toHaveBeenCalledTimes(1));
+  const { row } = (await countersOf(app, FRONT.id))!.closure_reservation!;
+  await app.collections.closures.insert({ ...row, order_ids: [], movement_ids: [] });
+  await advancePerpetual(app.collections.register_sessions, ordersDatabaseName(loadSession()!), FRONT.id, { salesMinor: 1000, refundsMinor: 50, closureId: 'own' });
+  expect(await figures(app)).toEqual([4, 4000, 50]);
+  await act(async () => closures.release());
+  await listReady(app);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 X-4: a closure with its number but no row yet for another store is not counted', async () => {
+  await bindTo(FRONT);
+  await seedClosure('other-store', FRONT.id, 900, 90, { written: false, store_key: 'another-store' });
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
   expect(await figures(app)).toEqual([12, 5400, 250]);
 });
 
