@@ -23,10 +23,17 @@ function same(a: CashierCapabilities, b: CashierCapabilities): boolean {
     && a.granted.every(capability => b.granted.includes(capability));
 }
 
+/** The plugin's version could not be read: a version with the registry has the reports permission too. */
+const rightsUnread = (cashier: CashierCapabilities) => cashier.registry === true && cashier.reports === undefined;
+/** Something the start asks for could not be read, and the store may still answer it. */
+const incomplete = (cashier: CashierCapabilities) => (!cashier.known && !cashier.unreported) || rightsUnread(cashier);
+
 /** Reads the cashier's permissions again when an answer of the store calls for it, as v2: a new fingerprint in
- *  X-WCPOS-Permissions (WCPOS 2.1.0 or later), or a 403. A read that fails keeps the last list, unlike v2. */
-export function watchPermissions({ cashier, read, now = Date.now }: {
-  cashier: CashierCapabilities; read(): Promise<CashierCapabilities>; now?(): number;
+ *  X-WCPOS-Permissions (WCPOS 2.1.0 or later), or a 403. While the list or the plugin's rights are unread, any good
+ *  answer does. A read that fails keeps the last list, unlike v2. */
+export function watchPermissions({ cashier, read, readRights, now = Date.now }: {
+  cashier: CashierCapabilities; read(): Promise<CashierCapabilities>;
+  readRights(): Promise<{ registry: boolean; reports?: true }>; now?(): number;
 }): PermissionsRefresh & { cashier$: Observable<CashierCapabilities>; watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch; stop(): void } {
   const cashier$ = new BehaviorSubject(cashier);
   let held: string | undefined; // the fingerprint the list in cashier$ was read for
@@ -42,22 +49,29 @@ export function watchPermissions({ cashier, read, now = Date.now }: {
     if (!byHand && (failed || fingerprint === undefined) && startedAt !== undefined && at >= startedAt && at - startedAt < RETRY_AFTER_MS) return;
     startedAt = at;
     reading$.next(true);
-    const answer = await read().catch(() => undefined);
+    const [answer, rights] = await Promise.all([
+      read().catch(() => undefined),
+      fingerprint === undefined && rightsUnread(cashier$.value) ? readRights().catch(() => undefined) : undefined,
+    ]);
     reading$.next(false);
     failed = !answer?.known;
     if (stopped) return;
     if (!answer?.known) return { kind: answer?.failure ?? 'failed', kept: cashier$.value.known };
     // Only a plugin with the registry sends a fingerprint.
-    const reports = fingerprint !== undefined || cashier$.value.reports;
-    const next = { ...answer, registry: fingerprint !== undefined || cashier$.value.registry, ...(reports !== undefined && { reports }) };
+    const { registry, reports } = fingerprint !== undefined ? { registry: true, reports: true } : rights ?? cashier$.value;
+    const next = { ...answer, registry, ...(reports !== undefined && { reports }) };
     const changed = !same(cashier$.value, next);
     // Another list after a 403 is not the held fingerprint's: the next fingerprint is read, also when it is that one again.
     if (fingerprint !== undefined || changed) held = fingerprint;
     if (!changed) return { kind: 'unchanged' };
     const had = cashier$.value.known ? cashier$.value.granted : [];
+    const wasKnown = cashier$.value.known;
     cashier$.next(next);
     const missing = (from: readonly string[], names: readonly string[]) => names.filter(name => !from.includes(name)).length;
-    return { kind: 'updated', granted: missing(had, answer.granted), removed: missing(answer.granted, had) };
+    const granted = missing(had, answer.granted), removed = missing(answer.granted, had);
+    // Only the plugin's rights changed: the list is the same.
+    if (wasKnown && !granted && !removed) return { kind: 'unchanged' };
+    return { kind: 'updated', granted, removed };
   }
 
   return {
@@ -67,9 +81,10 @@ export function watchPermissions({ cashier, read, now = Date.now }: {
     watch: fetch => async (input, init) => {
       const response = await fetch(input, init);
       try {
-        const fingerprint = response.ok || response.status === 304 ? response.headers.get('X-WCPOS-Permissions') : null;
+        const good = response.ok || response.status === 304;
+        const fingerprint = good ? response.headers.get('X-WCPOS-Permissions') : null;
         if (fingerprint !== null && FINGERPRINT.test(fingerprint)) void signal(fingerprint);
-        else if (response.status === 403) void signal();
+        else if (response.status === 403 || (good && incomplete(cashier$.value))) void signal();
       } catch { /* the request is the caller's; watching it never fails it */ }
       return response;
     },

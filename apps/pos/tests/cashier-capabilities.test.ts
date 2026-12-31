@@ -39,9 +39,9 @@ test.each([
   { name: 'null capabilities', fetchImpl: async () => Response.json({ capabilities: null }),
     reason: 'The store sent an unreadable permission list.' },
   { name: 'absent capabilities', fetchImpl: async () => Response.json({ id: 2 }),
-    reason: "This store's WCPOS plugin does not report your permissions. Update the plugin to unlock this." },
-])('returns the exact unknown reason for $name', async ({ fetchImpl, reason, failure }) => {
-  expect(await fetchCashierCapabilities(session, headers, fetchImpl)).toStrictEqual({ known: false, reason, ...(failure && { failure }) });
+    reason: "This store's WCPOS plugin does not report your permissions. Update the plugin to unlock this.", unreported: true },
+])('returns the exact unknown reason for $name', async ({ fetchImpl, reason, failure, unreported }) => {
+  expect(await fetchCashierCapabilities(session, headers, fetchImpl)).toStrictEqual({ known: false, reason, ...(failure && { failure }), ...(unreported && { unreported }) });
 });
 
 test.each<CashierCapabilities>([

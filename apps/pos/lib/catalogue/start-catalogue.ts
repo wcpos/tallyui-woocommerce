@@ -125,7 +125,11 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
     fetchPluginRights(session, context.headers, options.fetchImpl),
   ]);
   const cashier: CashierCapabilities = { ...permissions, ...rights };
-  const permissionsWatch = watchPermissions({ cashier, read: () => fetchCashierCapabilities(session, context.headers, options.fetchImpl) });
+  const permissionsWatch = watchPermissions({
+    cashier,
+    read: () => fetchCashierCapabilities(session, context.headers, options.fetchImpl),
+    readRights: () => fetchPluginRights(session, context.headers, options.fetchImpl),
+  });
   context.fetch = permissionsWatch.watch(context.fetch!);
   let unanswered: StoreTimeoutError | undefined;
   const capabilities = await connector.capabilities?.({

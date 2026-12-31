@@ -23,7 +23,8 @@ const readOf = (response: () => Response) => () => fetchCashierCapabilities(sess
 function watched(cashier: CashierCapabilities, ...reads: (CashierCapabilities | Promise<CashierCapabilities>)[]) {
   let clock = 1_000;
   const read = vi.fn(async () => { const next = reads.shift(); if (!next) throw new Error('an unexpected read'); return next; });
-  const watcher = watchPermissions({ cashier, read, now: () => clock });
+  const readRights = vi.fn(async (): Promise<{ registry: boolean; reports?: true }> => { throw new Error('an unexpected read of the rights'); });
+  const watcher = watchPermissions({ cashier, read, readRights, now: () => clock });
   const seen: CashierCapabilities[] = [];
   watcher.cashier$.subscribe(value => seen.push(value));
   async function answer(status: number, fingerprint?: string) {
@@ -34,7 +35,7 @@ function watched(cashier: CashierCapabilities, ...reads: (CashierCapabilities | 
     await tick();
     return response;
   }
-  return { answer, read, seen, stop: watcher.stop, refresh: watcher.refresh, reading$: watcher.reading$, later: (ms: number) => { clock += ms; } };
+  return { answer, read, readRights, seen, stop: watcher.stop, refresh: watcher.refresh, reading$: watcher.reading$, later: (ms: number) => { clock += ms; } };
 }
 
 test('rows 1 to 3: a new fingerprint reads the list once, and the next one reads it again at once', async () => {
@@ -61,16 +62,17 @@ test('row 4: a 304 carries the fingerprint too', async () => {
   expect(seen).toEqual([now(A), now(B)]);
 });
 
-test('row 5: anything else is no signal, and a request that throws stays as it is', async () => {
-  const { answer, read, seen } = watched(now(A), B);
+test('row 5, W-10: anything else is no signal, and a request that throws stays as it is', async () => {
+  const { answer, read, readRights, seen } = watched(now(A), B);
   for (const header of ['', 'no fingerprint', F1.toUpperCase(), F1 + '0']) await answer(200, header);
   await answer(200);
+  await answer(304);
   await answer(500, F1);
   const lost = new TypeError('offline');
-  await expect(watchPermissions({ cashier: A, read }).watch(async () => { throw lost; })('https://shop.example')).rejects.toBe(lost);
+  await expect(watchPermissions({ cashier: A, read, readRights }).watch(async () => { throw lost; })('https://shop.example')).rejects.toBe(lost);
   // An answer the watcher cannot look at still reaches the caller.
   const odd = { ok: true, status: 200 } as Response;
-  expect(await watchPermissions({ cashier: A, read }).watch(async () => odd)('https://shop.example')).toBe(odd);
+  expect(await watchPermissions({ cashier: A, read, readRights }).watch(async () => odd)('https://shop.example')).toBe(odd);
   expect(read).not.toHaveBeenCalled();
   expect(seen).toEqual([now(A)]);
 });
@@ -262,4 +264,86 @@ test.each([['a list', B], ['a failure', FAILED]])('R-8: stopped during a read by
   expect(await refresh()).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(1);
   expect(seen).toEqual([now(A)]);
+});
+
+// #1008: what could not be read at the start is read again on the store's next good answer. UNREAD: /site failed.
+const UNREAD = { registry: true };
+
+test('W-1: a list that failed at the start is read on the next good answer, the rights that were read are not', async () => {
+  const { answer, read, readRights, seen } = watched(now(FAILED), B);
+  await answer(200);
+  expect(seen).toStrictEqual([now(FAILED), now(B)]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(readRights).not.toHaveBeenCalled();
+});
+
+test('W-2: a list that fails again waits 60 seconds', async () => {
+  const { answer, read, seen, later } = watched(now(FAILED), FAILED, B);
+  await answer(200);
+  await answer(200);
+  later(59_999);
+  await answer(200);
+  expect(read).toHaveBeenCalledTimes(1);
+  later(1);
+  await answer(200);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(seen).toStrictEqual([now(FAILED), now(B)]);
+});
+
+test('W-3: a plugin that reports no permissions is not asked again', async () => {
+  const { answer, read, readRights } = watched({ known: false, reason: 'no permissions', unreported: true, registry: false }, B);
+  await answer(200);
+  expect(read).not.toHaveBeenCalled();
+  expect(readRights).not.toHaveBeenCalled();
+});
+
+test.each<{ row: string; rights: { registry: boolean; reports?: true } }>([
+  { row: 'W-4', rights: { registry: false, reports: true } },
+  { row: 'W-5', rights: { registry: false } },
+])('$row: unread rights are read beside the list and taken as $rights, once', async ({ rights }) => {
+  const { answer, read, readRights, seen, later } = watched({ ...A, ...UNREAD }, A);
+  readRights.mockResolvedValueOnce(rights);
+  await answer(200);
+  later(60_000);
+  await answer(200);
+  expect(seen).toStrictEqual([{ ...A, ...UNREAD }, { ...A, ...rights }]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(readRights).toHaveBeenCalledTimes(1);
+});
+
+test('W-6: a fingerprint proves the rights, so they are not read', async () => {
+  const { answer, readRights, seen } = watched({ ...A, ...UNREAD }, A);
+  await answer(200, F1);
+  expect(seen).toStrictEqual([{ ...A, ...UNREAD }, now(A)]);
+  expect(readRights).not.toHaveBeenCalled();
+});
+
+test('W-7: rights that come without the list change nothing, and both are read again after 60 seconds', async () => {
+  const { answer, read, readRights, seen, later } = watched({ ...FAILED, ...UNREAD }, FAILED, B);
+  readRights.mockResolvedValue({ registry: false, reports: true });
+  await answer(200);
+  later(59_999);
+  await answer(200);
+  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([1, 1]);
+  expect(seen).toHaveLength(1);
+  later(1);
+  await answer(200);
+  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([2, 2]);
+  expect(seen).toStrictEqual([{ ...FAILED, ...UNREAD }, { ...B, registry: false, reports: true }]);
+});
+
+test('W-8: a list that comes without the rights is taken, and the rights are asked again after 60 seconds', async () => {
+  const { answer, read, readRights, seen, later } = watched({ ...FAILED, ...UNREAD }, B, B);
+  await answer(200);
+  expect(seen).toStrictEqual([{ ...FAILED, ...UNREAD }, { ...B, ...UNREAD }]);
+  later(60_000);
+  await answer(200);
+  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([2, 2]);
+});
+
+test('W-9: by hand the rights are read too, and the same list is unchanged', async () => {
+  const { refresh, readRights, seen } = watched({ ...A, ...UNREAD }, A);
+  readRights.mockResolvedValueOnce({ registry: false, reports: true });
+  expect(await refresh()).toEqual({ kind: 'unchanged' });
+  expect(seen).toStrictEqual([{ ...A, ...UNREAD }, { ...A, registry: false, reports: true }]);
 });
