@@ -24,9 +24,11 @@ export function isNeverStored(order: SyncState | undefined): boolean {
 }
 
 // v2 receipt-actions.tsx:24-38: "Save to store", disabled while it works; v2 hooks/use-sync-order.ts pushes the order again.
-export function ReceiptSyncOrder({ posOrder, onRequeue }: {
+export function ReceiptSyncOrder({ posOrder, onRequeue, storageRefuses }: {
   posOrder: Pick<PosOrder, 'id' | 'commandId' | 'updatedAt' | 'syncStatus' | 'serverRefs' | 'error' | 'currency' | 'storeOrderId' | 'storeSettlement'> | undefined;
   onRequeue(orderIds: string[]): Promise<number>;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
 }): JSX.Element | null {
   const guard = useRef(false);
   const fmt = useFormatStoreMoney();
@@ -50,7 +52,7 @@ export function ReceiptSyncOrder({ posOrder, onRequeue }: {
   }, [watching, posOrder, fmt]);
 
   async function press() {
-    if (guard.current || !posOrder) return;
+    if (guard.current || !posOrder || storageRefuses?.()) return;
     guard.current = true;
     setBusy(true);
     const { id, updatedAt } = posOrder;
