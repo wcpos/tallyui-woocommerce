@@ -24,13 +24,13 @@ function same(a: CashierCapabilities, b: CashierCapabilities): boolean {
 }
 
 /** The plugin's version could not be read: a version with the registry has the reports permission too. */
-const rightsUnread = (cashier: CashierCapabilities) => cashier.registry === true && cashier.reports === undefined;
+const rightsUnread = (cashier: Pick<CashierCapabilities, 'registry' | 'reports'>) => cashier.registry === true && cashier.reports === undefined;
 /** Something the start asks for could not be read, and the store may still answer it. */
 const incomplete = (cashier: CashierCapabilities) => (!cashier.known && !cashier.unreported) || rightsUnread(cashier);
 
 /** Reads the cashier's permissions again when an answer of the store calls for it, as v2: a new fingerprint in
  *  X-WCPOS-Permissions (WCPOS 2.1.0 or later), or a 403. While the list or the plugin's rights are unread, any good
- *  answer does. A read that fails keeps the last list, unlike v2. */
+ *  answer does. A read that fails keeps the last list, unlike v2, and what its other half did bring is taken. */
 export function watchPermissions({ cashier, read, readRights, now = Date.now }: {
   cashier: CashierCapabilities; read(): Promise<CashierCapabilities>;
   readRights(): Promise<{ registry: boolean; reports?: true }>; now?(): number;
@@ -56,7 +56,15 @@ export function watchPermissions({ cashier, read, readRights, now = Date.now }: 
     reading$.next(false);
     failed = !answer?.known;
     if (stopped) return;
-    if (!answer?.known) return { kind: answer?.failure ?? 'failed', kept: cashier$.value.known };
+    if (!answer?.known) {
+      const was = cashier$.value;
+      const brought = rights && !rightsUnread(rights) ? rights : undefined;
+      // "Reports no permissions" is an answer: it takes the place of a failure, never of a known list.
+      const list = answer?.unreported && !was.known && (!was.unreported || was.reason !== answer.reason) ? answer : was;
+      const { registry, reports } = brought ?? was;
+      if (brought || list !== was) cashier$.next({ ...list, registry, ...(reports !== undefined && { reports }) });
+      return { kind: answer?.failure ?? 'failed', kept: was.known };
+    }
     // Only a plugin with the registry sends a fingerprint.
     const { registry, reports } = fingerprint !== undefined ? { registry: true, reports: true } : rights ?? cashier$.value;
     const next = { ...answer, registry, ...(reports !== undefined && { reports }) };

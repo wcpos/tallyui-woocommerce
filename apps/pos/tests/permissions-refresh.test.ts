@@ -318,18 +318,18 @@ test('W-6: a fingerprint proves the rights, so they are not read', async () => {
   expect(readRights).not.toHaveBeenCalled();
 });
 
-test('W-7: rights that come without the list change nothing, and both are read again after 60 seconds', async () => {
+test('W-7: rights that come without the list are taken, and only the list is read again after 60 seconds', async () => {
   const { answer, read, readRights, seen, later } = watched({ ...FAILED, ...UNREAD }, FAILED, B);
   readRights.mockResolvedValue({ registry: false, reports: true });
   await answer(200);
   later(59_999);
   await answer(200);
   expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([1, 1]);
-  expect(seen).toHaveLength(1);
+  expect(seen).toStrictEqual([{ ...FAILED, ...UNREAD }, { ...FAILED, registry: false, reports: true }]);
   later(1);
   await answer(200);
-  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([2, 2]);
-  expect(seen).toStrictEqual([{ ...FAILED, ...UNREAD }, { ...B, registry: false, reports: true }]);
+  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual([2, 1]);
+  expect(seen.slice(2)).toStrictEqual([{ ...B, registry: false, reports: true }]);
 });
 
 test('W-8: a list that comes without the rights is taken, and the rights are asked again after 60 seconds', async () => {
@@ -346,4 +346,34 @@ test('W-9: by hand the rights are read too, and the same list is unchanged', asy
   readRights.mockResolvedValueOnce({ registry: false, reports: true });
   expect(await refresh()).toEqual({ kind: 'unchanged' });
   expect(seen).toStrictEqual([{ ...A, ...UNREAD }, { ...A, registry: false, reports: true }]);
+});
+
+// What one half of a read brought is kept when the other half failed.
+const UNREPORTED: CashierCapabilities = { known: false, reason: 'no permissions', unreported: true };
+const OFFLINE: CashierCapabilities = { known: false, reason: 'offline', failure: 'offline' };
+const OLDER = { registry: false }, NEWER = { registry: true, reports: true } as const;
+test.each<{ row: string; start: CashierCapabilities; list: CashierCapabilities; rights?: { registry: boolean; reports?: true };
+  after: CashierCapabilities[]; byHand?: unknown; reads: [number, number] }>([
+  { row: 'W-11: the rights beside a list the plugin does not report', start: { ...UNREPORTED, ...UNREAD }, list: UNREPORTED, rights: OLDER,
+    after: [{ ...UNREPORTED, ...OLDER }], reads: [1, 1] },
+  { row: 'W-12: "reports no permissions" after a failed list', start: { ...FAILED, ...OLDER }, list: UNREPORTED,
+    after: [{ ...UNREPORTED, ...OLDER }], reads: [1, 0] },
+  { row: 'W-13: the rights beside a list that fails again', start: { ...OFFLINE, ...UNREAD }, list: FAILED, rights: NEWER,
+    after: [{ ...OFFLINE, ...NEWER }], reads: [2, 1] },
+  { row: 'W-14: the rights, and never "reports no permissions" over a known list', start: { ...A, ...UNREAD }, list: UNREPORTED, rights: OLDER,
+    after: [{ ...A, ...OLDER }], reads: [1, 1] },
+  { row: 'W-15: the rights of a read by hand that ends offline', start: { ...A, ...UNREAD }, list: OFFLINE, rights: NEWER,
+    after: [{ ...A, ...NEWER }], byHand: { kind: 'offline', kept: true }, reads: [1, 1] },
+  { row: 'W-16: nothing, when neither half could be read', start: { ...FAILED, ...UNREAD }, list: FAILED, rights: UNREAD, after: [], reads: [2, 2] },
+])('$row', async ({ start, list: first, rights, after, byHand, reads }) => {
+  // A second read fails as the first did, so it emits nothing.
+  const { answer, read, readRights, refresh, seen, later } = watched(start, first, first);
+  if (rights) readRights.mockResolvedValue(rights);
+  if (byHand) expect(await refresh()).toEqual(byHand);
+  else await answer(200);
+  expect(seen).toStrictEqual([start, ...after]);
+  later(60_000);
+  await answer(200);
+  expect([read, readRights].map(({ mock }) => mock.calls.length)).toEqual(reads);
+  expect(seen).toHaveLength(1 + after.length);
 });
