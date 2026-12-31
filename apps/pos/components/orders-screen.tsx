@@ -151,7 +151,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     let active = true;
     void (async () => {
       let sale: PosOrder | undefined;
-      // A failed read counts as no sale here: the notice and the "not sent" lines are lost until the receipt is opened again.
+      // A failed read counts as no sale here: the notice and the "not sent" lines are lost until the page loads again (RxDB keeps the failed query).
       try { if (clientOrderId) sale = (await localOrders.findOne(clientOrderId).exec())?.toMutableJSON(); } catch { sale = undefined; }
       if (active) setEmailRow({ opened, id: sale ? sale.id : id, sale });
     })();
