@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import type { PosOrder } from '@tallyui/pos';
+import { RegisterSessionClosedError, RegisterSessionRequiredError, type PosOrder } from '@tallyui/pos';
 import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
 import { Portal } from '@tallyui/primitives';
 import { useSession } from '../lib/auth/session-context';
@@ -14,6 +14,8 @@ import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
 import { CountNotices, useUnsyncedSales } from './count-notices';
 import { PrintSheet } from './print-sheet';
+
+const MOVEMENT_NAMES = { paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale' };
 
 /** `inset` false drops the p-4 a settings group wants (the cart settings sheet's plain rows have none). */
 export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
@@ -99,10 +101,25 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
   };
   // v2 open-register-card.tsx:62-70: the toast follows the cashier's own open, once openSession resolves
   // (core.json register.register_open_toast); a reload's hydration never calls it, so it never toasts.
-  const withOpenToast = { ...register, actions: { ...register.actions, openSession: async (input: Parameters<typeof register.actions.openSession>[0]) => {
+  const withToasts = { ...register, actions: { ...register.actions, openSession: async (input: Parameters<typeof register.actions.openSession>[0]) => {
     const doc = await register.actions.openSession(input);
     toast({ title: `✓ Register open · float ${formatMoney({ amount: input.countedFloatMinor, currency }, locale) ?? ''}`, type: 'success' });
     return doc;
+  },
+  // v2 register-panel.tsx:778-797: a recorded movement is named with an Undo of that row; a blind cashier sees no amount.
+  recordMovement: async (input: Parameters<typeof register.actions.recordMovement>[0]) => {
+    const row = await register.actions.recordMovement(input);
+    const name = MOVEMENT_NAMES[input.type];
+    const amount = register.blind || input.type === 'no_sale' ? '' : ` ${formatMoney({ amount: input.amountMinor, currency }, locale) ?? ''}`;
+    const undo = () => register.actions.voidMovement(row.id).catch((error: unknown) => {
+      // These two errors' messages are codes, not sentences.
+      const notOpen = error instanceof RegisterSessionRequiredError || error instanceof RegisterSessionClosedError;
+      toast({ type: 'error', title: `${name} was not undone.`, description: notOpen
+        ? 'The register is being counted or is closed. During a count, press Back to selling, then undo it in the register panel.'
+        : error instanceof Error ? error.message : String(error) });
+    });
+    toast({ title: `${name}${amount}`, type: 'success', action: { label: 'Undo', onPress: () => { void undo(); } } });
+    return row;
   } } };
   return (
     <View className="flex-1" dataSet={showClosure || xReport ? { print: 'hide' } : undefined}>
@@ -113,17 +130,17 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
           register-panel.tsx:280-317, 615-660. */}
       {register.unbound && register.registerList === 'loading' ? <View testID="register-list-loading" className="gap-2 p-2">
         <Skeleton shape="row" /><Skeleton shape="row" /><Skeleton shape="row" />
-      </View> : <RegisterColumn register={withOpenToast} registerId={register.boundRegisterId}
+      </View> : <RegisterColumn register={withToasts} registerId={register.boundRegisterId}
         registers={(register.registers ?? []).map(({ id, name, currencyMismatch }) => ({ id, name, currencyMismatch }))} onPick={register.pickRegister}
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
         pickerSwitchHint
-        configuredFloatMinor={register.configuredFloatMinor} openCard={{ onChooseRegister: register.chooseAnotherRegister }}
+        configuredFloatMinor={register.configuredFloatMinor} openCard={{ keypad: true, onChooseRegister: register.chooseAnotherRegister }}
         currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
           // RegisterCount draws its box and gap for any element, also one that renders nothing.
           notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
         {children}
       </RegisterColumn>}
-      <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
+      <RegisterPanel register={withToasts} movementKeypad currency={currency} open={panelOpen} onOpenChange={setPanelOpen}
         registerName={register.registers?.length > 1 ? register.registerName ?? undefined : undefined}
         presentation="side" storeName={storeName} onPrintXReport={() => { setPrinted(false); setShowXReport(true); }}
         openedBy={opener ? { name: opener } : undefined} />
