@@ -55,6 +55,17 @@ test('taxes appear only with tax, use a label fallback and sum tax collected by 
   ], subtotal: { key: 'total', cells: ['Tax collected', '', '$0.40'] } });
 });
 
+test('two taxes of one percentage are two summary rows with their own keys, summed in Tax collected (#981)', () => {
+  const summary = salesSummary({ ...period, taxMinor: 700, taxRates: [
+    { ratePpm: 50000, code: 'CA-BC-PST-2', label: 'PST', netMinor: 4000, taxMinor: 200, grossMinor: 4200 },
+    { ratePpm: 50000, code: 'CA-GST-1', label: 'GST', netMinor: 10000, taxMinor: 500, grossMinor: 10500 },
+  ] }, fmt);
+  expect(summary.groups[2]).toEqual({ key: 'taxes', label: 'Taxes', rows: [
+    { key: '50000-CA-BC-PST-2', cells: ['PST', '', '$2.00'] },
+    { key: '50000-CA-GST-1', cells: ['GST', '', '$5.00'] },
+  ], subtotal: { key: 'total', cells: ['Tax collected', '', '$7.00'] } });
+});
+
 test('cashiers appear only when more than one sold, with names, counts and summed amounts', () => {
   expect(salesSummary(period, fmt).groups.some(group => group.key === 'cashiers')).toBe(false);
   const summary = salesSummary({ ...period, taxMinor: 30, byCashier: [

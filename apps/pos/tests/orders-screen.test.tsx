@@ -9,7 +9,9 @@ import type { OrderCreateEnvelope, StoreOrder, StoreOrderPage } from '@tallyui/c
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
+import { ORDERS_COLUMNS } from '../components/orders-table';
 import { SaleScreen } from '../components/sale-screen';
+import { areaColumnsKey } from '../lib/area-columns';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -1320,3 +1322,32 @@ test("the receipt of an open order shows the newer total its Sync brought", asyn
   expect(screen.getByTestId('receipt-order').textContent).toBe('Order 901');
   expect(screen.getByTestId('receipt-print-area').textContent).toContain('$7.50');
 });
+
+// The Receipt column (PARITY 143), off by default: it opens the row's receipt at once.
+const showReceiptColumn = () => localStorage.setItem(areaColumnsKey('orders'), JSON.stringify(ORDERS_COLUMNS.map(({ id }) => ({ id, visible: true }))));
+
+test("the Receipt column opens that store order's receipt without its sheet, and Back returns to the list", async () => {
+  showReceiptColumn();
+  const other: StoreOrder = { ...storeOrder, id: '902', reference: '902', totalMinor: 750 };
+  await setup(sendApplied, { list: async () => ({ orders: [storeOrder, other], hasMore: false }) }, false);
+  fireEvent.click(await screen.findByTestId('history-902-receipt-open'));
+  expect(screen.getByTestId('receipt-order').textContent).toBe('Order 902');
+  expect(screen.getByTestId('receipt-print-area').textContent).toContain('$7.50');
+  expect(screen.queryByTestId('order-modal-title')).toBeNull();
+  fireEvent.click(sheetBack());
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
+  expect(screen.queryByTestId('order-modal-title')).toBeNull();
+  expect(screen.getByTestId('history-row-902')).not.toBeNull();
+});
+
+test("the Receipt column opens a till sale's receipt once the store has it, not the order sheet", async () => {
+  showReceiptColumn();
+  await setup(sendApplied);
+  const reference = await payCash();
+  await vi.waitFor(() => expect(table().getByText(`${reference} · #305`)).not.toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  expect(screen.queryByTestId('receipt-order')).toBeNull();
+  fireEvent.click(screen.getByTestId(/^order-.*-receipt-open$/));
+  expect(screen.getByTestId('receipt-order').textContent).toBe(`Order ${reference} · #305`);
+  expect(screen.queryByTestId('order-modal-title')).toBeNull();
+}, 20_000);
