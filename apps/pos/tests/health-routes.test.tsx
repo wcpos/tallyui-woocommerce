@@ -145,9 +145,11 @@ test.each([400, 900])('signed out, /health goes to the sign-in page at width %i'
 
 test.each([400, 900])('/health waits for the stored session before it goes anywhere at width %i', width => {
   setWidth(width);
-  mocks.session = null;
   mocks.ready = false;
-  render(<HealthIndex />);
+  const { rerender } = render(<HealthIndex />);
+  expect(screen.queryByTestId('redirect')).toBeNull();
+  mocks.session = null;
+  rerender(<HealthIndex />);
   expect(screen.queryByTestId('redirect')).toBeNull();
 });
 

@@ -5,6 +5,7 @@ import {
   Combobox, ComboboxInput, ComboboxItem, ComboboxTrigger,
   Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Text,
 } from '@tallyui/components';
+import { useEscapeDismiss } from '@tallyui/primitives';
 import type { PickerGroupState } from '../lib/catalogue/variation-match';
 import { ChevronDownIcon, SELECT_FACE } from './select-chevron';
 
@@ -22,6 +23,8 @@ export function VariationSelect({ group, selected, onSelect }: {
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  // The list is drawn inline, so the library does not know it as a layer: Escape closes it before the popover round it.
+  useEscapeDismiss(open, () => setOpen(false), undefined, undefined, true);
   const off = (value: string) => group.counts[value] === 0;
   const value = selected ? { value: selected, label: selected } : undefined;
   const pick = (option: { value: string } | undefined) => { if (option && !off(option.value)) onSelect(option.value); };

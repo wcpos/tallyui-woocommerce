@@ -172,3 +172,33 @@ test('H-12 a run is wanted until its screen is left', async () => {
   unmount();
   expect(wanted()).toEqual([false, false]);
 });
+
+test('H-13 both tries fail, the second after the screen was left: nothing is said', async () => {
+  const { unmount } = mount(store());
+  await settle(() => runs[0].fail(new Error('first')));
+  unmount();
+  await settle(() => runs[1].fail(new Error('closed')));
+  expect([runs.length, warn.mock.calls]).toEqual([2, []]);
+});
+
+test('H-14 a run that ends after its store was left does not take the next store away', async () => {
+  const [first, second] = [store(), store()];
+  const { drawn, failed, rerender } = mount(first);
+  rerender({ orders: second });
+  await settle(() => runs[1].end());
+  expect(drawn.at(-1)).toBe(second);
+  await settle(() => runs[0].end());
+  expect(drawn.at(-1)).toBe(second);
+  expect(failed.at(-1)).toBe(false);
+});
+
+test('H-15 the limit of a store that was left does not take the next store away', async () => {
+  fakeTimers();
+  const [first, second] = [store(), store()];
+  const { drawn, failed, rerender } = mount(first);
+  rerender({ orders: second });
+  await settle(() => runs[1].end());
+  await pass(ORDER_STORE_OPEN_LIMIT_MS);
+  expect(drawn.at(-1)).toBe(second);
+  expect(failed).not.toContain(true);
+});

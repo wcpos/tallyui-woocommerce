@@ -14,11 +14,12 @@ import { SessionHoldBanner } from '../components/session-hold-banner';
 import { heldMinor } from '../components/tender-pane';
 import { Toaster } from '../components/toaster';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
-import { PENDING_KEY, saveSession } from '../lib/auth/session';
+import { loadSession, PENDING_KEY, saveCashiers, saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import { ordersDatabaseName } from '../lib/sale/order-store';
 import { cartLogger } from '../lib/sale/cart-log';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -1398,6 +1399,23 @@ test('#964 A-4 until the correction has ended no sale is put back and no draft i
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
   expect(await draftRows()).toEqual(before);
   await act(async () => { release(); });
+  expect(await askedOnReturn()).toEqual(cancelledFour);
+});
+
+test('#964 A-8 a void row of the held $4 is on the sale when the till comes back to its cashier from another one', async () => {
+  const page = await leaveWithFourHeld();
+  await editDraft(voidRowOnly);
+  const [me, mine] = [loadSession()!, orders().database];
+  saveCashiers({ [me.site.home]: [{ ...me, tokens: { ...me.tokens, user: { id: 3, uuid: 'sam', displayName: 'Sam' } } }] });
+  const switchTo = async (uuid: string, name: string) => {
+    await act(async () => { await signIn.switchCashier(uuid); });
+    await waitFor(() => expect(outbox.enabled && outbox.orders?.database.name).toBe(name));
+  };
+  await switchTo('sam', ordersDatabaseName({ ...me, tokens: { ...me.tokens, user: { ...me.tokens.user, id: 3 } } }));
+  await waitFor(() => expect(mine.closed).toBe(true));
+  await switchTo('cashier', mine.name);
+  await waitFor(() => expect(register.saleSession?.id).toBeTruthy());
+  page.show({ multiplePayments: true });
   expect(await askedOnReturn()).toEqual(cancelledFour);
 });
 

@@ -301,6 +301,8 @@ test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
   ['B-11 void row of its own session, clock before', [cardBefore], [voided(cardBefore)], { voids: [voidOf(external, inB)] }],
   ['B-12 of two paid out, the one taken again in that session stays', [bBefore, twoA], [bBefore, voided(twoA)],
     { payouts: [payout(cash), payout(two)], closures: [closed('a', 1)] }],
+  ['B-14 closed without a closure, payout in closure 2, clock before', [aBefore], [voided(aBefore)],
+    { payouts: [payout(cash)], sessions: [closedB, session('session-a', 'closed')], closures: [closed('b', 2, listed)] }],
 ])('#965 %s: the payment is voided', async (_row, payments, expected, seed) => {
   await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments))] }, sale(expected));
 });
@@ -320,6 +322,12 @@ test.each<[string, Leg, Omit<Seed, 'drafts'>]>([
     { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 10), closed('b', 9, listed)] }],
 ])('#965 %s: the draft is not written', async (_row, payment, seed) => {
   await expectUntouched({ sessions: [openB], ...seed, drafts: [row(sale([payment]))] });
+});
+
+test.each([['after', 'stays'], ['before', 'is voided']] as const)('#965 B-15 two live sessions have no order: with the clock %s the payment %s', async (clock, _result) => {
+  const seed = { drafts: [row(sale([clock === 'after' ? aAfter : aBefore]))], payouts: [payout(cash)], sessions: [openB, session('session-a', 'counting')] };
+  if (clock === 'after') await expectUntouched(seed);
+  else await expectCorrected(seed, sale([voided(aBefore)]));
 });
 
 /** An open store with a draft for each of `ids`, whose cash was cancelled after the store had opened. */

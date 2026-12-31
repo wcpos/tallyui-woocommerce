@@ -352,6 +352,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
   const storeCountry = catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
+  // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
+  const openCarts = sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length;
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
   const chordBusy = useRef(false);
   const runChord = (action: () => Promise<string | null>) => {
@@ -494,8 +496,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       storeName={props.storeName}
       register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
-      // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
-      openCarts={sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length}
+      openCarts={openCarts}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
         ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined, zone) } : undefined}
@@ -657,7 +658,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cart = (
     <View className="flex-1">
       <RegisterControls currency={currency} storeName={props.storeName} locale={props.locale} cartEmpty={cartEmpty}
-        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen}>{cartPane}</RegisterControls>
+        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen} openCarts={openCarts} orders={outboxOrders}>{cartPane}</RegisterControls>
       <KeyboardShortcutsSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} enabled={shortcuts} />
     </View>
   );

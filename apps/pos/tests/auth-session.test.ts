@@ -46,6 +46,39 @@ test('returns null for corrupt JSON', () => {
   expect(loadSession(storage)).toBeNull();
 });
 
+test.each<[string, unknown]>([
+  ['an empty object', {}], ['an array', []], ['a string', 'text'], ['a number', 5],
+  ['a session without its site', { ...session, site: undefined }],
+  ['a session without tokens', { ...session, tokens: undefined }],
+  ['a session without its user', { ...session, tokens: { ...session.tokens, user: undefined } }],
+  ['a session whose site.home is a number', { ...session, site: { ...session.site, home: 5 } }],
+  ['a session whose user is null', { ...session, tokens: { ...session.tokens, user: null } }],
+])('D-1: %s in storage is no session, and stays stored', (_name, value) => {
+  const storage = memoryStorage();
+  const text = JSON.stringify(value);
+  storage.setItem(SESSION_KEY, text);
+  expect(loadSession(storage)).toBeNull();
+  expect(storage.getItem(SESSION_KEY)).toBe(text);
+});
+
+test.each<[string, unknown]>([
+  ['without an access token', { ...session, tokens: { ...session.tokens, accessToken: undefined } }],
+  ['with an empty access token', { ...session, tokens: { ...session.tokens, accessToken: '' } }],
+  ['without a uuid', { ...session, tokens: { ...session.tokens, user: { ...session.tokens.user, uuid: undefined } } }],
+])('D-2: a stored session %s is kept', (_name, value) => {
+  const storage = memoryStorage();
+  storage.setItem(SESSION_KEY, JSON.stringify(value));
+  expect(loadSession(storage)).toEqual(JSON.parse(JSON.stringify(value)));
+});
+
+test('D-3: a stored session without its site and user leaves the app ready with nobody signed in', async () => {
+  localStorage.setItem(SESSION_KEY, '{}');
+  const { result } = renderHook(useSession, { wrapper });
+  await act(async () => {});
+  expect(result.current.ready).toBe(true);
+  expect(result.current.session).toBeNull();
+});
+
 test('handles throwing storage without throwing', () => {
   const fail = () => { throw new Error('Storage unavailable'); };
   const storage: Storage = { ...memoryStorage(), getItem: fail, setItem: fail, removeItem: fail };
