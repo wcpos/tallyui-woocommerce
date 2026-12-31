@@ -1,3 +1,4 @@
+import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { RxStorage } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -5,6 +6,7 @@ import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { cashReturnId } from '@tallyui/pos';
 import type { CashMovement, Closure, PosOrder, RegisterSession, TenderVoid } from '@tallyui/pos';
 import { openOrderStore } from '../lib/sale/order-store';
+import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { applyTenderVoids } from '../lib/sale/voided-drafts';
 
 const TAKEN = '2026-12-26T10:00:00.000Z';
@@ -318,4 +320,89 @@ test.each<[string, Leg, Omit<Seed, 'drafts'>]>([
     { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 10), closed('b', 9, listed)] }],
 ])('#965 %s: the draft is not written', async (_row, payment, seed) => {
   await expectUntouched({ sessions: [openB], ...seed, drafts: [row(sale([payment]))] });
+});
+
+/** An open store with a draft for each of `ids`, whose cash was cancelled after the store had opened. */
+async function openWith(ids: string[], storage: RxStorage<any, any> = getRxStorageMemory()) {
+  const store = await openOrderStore(newName(), storage);
+  const books = store.orders.database.collections as any;
+  const legs = ids.map(id => ({ ...cash, id: `p-${id}` }));
+  await books.drafts.bulkInsert(ids.map((id, i) => row({ ...sale([legs[i]]), id })));
+  await books.tender_voids.bulkInsert(ids.map((saleId, i) => voidOf(legs[i], { saleId })));
+  return { store, check: (wanted: () => boolean) => applyTenderVoids(books.drafts, books.tender_voids, store.orders, books, wanted),
+    /** Each draft's payments by status, and how often it was written. */
+    written: async () => Object.values(await draftRows(store)).map(({ data, _rev }) =>
+      [JSON.parse(data).payments.map((payment: Leg) => payment.status), parseInt(String(_rev), 10)]) };
+}
+
+test('#964 V-1 a check that is no longer wanted writes nothing and ends', async () => {
+  const { store, check, written } = await openWith(['a']);
+  try {
+    await check(() => false);
+    expect(await written()).toEqual([[['captured'], 1]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-2 a check left between two drafts corrects the first alone', async () => {
+  const { store, check, written } = await openWith(['a', 'b']);
+  try {
+    let asked = 0;
+    await check(() => ++asked === 1);
+    expect([asked, await written()]).toEqual([2, [[['voided'], 2], [['captured'], 1]]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-3 a check left while it waits for its last read writes nothing', async () => {
+  const { store, check, written } = await openWith(['a']);
+  try {
+    let [wanted, release] = [true, () => {}];
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const read = vi.spyOn(store.orders, 'find').mockImplementationOnce(() => ({ exec: () => gate.then(() => []) }) as any);
+    const ended = check(() => wanted);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    wanted = false;
+    release();
+    await ended;
+    expect(await written()).toEqual([[['captured'], 1]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-4 a patch still on its way when the screen was left lands before the next check hands the orders over', async () => {
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  // As in a browser's storage the writes keep their order: while the first is held, a later one waits behind it.
+  let [gate, release, sent, landed] = [Promise.resolve(), () => {}, 0, 0];
+  storage.createStorageInstance = async params => {
+    const instance = await create(params);
+    if (params.collectionName !== 'drafts') return instance;
+    const write = instance.bulkWrite.bind(instance);
+    instance.bulkWrite = async (rows, context) => {
+      sent++;
+      await gate;
+      const result = await write(rows, context);
+      landed += result.error.length ? 0 : 1;
+      return result;
+    };
+    return instance;
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { store, written } = await openWith(['a'], storage);
+  try {
+    [sent, landed] = [0, 0];
+    gate = new Promise<void>(resolve => { release = resolve; });
+    const first = renderHook(() => useCorrectedOrders(store.orders));
+    await waitFor(() => expect(sent).toBe(1));
+    first.unmount();
+    const landedWhenGiven: number[] = [];
+    const second = renderHook(() => {
+      const { orders } = useCorrectedOrders(store.orders);
+      if (orders) landedWhenGiven.push(landed);
+    });
+    await waitFor(() => expect(sent).toBe(2));
+    expect(landedWhenGiven).toEqual([]);
+    release();
+    await waitFor(() => expect(landedWhenGiven).toEqual([1]));
+    expect([await written(), sent, warn.mock.calls]).toEqual([[[['voided'], 2]], 2, []]);
+    second.unmount();
+  } finally { release(); await store.close(); }
 });

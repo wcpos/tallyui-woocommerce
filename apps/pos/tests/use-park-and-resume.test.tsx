@@ -70,7 +70,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
   /** Read by every render: change it, then `rerender`. */
-  till?: { storeOpening?: boolean; catalogueReady?: boolean };
+  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean };
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
@@ -85,7 +85,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeOpening: false, catalogueReady: true, ...ready, say });
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, ...ready, say });
     parkedRenders.push(till.parked);
     return { sale, setMarked, store, ...till };
   }, {
@@ -644,7 +644,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeOpening: false, catalogueReady, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeWait: undefined, catalogueReady, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
@@ -906,24 +906,24 @@ const STARTING = 'The till is still starting. Try again in a moment.';
 const STARTING_PARKED = 'The till is still starting. The sale is in Parked sales: resume it in a moment.';
 
 test('#964 P-1: while the order store is not there a parked sale is not taken up', async () => {
-  const { result, lines } = await setup([parkedSale], { till: { storeOpening: true } });
+  const { result, lines } = await setup([parkedSale], { till: { storeWait: 'opening' } });
   expect(await press(() => result.current.resume('parked'))()).toBe(STARTING);
   expect([lines(), await stored(), result.current.parked]).toEqual([[], [parkedSale], [parkedSale]]);
 });
 
 test('#964 P-2: while the order store is not there Undo of a void stores the sale in Parked sales', async () => {
-  const { result, lines } = await setup([], { till: { storeOpening: true } });
+  const { result, lines } = await setup([], { till: { storeWait: 'opening' } });
   expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(STARTING_PARKED);
   expect([lines(), await stored()]).toEqual([[], [parkedSale]]);
 });
 
 test('#964 P-3: a held sale waits for the order store, then comes back by itself', async () => {
   localStorage.setItem('held', 'parked');
-  const till = { storeOpening: true };
+  const till: { storeWait?: 'opening' | 'stuck' } = { storeWait: 'opening' };
   const { lines, rerender, say } = await setup([parkedSale], { heldCartKey: 'held', till });
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
   expect([lines(), await stored(), localStorage.getItem('held'), say.mock.calls]).toEqual([[], [parkedSale], 'parked', []]);
-  till.storeOpening = false;
+  till.storeWait = undefined;
   rerender();
   await waitFor(() => expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW));
   await waitFor(async () => expect(await stored()).toEqual([]));
@@ -931,7 +931,39 @@ test('#964 P-3: a held sale waits for the order store, then comes back by itself
 });
 
 test('#964 P-4: with the order store and the catalogue both not there the till is what waits', async () => {
-  const { result } = await setup([parkedSale], { till: { storeOpening: true, catalogueReady: false } });
+  const { result } = await setup([parkedSale], { till: { storeWait: 'opening', catalogueReady: false } });
   expect(await press(() => result.current.resume('parked'))()).toBe(STARTING);
   expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(STARTING_PARKED);
+});
+
+const STUCK = "This till can't open parked sales right now.";
+test.each([['an empty cart', ''], ['a line in the cart', ' The items in this cart will have to be added again.']])(
+  '#964 P-5: while the check of the drafts is stuck a parked sale is not taken up, with %s', async (_cart, tail) => {
+  const { result, lines, openLine } = await setup([parkedSale], { till: { storeWait: 'stuck' } });
+  if (tail) openLine();
+  expect(await press(() => result.current.resume('parked'))()).toBe(`${STUCK} Reload the page, then resume the sale.${tail}`);
+  expect([lines(), await stored(), result.current.parked]).toEqual([tail ? [['80', 1]] : [], [parkedSale], [parkedSale]]);
+});
+
+test('#964 P-6: while the check of the drafts is stuck Undo of a void stores the sale in Parked sales', async () => {
+  const { result, lines } = await setup([], { till: { storeWait: 'stuck' } });
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(`${STUCK} The sale is in Parked sales: reload the page, then resume it.`);
+  expect([lines(), await stored()]).toEqual([[], [parkedSale]]);
+});
+
+test('#964 P-7: a held sale waits while the store opens and while the check is stuck, then comes back by itself', async () => {
+  localStorage.setItem('held', 'parked');
+  const till: { storeWait?: 'opening' | 'stuck' } = { storeWait: 'opening' };
+  const page = await setup([parkedSale], { heldCartKey: 'held', till });
+  for (const wait of ['opening', 'stuck'] as const) {
+    till.storeWait = wait;
+    page.rerender();
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+    expect([wait, page.lines(), await stored(), localStorage.getItem('held'), page.say.mock.calls]).toEqual([wait, [], [parkedSale], 'parked', []]);
+  }
+  till.storeWait = undefined;
+  page.rerender();
+  await waitFor(() => expect(page.lines()).toEqual(ESPRESSO_AND_COLD_BREW));
+  await waitFor(async () => expect(await stored()).toEqual([]));
+  expect(localStorage.getItem('held')).toBeNull();
 });

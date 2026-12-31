@@ -57,10 +57,12 @@ async function paidOut(payment: Payment, saleId: string, books: Record<string, R
  * write failed. Runs when the store opens and when the sale screen mounts, before it reads the drafts; a payment the till journalled
  * but then kept (VOID_RECORDED_KEPT) follows its row too. settleEnteredPayment can take a payment again under the id that was cancelled:
  * the sessions tell. The clock still decides for a void row of the payment's own session, a session that is not known (no id, no
- * closure and not live) and two sessions of different registers or both live.
+ * closure and not live) and two sessions of different registers or both live. `wanted` is asked before each write: once it says no,
+ * nothing more is written.
  */
 export async function applyTenderVoids(
   drafts: RxCollection<{ id: string; data: string }>, tenderVoids: TenderVoidCollection, orders: RxCollection<PosOrder>, books: Record<string, RxCollection>,
+  wanted: () => boolean = () => true,
 ): Promise<void> {
   const open = (await drafts.find().exec()).flatMap(doc => {
     const draft = readDraft(doc.data);
@@ -80,6 +82,7 @@ export async function applyTenderVoids(
     const left = hits.filter(payment => !stored.some(order => holds(order, payment)));
     if (!left.length) continue;
     for (const payment of left) payment.status = 'voided';
+    if (!wanted()) return;
     await doc.patch({ data: JSON.stringify(draft) });
   }
 }

@@ -180,7 +180,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null);
   // Null while it waits, as while the store opens: useSale takes undefined for a till without one.
   const outboxOrders = corrected.orders ?? null;
-  const orderStore = !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed || corrected.failed ? 'failed' : 'opening';
+  // The store itself is open: only the check of its drafts is waited for, however late the opening ended.
+  const checking = outbox.enabled && !!outbox.orders && !outboxOrders;
+  const orderStore = !outbox.enabled || outboxOrders ? 'ready' : (checking ? corrected.failed : outbox.openFailed) ? 'failed' : 'opening';
   const discountCodes = useMemo(() => props.couponCollections && outboxOrders
     ? saleDiscountCodes({ ...props.couponCollections, orders: outboxOrders }) : undefined, [props.couponCollections, outboxOrders]);
   const capabilities: ServerCapabilities = props.capabilities ?? DEFAULT_CAPABILITIES;
@@ -280,7 +282,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
-    storeOpening: orderStore === 'opening', catalogueReady: props.status === 'ready', say: sayAtTill,
+    storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
   const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });

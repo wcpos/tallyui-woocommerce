@@ -13,6 +13,9 @@ import { applyTenderVoids } from './voided-drafts';
  * The limit of this: a last write of the page that was left can land after the correction has read. The store then refuses the
  * correction's patch as a conflict and the second try reads afresh. A write that lands after the correction has ended is not
  * corrected until the next return: the library does not export the promise to wait for.
+ *
+ * A run whose screen was left writes nothing more. A patch sent before the screen was left can still be on its way when the next
+ * check reads; that check's own patch is then refused as a conflict, and its second try reads the corrected draft.
  */
 export function useCorrectedOrders(opened: RxCollection<PosOrder> | null | undefined): { orders: RxCollection<PosOrder> | undefined; failed: boolean } {
   // With its store, not a flag: the first render with another store must not get what nobody corrected.
@@ -23,7 +26,7 @@ export function useCorrectedOrders(opened: RxCollection<PosOrder> | null | undef
     const limit = setTimeout(() => setRun({ of: opened, ended: false }), ORDER_STORE_OPEN_LIMIT_MS);
     const correct = async () => {
       const { collections } = opened.database;
-      await applyTenderVoids(collections.drafts, collections.tender_voids, opened, collections);
+      await applyTenderVoids(collections.drafts, collections.tender_voids, opened, collections, () => current);
     };
     void (async () => {
       try { await correct(); } catch {

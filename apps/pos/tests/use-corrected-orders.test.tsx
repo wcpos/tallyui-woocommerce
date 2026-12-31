@@ -11,11 +11,11 @@ vi.mock('../lib/sale/voided-drafts', () => ({ applyTenderVoids: vi.fn() }));
 const correct = vi.mocked(applyTenderVoids);
 let warn: ReturnType<typeof vi.spyOn>;
 /** The runs in order, each open until the test ends it. */
-let runs: Array<{ orders: unknown; end(): void; fail(error: Error): void }>;
+let runs: Array<{ orders: unknown; wanted?: () => boolean; end(): void; fail(error: Error): void }>;
 beforeEach(() => {
   runs = [];
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  correct.mockReset().mockImplementation((_drafts, _voids, orders) => new Promise<void>((end, fail) => { runs.push({ orders, end, fail }); }));
+  correct.mockReset().mockImplementation((_drafts, _voids, orders, _books, wanted) => new Promise<void>((end, fail) => { runs.push({ orders, wanted, end, fail }); }));
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -44,7 +44,7 @@ test('H-2 a run that fails is tried once more; then the store is there', async (
   const orders = store();
   const { drawn } = mount(orders);
   const { drafts, tender_voids: voids } = orders.database.collections;
-  expect(correct.mock.calls).toEqual([[drafts, voids, orders, orders.database.collections]]);
+  expect(correct.mock.calls).toEqual([[drafts, voids, orders, orders.database.collections, expect.any(Function)]]);
   await settle(() => runs[0].fail(new Error('conflict')));
   expect([runs.length, drawn.at(-1)]).toEqual([2, undefined]);
   await settle(() => runs[1].end());
@@ -161,4 +161,14 @@ test('H-11 the limit of a run that has ended changes nothing', async () => {
   await pass(ORDER_STORE_OPEN_LIMIT_MS);
   expect(drawn.at(-1)).toBe(orders);
   expect(failed).not.toContain(true);
+});
+
+test('H-12 a run is wanted until its screen is left', async () => {
+  const wanted = () => runs.map(run => run.wanted?.());
+  const { rerender, unmount } = mount(store());
+  expect(wanted()).toEqual([true]);
+  rerender({ orders: store() });
+  expect(wanted()).toEqual([false, true]);
+  unmount();
+  expect(wanted()).toEqual([false, false]);
 });
