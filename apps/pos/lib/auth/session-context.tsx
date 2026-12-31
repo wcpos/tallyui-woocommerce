@@ -227,7 +227,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     const target = saved();
     if (!target) throw new Error('No such cashier');
     const asked = ++leaveAsked.current;
-    // A failed renewal rejects even when overtaken: the page shows it beside its own store.
+    // A failed renewal rejects even when overtaken: the page shows it beside its own store, while that store is open.
     const next = { ...(await refreshSession(target)), signedInAt: Date.now() };
     // Overtaken by a later ask, or the cashier or their store was removed meanwhile (#757).
     if (gone.current || asked !== leaveAsked.current || !saved()) return false;
