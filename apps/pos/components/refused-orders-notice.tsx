@@ -5,7 +5,7 @@ import { Button, Text, orderReference } from '@tallyui/components';
 import { markAttentionHandled, type PosOrder } from '@tallyui/pos';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import { refusedReason, useRefusedOrders } from '../lib/orders/use-refused-orders';
-import { useTotalMismatchOrders } from '../lib/orders/use-total-mismatch-orders';
+import { totalChangedText, useTotalMismatchOrders } from '../lib/orders/use-total-mismatch-orders';
 
 const SHOWN = 3; // v2: the newest few, then a count, so the band never pushes the list off a till.
 /**
@@ -27,7 +27,7 @@ export function RefusedOrdersNotice({ orders, onOpen, onReview, className }: {
     {rows.slice(0, SHOWN).map(({ order, mismatch }) => (
       <View key={order.id} testID={`orders-attention-row-${order.id}`} className="flex-row items-center justify-between gap-2">
         <Text className="flex-1">{`${orderReference(order)} — ${mismatch
-          ? `The store recorded ${fmt({ amount: mismatch.serverMinor, currency: order.currency })} for this sale, but the till charged ${fmt({ amount: mismatch.expectedMinor, currency: order.currency })}.`
+          ? totalChangedText(mismatch, order.currency, fmt)
           : refusedReason(order, fmt)}`}</Text>
         <Button variant="ghost" size="sm" testID={`orders-attention-open-${order.id}`} onPress={() => onOpen(order)}><Text>Open order</Text></Button>
         {mismatch && orders && <Button variant="ghost" size="sm" testID={`orders-attention-handled-${order.id}`}

@@ -194,6 +194,14 @@ test('Zoom out stops at 10% and is then disabled', () => {
   expect(zoomIn().getAttribute('aria-disabled')).not.toBe('true');
 });
 
+test('what is above the paper scrolls with it, unscaled', () => {
+  render(<ReceiptZoom above={<Text testID="above">Notice</Text>}><Text>Receipt body</Text></ReceiptZoom>);
+  const above = screen.getByTestId('above');
+  expect(screen.getByTestId('receipt-preview-scroll-area').contains(above)).toBe(true);
+  expect(screen.getByTestId('receipt-preview-canvas').contains(above)).toBe(false);
+  expect(above.compareDocumentPosition(screen.getByTestId('receipt-preview-canvas-frame')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test('58 mm paper uses its own width', () => {
   render(<ReceiptZoom paperWidth="58mm"><Text>Receipt body</Text></ReceiptZoom>);
   expect(screen.getByTestId('receipt-preview-canvas').style.width).toBe('219px');
