@@ -71,7 +71,7 @@ function windowWidth(width: number) {
 }
 
 /** Mounts the till with one Espresso ($3.00) in the cart; `as` changes the cashier's permissions on the same till. */
-async function renderTill(cashier: CashierCapabilities) {
+async function renderTill(cashier: CashierCapabilities, { settings, capabilities } = { settings: wooSettings, capabilities: COUPONS }) {
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { outbox = useOutbox(); return null; }
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async () => ({ kind: 'results', results: [] }));
@@ -81,9 +81,9 @@ async function renderTill(cashier: CashierCapabilities) {
   const till = (current: CashierCapabilities) => <SessionProvider>
     <OutboxProvider transportFor={transportFor} storage={storage}>
       <Probe />
-      <SaleScreen storeSettings={wooSettings} connector={connector} currency={stores[0].currency} products={products}
+      <SaleScreen storeSettings={settings} connector={connector} currency={stores[0].currency} products={products}
         storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-        capabilities={COUPONS} couponCollections={couponCollections} customers={customers} cashier={current} />
+        capabilities={capabilities} couponCollections={couponCollections} customers={customers} cashier={current} />
       <PortalHost />
       <Toaster />
     </OutboxProvider>
@@ -473,4 +473,223 @@ test('Q-3: after the discount permission goes the price can still be typed, with
   fireEvent.click(screen.getByTestId('price-popover-keypad-key-2'));
   fireEvent.click(screen.getByTestId('price-popover-done'));
   await waitFor(() => expect(total().getByText('$2.00')).not.toBeNull());
+}, 20_000);
+
+// #1016 point 3: a charge's amount in the cart follows the price permission, every tax control the tax permission.
+const taxStore: { settings: StoreSettings; capabilities: ServerCapabilities } = {
+  settings: { ...wooSettings, taxRatesPpm: { default: 100000 }, taxClassSlugs: ['standard', 'zero-rate'],
+    taxRates: { standard: [{ id: 1, code: 'US-TAX-1', label: 'Tax', rate: '10.0000', priority: 1, compound: false, shipping: true }], 'zero-rate': [] } },
+  capabilities: { ...COUPONS, lineTax: { none: true, classes: true } },
+};
+const inclusiveStore = { ...taxStore, settings: { ...taxStore.settings, pricesIncludeTax: true } };
+type ChargeKind = 'fee' | 'shipping' | 'misc-product';
+type Form = ReturnType<typeof within>;
+const NAME_LABEL = { fee: 'Fee Name', shipping: 'Shipping Method Title', 'misc-product': 'Name' };
+const CHARGE_NAME = { fee: 'Bag', shipping: 'Delivery', 'misc-product': 'Gift wrap' };
+/** The tax controls each form draws, in order. Shipping takes the store's own class, a custom item the store's own price mode. */
+const TAX_CONTROLS = { fee: ['Amount Includes Tax', 'No tax', 'No class', 'Zero rate'], shipping: ['Amount Includes Tax', 'No tax'],
+  'misc-product': ['No tax', 'No class', 'Zero rate'] };
+
+const amountBox = (form: Form) => form.getByLabelText('Amount') as HTMLInputElement;
+const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
+const pressButton = (form: Form, name: string) => fireEvent.click(form.getByRole('button', { name }));
+
+/** Opens the + menu's form and fills in the charge: $5.00, or 10 %. */
+function fillCharge(kind: ChargeKind, percent = false): Form {
+  openAddMenuItem(kind);
+  const form = within(screen.getByTestId('charge-form'));
+  expect(amountBox(form).readOnly).toBe(false);
+  type(form.getByLabelText(NAME_LABEL[kind]), CHARGE_NAME[kind]);
+  if (percent) pressButton(form, '%');
+  type(amountBox(form), percent ? '10' : '5.00');
+  return form;
+}
+
+function addCharge(kind: ChargeKind, percent = false) {
+  pressButton(fillCharge(kind, percent), 'Add to Cart');
+  expect(screen.queryByTestId('charge-form')).toBeNull();
+}
+
+/** Opens the edit form of the one fee or shipping charge in the cart. */
+function editCharge(kind: 'fee' | 'shipping'): Form {
+  const row = within(screen.getByTestId(`cart-${kind}-0`));
+  fireEvent.click(row.getByTestId('cart-line-total'));
+  fireEvent.click(row.getByTestId('cart-line-edit'));
+  return within(row.getByTestId('charge-form'));
+}
+
+/** The form's tax controls; fails unless it draws exactly `names`. */
+function taxControls(form: Form, names: string[]): HTMLElement[] {
+  const classes = form.queryByRole('group', { name: 'Tax class' });
+  const drawn = [...form.queryAllByRole('switch'), ...(classes ? within(classes).getAllByRole('button') : [])];
+  expect(drawn.map(control => control.getAttribute('aria-label') ?? control.textContent)).toEqual(names);
+  return drawn;
+}
+
+/** Every tax control is disabled, and a press on each changes nothing. */
+function expectTaxLocked(form: Form, names: string[]) {
+  const states = () => taxControls(form, names).map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'));
+  const before = states();
+  for (const control of taxControls(form, names)) {
+    expect(control.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(control);
+  }
+  expect(states()).toEqual(before);
+}
+
+// Every total starts from Espresso, 3.00 + 10 % = 3.30; the $5.00 charge is 5.00 + 10 % = 5.50, so 8.80 together.
+test.each([['L-1', 'fee'], ['L-2', 'shipping']] as const)(
+  '%s: without the price permission the amount of a %s in the cart is locked, its name is not', async (_, kind) => {
+    await renderTill(without('prices'), taxStore);
+    addCharge(kind);
+    const form = editCharge(kind);
+    expect(amountBox(form).readOnly).toBe(true);
+    type(amountBox(form), '7.00');
+    expect(amountBox(form).value).toBe('5.00');
+    type(form.getByLabelText(NAME_LABEL[kind]), 'Renamed');
+    pressButton(form, 'Save');
+    expect(screen.queryByTestId('charge-form')).toBeNull();
+    expect(within(screen.getByTestId(`cart-${kind}-0`)).getByText('Renamed')).not.toBeNull();
+    expect(total().getByText('$8.80')).not.toBeNull();
+  }, 20_000);
+
+// 3.30 + 7.00 + 10 % = 3.30 + 7.70 = 11.00.
+test.each([['L-3', 'fee'], ['L-4', 'shipping']] as const)(
+  '%s: with every permission the amount of a %s in the cart changes', async (_, kind) => {
+    await renderTill(EVERYTHING, taxStore);
+    addCharge(kind);
+    const form = editCharge(kind);
+    expect(amountBox(form).readOnly).toBe(false);
+    type(amountBox(form), '7.00');
+    pressButton(form, 'Save');
+    expect(total().getByText('$11.00')).not.toBeNull();
+  }, 20_000);
+
+test.each([['L-5', 'fee'], ['L-6', 'shipping'], ['L-7', 'misc-product']] as const)(
+  '%s: without the price permission a new %s still takes a typed amount', async (_, kind) => {
+    await renderTill(without('prices'), taxStore);
+    addCharge(kind);
+    expect(screen.getByText(CHARGE_NAME[kind])).not.toBeNull();
+    expect(total().getByText('$8.80')).not.toBeNull();
+  }, 20_000);
+
+test.each([
+  ['L-8', 'fee', taxStore, '$8.80', '$0.80'], // 3.30 + 5.50; tax 0.30 + 0.50
+  ['L-9', 'fee', inclusiveStore, '$8.00', '$0.72'], // 3.00 + 5.00; the tax inside, rounded per item: 0.27 + 0.45
+  ['L-10', 'shipping', taxStore, '$8.80', '$0.80'], // as L-8: the store's rate applies to shipping
+  ['L-11', 'misc-product', taxStore, '$8.80', '$0.80'], // as L-8
+] as const)('%s: without the tax permission a new %s has locked tax controls and the store\'s own tax', async (_, kind, store, sum, tax) => {
+  await renderTill(without('taxes'), store);
+  const form = fillCharge(kind);
+  expectTaxLocked(form, TAX_CONTROLS[kind]);
+  pressButton(form, 'Add to Cart');
+  expect(total().getByText(sum)).not.toBeNull();
+  expect(screen.getByTestId('cart-total-tax-0').textContent).toContain(tax);
+}, 20_000);
+
+test.each([
+  ['L-12', 'fee', false, '$11.00'], // 3.30 + 7.70
+  ['L-13', 'shipping', false, '$11.00'], // as L-12
+  ['L-14', 'fee', true, '$10.30'], // 3.30 + 7.00 untaxed
+] as const)('%s: without the tax permission a %s in the cart (No tax: %s) takes a new amount and keeps its tax', async (_, kind, noTax, sum) => {
+  const till = await renderTill(EVERYTHING, taxStore);
+  const added = fillCharge(kind);
+  if (noTax) fireEvent.click(added.getByRole('switch', { name: 'No tax' }));
+  pressButton(added, 'Add to Cart');
+  till.as(without('taxes'));
+  const form = editCharge(kind);
+  expect(form.getByRole('switch', { name: 'No tax' }).getAttribute('aria-checked')).toBe(String(noTax));
+  expectTaxLocked(form, TAX_CONTROLS[kind]);
+  expect(amountBox(form).readOnly).toBe(false);
+  type(amountBox(form), '7.00');
+  pressButton(form, 'Save');
+  expect(total().getByText(sum)).not.toBeNull();
+}, 20_000);
+
+// 10 % of 3.00 = 0.30, taxed 0.33: 3.30 + 0.33 = 3.63. At two Espressos 6.60 + 0.66 = 7.26.
+test('L-15: without the price permission the percent of a fee and its unit are locked, and a rename keeps them', async () => {
+  await renderTill(without('prices'), taxStore);
+  addCharge('fee', true);
+  const form = editCharge('fee');
+  expect(amountBox(form).readOnly).toBe(true);
+  type(amountBox(form), '20');
+  for (const unit of ['$', '%']) {
+    expect(form.getByRole('button', { name: unit }).getAttribute('aria-disabled')).toBe('true');
+  }
+  pressButton(form, '$');
+  expect(form.getByRole('button', { name: '%' }).getAttribute('aria-pressed')).toBe('true');
+  expect(amountBox(form).value).toBe('10');
+  type(form.getByLabelText('Fee Name'), 'Renamed');
+  pressButton(form, 'Save');
+  expect(within(screen.getByTestId('cart-fee-0')).getByText('Renamed')).not.toBeNull();
+  expect(total().getByText('$3.63')).not.toBeNull();
+  setLineQuantity('Espresso', 2);
+  await waitFor(() => expect(total().getByText('$7.26')).not.toBeNull());
+}, 20_000);
+
+test('L-16: without the tax permission a new percentage fee is a taxed 10 % of the cart', async () => {
+  await renderTill(without('taxes'), taxStore);
+  addCharge('fee', true);
+  expect(total().getByText('$3.63')).not.toBeNull(); // as L-15
+}, 20_000);
+
+test('L-17: an amount typed before the price permission went is not applied', async () => {
+  const till = await renderTill(EVERYTHING, taxStore);
+  addCharge('fee');
+  const form = editCharge('fee');
+  type(amountBox(form), '9.00');
+  expect(amountBox(form).value).toBe('9.00');
+  till.as(without('prices'));
+  pressButton(form, 'Save');
+  expect(screen.queryByTestId('charge-form')).toBeNull();
+  expect(total().getByText('$8.80')).not.toBeNull();
+}, 20_000);
+
+test('L-18: No tax set before the tax permission went is not applied', async () => {
+  const till = await renderTill(EVERYTHING, taxStore);
+  const form = fillCharge('fee');
+  fireEvent.click(form.getByRole('switch', { name: 'No tax' }));
+  expect(form.getByRole('switch', { name: 'No tax' }).getAttribute('aria-checked')).toBe('true');
+  till.as(without('taxes'));
+  pressButton(form, 'Add to Cart');
+  expect(total().getByText('$8.80')).not.toBeNull();
+}, 20_000);
+
+test('L-19: an older plugin, which has neither permission, locks nothing', async () => {
+  await renderTill({ known: true, registry: false, granted: [] }, taxStore);
+  addCharge('fee');
+  const edit = editCharge('fee');
+  type(amountBox(edit), '7.00');
+  pressButton(edit, 'Save');
+  expect(total().getByText('$11.00')).not.toBeNull(); // as L-3
+  // One more $5.00 fee for each control; a press that did nothing would add 5.00 + 10 % = 5.50.
+  // The states are in the order of TAX_CONTROLS.fee; "No class" is pressed until another class is.
+  for (const [name, states, sum] of [
+    ['Amount Includes Tax', ['true', 'false', 'true', 'false'], '$16.00'], // 11.00 + 5.00 with its tax inside; else 16.50
+    ['Zero rate', ['false', 'false', 'false', 'true'], '$21.00'], // 16.00 + 5.00 + 0 %; else 21.50
+    ['No tax', ['false', 'true', 'true', 'false'], '$26.00'], // 21.00 + 5.00 untaxed; else 26.50
+  ] as const) {
+    const form = fillCharge('fee');
+    const controls = () => taxControls(form, TAX_CONTROLS.fee);
+    const shown = () => controls().map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'));
+    for (const control of controls()) expect(control.getAttribute('aria-disabled')).not.toBe('true');
+    expect(shown()).toEqual(['false', 'false', 'true', 'false']);
+    fireEvent.click(controls()[TAX_CONTROLS.fee.indexOf(name)]);
+    expect(shown()).toEqual(states);
+    pressButton(form, 'Add to Cart');
+    expect(total().getByText(sum)).not.toBeNull();
+  }
+}, 20_000);
+
+test('L-20: an unread permission list locks the amount and the tax of a fee in the cart', async () => {
+  const till = await renderTill(EVERYTHING, taxStore);
+  addCharge('fee');
+  till.as({ known: false, reason: 'Could not read your permissions from the store.', registry: true });
+  const form = editCharge('fee');
+  expect(amountBox(form).readOnly).toBe(true);
+  type(amountBox(form), '7.00');
+  expectTaxLocked(form, TAX_CONTROLS.fee);
+  pressButton(form, 'Save');
+  expect(screen.queryByTestId('charge-form')).toBeNull();
+  expect(total().getByText('$8.80')).not.toBeNull();
 }, 20_000);

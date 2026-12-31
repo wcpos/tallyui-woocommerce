@@ -253,7 +253,7 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
         <CartAddMenu sale={sale} taxClasses={cartProps.taxClasses} coupons={coupons} couponsOffered={couponsOffered}
           shippingMethods={cartProps.shippingMethods}
           customers={customers} createCustomersBlockedReason={createCustomersBlockedReason} chords={chords && !listOpen}
-          canApplyDiscounts={canApplyDiscounts} canAddCustomLines={selling?.canAddCustomLines} />
+          canApplyDiscounts={canApplyDiscounts} canAddCustomLines={selling?.canAddCustomLines} canEditTaxes={selling?.canEditTaxes} />
         <CartSettingsDialog position={position} onPositionChange={onPositionChange} settings={settings} onSettingsChange={setSettings} />
       </View>
       {notice}
@@ -261,6 +261,7 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
       {/* Keyed by the discount permission: the library's price editor keeps a picked quick discount after its keys are
           gone, so a change of that permission mounts the cart anew and closes the editor unwritten (#988). */}
       <Cart key={canApplyDiscounts ? 'discounts' : 'no-discounts'} {...cartProps} canEditPrice={selling?.canEditPrices ?? cartProps.canEditPrice ?? true} quickDiscounts={canApplyDiscounts ? settings.quickDiscounts : []} columns={settings.columns}
+        canEditChargeAmount={selling?.canEditPrices ?? true} canEditTax={selling?.canEditTaxes ?? true}
         // The library cannot hide a line's Discount action, so without the permission its form shows the refusal; nor a
         // discount's remove control alone, so its press is refused too.
         sale={{ ...sale, ...withRemovedToasts(sale), ...(canApplyDiscounts ? {} : { applyDiscount: () => DISCOUNTS_DENIED,
