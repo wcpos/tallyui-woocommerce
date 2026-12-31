@@ -86,3 +86,55 @@ test('a tax-exclusive line adds its tax; an inclusive line\'s net already holds 
     ], unknownLines: 0, totalLines: 2,
   });
 });
+
+const branded = [
+  { id: 1, categories: [{ id: 10, name: 'Coffee' }], brands: [{ id: 51, name: 'Acme' }, { id: 52, name: 'Zeta' }] },
+  { id: 2, categories: [{ id: 20, name: 'Bakery' }], brands: [{ id: 52, name: 'Zeta' }] },
+  { id: 3, categories: [{ id: 10, name: 'Coffee' }], brands: [] },
+];
+const brandedOrders: PosOrder[] = [{ ...base, id: 'A', totalMinor: 2150, payments: [], syncStatus: 'applied', lines: [
+  { id: 'a1', productId: '99', name: 'Missing', sku: '', quantity: 1, unitPriceMinor: 200, discountMinor: 0, netMinor: 200, taxLines: [] },
+  { id: 'a2', productId: '1', name: 'A', sku: '', quantity: 2, unitPriceMinor: 250, discountMinor: 0, netMinor: 500, taxLines: [] },
+  { id: 'a3', productId: '3', name: 'C', sku: '', quantity: 1, unitPriceMinor: 400, discountMinor: 0, netMinor: 400, taxLines: [] },
+  { id: 'a4', productId: '2', name: 'B', sku: '', quantity: 3, unitPriceMinor: 350, discountMinor: 0, netMinor: 1050, taxLines: [] },
+] }];
+
+test('by brand, a line goes under its product\'s first brand, No brand or Unknown product, largest amount first', () => {
+  expect(categoryFigures(brandedOrders, branded, { currency: 'USD', range, group: 'brands' })).toEqual({
+    parts: [
+      { key: '52', label: 'Zeta', amountMinor: 1050, quantity: 3 },
+      { key: '51', label: 'Acme', amountMinor: 500, quantity: 2 },
+      { key: 'nobrand', label: 'No brand', amountMinor: 400, quantity: 1 },
+      { key: 'unknown', label: 'Unknown product', amountMinor: 200, quantity: 1 },
+    ], unknownLines: 1, totalLines: 4,
+  });
+});
+
+test('a brand reads as the shop owner typed it, not as HTML', () => {
+  const catalogue = [{ id: 1, brands: [{ id: 51, name: 'Black &amp; Decker' }] }];
+  expect(categoryFigures(brandedOrders, catalogue, { currency: 'USD', range, group: 'brands' }).parts.find(row => row.key === '51')?.label)
+    .toBe('Black & Decker');
+});
+
+test('by brand, the sales of every day in the period add up and one outside it is not counted', () => {
+  const on = (day: number): PosOrder => ({ ...brandedOrders[0], id: `day-${day}`, createdAt: new Date(2026, 9, day, 9, 15).toISOString() });
+  const days = { from: '2026-10-05', to: '2026-10-06' };
+  expect(categoryFigures([on(4), on(5), on(6)], branded, { currency: 'USD', range: days, group: 'brands' })).toEqual({
+    parts: [
+      { key: '52', label: 'Zeta', amountMinor: 2100, quantity: 6 },
+      { key: '51', label: 'Acme', amountMinor: 1000, quantity: 4 },
+      { key: 'nobrand', label: 'No brand', amountMinor: 800, quantity: 2 },
+      { key: 'unknown', label: 'Unknown product', amountMinor: 400, quantity: 2 },
+    ], unknownLines: 2, totalLines: 8,
+  });
+});
+
+test('with no group given, products that carry brands are still counted by category', () => {
+  expect(categoryFigures(brandedOrders, branded, { currency: 'USD', range })).toEqual({
+    parts: [
+      { key: '20', label: 'Bakery', amountMinor: 1050, quantity: 3 },
+      { key: '10', label: 'Coffee', amountMinor: 900, quantity: 3 },
+      { key: 'unknown', label: 'Unknown product', amountMinor: 200, quantity: 1 },
+    ], unknownLines: 1, totalLines: 4,
+  });
+});
