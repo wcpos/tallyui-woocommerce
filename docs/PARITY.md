@@ -75,7 +75,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 4 | Store pick (multi-store) | auth store select | W/lib/catalogue/store-info.ts:97 | MISSING | behaviour | M | `const [store] = await response.json()`: always the first store, no picker. Sites with several Pro stores are not supported yet: orders do not say which store they were sold in, so WCPOS taxes them at the site's base address and they are missing from every store's reports (TallyUI/tallyui#3339; read in the code of plugin 2.0.11, not yet seen on a store). Sites with one store are not affected |
 | 5 | User sheet: sales today, in the drawer, hand the till to, sign out | core/pos/cart/user-sheet.tsx | W/components/cashier-sheet.tsx | MATCH | – | – | |
 | 6 | User sheet: switch store, desktop app, open-carts count | user-sheet.tsx | cashier-sheet.tsx:189,207 | PARTIAL | behaviour | M | The sheet shows each cashier's open-carts count. Switch store and desktop app are still missing. |
-| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Selling gates done (prices, discounts, coupons, custom lines, void); refund, reopen, order status, reassign, stock, cash, drawer, expected-cash and tax-field gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
+| 7 | Capability gating by WordPress caps | core hooks | W (createBlockedReason) | PARTIAL | behaviour | M | Gates done for selling (prices, discounts, coupons, custom lines, void, taxes), reopen, order status, stock and other cashiers' sales; the list is read again while the cashier is signed in; refund, reassign, cash, drawer and expected-cash gates missing; a line's Discount action is refused, not hidden, and a quick discount already applied can still be removed, until TallyUI can hide them |
 | 8 | About dialog | core/components/drawer-content/version.tsx | W/components/about-dialog.tsx | PARTIAL | look | S | No licence status or release-notes link (WCPOS product facts) |
 
 ### Shell and layouts
@@ -184,7 +184,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 88 | Save the open order to the server | order-sheet save-to-server | none | MISSING | behaviour | M | Carts are local until checkout |
 | 89 | Park and resume: open-order tabs | cart/tabs.tsx, open-orders-list.tsx | W/components/open-order-tabs.tsx, parked-carts | PARTIAL | behaviour | M | Tabs, ages, new order are there; local to this device, no server pos-open orders |
 | 90 | Void with Undo | use-void-order | W use-void-sale.ts | MATCH | – | – | |
-| 91 | Totals-changed banner | cart/totals-changed-banner.tsx | – | UNVISITED | – | – | |
+| 91 | Totals-changed banner | cart/totals-changed-banner.tsx | W/components/receipt-totals-notice.tsx | PARTIAL | money | S | On the receipt instead of the cart, because this till sends a sale when it is paid: the store took the sale at another total (WCPOS 1.10.x) or refused it over the total (2.x). From three such sales on it points to the store's settings. It names the two totals only (v2 also tax, discount and shipping), links to no docs page and has no warning about unreadable calculation inputs |
 | 92 | Cart header, customer pill, add menu | cart-header.tsx | W cart-add-menu.tsx:77 | MATCH | – | – | Look not checkable from code |
 | 93 | Pay button and its states | cart/buttons/pay.tsx | L CartFoot | PARTIAL | behaviour | S | With no outbox the tender reads "Taking payment arrives in the next update" (sale-screen.tsx:393) |
 | 94 | Currency and decimal formatting on the sale | – | W/lib/money/store-money.ts | UNVISITED | – | – | |
@@ -265,7 +265,7 @@ v2 has all of these on `origin/main`; they are not TallyUI-only.
 | # | Row | v2 file | TallyUI file | State | Kind | Size | What differs |
 |---|---|---|---|---|---|---|---|
 | 142 | Orders are on the device | core/orders/index.tsx (local collection) | W/components/orders-screen.tsx | PARTIAL | behaviour | L | Fetched online a page at a time; offline shows only this device's unsent sales |
-| 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Nine columns; no billing, shipping, note, modified or completed date (the connector does not carry them), register or receipt |
+| 143 | Order columns | 17 cells, initial-settings.json | W/components/orders-table.tsx | PARTIAL | look | M | Fifteen of v2's seventeen columns, with its defaults; no register column (ADR-090) and no menu at the end of a row: an order opens with the arrow at the end of its row, or with Enter |
 | 144 | Sort by column | 9 sortable fields | W/components/orders-table.tsx; W/lib/orders/order-days.ts | MATCH | behaviour | M | The six columns v2 sorts by; the store itself can repeat or skip orders by total and customer, the list then says so |
 | 145 | Day headings, row keyboard | orders/index.tsx | orders-table.tsx | MATCH | – | – | |
 | 146 | Paging and "Showing N of M" | data-table/footer.tsx | W table-surface.tsx | MATCH | – | – | |

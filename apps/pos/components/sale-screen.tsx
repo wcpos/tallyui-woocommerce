@@ -35,6 +35,7 @@ import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
+import { useNoHeldEnter } from '../lib/sale/use-no-held-enter';
 import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
@@ -81,6 +82,7 @@ import { ReceiptTemplateRow } from './receipt-template-row';
 import { ReceiptPaidMoment } from './receipt-paid-moment';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
+import { ReceiptTotalsNotice } from './receipt-totals-notice';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
@@ -269,6 +271,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2 checkout-column.tsx:32-34: Escape is the tender's own Back; in the cancel view the cashier picks Keep or Cancel.
   useCheckoutBack(() => leaveCheckout(sale, outbox.enabled && props.multiplePayments === true, requestCancel),
     { enabled: sale.stage.kind === 'tender' && !cancelling });
+  useNoHeldEnter(sale.stage.kind === 'tender');
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
   const parkedDrafts = useParkedDrafts(draftCollection);
   const parkedStore = useParkedCarts(parkedCarts);
@@ -593,7 +596,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {/* v2's Template row sits above the paper, outside the zoom and the print (receipt-body.tsx:84-98). */}
           {storeHtml !== null && storeTemplates.status === 'ready' && shownTemplate ? <ReceiptTemplateRow
             templates={storeTemplates.templates} selectedId={shownTemplate.id} onSelect={id => setTemplatePick({ orderId, id })} /> : null}
-          <ReceiptZoom paperWidth={paperWidth}>
+          <ReceiptZoom paperWidth={paperWidth} above={<ReceiptTotalsNotice order={receiptOrder} orders={outboxOrders} />}>
           <ReceiptPrintSheet orderId={orderId} paperWidth={paperWidth} autoPrint={receiptSettings.autoPrint} printAgain={storeHtml === null}
             ready={storeTemplates.status !== 'loading' && (storeHtml === null || frameLoaded === orderId)}
             onAutoPrinted={receiptSettings.autoShow ? undefined : sale.newSale}>

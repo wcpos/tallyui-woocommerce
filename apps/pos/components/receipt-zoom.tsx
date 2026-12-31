@@ -10,9 +10,10 @@ const CANVAS_PAD_PX = 12;
 const FIT_INSET_PX = CANVAS_PAD_PX * 2 + 2;
 
 /** v2's receipt preview: a paper-size canvas that fits the pane's width, with Zoom in / Zoom out. Screen only:
- * it wraps the print area from outside, where the receipt print CSS resets its scale and hides its controls. */
-export function ReceiptZoom({ children, paperWidth = RECEIPT_PAPER_WIDTH, testID = 'receipt-preview' }: {
-  children: ReactNode; paperWidth?: ReceiptPaperWidth; testID?: string;
+ * it wraps the print area from outside, where the receipt print CSS resets its scale and hides its controls.
+ * `above` scrolls with the paper, unscaled and never printed: beside the preview it would take a small screen's paper away. */
+export function ReceiptZoom({ children, above, paperWidth = RECEIPT_PAPER_WIDTH, testID = 'receipt-preview' }: {
+  children: ReactNode; above?: ReactNode; paperWidth?: ReceiptPaperWidth; testID?: string;
 }): JSX.Element {
   const paper = PAPER_DIMENSIONS[paperWidth];
   const [availWidth, setAvailWidth] = useState(0);
@@ -43,6 +44,7 @@ export function ReceiptZoom({ children, paperWidth = RECEIPT_PAPER_WIDTH, testID
         </Pressable>
       </View>
       <ScrollView testID={`${testID}-scroll-area`} className="min-h-0 flex-1" contentContainerStyle={{ padding: CANVAS_PAD_PX }}>
+        {above}
         <ScrollView horizontal contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
           <View testID={`${testID}-canvas-frame`} className="overflow-hidden bg-card shadow-sm"
             style={{ width: paper.width * scale, height: (contentHeight ?? paper.height) * scale }}>

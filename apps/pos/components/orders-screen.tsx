@@ -32,6 +32,7 @@ import { ReceiptEmail } from './receipt-email';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
+import { ReceiptTotalsNotice } from './receipt-totals-notice';
 import { isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -251,10 +252,14 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     setOpened({ data: buildReceiptDataFromPosOrder(row, config), config, posOrder: row });
   }
 
+  function openStoreReceipt(order: StoreOrder) {
+    const config: ReceiptConfig = { storeName, cashier: cashierName };
+    setOpened({ data: buildReceiptDataFromStoreOrder(order, config), config, storeOrder: order });
+  }
+
   function leave(action: 'close' | 'receipt', confirmed = false) {
     if (unsaved.length && !confirmed) return setAsking(action);
-    const config: ReceiptConfig = { storeName, cashier: cashierName };
-    if (action === 'receipt' && viewing) setOpened({ data: buildReceiptDataFromStoreOrder(viewing, config), config, storeOrder: viewing });
+    if (action === 'receipt' && viewing) openStoreReceipt(viewing);
     else setViewing(null);
   }
 
@@ -313,7 +318,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
           ? <View className="min-h-0 flex-1 px-4 pb-4">{opened.storeOrder && <NotPaidLine order={opened.storeOrder} />}
             {buyer.note && <Text testID="receipt-buyer-note" className="pb-2 text-sm text-warning-text">{buyer.note}</Text>}
             {/* The order's own currency: the store's format only when it is the store's (a USD order on a EUR store reads $12.50). */}
-            <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
+            <StoreMoneyFor currency={opened.data.currency}><ReceiptZoom
+              above={<ReceiptTotalsNotice order={liveOpened ?? behind?.sale} orders={localOrders} />}><ReceiptPrintSheet orderId={opened.posOrder?.id ?? opened.data.header.orderNumber}>
             {/* The live copy: a sale that reaches the store while its receipt is open loses the line. */}
             <ReceiptStoreLine posOrder={liveOpened} />
             <Receipt receipt={receipt!} posOrder={opened.posOrder} newSale={() => setOpened(null)} doneLabel="Back"
@@ -352,6 +358,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
                 // The Cashier chip names the cashier from its options.
                 if (id !== cashierId) setPicked(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
               } : undefined}
+              onReceipt={row => { if (row.kind === 'store') openStoreReceipt(row.order); else open(row.order); }}
               onOpen={row => { if (row.kind === 'store') setViewing(row.order); else open(row.order); }} />}</ListErrorBoundary>
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => leave('receipt')} onClose={() => leave('close')}

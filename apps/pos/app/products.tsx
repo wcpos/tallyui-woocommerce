@@ -15,10 +15,10 @@ export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-scr
 
 export default function Products() {
   const { session, ready } = useSession();
-  const { catalogue, products, error } = useCatalogue();
+  const { catalogue, cashier, products, error } = useCatalogue();
   const store = useTillStoreSettingsState();
   const router = useRouter();
-  const stock = useStockEdit(catalogue, session);
+  const stock = useStockEdit(catalogue, session, cashier);
   // The till's tax settings (sale-screen.tsx's TaxProvider props) for the Price cell's tax line, gated on calcTaxes as
   // v2's PriceWithTax is (price-with-tax.tsx:43).
   const settings = store.state === 'ready' ? store.settings : undefined;
