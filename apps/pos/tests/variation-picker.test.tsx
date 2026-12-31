@@ -249,3 +249,18 @@ test('unavailable values are disabled in the select and the combobox', () => {
   fireEvent.click(screen.getByTestId('variation-option-Red'));
   expect(screen.getByTestId('variation-combobox-Colour').textContent).toBe('Select an option');
 });
+
+// #867. The picker stands in the catalogue's place, with no level round it, so an Escape past the list does nothing.
+test('Escape in the open variation list closes only the list; the picker and its picks stay', () => {
+  open([manyShirt]);
+  pick('S');
+  fireEvent.click(screen.getByTestId('variation-combobox-Colour'));
+  screen.getByTestId('variation-combobox-search').focus();
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(screen.queryByTestId('variation-combobox-search')).toBeNull();
+  expect(screen.getByTestId('variation-picker')).not.toBeNull();
+  expect(screen.getByTestId('variant-option-Size-S').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(screen.getByTestId('variation-combobox-Colour'), { key: 'Escape' });
+  expect(screen.getByTestId('variation-picker')).not.toBeNull();
+  expect(cartTabCount()).toBe('New');
+});
