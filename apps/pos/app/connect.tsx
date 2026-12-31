@@ -17,6 +17,6 @@ export default function Connect() {
   return <ConnectForm startSignIn={startSignIn} signInError={error}
     saved={savedSites.length > 0 ? fold => <SavedSites {...fold} sites={savedSites}
       // Not replace: a till still mounted under the signed-out page would get a second one on top of it (#750).
-      onOpenPos={async (home, uuid) => { await signInSaved(home, uuid); router.dismissTo('/catalogue'); }}
+      onOpenPos={async (home, uuid) => { if (await signInSaved(home, uuid)) router.dismissTo('/catalogue'); }}
       onSignInAt={startSignInAt} onRemoveUser={removeSaved} onRemoveSite={removeSavedSite} /> : undefined} />;
 }

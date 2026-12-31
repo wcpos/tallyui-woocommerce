@@ -217,6 +217,19 @@ test('the Connect button keeps spinning while the page leaves for the sign-in', 
   expect(screen.getByTestId('connect-store-button').contains(screen.getByTestId('connect-store-spinner'))).toBe(true);
 });
 
+test('C-1: a sign-in that a later ask overtook frees the form without an error', async () => {
+  const startSignIn = vi.fn<StartSignIn>().mockResolvedValue(false);
+  render(<ConnectForm startSignIn={startSignIn} />);
+  fireEvent.change(screen.getByTestId('store-url-input'), { target: { value: 'shop.example' } });
+  await act(async () => { fireEvent.click(screen.getByTestId('connect-store-button')); });
+  expect(startSignIn).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('connect-store-spinner')).toBeNull();
+  expect(screen.queryByTestId('connect-progress')).toBeNull();
+  expect(screen.queryByTestId('connect-error-message')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId('connect-store-button')); });
+  expect(startSignIn).toHaveBeenCalledTimes(2);
+});
+
 // v2 url-input.tsx:69-71: `text-bad text-sm` (the app's text-destructive).
 test('the error line is small red text', () => {
   render(<ConnectForm startSignIn={vi.fn()} signInError="state_mismatch" />);
