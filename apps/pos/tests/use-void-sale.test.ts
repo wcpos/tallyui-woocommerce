@@ -90,3 +90,11 @@ test('Void is offered only for a cart with lines and no live payment', () => {
     expect(result.current.offered).toBe(offered);
   }
 });
+
+test.each([true, false])('G-12: Void with the local database stopped (%s) voids nothing; otherwise it voids as before', stopped => {
+  const sale = openSale('open');
+  const { result } = renderHook(() => useVoidSale(sale as never, { resumeCart: vi.fn(), say: vi.fn(), storageRefuses: () => stopped }));
+  act(() => result.current.voidSale());
+  expect(sale.newSale).toHaveBeenCalledTimes(stopped ? 0 : 1);
+  expect(getToasts().map(item => item.title)).toEqual(stopped ? [] : ['Order removed']);
+});

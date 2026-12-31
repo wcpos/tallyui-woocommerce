@@ -251,7 +251,7 @@ test.each(['switchCashier', 'signInSaved'] as const)('%s writes nothing when its
   const before = stored();
   const answer = ask === 'switchCashier' ? result.current.switchCashier(b.tokens.user.uuid) : result.current.signInSaved(home, b.tokens.user.uuid);
   cleanup();
-  await act(async () => { renewals[0](); await answer; });
+  await act(async () => { renewals[0](); expect(await answer).toBe(ask === 'switchCashier' ? null : false); });
   expect(renewals).toHaveLength(1);
   expect(stored()).toEqual(before);
   expect(handler).not.toHaveBeenCalled();
@@ -776,6 +776,49 @@ test.each(['startReauth', 'startAddCashier'] as const)('S-7: %s with nobody sign
   expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
   expect(assign).not.toHaveBeenCalled();
   expect(pending()).toBeNull();
+});
+
+test('S-8: an address lookup that answers after the page has gone goes nowhere', async () => {
+  const { signIn, found, assign, pending, onStage } = await waitingLookup();
+  const stored = () => [SESSION_KEY, CASHIERS_KEY].map(key => localStorage.getItem(key));
+  const before = stored();
+  const lookup = signIn();
+  cleanup();
+  await act(async () => { found(); expect(await lookup).toBe(false); });
+  expect(onStage).toHaveBeenCalledWith('checking-wcpos');
+  expect(onStage).not.toHaveBeenCalledWith('saving');
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+  expect(stored()).toEqual(before);
+});
+
+// Connect also opens over a signed-in cashier, with ?error= after a failed login.
+// That a switch and Another account count as later asks too: 'of two switches the later one counts' and 'a switch asked for before Another account' above.
+test('S-9: signing in again ends a waiting Open POS, and the cashier stays', async () => {
+  const { result, renewals, state } = await waitingSwitches();
+  const assign = vi.fn();
+  vi.stubGlobal('window', new Proxy(window, {
+    get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
+  }));
+  const before = state();
+  expect(before.session).toEqual(a);
+  const answer = result.current.signInSaved(home, b.tokens.user.uuid);
+  await act(async () => { expect(await result.current.startReauth()).toBeNull(); });
+  const left = sessionStorage.getItem(PENDING_KEY);
+  expect(JSON.parse(left!)).toEqual({ state: expect.any(String), site, mode: 'reauth' });
+  await act(async () => { renewals[0](); expect(await answer).toBe(false); });
+  expect(state()).toEqual(before);
+  expect(sessionStorage.getItem(PENDING_KEY)).toBe(left);
+  expect(assign).toHaveBeenCalledTimes(1);
+});
+
+test('S-10: a press for a cashier who is not saved leaves a waiting Open POS alone', async () => {
+  const { result, renewals, ask } = await waitingSignIns();
+  const answer = ask(b);
+  await act(async () => { await expect(result.current.signInSaved(home, 'nobody')).rejects.toThrow('No such cashier'); });
+  await act(async () => { renewals[0](); expect(await answer).toBe(true); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+  expect(loadSession()).toEqual(result.current.session);
 });
 
 test('signInSaved rejects an unknown cashier', async () => {

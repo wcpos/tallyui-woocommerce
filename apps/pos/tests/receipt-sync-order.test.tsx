@@ -355,6 +355,17 @@ test('a second press while one is in flight does nothing', () => {
   expect(screen.getByTestId(BUTTON).getAttribute('aria-disabled')).toBe('true');
 });
 
+test('S-2: a press while the local database is stopped does nothing, and the next press asks again', () => {
+  const onRequeue = vi.fn(() => new Promise<number>(() => {}));
+  render(<ReceiptSyncOrder posOrder={order()} onRequeue={onRequeue} storageRefuses={vi.fn(() => false).mockReturnValueOnce(true)} />);
+  fireEvent.click(screen.getByTestId(BUTTON));
+  expect(onRequeue).not.toHaveBeenCalled();
+  expect(getToasts()).toEqual([]);
+  expect(screen.getByTestId(BUTTON).getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(screen.getByTestId(BUTTON));
+  expect(onRequeue).toHaveBeenCalledExactlyOnceWith(['o1']);
+});
+
 test('a requeue of 0 or a throw toasts Failed to save order', async () => {
   const onRequeue = vi.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('offline'));
   render(<ReceiptSyncOrder posOrder={order()} onRequeue={onRequeue} />);

@@ -6,7 +6,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { ConnectorUnauthorizedError, CustomerServiceError } from '@tallyui/core';
-import type { Customer, OrderCreateEnvelope } from '@tallyui/core';
+import type { Customer, CustomerPage, OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { CustomerPicker } from '../components/customer-picker';
 import { AddressIcon } from '../components/icons';
@@ -512,3 +512,150 @@ test('sends the picked customer with a cash sale, then sends a guest after New s
   expect(envelopes[1].payload.customer).toBeNull();
   await waitFor(() => expect(screen.queryByTestId('sync-status')).toBeNull());
 }, 20_000);
+
+// #1016: the panel's list loads the next page near its end, as v2's CustomerList does.
+const people = (from: number, count: number, prefix = 'Person'): Customer[] =>
+  Array.from({ length: count }, (_, i) => ({ id: `${prefix}-${from + i}`, name: `${prefix} ${from + i}` }));
+const rows = () => within(screen.getByTestId('customer-select-list')).getAllByRole('option', { hidden: true }).map(row => row.getAttribute('aria-label'));
+const names = (customers: Customer[]) => customers.map(customer => customer.name);
+const moreFailed = "More customers couldn't be loaded.";
+
+afterEach(() => { vi.useRealTimers(); });
+
+// react-native-web drops a scroll within 16 ms of the last and repeats the last one 100 ms on: the clock makes every event count once.
+async function scrollToEnd() {
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.advanceTimersByTime(16);
+  const list = screen.getByTestId('customer-select-list');
+  Object.defineProperties(list, { scrollTop: { value: 760, configurable: true, writable: true },
+    scrollHeight: { value: 1000, configurable: true }, offsetHeight: { value: 240, configurable: true } });
+  await act(async () => { fireEvent.scroll(list); });
+}
+
+// Opens the picker on a store that pages; a typed search has 20 customers of its own.
+async function openPages(first = people(1, 20)) {
+  const searchPage = vi.fn<NonNullable<CustomerSource['searchPage']>>();
+  search.mockImplementation(async query => (query ? people(1, 20, 'Gee') : first));
+  render(<><CustomerPicker source={{ ...source, searchPage }} customer={null} onChange={onChange} /><PortalHost /></>);
+  await act(async () => { fireEvent.click(screen.getByTestId('cart-customer-name')); });
+  expect(rows()).toEqual(names(first));
+  return searchPage;
+}
+
+function hanging() {
+  let resolve!: (page: CustomerPage) => void;
+  const page = new Promise<CustomerPage>(done => { resolve = done; });
+  return { page, resolve };
+}
+
+test('P-1: the end of the default list asks the next page once and appends it', async () => {
+  const searchPage = await openPages();
+  const second = hanging();
+  searchPage.mockReturnValueOnce(second.page).mockResolvedValueOnce({ customers: people(41, 1) });
+  await scrollToEnd(); await scrollToEnd(); await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2]]);
+  await act(async () => { second.resolve({ customers: people(21, 20) }); });
+  expect(rows()).toEqual(names(people(1, 40)));
+  await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2], ['', 3]]);
+  expect(rows()).toEqual(names(people(1, 41)));
+  expect(search.mock.calls).toEqual([['']]);
+});
+
+test('P-2: a typed search pages with its trimmed query, and a customer from page 2 can be picked', async () => {
+  const searchPage = await openPages();
+  searchPage.mockResolvedValueOnce({ customers: [gee] });
+  await act(async () => { typeQuery(' gee '); });
+  await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['gee', 2]]);
+  fireEvent.click(screen.getByLabelText(geeLabel));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(summary);
+});
+
+test('P-3: a customer already listed keeps its one place', async () => {
+  const searchPage = await openPages();
+  searchPage.mockResolvedValueOnce({ customers: [...people(5, 1), ...people(21, 1)] });
+  await scrollToEnd();
+  expect(rows()).toEqual(names(people(1, 21)));
+});
+
+test.each<[string, number, CustomerPage[]]>([
+  ['a first page of 19', 19, []],
+  ['a further page of 5', 20, [{ customers: people(21, 5) }]],
+  ['a full page that reaches the total', 20, [{ customers: people(21, 20), total: 40 }]],
+])('P-4: %s ends the list', async (_, first, further) => {
+  const searchPage = await openPages(people(1, first));
+  for (const page of further) searchPage.mockResolvedValueOnce(page);
+  await scrollToEnd(); await scrollToEnd(); await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual(further.map(() => ['', 2]));
+});
+
+test('P-4: a full page short of the total asks the page after it', async () => {
+  const searchPage = await openPages();
+  searchPage.mockResolvedValueOnce({ customers: people(21, 20), total: 41 }).mockResolvedValueOnce({ customers: people(41, 1), total: 41 });
+  await scrollToEnd(); await scrollToEnd(); await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2], ['', 3]]);
+});
+
+test('P-5: a page of the query before never reaches the new rows or holds up their own pages', async () => {
+  const searchPage = await openPages();
+  const old = hanging();
+  searchPage.mockReturnValueOnce(old.page).mockResolvedValueOnce({ customers: people(21, 20, 'Gee') }).mockResolvedValueOnce({ customers: [] });
+  await scrollToEnd();
+  await act(async () => { typeQuery('gee'); });
+  expect(rows()).toEqual(names(people(1, 20, 'Gee')));
+  await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2], ['gee', 2]]);
+  expect(rows()).toEqual(names(people(1, 40, 'Gee')));
+  await act(async () => { old.resolve({ customers: people(21, 5) }); });
+  expect(rows()).toEqual(names(people(1, 40, 'Gee')));
+  await scrollToEnd();
+  expect(searchPage).toHaveBeenLastCalledWith('gee', 3);
+});
+
+test('P-6: a page that fails keeps the rows and waits for Try again', async () => {
+  const searchPage = await openPages();
+  const again = hanging();
+  searchPage.mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(again.page);
+  await scrollToEnd();
+  expect(rows()).toEqual(names(people(1, 20)));
+  expect(screen.getByText(moreFailed)).not.toBeNull();
+  await scrollToEnd(); await scrollToEnd(); await scrollToEnd();
+  expect(searchPage).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(screen.getByTestId('customer-select-more-retry')); });
+  expect(searchPage.mock.calls).toEqual([['', 2], ['', 2]]);
+  expect(screen.queryByText(moreFailed)).toBeNull();
+  await act(async () => { again.resolve({ customers: people(21, 5) }); });
+  expect(rows()).toEqual(names(people(1, 25)));
+});
+
+test('P-7: a new query and a new open both clear the failure and page again from the first page', async () => {
+  const searchPage = await openPages();
+  searchPage.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ customers: people(21, 5, 'Gee') })
+    .mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ customers: people(21, 5) });
+  await scrollToEnd();
+  await act(async () => { typeQuery('gee'); });
+  expect(screen.queryByText(moreFailed)).toBeNull();
+  await scrollToEnd();
+  expect(rows()).toEqual(names(people(1, 25, 'Gee')));
+  await act(async () => { typeQuery(''); });
+  await scrollToEnd();
+  expect(screen.getByText(moreFailed)).not.toBeNull();
+  dismissals.Escape();
+  await act(async () => { fireEvent.click(screen.getByTestId('cart-customer-name')); });
+  expect(screen.queryByText(moreFailed)).toBeNull();
+  expect(rows()).toEqual(names(people(1, 20)));
+  await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2], ['gee', 2], ['', 2], ['', 2]]);
+  expect(rows()).toEqual(names(people(1, 25)));
+});
+
+test('P-8: a source that cannot page asks nothing at the end', async () => {
+  search.mockResolvedValue(people(1, 20));
+  const panel = openPicker();
+  await panel.findByLabelText('Person 20');
+  await scrollToEnd();
+  expect(search.mock.calls).toEqual([['']]);
+  expect(rows()).toHaveLength(20);
+  expect(panel.queryByText(moreFailed)).toBeNull();
+});
