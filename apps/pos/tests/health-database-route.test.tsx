@@ -1,8 +1,11 @@
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
+import { getStorageHealth, type StorageHealth } from '@tallyui/database';
+import { BehaviorSubject } from 'rxjs';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { HealthScreen } from '../components/health-screen';
 import HealthDatabase from '../app/health/database';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 
 const mocks = vi.hoisted(() => ({
   props: null as ComponentProps<typeof HealthScreen> | null,
@@ -14,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('@tallyui/database', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tallyui/database')>()),
+  getStorageHealth: vi.fn(),
+}));
 vi.mock('../lib/auth/session-context', () => ({
   useSession: () => ({ ready: true, session: { site: { name: 'S' } } }),
 }));
@@ -48,4 +55,16 @@ test('each Clear action clears its own collection, and parked sales have none', 
   await collections.find(row => row.key === 'products')!.onClear!();
   expect(mocks.catalogue.clearAndSync.mock.calls).toEqual([['coupons'], ['products']]);
   expect(collections.find(row => row.key === 'parked')!.onClear).toBeUndefined();
+});
+
+test('S-7: the health of the catalogue database reaches Send again', () => {
+  const health = new BehaviorSubject<StorageHealth>({ status: 'ok', stalledWrites: 0 });
+  const { db } = mocks.catalogue as { db: unknown };
+  vi.mocked(getStorageHealth).mockImplementation(asked => asked === db ? health : undefined);
+  render(<HealthDatabase />);
+  expect([mocks.props!.storageRefuses!(), getToasts()]).toEqual([false, []]);
+  act(() => health.next({ status: 'dead', stalledWrites: 1 }));
+  expect(mocks.props!.storageRefuses!()).toBe(true);
+  expect(getToasts()).toMatchObject([{ type: 'error', title: 'Local database unavailable — reload the app before sending a sale to the store.' }]);
+  act(() => dismissToast());
 });
