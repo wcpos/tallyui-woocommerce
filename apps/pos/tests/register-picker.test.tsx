@@ -1519,6 +1519,23 @@ test('134: opening the registers a second time asks the store a third time, and 
   expect(list).toHaveBeenCalledTimes(3);
 });
 
+test.each(['answered', 'failed'] as const)('N-7: after a request that %s the registers opened again ask the store again, and its new name is shown', async first => {
+  const list = lists(FRONT, { ...BACK, name: 'Bar' }).mockResolvedValueOnce([FRONT, BACK]);
+  if (first === 'failed') list.mockRejectedValueOnce(new Error('offline')); else list.mockResolvedValueOnce([FRONT, BACK]);
+  await atFront(list);
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await settle();
+  expect(screen.getByTestId(`user-sheet-register-${BACK.id}`).textContent).toContain(BACK.name);
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('user-sheet')).toBeNull());
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(screen.getByTestId(`user-sheet-register-${BACK.id}`).textContent).toContain('Bar'));
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 test.each([
   ['and one other is left', [BACK]],
   ['and two others are left', [BACK, GONE]],
