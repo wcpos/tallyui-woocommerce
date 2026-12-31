@@ -11,9 +11,10 @@ import { isRefusedSignIn, useTillStoreSettings } from './use-till-store-settings
 // No session: nothing is fetched. `loading` is the only StoreSettingsState member that claims nothing about a store.
 const NO_STORE: StoreSettingsState = { state: 'loading' };
 
-const StoreSettingsContext = createContext<(StoreSettingsState & { waiting?: ReturnType<typeof settingsWaiting> }) | null>(null);
+const StoreSettingsContext = createContext<(StoreSettingsState & { waiting?: ReturnType<typeof settingsWaiting>; held?: string }) | null>(null);
+interface OpenSale { settings: StoreSettings; /** What it holds, when it has no products. */ held?: string }
 // Hands the provider whether a sale is open. Its own context with a stable function, so the sale screen never renders for it.
-const SaleOpenContext = createContext<((sale: StoreSettings | null) => void) | null>(null);
+const SaleOpenContext = createContext<((sale: OpenSale | null | ((now: OpenSale | null) => OpenSale | null)) => void) | null>(null);
 
 // The state the fetcher last handed up, tagged with the site it belongs to.
 interface Held { url: string; store: StoreSettingsState }
@@ -46,17 +47,19 @@ export function StoreSettingsProvider({ children }: { children: ReactNode }) {
   const url = session?.site.wcposApiUrl;
   const [held, setHeld] = useState<Held | undefined>(undefined);
   // An open sale belongs to one store: at a site change it is dropped before the new site's fetch first renders.
-  const [sale, setSaleOpen] = useState<StoreSettings | null>(null);
+  const [sale, setSaleOpen] = useState<OpenSale | null>(null);
   const [used, setUsed] = useState<StoreSettings>();
   const [saleUrl, setSaleUrl] = useState(url);
   if (saleUrl !== url) { setSaleUrl(url); setSaleOpen(null); }
   // A state handed up for another site (or before sign-out) is never shown, even for the commit before it clears.
   const fetched = url !== undefined && held?.url === url ? held.store : NO_STORE;
   const read = fetched.state === 'ready' ? fetched.settings : undefined;
-  const settings = settingsInUse(used, read, sale);
+  const settings = settingsInUse(used, read, sale?.settings ?? null);
   if (settings !== used) setUsed(settings);
+  // Only while it is shown: otherwise a discount on an empty cart would redraw every reader of the settings.
+  const saleHeld = settingsWaiting(settings, read) === 'sale' ? sale?.held : undefined;
   const store = useMemo(() => fetched.state === 'ready' && settings
-    ? { ...fetched, settings, waiting: settingsWaiting(settings, read) } : fetched, [fetched, settings, read]);
+    ? { ...fetched, settings, waiting: settingsWaiting(settings, read), held: saleHeld } : fetched, [fetched, settings, read, saleHeld]);
   const money = store.state === 'ready' ? store.settings.moneyFormat : undefined;
   const currency = store.state === 'ready' ? store.settings.currency : undefined;
   // One object while the store's format reads the same, so a settings refresh doesn't re-render every money display:
@@ -102,7 +105,7 @@ export function useTillStoreSettingsState(): StoreSettingsState {
 }
 
 /** A sale can open in the render that brings new settings. Keep the last closed cart's settings through its receipt. */
-export function useHoldStoreSettings(open: boolean, settings: StoreSettings): StoreSettings {
+export function useHoldStoreSettings(open: boolean, settings: StoreSettings, held?: string): StoreSettings {
   const setSaleOpen = useContext(SaleOpenContext);
   const closed = useRef(settings);
   const sale = useRef(settings);
@@ -110,14 +113,16 @@ export function useHoldStoreSettings(open: boolean, settings: StoreSettings): St
     if (open) sale.current = closed.current;
     else closed.current = settings;
   }, [open, settings]);
-  useLayoutEffect(() => { setSaleOpen?.(open ? closed.current : null); return () => { setSaleOpen?.(null); }; }, [open, setSaleOpen]);
+  useLayoutEffect(() => { setSaleOpen?.(open ? { settings: closed.current } : null); return () => { setSaleOpen?.(null); }; }, [open, setSaleOpen]);
+  // Only on a sale the provider still has: one dropped at a site change must not come back with the old site's settings.
+  useLayoutEffect(() => { setSaleOpen?.(now => now && { ...now, held }); }, [open, held, setSaleOpen]);
   return open ? closed.current : sale.current;
 }
 
 /** Reading the store's settings again, for a Sync button; undefined without a provider and until the settings are ready.
  *  `waiting` says why newer settings are not in use yet. */
-export function useStoreSettingsSync(): { active: boolean; sync(): void; waiting: ReturnType<typeof settingsWaiting> } | undefined {
+export function useStoreSettingsSync(): { active: boolean; sync(): void; waiting: ReturnType<typeof settingsWaiting>; held: string | undefined } | undefined {
   const store = useContext(StoreSettingsContext);
   if (store?.state !== 'ready') return undefined;
-  return { active: store.refreshing === true, sync: store.refresh, waiting: store.waiting };
+  return { active: store.refreshing === true, sync: store.refresh, waiting: store.waiting, held: store.held };
 }

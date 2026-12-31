@@ -50,6 +50,9 @@ export const ORDER_REFRESH_FAILED = "Couldn't refresh this order. The copy on th
 // The pages without a new order asked for in a row before the cashier is asked.
 const BLANK_PAGES = 5;
 
+// Order ids, one entry per running request: the same order can have two.
+const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
+
 export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
@@ -123,8 +126,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     if (latest === listed) setViewing(listed);
     else setOrders(orders.map(order => order === listed ? latest : order));
   }
-  const [syncing, setSyncing] = useState(false);
-  const [saving, setSaving] = useState(0); // A count: a save can outlive its closed sheet and overlap the next one's.
+  const [syncing, setSyncing] = useState<readonly string[]>([]);
+  const [saving, setSaving] = useState<readonly string[]>([]); // A save can outlive its closed sheet and overlap the next one's.
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState<'close' | 'receipt' | null>(null);
   if (asking && !unsaved.length) setAsking(null);
@@ -240,13 +243,13 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
 
   // v2's Sync (order-actions.tsx:57-79): re-read this one order and redraw the sheet and its row; a failure keeps both.
   async function sync(id: string) {
-    setSyncing(true);
+    setSyncing(running(id, true));
     try {
       const fresh = await history!.get!(id);
       if (!fresh) throw new Error('The store has no such order');
       show(fresh);
     } catch { toast({ type: 'warning', title: ORDER_REFRESH_FAILED }); }
-    finally { setSyncing(false); }
+    finally { setSyncing(running(id, false)); }
   }
 
   function open(row: PosOrder) {
@@ -365,8 +368,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
         : <View testID="orders-unavailable" className={`py-4 ${gutter}`}><Text>Orders show once the store is connected.</Text></View>}
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => leave('receipt')} onClose={() => leave('close')}
         edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show}
-          onUnsaved={setUnsaved} onSaving={on => setSaving(n => n + (on ? 1 : -1))} /> : undefined}
-        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing} saving={saving > 0}
+          onUnsaved={setUnsaved} onSaving={on => setSaving(running(viewing.id, on))} /> : undefined}
+        onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing.includes(viewing.id)} saving={saving.includes(viewing.id)}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
       {outbox.enabled && viewing && !opened && asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(null); }}>
         <AlertDialogContent testID="order-unsaved">
