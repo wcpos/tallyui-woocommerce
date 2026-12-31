@@ -638,6 +638,7 @@ test('L-17: an amount typed before the price permission went is not applied', as
   addCharge('fee');
   const form = editCharge('fee');
   type(amountBox(form), '9.00');
+  expect(amountBox(form).value).toBe('9.00');
   till.as(without('prices'));
   pressButton(form, 'Save');
   expect(screen.queryByTestId('charge-form')).toBeNull();
@@ -661,11 +662,23 @@ test('L-19: an older plugin, which has neither permission, locks nothing', async
   type(amountBox(edit), '7.00');
   pressButton(edit, 'Save');
   expect(total().getByText('$11.00')).not.toBeNull(); // as L-3
-  const form = fillCharge('fee');
-  for (const control of taxControls(form, TAX_CONTROLS.fee)) expect(control.getAttribute('aria-disabled')).not.toBe('true');
-  fireEvent.click(form.getByRole('switch', { name: 'No tax' }));
-  pressButton(form, 'Add to Cart');
-  expect(total().getByText('$16.00')).not.toBeNull(); // 11.00 + 5.00 untaxed
+  // One more $5.00 fee for each control; a press that did nothing would add 5.00 + 10 % = 5.50.
+  // The states are in the order of TAX_CONTROLS.fee; "No class" is pressed until another class is.
+  for (const [name, states, sum] of [
+    ['Amount Includes Tax', ['true', 'false', 'true', 'false'], '$16.00'], // 11.00 + 5.00 with its tax inside; else 16.50
+    ['Zero rate', ['false', 'false', 'false', 'true'], '$21.00'], // 16.00 + 5.00 + 0 %; else 21.50
+    ['No tax', ['false', 'true', 'true', 'false'], '$26.00'], // 21.00 + 5.00 untaxed; else 26.50
+  ] as const) {
+    const form = fillCharge('fee');
+    const controls = () => taxControls(form, TAX_CONTROLS.fee);
+    const shown = () => controls().map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'));
+    for (const control of controls()) expect(control.getAttribute('aria-disabled')).not.toBe('true');
+    expect(shown()).toEqual(['false', 'false', 'true', 'false']);
+    fireEvent.click(controls()[TAX_CONTROLS.fee.indexOf(name)]);
+    expect(shown()).toEqual(states);
+    pressButton(form, 'Add to Cart');
+    expect(total().getByText(sum)).not.toBeNull();
+  }
 }, 20_000);
 
 test('L-20: an unread permission list locks the amount and the tax of a fee in the cart', async () => {
@@ -677,5 +690,6 @@ test('L-20: an unread permission list locks the amount and the tax of a fee in t
   type(amountBox(form), '7.00');
   expectTaxLocked(form, TAX_CONTROLS.fee);
   pressButton(form, 'Save');
+  expect(screen.queryByTestId('charge-form')).toBeNull();
   expect(total().getByText('$8.80')).not.toBeNull();
 }, 20_000);
