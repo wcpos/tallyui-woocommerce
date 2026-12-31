@@ -23,6 +23,7 @@ import { classesOf } from './classes-of';
 import { takeCash } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 
 // The one part of the filter row a test can break; everything else in the package is the real thing.
 const broken = vi.hoisted(() => ({ chips: false }));
@@ -72,18 +73,21 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function setup(send: CommandTransport<OrderCreateEnvelope>['send'], history: OrderHistorySource | null = null, withSale = true, storageRefuses?: () => boolean) {
-  render(
+async function setup(send: CommandTransport<OrderCreateEnvelope>['send'], history: OrderHistorySource | null = null, withSale = true, shown?: boolean, storageRefuses?: () => boolean) {
+  const storage = getRxStorageMemory(), transportFor = () => ({ send });
+  const ui = (shown?: boolean) => (
     <SessionProvider>
-      <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
+      <OutboxProvider transportFor={transportFor} storage={storage}>
         <OrderStoreReady />
         {withSale && <SaleScreen {...props} />}
-        <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName={props.cashierName} storageRefuses={storageRefuses} />
+        <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName={props.cashierName} shown={shown} storageRefuses={storageRefuses} />
         <PortalHost />
       </OutboxProvider>
-    </SessionProvider>,
+    </SessionProvider>
   );
+  const { rerender } = render(ui(shown));
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  return (now: boolean) => rerender(ui(now));
 }
 
 async function payCash() {
@@ -130,7 +134,7 @@ test('S-5: Save to store on an Orders receipt sends nothing while the local data
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results', results: batch.map(envelope => ({ id: envelope.id,
     status: 'rejected', error: { code: 'store_configuration', message: 'A store setting needs changing.' } })) }));
   const storageRefuses = vi.fn(() => true);
-  await setup(send, null, true, storageRefuses);
+  await setup(send, null, true, undefined, storageRefuses);
   await payCash();
   await vi.waitFor(() => expect(table().getByText('Not accepted')).not.toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
@@ -1366,3 +1370,174 @@ test("the Receipt column opens a till sale's receipt once the store has it, not 
   expect(screen.getByTestId('receipt-order').textContent).toBe(`Order ${reference} · #305`);
   expect(screen.queryByTestId('order-modal-title')).toBeNull();
 }, 20_000);
+
+// v2's use-rendered-order-refresh.ts: the orders on screen are read again at once and then every minute (#1016).
+const [EARLIER, LATER] = ['2026-10-15T10:00:00.000Z', '2026-10-15T10:10:00.000Z'];
+const copy = (id: string, status: string, modifiedAt?: string): StoreOrder => ({ ...storeOrder, id, status, ...(modifiedAt ? { modifiedAt } : {}) });
+const pass = (ms = 60_000) => act(async () => { vi.advanceTimersByTime(ms); });
+const statusOf = (id: string) => within(screen.getByTestId(`history-row-${id}`)).getByText(/^(Processing|Completed|Failed)$/).textContent;
+const tabTurns = (state: DocumentVisibilityState) => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  return act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+};
+const manyOf = (answer: StoreOrder[] = []) => vi.fn<NonNullable<OrderHistorySource['getMany']>>(async () => answer);
+const deferredOrders = () => {
+  let resolve!: (orders: StoreOrder[]) => void;
+  return { promise: new Promise<StoreOrder[]>(r => { resolve = r; }), resolve: (...orders: StoreOrder[]) => act(async () => { resolve(orders); }) };
+};
+async function setupRefresh(orders: StoreOrder[], getMany?: OrderHistorySource['getMany'], shown?: boolean) {
+  const list = vi.fn<OrderHistorySource['list']>(async () => ({ orders, hasMore: false }));
+  const show = await setup(sendApplied, { list, ...(getMany ? { getMany } : {}) }, false, shown);
+  if (orders.length) await screen.findByTestId(`history-row-${orders[0].id}`);
+  else await screen.findByText('No orders yet');
+  return { list, show };
+}
+
+test('the listed orders are read again after a minute, and a changed status shows in its place', async () => {
+  const getMany = manyOf([copy('902', 'completed'), copy('901', 'processing')]);
+  await setupRefresh([copy('901', 'processing'), copy('902', 'processing')], getMany);
+  // `setup` moves the faked clock a little itself: vi.waitFor adds 50 ms a check, a second at most.
+  await pass(58_000);
+  expect(getMany).not.toHaveBeenCalled();
+  await pass(2_000);
+  expect(getMany.mock.calls).toEqual([[['901', '902']]]);
+  expect(['901', '902'].map(statusOf)).toEqual(['Processing', 'Completed']);
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902']);
+  // The changed rows did not start the minute again.
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(2);
+});
+
+test('an older copy of an order changes nothing, a newer one does', async () => {
+  const getMany = manyOf([copy('901', 'completed', '2026-10-15T09:00:00.000Z')]);
+  await setupRefresh([copy('901', 'processing', EARLIER)], getMany);
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+  expect(statusOf('901')).toBe('Processing');
+  getMany.mockResolvedValue([copy('901', 'completed', LATER)]);
+  await pass();
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test('an order the store left out keeps its row, and one nobody asked for gets none', async () => {
+  await setupRefresh([copy('901', 'processing'), copy('902', 'processing')], manyOf([copy('902', 'completed'), copy('903', 'completed')]));
+  await pass();
+  expect(rowIds()).toEqual(['history-row-901', 'history-row-902']);
+  expect(['901', '902'].map(statusOf)).toEqual(['Processing', 'Completed']);
+});
+
+test('a failed pass keeps the rows, says nothing, and the next one asks again', async () => {
+  dismissToast(); // An earlier test's may still show.
+  const getMany = manyOf([copy('901', 'completed')]).mockRejectedValueOnce(new Error('offline'));
+  await setupRefresh([copy('901', 'processing')], getMany);
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+  expect(statusOf('901')).toBe('Processing');
+  expect(getToasts()).toEqual([]);
+  expect(screen.queryByText("Store orders couldn't be loaded.")).toBeNull();
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(2);
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test('a pass asks for the first 100 orders only', async () => {
+  const ids = Array.from({ length: 101 }, (_, i) => String(1000 + i)), getMany = manyOf();
+  await setupRefresh(storeOrders(...ids), getMany);
+  await pass();
+  expect(getMany.mock.calls).toEqual([[ids.slice(0, 100)]]);
+});
+
+test('an empty list asks for nothing', async () => {
+  const getMany = manyOf();
+  await setupRefresh([], getMany);
+  await pass();
+  await tabTurns('visible');
+  expect(getMany).not.toHaveBeenCalled();
+});
+
+test('under another route nothing is read; back on screen the orders are read at once', async () => {
+  const getMany = manyOf([copy('901', 'completed')]);
+  const { show } = await setupRefresh([copy('901', 'processing')], getMany, false);
+  await pass();
+  await tabTurns('visible');
+  expect(getMany).not.toHaveBeenCalled();
+  await act(async () => { show(true); });
+  expect(getMany).toHaveBeenCalledTimes(1);
+  expect(statusOf('901')).toBe('Completed');
+  await act(async () => { show(false); });
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+});
+
+test('a hidden browser tab reads nothing; in front again it reads at once', async () => {
+  const getMany = manyOf([copy('901', 'completed')]);
+  await setupRefresh([copy('901', 'processing')], getMany);
+  await tabTurns('hidden');
+  await pass();
+  expect(getMany).not.toHaveBeenCalled();
+  await tabTurns('visible');
+  expect(getMany).toHaveBeenCalledTimes(1);
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test.each(['order sheet', 'receipt'])('with the %s open nothing is read and a late answer is dropped; closed, the orders are read at once', async what => {
+  showReceiptColumn();
+  const sheet = what === 'order sheet', late = deferredOrders();
+  const getMany = manyOf().mockReturnValueOnce(late.promise).mockReturnValueOnce(new Promise(() => {}));
+  await setupRefresh([copy('901', 'processing', EARLIER)], getMany);
+  await pass();
+  fireEvent.click(screen.getByTestId(sheet ? 'history-open-901' : 'history-901-receipt-open'));
+  await late.resolve(copy('901', 'completed', LATER));
+  if (sheet) expect(screen.getByTestId('order-modal-status').textContent).toBe('Processing');
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(sheet ? screen.getByTestId('order-modal-close') : sheetBack()); });
+  expect(statusOf('901')).toBe('Processing');
+  expect(getMany).toHaveBeenCalledTimes(2);
+});
+
+test('a sheet opened and closed while a pass is on its way asks again only once that one is answered', async () => {
+  const late = deferredOrders(), getMany = manyOf([copy('901', 'completed')]).mockReturnValueOnce(late.promise);
+  await setupRefresh([copy('901', 'processing')], getMany);
+  await pass();
+  for (const id of ['history-open-901', 'order-modal-close', 'history-open-901', 'order-modal-close']) fireEvent.click(screen.getByTestId(id));
+  expect(getMany).toHaveBeenCalledTimes(1);
+  await late.resolve(copy('901', 'failed'));
+  expect(getMany).toHaveBeenCalledTimes(2);
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test('an answer asked for before Sync does not change the new list', async () => {
+  const late = deferredOrders();
+  const { list } = await setupRefresh([copy('901', 'processing')], manyOf().mockReturnValueOnce(late.promise));
+  await pass();
+  list.mockResolvedValue({ orders: [copy('901', 'completed')], hasMore: false });
+  await act(async () => { pressSync(); });
+  expect(statusOf('901')).toBe('Completed');
+  await late.resolve(copy('901', 'failed'));
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test('one pass at a time, but one without an answer for a minute gives way and its late answer does nothing', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+  const late = deferredOrders(), getMany = manyOf([copy('901', 'completed')]).mockReturnValueOnce(late.promise);
+  await setupRefresh([copy('901', 'processing')], getMany);
+  await pass();
+  await pass(30_000);
+  await tabTurns('visible');
+  await tabTurns('visible');
+  expect(getMany).toHaveBeenCalledTimes(1);
+  await pass(30_000);
+  expect(getMany).toHaveBeenCalledTimes(2);
+  expect(statusOf('901')).toBe('Completed');
+  await late.resolve(copy('901', 'failed'));
+  expect(statusOf('901')).toBe('Completed');
+});
+
+test('a source that cannot read many orders leaves the list as it is', async () => {
+  const { list } = await setupRefresh([copy('901', 'processing')]);
+  await pass();
+  await tabTurns('visible');
+  expect(statusOf('901')).toBe('Processing');
+  expect(list).toHaveBeenCalledTimes(1);
+});
