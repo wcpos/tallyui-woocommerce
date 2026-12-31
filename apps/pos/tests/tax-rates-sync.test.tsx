@@ -69,14 +69,16 @@ function Sheet({ initially = true }: { initially?: boolean }) {
     {open ? <TaxRatesDialog rates={store.settings.allTaxRates} taxClassSlugs={store.settings.taxClassSlugs} onClose={() => setOpen(false)} /> : null}
   </>;
 }
-/** Stands in for the sale screen: opens and ends a sale. */
-function Sale({ initially = false, onSync = false }: { initially?: boolean; onSync?: boolean }) {
+/** Stands in for the sale screen: opens and ends a sale; `says` is what its cart without products holds, one more at each press. */
+function Sale({ initially = false, onSync = false, says }: { initially?: boolean; onSync?: boolean; says?: string[] }) {
+  const [said, setSaid] = useState(0);
   const [open, setOpen] = useState<boolean | null>(initially);
   const store = useTillStoreSettingsState();
   const settings = store.state === 'ready' ? store.settings : taxed(10);
   if (onSync && open === false && settings.taxRatesPpm.default === 200_000) setOpen(true);
-  const sale = useHoldStoreSettings(!!open, settings);
-  return <button data-testid="toggle-sale" onClick={() => setOpen(open ? null : true)}>{open && sale?.taxRatesPpm.default}</button>;
+  const sale = useHoldStoreSettings(!!open, settings, says?.[said]);
+  return <><button data-testid="toggle-sale" onClick={() => setOpen(open ? null : true)}>{open && sale?.taxRatesPpm.default}</button>
+    <button data-testid="says-next" onClick={() => setSaid(said + 1)} /></>;
 }
 const tree = (sale = <Sale />) => <StoreSettingsProvider><Sheet />{sale}<PortalHost /></StoreSettingsProvider>;
 const taxedAt = () => screen.getByTestId('taxed-at').textContent;
@@ -122,6 +124,39 @@ test('S2: during a sale the new rate waits, the sheet says so, and it applies wh
   expect(shownRate()).toBe('20%');
   expect(screen.queryByTestId('tax-rates-held')).toBeNull();
   expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
+});
+
+const WAITS = 'Store settings changed; this applies after the current sale';
+const heldText = () => screen.queryByTestId('tax-rates-held')?.textContent;
+test('W-7: while nothing waits, a changed sentence draws no reader of the settings; while a sale is waited for the line follows it', async () => {
+  render(tree(<Sale says={['One.', 'Two.', 'Three.']} />));
+  await screen.findByTestId('tax-rates-dialog');
+  fireEvent.click(screen.getByTestId('toggle-sale'));
+  await act(async () => {});
+  const before = renders;
+  fireEvent.click(screen.getByTestId('says-next'));
+  await act(async () => {});
+  expect(renders).toBe(before);
+  mocks.storeSettings.mockResolvedValue(taxed(20));
+  sync();
+  await synced(2);
+  expect(heldText()).toBe(`${WAITS}. Two.`);
+  fireEvent.click(screen.getByTestId('says-next'));
+  expect(heldText()).toBe(`${WAITS}. Three.`);
+  expect(taxedAt()).toBe('10');
+});
+
+test('a sentence that changes after a site change does not bring the old site\'s sale back', async () => {
+  const says = ['One.', 'Two.'];
+  const { rerender } = render(tree(<Sale initially says={says} />));
+  await screen.findByTestId('tax-rates-dialog');
+  mocks.session = site('other.example');
+  mocks.storeSettings.mockResolvedValue(taxed(15));
+  rerender(tree(<Sale initially says={says} />));
+  await waitFor(() => { expect(taxedAt()).toBe('15'); });
+  fireEvent.click(screen.getByTestId('says-next'));
+  expect(taxedAt()).toBe('15');
+  expect(heldText()).toBeUndefined();
 });
 
 const EMPTY = { lineItems: [], payments: [], discounts: [], note: '' } as Pick<Order, 'lineItems' | 'fees' | 'shipping' | 'payments' | 'discounts' | 'coupons' | 'note' | 'meta'>;
@@ -278,6 +313,65 @@ test('empty till adopts 20%', async () => {
   expect(cartTax()).toEqual(['$0.60']);
 });
 
+const DISCOUNT_HELD = `${WAITS}. This sale has a discount but no products yet. Add a product, or press + to clear it.`;
+async function addDiscount() {
+  openAddMenuItem('discount');
+  const dialog = within(screen.getByTestId('add-discount-dialog'));
+  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '10' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
+}
+/** Sync in the Tax rates sheet, which stays open; the store answers with `settings`. */
+async function syncTo(settings: StoreSettings) {
+  fireEvent.click(screen.getByTestId('open-sheet'));
+  mocks.storeSettings.mockResolvedValue(settings);
+  sync();
+  await synced(2);
+}
+
+test('W-3: the line names a discount and a note, and follows the cart when the note goes', async () => {
+  await renderTill();
+  await addDiscount();
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-foot-more'));
+  fireEvent.click(within(screen.getByTestId('cart-foot-menu')).getByRole('menuitem', { name: 'Order details' }));
+  fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: 'To go' } });
+  fireEvent.click(screen.getByTestId('order-details-close'));
+  fireEvent.click(screen.getByTestId('cart-line-total'));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Espresso' }));
+  await syncTo(taxed(20));
+  expect(heldText()).toBe(`${WAITS}. This sale has a discount and a note but no products yet. Add a product to park it.`);
+  fireEvent.click(screen.getByTestId('cart-note-row'));
+  fireEvent.change(screen.getByLabelText('Customer note'), { target: { value: '' } });
+  expect(heldText()).toBe(DISCOUNT_HELD);
+  expect(mocks.storeSettings).toHaveBeenCalledTimes(2);
+}, 20_000);
+
+test('W-4: a changed currency asks for a reload, whatever the empty cart holds', async () => {
+  await renderTill();
+  await addDiscount();
+  await syncTo({ ...taxed(20), currency: 'EUR' });
+  expect(heldText()).toBe(reload);
+});
+
+test('W-5: a product beside the discount shows the sale, so the line names nothing', async () => {
+  await renderTill();
+  await addDiscount();
+  fireEvent.click(screen.getByText('Espresso'));
+  await syncTo(taxed(20));
+  expect(heldText()).toBe(WAITS);
+});
+
+test('W-6: + clears the discount, as the line says, and the new settings are in use', async () => {
+  await renderTill();
+  await addDiscount();
+  await syncTo(taxed(20));
+  expect(heldText()).toBe(DISCOUNT_HELD);
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  expect(heldText()).toBeUndefined();
+  expect([taxedAt(), shownRate()]).toEqual(['20', '20%']);
+});
+
 test.each([10, 20])('empty cart note at %i%%', async percent => {
   await renderTill();
   fireEvent.click(screen.getByText('Espresso'));
@@ -293,7 +387,7 @@ test.each([10, 20])('empty cart note at %i%%', async percent => {
   sync();
   await synced(2);
   expect(shownRate()).toBe('10%');
-  expect(screen.queryByTestId('tax-rates-held')?.textContent).toBe(percent === 10 ? undefined : 'Store settings changed; this applies after the current sale');
+  expect(heldText()).toBe(percent === 10 ? undefined : `${WAITS}. This sale has a note but no products yet. Add a product to park it.`);
   fireEvent.click(screen.getByTestId('tax-rates-close'));
   fireEvent.click(screen.getByText('Espresso'));
   expect(cartTax()).toEqual(['$0.30']);
@@ -332,7 +426,7 @@ test.each([
     expect(within(footer.getByText('Total').parentElement!).getByText(/^\$/).textContent).toBe('$2.97');
     expect(within(footer.getByText('Discount').parentElement!).getByText('−$0.30')).not.toBeNull();
     expect(cartTax()).toEqual(['$0.27']);
-    expect(held).toBe(percent === 10 ? undefined : 'Store settings changed; this applies after the current sale');
+    expect(held).toBe(percent === 10 ? undefined : DISCOUNT_HELD);
     if (percent === 10) return;
     fireEvent.click(screen.getByTestId('cart-checkout'));
     await takeCash(1000);
