@@ -2,16 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
-import type { OutboxState } from '@tallyui/pos';
+import { recordRegisterFact, registerFactsLogger, type OutboxState, type RegisterFact } from '@tallyui/pos';
 import { addRxPlugin, createRxDatabase, type RxDatabase } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { BehaviorSubject } from 'rxjs';
 import { LogsScreen } from '../components/logs-screen';
-import { logRecordId, logRecordMigrationStrategies, logRecordSchema, type LogCollection, type LogRecord } from '../lib/logs/log-store';
+import { attachLogStore, logRecordId, logRecordMigrationStrategies, logRecordSchema, type LogCollection, type LogRecord } from '../lib/logs/log-store';
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter, outboxSyncStats,
-  waitsForStore, type OutboxSyncStats } from '../lib/logs/log-view';
+  waitsForStore, withoutDrawerFigures, type OutboxSyncStats } from '../lib/logs/log-view';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { dismissToast, getToasts } from '../lib/toast/toast';
@@ -926,4 +926,107 @@ test('an expanded row without a code shows no help link', async () => {
   fireEvent.click(await screen.findByTestId(`logs-chevron-${id}`));
   expect(screen.getByTestId(`logs-detail-${id}`)).not.toBeNull();
   expect(document.querySelector('[data-testid^="logs-help-"]')).toBeNull();
+});
+
+const person = { sessionId: 'session-1', registerId: 'register-1', actor: { id: '7', name: 'Ada' } };
+const closed: RegisterFact = { ...person, kind: 'session-closed', closureId: 'closure-1', number: 12,
+  counted: { cash: 98765 }, variance: { cash: -4321 } };
+// Records the fact with the library's own logger into the log store and gives back the stored row. The clock stands
+// still for the write, so that no digits of a time or a log id can read as a figure.
+async function storeFact(fact: RegisterFact): Promise<LogRecord> {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now() + 1000);
+  const store = attachLogStore(collection, { loggers: [registerFactsLogger] });
+  recordRegisterFact(fact);
+  await store.detach();
+  clock.mockRestore();
+  return (await collection.findOne({ sort: [{ id: 'desc' }] }).exec())!.toJSON();
+}
+const contextOf = (row: LogRecord) => JSON.parse(row.detail!).context;
+
+test('with the drawer figures hidden, a closed session shows its closure and no figure', async () => {
+  const { id } = await storeFact(closed);
+  render(<LogsScreen {...props} collection={collection} hideDrawerFigures />);
+  fireEvent.click(await screen.findByTestId(`logs-toggle-${id}`));
+  const details = screen.getByTestId(`logs-detail-${id}-details`).textContent!;
+  expect(details).toContain('register.session-closed');
+  expect(details).toContain('closure-1');
+  for (const left of ['98765', '4321', 'counted', 'variance']) expect(details).not.toContain(left);
+});
+
+test('with the drawer figures hidden, the copy of a closed session has no figure', async () => {
+  const { id } = await storeFact(closed);
+  const copyText = vi.fn().mockResolvedValue(undefined);
+  render(<LogsScreen {...props} collection={collection} copyText={copyText} hideDrawerFigures />);
+  fireEvent.click(await screen.findByTestId(`logs-toggle-${id}`));
+  fireEvent.click(screen.getByTestId(`logs-copy-event-${id}`));
+  await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+  const copied = copyText.mock.calls[0][0];
+  expect(copied).toContain('closure-1');
+  expect(copied).not.toContain('98765');
+  expect(copied).not.toContain('4321');
+});
+
+test('without hideDrawerFigures a closed session shows its figures', async () => {
+  const { id } = await storeFact(closed);
+  render(<LogsScreen {...props} collection={collection} />);
+  fireEvent.click(await screen.findByTestId(`logs-toggle-${id}`));
+  const details = screen.getByTestId(`logs-detail-${id}-details`).textContent;
+  expect(details).toContain('98765');
+  expect(details).toContain('4321');
+});
+
+test('hiding the drawer figures takes effect on an open row at once, both ways', async () => {
+  const { id } = await storeFact(closed);
+  const view = render(<LogsScreen {...props} collection={collection} hideDrawerFigures={false} />);
+  fireEvent.click(await screen.findByTestId(`logs-toggle-${id}`));
+  const details = () => screen.getByTestId(`logs-detail-${id}-details`).textContent;
+  expect(details()).toContain('98765');
+  view.rerender(<LogsScreen {...props} collection={collection} hideDrawerFigures />);
+  expect(details()).toContain('closure-1');
+  expect(details()).not.toContain('98765');
+  view.rerender(<LogsScreen {...props} collection={collection} hideDrawerFigures={false} />);
+  expect(details()).toContain('98765');
+});
+
+test('withoutDrawerFigures takes every figure out of an opening, a movement and a count over the limit, and nothing else', async () => {
+  const opened = await storeFact({ ...person, kind: 'session-opened', amount: 500, variance: -20 });
+  expect(contextOf(opened)).toMatchObject({ amount: 500, variance: -20 });
+  const before = { ...opened };
+  const shownOpened = withoutDrawerFigures(opened);
+  expect(contextOf(shownOpened)).not.toHaveProperty('amount');
+  expect(contextOf(shownOpened)).not.toHaveProperty('variance');
+  expect(contextOf(shownOpened)).toEqual({ type: 'register.session-opened', sessionId: 'session-1', registerId: 'register-1' });
+  expect(opened).toEqual(before);
+
+  const moved = await storeFact({ ...person, kind: 'movement-recorded', movementId: 'movement-1', movementType: 'paid_out', amount: 700 });
+  expect(contextOf(moved)).toHaveProperty('amount', 700);
+  const shownMoved = withoutDrawerFigures(moved);
+  expect(contextOf(shownMoved)).not.toHaveProperty('amount');
+  // The rest of the detail stays as stored, in the same order.
+  expect(shownMoved).toEqual({ ...moved, detail: moved.detail!.replace(',"amount":700', '') });
+  expect(contextOf(shownMoved)).toMatchObject({ type: 'register.movement-recorded', sessionId: 'session-1',
+    registerId: 'register-1', movementId: 'movement-1' });
+
+  const over = await storeFact({ ...person, kind: 'variance-over-threshold', variance: 900, threshold: 300 });
+  expect(contextOf(over)).toMatchObject({ variance: 900, threshold: 300 });
+  const shownOver = withoutDrawerFigures(over);
+  expect(contextOf(shownOver)).not.toHaveProperty('variance');
+  expect(contextOf(shownOver)).not.toHaveProperty('threshold');
+  expect(contextOf(shownOver)).toMatchObject({ type: 'register.variance-over-threshold', sessionId: 'session-1', registerId: 'register-1' });
+});
+
+test('withoutDrawerFigures gives an entry that is no register entry back as the same object', () => {
+  const row = { ...rows[0], detail: JSON.stringify({ context: { type: 'cart.x', amount: 5 } }) };
+  expect(withoutDrawerFigures(row)).toBe(row);
+});
+
+test('withoutDrawerFigures drops the detail of a cut register entry and keeps any other it cannot parse', async () => {
+  const row = await storeFact(closed);
+  const cut = withoutDrawerFigures({ ...row, detail: row.detail!.slice(0, row.detail!.indexOf('98765') + 5) });
+  expect(cut).not.toHaveProperty('detail');
+  expect(cut).toMatchObject({ id: row.id, message: 'Register session closed' });
+  for (const detail of ['{"context":{"type":"cart.x","amount":5', '[unserializable]']) {
+    const other = { ...rows[0], detail };
+    expect(withoutDrawerFigures(other)).toBe(other);
+  }
 });
