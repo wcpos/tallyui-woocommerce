@@ -940,6 +940,96 @@ test('a start whose look for a stored product fails closes the database, and the
   }
 });
 
+test('T-1 (#737): a start waits until the stopping catalogue of the same name has closed its database', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  let letGo!: () => void;
+  const held = new Promise<void>(resolve => { letGo = resolve; });
+  const order: string[] = [];
+  const close = first.db.close.bind(first.db);
+  vi.spyOn(first.db, 'close').mockImplementation(async () => {
+    await held;
+    const result = await close();
+    order.push('first closed');
+    return result;
+  });
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  vi.mocked(createTallyDatabase).mockClear().mockImplementationOnce(options => {
+    order.push(`second opens, first closed: ${first.db.closed}`);
+    return original(options);
+  });
+  const onProgress = vi.fn();
+  const stopping = first.stop();
+  const second = startCatalogue(session, { storage, onProgress });
+  try {
+    await vi.waitFor(() => expect(first.db.close).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onProgress).toHaveBeenCalledWith(50));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(createTallyDatabase).not.toHaveBeenCalled();
+    expect(onProgress).not.toHaveBeenCalledWith(75);
+    letGo();
+    await second;
+    expect(order).toEqual(['first closed', 'second opens, first closed: true']);
+    expect(createTallyDatabase).toHaveBeenCalledTimes(1);
+  } finally {
+    letGo();
+    await stopping;
+    await (await second).stop();
+  }
+});
+
+/** The next start's addCollections, after its database opened, rejects with `broken`. */
+function breakNextAddCollections(broken: Error) {
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  const held: { db?: Awaited<ReturnType<typeof createTallyDatabase>> } = {};
+  vi.mocked(createTallyDatabase).mockImplementationOnce(async options => {
+    held.db = await original(options);
+    vi.spyOn(held.db, 'addCollections').mockRejectedValueOnce(broken);
+    return held.db;
+  });
+  return held;
+}
+
+test('T-2 (#737): a start that fails after its database opened closes it, and the next start succeeds', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const broken = new Error('the collections could not be added');
+  const held = breakNextAddCollections(broken);
+  await expect(startCatalogue(session, { storage })).rejects.toBe(broken);
+  expect(held.db?.closed).toBe(true);
+  await (await startCatalogue(session, { storage })).stop();
+});
+
+test('T-3 (#737): a failed start keeps its own error when the close fails too', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const broken = new Error('the collections could not be added');
+  const held = breakNextAddCollections(broken);
+  const failing = startCatalogue(session, {
+    storage: getRxStorageMemory(),
+    // 75 comes after the open and before addCollections.
+    onProgress: percent => { if (percent === 75) vi.spyOn(held.db!, 'close').mockRejectedValueOnce(new Error('the close failed')); },
+  });
+  await expect(failing).rejects.toBe(broken);
+  vi.mocked(held.db!.close).mockRestore();
+  await held.db!.close();
+});
+
+test.each([false, true])('T-4 (#737): a failed step of stop() is reported and the database closed (the close fails too: %s)', async closeFails => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  const broken = new Error('the replication could not be cancelled');
+  vi.spyOn(first.replication, 'cancel').mockRejectedValueOnce(broken);
+  const close = vi.spyOn(first.db, 'close');
+  if (closeFails) close.mockRejectedValueOnce(new Error('the close failed'));
+  await expect(first.stop()).rejects.toBe(broken);
+  expect(close).toHaveBeenCalledTimes(1);
+  if (closeFails) await first.db.close();
+  expect(first.db.closed).toBe(true);
+  await (await startCatalogue(session, { storage })).stop();
+});
+
 /** Waits until the products' first download has ended and records what productsDownloaded$ says from there. */
 async function downloadsOf(catalogue: Catalogue) {
   await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
