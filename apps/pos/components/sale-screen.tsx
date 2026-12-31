@@ -52,7 +52,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { holdsSomething } from '../lib/sale/typed-address';
+import { holdsSomething, openWithoutProducts } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -226,7 +226,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   useLayoutEffect(() => paying ? holdTill('payment') : undefined, [paying]);
   const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
     canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
-  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
+  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings,
+    sale.stage.kind === 'cart' ? openWithoutProducts(sale.order) : undefined);
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
   useEffect(() => { bindLiveSale?.(() => saleRef.current.registerView()); }, [bindLiveSale, sale.order.payments, sale.stage.kind]);
@@ -347,6 +348,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
+  // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
+  const openCarts = sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length;
   // v2 hotkeys.web.tsx: a chord whose previous run has not settled is dropped.
   const chordBusy = useRef(false);
   const runChord = (action: () => Promise<string | null>) => {
@@ -413,8 +416,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         }
       }
       const result = sale.add(entry, connector.traits.product);
-      if (typeof result !== 'string') cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
-      if (typeof result !== 'string' && stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
+      if (typeof result === 'string') {
+        sayAtTill(result);
+        return false;
+      }
+      cartLogger.info(`${connector.traits.product.getName(entry.product)} added to cart`, { variantId: entry.variant.id });
+      if (stock?.warning === 'backorder') toast({ title: backorderToast(name), type: 'warning' });
       setVariants(undefined);
       return true;
     } catch (error) {
@@ -485,8 +492,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       storeName={props.storeName}
       register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
-      // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
-      openCarts={sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length}
+      openCarts={openCarts}
       sales={outboxOrders ? { orders: outboxOrders, cashierRef: props.cashierRef, currency, locale: props.locale } : null}
       drawer={drawerFigure ? { figure: drawerFigure,
         ...drawerVerbs(register, id => id === props.cashierRef ? props.cashierName : undefined, zone) } : undefined}
@@ -648,7 +654,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cart = (
     <View className="flex-1">
       <RegisterControls currency={currency} storeName={props.storeName} locale={props.locale} cartEmpty={cartEmpty}
-        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen}>{cartPane}</RegisterControls>
+        panelOpen={registerPanelOpen} onPanelOpenChange={setRegisterPanelOpen} openCarts={openCarts} orders={outboxOrders}>{cartPane}</RegisterControls>
       <KeyboardShortcutsSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} enabled={shortcuts} />
     </View>
   );

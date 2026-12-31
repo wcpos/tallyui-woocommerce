@@ -10,9 +10,13 @@ export const PENDING_KEY = 'tallywoo.auth.pending';
 export const CASHIERS_KEY = 'tallywoo.cashiers';
 export const REFRESH_WINDOW_SECONDS = 360;
 
+// A stored value without its store or its user is no session. One whose token is broken or whose uuid is missing still is:
+// the till holds the first (#737), and Clear All Local Data must find the databases of the second.
 export function loadSession(storage?: Storage): Session | null {
   try {
-    return JSON.parse((storage ?? globalThis.localStorage).getItem(SESSION_KEY) ?? 'null');
+    const stored = JSON.parse((storage ?? globalThis.localStorage).getItem(SESSION_KEY) ?? 'null');
+    const user = stored?.tokens?.user;
+    return typeof stored?.site?.home === 'string' && typeof user === 'object' && user !== null ? stored : null;
   } catch {
     return null;
   }

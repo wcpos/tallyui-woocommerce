@@ -668,6 +668,81 @@ test('an allowed touch row opens the customer editor', async () => {
   expect(screen.getByTestId('edit-customer-dialog')).not.toBeNull();
 });
 
+const grace: Customer = { id: '10', name: 'Grace Hopper', firstName: 'Grace', lastName: 'Hopper' };
+/** Ada's and Grace's rows over a store whose reads of one customer wait; `reads` holds them in the order they were asked. */
+async function heldReads() {
+  stubMatchMedia({ ...FINE });
+  const reads: Array<PromiseWithResolvers<Customer | null>> = [];
+  const get = vi.fn<NonNullable<CustomerSource['get']>>(() => {
+    const read = Promise.withResolvers<Customer | null>();
+    reads.push(read);
+    return read.promise;
+  });
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([ada, grace]), { get, update: vi.fn(), canEditCustomers: true });
+  return { get, answer: (n: number, customer: Customer | null) => act(async () => { reads[n].resolve(customer); }),
+    fail: (n: number) => act(async () => { reads[n].reject(new Error('Offline')); }) };
+}
+const pressRow = ({ id }: Customer) => fireEvent.click(within(screen.getByTestId(`customers-row-${id}`)).getByTestId('customer-open-button'));
+const editor = () => screen.queryByTestId('edit-customer-dialog');
+const typed = (placeholder: string) => (screen.getByPlaceholderText(placeholder) as HTMLInputElement).value;
+
+test('851 a late answer for an earlier customer leaves the open form and what was typed', async () => {
+  const { get, answer } = await heldReads();
+  pressRow(ada);
+  pressRow(grace);
+  expect(get.mock.calls).toEqual([['9'], ['10']]);
+  await answer(1, grace);
+  fireEvent.change(screen.getByPlaceholderText('Phone number'), { target: { value: '456' } });
+  await answer(0, ada);
+  expect(editor()?.textContent).toContain('Edit Grace Hopper');
+  expect(typed('Phone number')).toBe('456');
+});
+
+test('851 only the customer pressed last opens when the earlier one answers first', async () => {
+  const { answer } = await heldReads();
+  pressRow(ada);
+  pressRow(grace);
+  await answer(0, ada);
+  expect(editor()).toBeNull();
+  await answer(1, grace);
+  expect(editor()?.textContent).toContain('Edit Grace Hopper');
+});
+
+test.each(['fails', 'finds no customer'])('851 an earlier read that %s shows no toast and the last customer opens', async outcome => {
+  const { answer, fail } = await heldReads();
+  pressRow(ada);
+  pressRow(grace);
+  await (outcome === 'fails' ? fail(0) : answer(0, null));
+  expect(screen.queryByTestId('error-toast')).toBeNull();
+  expect(editor()).toBeNull();
+  await answer(1, grace);
+  expect(editor()?.textContent).toContain('Edit Grace Hopper');
+});
+
+test('851 a late answer opens no editor over a started Add Customer form', async () => {
+  const { answer } = await heldReads();
+  pressRow(ada);
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.change(screen.getByPlaceholderText('First name'), { target: { value: 'Joan' } });
+  await answer(0, ada);
+  expect(editor()).toBeNull();
+  expect(screen.getByTestId('add-customer-dialog')).not.toBeNull();
+  expect(typed('First name')).toBe('Joan');
+});
+
+test('851 a customer pressed again after Add Customer was closed opens', async () => {
+  const { get, answer } = await heldReads();
+  pressRow(ada);
+  fireEvent.click(screen.getByTestId('customers-add-button'));
+  fireEvent.click(screen.getByTestId('customer-form-close'));
+  await screen.findByTestId('customers-row-9');
+  pressRow(ada);
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(editor()).toBeNull();
+  await answer(1, ada);
+  expect(editor()?.textContent).toContain('Edit Ada Lovelace');
+});
+
 test('a failed customer edit keeps the dialog open and shows the editor error', async () => {
   stubMatchMedia({ ...FINE });
   const update = vi.fn<NonNullable<CustomerSource['update']>>().mockRejectedValue(new Error('nope'));

@@ -22,7 +22,7 @@ import { Toaster } from '../components/toaster';
 import { dismissToast } from '../lib/toast/toast';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
-import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress } from '../lib/sale/typed-address';
+import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, openWithoutProducts } from '../lib/sale/typed-address';
 import { openAddMenuItem } from './cart-head-helpers';
 import { classesOf } from './classes-of';
 
@@ -810,6 +810,22 @@ test('885 row 11: the sentences name what is there, in one order', () => {
   expect(heldWithoutProducts({ ...none, note: 'Ring', meta: [field, field] }, false)).toBe(toPark('a note and custom fields'));
   expect(clearedWithoutProducts(none)).toBeUndefined();
   expect(clearedWithoutProducts({ discounts: [discount, discount], coupons: [coupon] })).toBe('Cleared from the empty sale: discounts and a coupon.');
+});
+
+type OpenOrder = Parameters<typeof openWithoutProducts>[0];
+const DISCOUNT = { discounts: [{ id: 'd', type: 'fixed' as const, value: 100, amountMinor: 100 }] };
+const TYPED = { addressSource: 'entered', addresses: { billing: { country: 'DE' } } } as Partial<OpenOrder>;
+test.each<[string, Partial<OpenOrder>, string | undefined]>([
+  ['a discount', DISCOUNT, DISCOUNT_ONLY],
+  ['a note', { note: 'Ring' }, toPark('a note')],
+  ['a discount beside a typed address', { ...DISCOUNT, ...TYPED }, toPark('a discount')],
+  ['a discount beside changed tax ids', { ...DISCOUNT, customer: { taxIdSource: 'sale' } }, toPark('a discount')],
+  ['only a typed address', TYPED, undefined],
+  ['a discount and a product', { ...DISCOUNT, lineItems: [{}] as OpenOrder['lineItems'] }, undefined],
+  ['a fee and a payment', { fees: [{}] as OpenOrder['fees'], payments: [{}] as OpenOrder['payments'] }, undefined],
+  ['nothing', {}, undefined],
+])('#782: an open sale without products says what it holds: %s', (_, order, sentence) => {
+  expect(openWithoutProducts({ lineItems: [], payments: [], discounts: [], note: '', ...order })).toBe(sentence);
 });
 
 // v2 cart/tabs.tsx:156-161 closeList: the list closing hands focus back to the strip's active tab.

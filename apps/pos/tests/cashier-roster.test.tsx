@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CASHIERS_KEY, loadCashiers, loadSession, PENDING_KEY, saveCashiers, saveSession, SESSION_KEY, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
+import { SiteError } from '../lib/auth/site';
 import { setBeforeLeave } from '../lib/sale/before-leave';
 import { memoryStorage } from './memory-storage';
 
@@ -540,7 +541,7 @@ test('signInSaved signs a saved cashier in from their stored sign-in', async () 
   vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ access_token: 'new-a', expires_in: 3600 }), { status: 200 }));
   const { result } = renderHook(useSession, { wrapper });
   await act(async () => {});
-  await act(() => result.current.signInSaved(home, a.tokens.user.uuid));
+  expect(await act(() => result.current.signInSaved(home, a.tokens.user.uuid))).toBe(true); // L-9
   const next = { ...a, tokens: { ...a.tokens, accessToken: 'new-a', expiresAt: now + 3600 }, signedInAt: expect.any(Number) };
   expect(result.current.session).toEqual(next);
   expect(loadSession()).toEqual(next);
@@ -591,6 +592,190 @@ test('signInSaved keeps a cashier the store refused', async () => {
   expect(result.current.session).toBeNull();
   expect(loadSession()).toBeNull();
   expect(loadCashiers()[home]).toEqual([due]);
+});
+
+const bOther: Session = { site: { ...site, home: 'https://other.example' }, tokens: { ...b.tokens, expiresAt: now + 300 } };
+
+// The sign-in page: nobody is signed in; `b`, `c` and `a` are saved at `home`, `bOther` at a second store.
+async function waitingSignIns() {
+  const till = await waitingSwitches();
+  act(() => till.result.current.signOut());
+  saveCashiers({ ...loadCashiers(), [bOther.site.home]: [bOther] });
+  const ask = (cashier: Session) => till.result.current.signInSaved(cashier.site.home, cashier.tokens.user.uuid);
+  return { ...till, ask };
+}
+
+test.each([['L-1: the same store', c], ['L-3: another store', bOther]])('of two Open POS presses the later one stays signed in when the earlier answers last, %s', async (_name, later) => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const answers = [ask(b), ask(later)];
+  await act(async () => { renewals[1](); await answers[1]; });
+  const before = state();
+  expect(before.session).toMatchObject({ site: later.site, tokens: { user: later.tokens.user } });
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  expect(await Promise.all(answers)).toEqual([false, true]);
+});
+
+test('L-2: of two Open POS presses the earlier one signs nobody in when it answers first', async () => {
+  const { result, renewals, state, ask } = await waitingSignIns();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  await act(async () => { renewals[1](); await answers[1]; });
+  expect(result.current.session!.tokens.user).toEqual(c.tokens.user);
+  expect(loadSession()).toEqual(result.current.session);
+  expect(await Promise.all(answers)).toEqual([false, true]);
+});
+
+test.each<{ name: string; meanwhile(current: ReturnType<typeof useSession>): void; left?: Session[] }>([
+  { name: 'L-4: the cashier was removed', meanwhile: current => current.removeSaved(home, b.tokens.user.uuid), left: [c, a] },
+  { name: 'L-5: the store was removed', meanwhile: current => current.removeSavedSite(home) },
+  { name: 'L-6: signed out', meanwhile: current => current.signOut(), left: [b, c, a] },
+])('Open POS does nothing when its renewal answers after $name', async ({ meanwhile, left }) => {
+  const { result, renewals, state, ask } = await waitingSignIns();
+  const answer = ask(b);
+  act(() => meanwhile(result.current));
+  const before = state();
+  const sites = result.current.savedSites;
+  expect(before.session).toBeNull();
+  expect(before.roster[home]?.map(entry => entry.tokens.user)).toEqual(left?.map(entry => entry.tokens.user));
+  await act(async () => { renewals[0](); await answer; });
+  expect(state()).toEqual(before);
+  expect(result.current.savedSites).toEqual(sites);
+  expect(await answer).toBe(false);
+});
+
+test('L-7: the earlier Open POS stays dropped when the later one fails', async () => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[1](500); await expect(answers[1]).rejects.toThrow('refresh failed: 500'); });
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  expect(await answers[0]).toBe(false);
+});
+
+test('L-8: an overtaken Open POS that the store refuses still says so, and the later cashier stays', async () => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[1](); await answers[1]; });
+  const before = state();
+  expect(before.session!.tokens.user).toEqual(c.tokens.user);
+  await act(async () => { renewals[0](401); await expect(answers[0]).rejects.toBeInstanceOf(SessionExpiredError); });
+  expect(state()).toEqual(before);
+});
+
+const newHome = 'https://new.example';
+
+// The sign-in page again, with a page that must not leave unasked and an address lookup at `newHome` the test answers by hand.
+async function waitingLookup() {
+  const till = await waitingSignIns();
+  const assign = vi.fn<(url: string) => void>();
+  vi.stubGlobal('window', new Proxy(window, {
+    get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
+  }));
+  let answerLookup!: (response: Response) => void;
+  const renew = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => String(input).startsWith(`${newHome}/`)
+    ? new Promise(resolve => { answerLookup = resolve; }) : renew(input, init));
+  const onStage = vi.fn();
+  return {
+    ...till, assign, onStage,
+    signIn: () => till.result.current.startSignIn(newHome, onStage),
+    found: () => answerLookup(Response.json({
+      name: 'New', url: newHome, home: newHome, namespaces: ['wp/v2', 'wcpos/v2'],
+      authentication: { wcpos: { endpoints: { authorization: `${newHome}/wcpos-auth/` } } },
+    })),
+    broken: () => answerLookup(new Response('not JSON')),
+    pending: () => JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null'),
+  };
+}
+
+test('S-1: an address lookup that answers after Open POS signed a cashier in goes nowhere', async () => {
+  const { result, renewals, ask, signIn, found, assign, pending, onStage } = await waitingLookup();
+  const lookup = signIn();
+  const answer = ask(b);
+  await act(async () => { renewals[0](); expect(await answer).toBe(true); });
+  await act(async () => { found(); expect(await lookup).toBe(false); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+  expect(loadSession()).toEqual(result.current.session);
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+  expect(onStage).toHaveBeenCalledWith('checking-wcpos');
+  expect(onStage).not.toHaveBeenCalledWith('saving');
+});
+
+test('S-2: an address lookup that answers while a later Open POS waits goes nowhere, and the cashier is signed in', async () => {
+  const { result, renewals, ask, signIn, found, assign, pending } = await waitingLookup();
+  const lookup = signIn();
+  const answer = ask(b);
+  await act(async () => { found(); expect(await lookup).toBe(false); });
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+  await act(async () => { renewals[0](); expect(await answer).toBe(true); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+});
+
+test('S-3: a waiting Open POS signs nobody in after a sign-in at a saved store', async () => {
+  const { result, renewals, state, ask, assign, pending } = await waitingLookup();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answer = ask(b);
+  act(() => result.current.startSignInAt(site));
+  const left = pending();
+  expect(left).toEqual({ state: expect.any(String), site });
+  await act(async () => { renewals[0](); expect(await answer).toBe(false); });
+  expect(state()).toEqual(before);
+  expect(pending()).toEqual(left);
+  expect(assign).toHaveBeenCalledTimes(1);
+});
+
+test('S-4: a waiting Open POS signs nobody in after a sign-in at a new address, whose lookup still leads to its login', async () => {
+  const { renewals, state, ask, signIn, found, assign, pending } = await waitingLookup();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answer = ask(b);
+  const lookup = signIn();
+  await act(async () => { renewals[0](); expect(await answer).toBe(false); });
+  expect(state()).toEqual(before);
+  expect(assign).not.toHaveBeenCalled();
+  await act(async () => { found(); await lookup; });
+  expect(state()).toEqual(before);
+  expect(assign).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`${newHome}/wcpos-auth/`));
+  expect(pending().site.home).toBe(newHome);
+});
+
+test('S-5: an overtaken address lookup that fails still says so', async () => {
+  const { ask, signIn, broken, assign, pending } = await waitingLookup();
+  const lookup = signIn();
+  void ask(b);
+  await act(async () => { broken(); await expect(lookup).rejects.toBeInstanceOf(SiteError); });
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+});
+
+test('S-6: a sign-in at a new address goes to its login', async () => {
+  const { signIn, found, assign, pending, onStage } = await waitingLookup();
+  const lookup = signIn();
+  await act(async () => { found(); expect(await lookup).not.toBe(false); });
+  expect(onStage).toHaveBeenLastCalledWith('saving');
+  expect(assign).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`${newHome}/wcpos-auth/`));
+  expect(pending().site.home).toBe(newHome);
+});
+
+test.each(['startReauth', 'startAddCashier'] as const)('S-7: %s with nobody signed in leaves a waiting Open POS alone', async start => {
+  const { result, renewals, ask, assign, pending } = await waitingLookup();
+  const answer = ask(b);
+  await act(async () => { expect(await result.current[start]()).toBeNull(); });
+  await act(async () => { renewals[0](); expect(await answer).toBe(true); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
 });
 
 test('signInSaved rejects an unknown cashier', async () => {
