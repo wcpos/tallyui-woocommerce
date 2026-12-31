@@ -10,9 +10,13 @@ import { UnreadLogsCount } from '../lib/logs/unread-errors';
 const mocks = vi.hoisted(() => ({
   pathname: '/health/database',
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn(), dismissTo: vi.fn(), canGoBack: vi.fn(() => false) },
+  session: null as object | null,
+  ready: true,
 }));
 
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
+// The phone list's bar draws the avatar, which reads the cashier's name and the saved cashiers.
+vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ session: mocks.session, ready: mocks.ready, cashiers: [] }) }));
 vi.mock('expo-router', () => ({
   Redirect: ({ href }: { href: string }) => <span data-testid="redirect" data-href={href} />,
   Slot: () => <span data-testid="slot" />,
@@ -27,6 +31,8 @@ function setWidth(width: number) {
 beforeEach(() => {
   mocks.pathname = '/health/database';
   for (const fn of Object.values(mocks.router)) fn.mockClear();
+  mocks.session = { site: { home: 'https://shop.test' }, tokens: { user: { displayName: 'Ana' } } };
+  mocks.ready = true;
   setWidth(900);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -128,4 +134,31 @@ test('on the phone index the bar is Menu and Store health, with no Back', () => 
   expect(screen.getByTestId('health-menu').getAttribute('aria-label')).toBe('Menu');
   expect(screen.getByText('Store health')).not.toBeNull();
   expect(screen.queryByTestId('health-back')).toBeNull();
+});
+
+test.each([400, 900])('signed out, /health goes to the sign-in page at width %i', width => {
+  setWidth(width);
+  mocks.session = null;
+  render(<HealthIndex />);
+  expect(screen.getAllByTestId('redirect').map(el => el.getAttribute('data-href'))).toEqual(['/connect']);
+});
+
+test.each([400, 900])('/health waits for the stored session before it goes anywhere at width %i', width => {
+  setWidth(width);
+  mocks.session = null;
+  mocks.ready = false;
+  render(<HealthIndex />);
+  expect(screen.queryByTestId('redirect')).toBeNull();
+});
+
+test('on a phone, signing out on the Health list goes to the sign-in page', () => {
+  setWidth(400);
+  mocks.pathname = '/health';
+  const page = () => <><HealthLayoutRoute /><HealthIndex /></>;
+  const { rerender } = render(page());
+  expect(screen.getByTestId('screen-health')).not.toBeNull();
+  expect(screen.queryByTestId('redirect')).toBeNull();
+  mocks.session = null;
+  rerender(page());
+  expect(screen.getAllByTestId('redirect').map(el => el.getAttribute('data-href'))).toEqual(['/connect']);
 });

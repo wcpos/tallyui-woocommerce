@@ -32,6 +32,7 @@ import { useHoldStoreSettings } from '../lib/sale/store-settings-context';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { useCartRestore } from '../lib/sale/use-cart-restore';
 import { useCheckoutBack } from '../lib/sale/use-checkout-back';
+import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
@@ -177,7 +178,12 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   // The cashier's receipt template pick, in memory and for one order (v2 use-template-renderer.ts:267-285).
   const [templatePick, setTemplatePick] = useState<{ orderId: string; id: string } | null>(null);
-  const outboxOrders = outbox.enabled ? outbox.orders : null;
+  const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null);
+  // Null while it waits, as while the store opens: useSale takes undefined for a till without one.
+  const outboxOrders = corrected.orders ?? null;
+  // The store itself is open: only the check of its drafts is waited for, however late the opening ended.
+  const checking = outbox.enabled && !!outbox.orders && !outboxOrders;
+  const orderStore = !outbox.enabled || outboxOrders ? 'ready' : (checking ? corrected.failed : outbox.openFailed) ? 'failed' : 'opening';
   const discountCodes = useMemo(() => props.couponCollections && outboxOrders
     ? saleDiscountCodes({ ...props.couponCollections, orders: outboxOrders }) : undefined, [props.couponCollections, outboxOrders]);
   const capabilities: ServerCapabilities = props.capabilities ?? DEFAULT_CAPABILITIES;
@@ -278,11 +284,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
-    catalogueReady: props.status === 'ready', say: sayAtTill,
+    storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
-  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill,
-    orderStore: !outbox.enabled || outboxOrders ? 'ready' : outbox.openFailed ? 'failed' : 'opening' });
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
   const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;

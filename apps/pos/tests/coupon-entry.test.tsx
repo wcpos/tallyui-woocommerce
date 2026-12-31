@@ -16,7 +16,7 @@ import { SaleScreen as SaleScreenWithoutHost } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
-import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { dismissToast } from '../lib/toast/toast';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import products from './fixtures/products.json';
@@ -85,26 +85,31 @@ afterEach(async () => {
   await db.close();
 });
 
+let outbox: ReturnType<typeof useOutbox>;
 function OrderStoreReady() {
-  const outbox = useOutbox();
+  outbox = useOutbox();
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
 async function renderTill(capabilities: ServerCapabilities = COUPONS, parkedCarts?: ParkedCartCollection) {
-  render(
+  // createTallyDatabase turns on RxDB dev-mode, which refuses a storage without a validator.
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const till = (shown: boolean) => (
     <SessionProvider>
-      {/* createTallyDatabase turns on RxDB dev-mode, which refuses a storage without a validator. */}
-      <OutboxProvider transportFor={() => transport} storage={wrappedValidateAjvStorage({ storage: getRxStorageMemory() })}>
+      <OutboxProvider transportFor={() => transport} storage={storage}>
         <OrderStoreReady />
-        <SaleScreen storeSettings={wooSettings} connector={connector} currency={stores[0].currency} products={products}
+        {shown && <SaleScreen storeSettings={wooSettings} connector={connector} currency={stores[0].currency} products={products}
           storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
           capabilities={capabilities} couponCollections={{ coupons: db.coupons, products: db.products }}
-          parkedCarts={parkedCarts} />
+          parkedCarts={parkedCarts} />}
         <Toaster />
       </OutboxProvider>
-    </SessionProvider>,
+    </SessionProvider>
   );
+  const view = render(till(true));
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  /** Leaves the sale screen, or comes back to it. */
+  return (shown: boolean) => view.rerender(till(shown));
 }
 
 async function addEspresso() {
@@ -360,6 +365,46 @@ test('a parked sale keeps its coupon', async () => {
     await screen.findByLabelText('Edit quantity of Espresso');
     expect(screen.queryByTestId('coupon-chip-save10')).toBeNull();
     expect(total().getByText('$3.00')).not.toBeNull();
+  } finally {
+    cleanup();
+    await parkedDb.remove();
+  }
+}, 20_000);
+
+test('#964 C-1 a parked sale is not taken up while the check is stuck, and keeps its coupon once it has ended', async () => {
+  const parkedDb = await createRxDatabase({ name: `parked_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+  });
+  try {
+    const { parked_carts: parkedCarts } = await parkedDb.addCollections<{ parked_carts: ParkedCartCollection }>(
+      { parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies } });
+    const show = await renderTill(COUPONS, parkedCarts);
+    await addEspresso();
+    await applyCoupon('save10');
+    await screen.findByTestId('coupon-chip-save10');
+    await parkWithPlus();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    show(false);
+    const { drafts } = (outbox as typeof outbox & { enabled: true }).orders!.database.collections;
+    let [find, release] = [drafts.find.bind(drafts), () => {}];
+    const checked = new Promise<void>(resolve => { release = resolve; }).then(() => find().exec());
+    vi.spyOn(drafts, 'find').mockImplementationOnce(() => ({ exec: () => checked }) as any);
+    const real = globalThis.setTimeout;
+    let limit!: () => void;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+      ms === ORDER_STORE_OPEN_LIMIT_MS ? (limit = run, 0) : real(run, ms)) as unknown as typeof setTimeout);
+    show(true);
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    act(() => limit());
+    const tap = () => act(async () => { fireEvent.click(parkedTabs()[0]); });
+    await tap();
+    await screen.findByText("This till can't open parked sales right now. Reload the page, then resume the sale.");
+    expect([parkedTabs().length, (await parkedCarts.find().exec()).length, screen.queryByLabelText('Edit quantity of Espresso')]).toEqual([1, 1, null]);
+
+    await act(async () => { release(); await checked; });
+    await tap();
+    within(await screen.findByTestId('coupon-chip-save10')).getByText('−$0.30');
+    await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
   } finally {
     cleanup();
     await parkedDb.remove();
