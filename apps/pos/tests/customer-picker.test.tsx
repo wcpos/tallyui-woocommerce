@@ -579,6 +579,22 @@ test('P-3: a customer already listed keeps its one place', async () => {
   expect(rows()).toEqual(names(people(1, 21)));
 });
 
+test('P-3b: a customer listed already whose name changed keeps its place and shows the new name', async () => {
+  const searchPage = await openPages();
+  searchPage.mockResolvedValueOnce({ customers: [{ ...people(5, 1)[0], name: 'Renamed' }, ...people(21, 1)] });
+  await scrollToEnd();
+  expect(rows()).toEqual([...names(people(1, 4)), 'Renamed', ...names(people(6, 16))]);
+});
+
+test('P-3c: a full page of which 19 are listed already does not end the list', async () => {
+  const searchPage = await openPages();
+  searchPage.mockResolvedValueOnce({ customers: people(2, 20) }).mockResolvedValueOnce({ customers: [] });
+  await scrollToEnd();
+  expect(rows()).toEqual(names(people(1, 21)));
+  await scrollToEnd();
+  expect(searchPage.mock.calls).toEqual([['', 2], ['', 3]]);
+});
+
 test.each<[string, number, CustomerPage[]]>([
   ['a first page of 19', 19, []],
   ['a further page of 5', 20, [{ customers: people(21, 5) }]],

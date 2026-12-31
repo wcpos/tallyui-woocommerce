@@ -1015,6 +1015,20 @@ test('withoutDrawerFigures takes every figure out of an opening, a movement and 
   expect(contextOf(shownOver)).toMatchObject({ type: 'register.variance-over-threshold', sessionId: 'session-1', registerId: 'register-1' });
 });
 
+test('withoutDrawerFigures takes the amount out of a voided movement and keeps what it voids', async () => {
+  const voided = await storeFact({ ...person, kind: 'movement-voided', movementId: 'movement-2', movementType: 'paid_out', amount: 700, voids: 'movement-1' });
+  expect(contextOf(voided)).toHaveProperty('amount', 700);
+  expect(contextOf(withoutDrawerFigures(voided))).toEqual({ type: 'register.movement-voided', sessionId: 'session-1', registerId: 'register-1',
+    movementId: 'movement-2', movementType: 'paid_out', voids: 'movement-1' });
+});
+
+test('withoutDrawerFigures takes the counted money and the variance out of a closed session and keeps its closure', async () => {
+  const row = await storeFact(closed);
+  expect(contextOf(row)).toMatchObject({ counted: { cash: 98765 }, variance: { cash: -4321 } });
+  expect(contextOf(withoutDrawerFigures(row))).toEqual({ type: 'register.session-closed', sessionId: 'session-1', registerId: 'register-1',
+    closureId: 'closure-1', number: 12 });
+});
+
 test('withoutDrawerFigures gives an entry that is no register entry back as the same object', () => {
   const row = { ...rows[0], detail: JSON.stringify({ context: { type: 'cart.x', amount: 5 } }) };
   expect(withoutDrawerFigures(row)).toBe(row);
