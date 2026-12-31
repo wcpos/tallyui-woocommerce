@@ -1,4 +1,4 @@
-import type { JSX } from 'react';
+import { useMemo, useState, type JSX } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Text } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
@@ -69,7 +69,15 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
   const paneShowsError = !(cancelling && live.length > 0) && (multi ? splitReady : tiles.length > 0);
   const error = voidError || (paneShowsError ? null : sale.error);
   const voidLine = error ? <Text testID="tender-void-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null;
-  const storageLine = storage?.degraded ? <View testID="checkout-storage-unavailable"><StorageOutageBanner degraded /></View> : null;
+  // The split pane's saves in flight. `sale.error` cannot tell: a retry does not clear it, and an old one can stand while a first save runs.
+  const [saves, setSaves] = useState(0);
+  const splitSale = useMemo(() => ({ ...sale, complete: () => {
+    setSaves(count => count + 1);
+    return sale.complete().finally(() => setSaves(count => count - 1));
+  } }), [sale]);
+  // Not while the sale is being saved: a stopped write can still go through, and "Reload the app" then could lose a sale whose cash is taken.
+  const savingNow = singleSave.completing || saves > 0 || (sale.saving && !sale.error);
+  const storageLine = storage?.degraded && !savingNow ? <View testID="checkout-storage-unavailable"><StorageOutageBanner degraded /></View> : null;
   const offline = live.filter(payment => offlineLegs.ids.has(payment.id)).length;
   return outbox ? (
     // v2's tender pane is a ScrollView (checkout/tender/tender-pane.tsx:377) whose content takes a minimum height, never
@@ -93,7 +101,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
         {voidLine}
         {storageLine}
         {/* A free sale's pane needs no started tender: it takes no money, only Complete sale. */}
-        {splitReady ? <SplitTenderPane sale={sale} tender={tender} picker={wide ? undefined : tender.picker} onRecordedOffline={offlineLegs.mark} voiding={voiding} stockStop={stockStop} storageRefuses={storage?.refuses} />
+        {splitReady ? <SplitTenderPane sale={splitSale} tender={tender} picker={wide ? undefined : tender.picker} onRecordedOffline={offlineLegs.mark} voiding={voiding} stockStop={stockStop} storageRefuses={storage?.refuses} />
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}

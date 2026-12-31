@@ -123,7 +123,7 @@ async function openTill(shown: Pane, { status = 'online-website-available', pric
 async function openCheckout(shown: Pane, more?: Parameters<typeof openTill>[1]) {
   await openTill(shown, more);
   fireEvent.click(screen.getByTestId('cart-checkout'));
-  await screen.findByTestId(more?.price ? 'tender-complete' : shown === 'split' ? 'tender-method-pos_cash' : 'checkout-method-pos_card');
+  await screen.findByTestId(shown === 'split' ? more?.price ? 'tender-complete' : 'tender-method-pos_cash' : more?.price ? 'checkout-commit' : 'checkout-method-pos_card');
 }
 /** The press was refused: the toast says why, and nothing is stored. */
 async function refused() {
@@ -182,13 +182,13 @@ test('G-9: the split pane refuses a payment, and takes it once the database is b
   await waitFor(() => expect(ledger()).toHaveLength(1));
 });
 
-test('G-10: Complete sale on a free sale is refused, and works once the database is back', async () => {
-  await openCheckout('split', { price: '0.00' });
-  storage('dead');
-  await press('tender-complete');
+test.each<[string, Pane, StorageHealth['status'], string]>([['G-10', 'split', 'dead', 'tender-complete'], ['G-18', 'single', 'stalled', 'checkout-commit']])('%s: %s pane, Complete sale on a free sale is refused (%s), and works once the database is back', async (_row, shown, status, button) => {
+  await openCheckout(shown, { price: '0.00' });
+  storage(status);
+  await press(button);
   await refused();
   storage('ok');
-  await press('tender-complete');
+  await press(button);
   await completed([], 0);
 });
 
@@ -204,6 +204,66 @@ test.each<[Pane, string, string]>([['single', 'checkout-commit', 'checkout-commi
   await completed([['cash', 900]]);
   expect(insert).toHaveBeenCalledTimes(2);
   expect(stops()).toEqual([]);
+});
+
+const notice = () => screen.queryByTestId('checkout-storage-unavailable');
+/** Every write of the order waits for `end`: with an error it fails, without one it goes through. */
+function holdWrites() {
+  const real = orders().insert.bind(orders());
+  let end!: (error?: Error) => void;
+  const insert = vi.spyOn(orders(), 'insert').mockImplementation(async row => {
+    await new Promise<void>((resolve, reject) => { end = error => error ? reject(error) : resolve(); });
+    return real(row);
+  });
+  return { held: (times: number) => waitFor(() => expect(insert).toHaveBeenCalledTimes(times)),
+    end: async (error?: Error) => { end(error); await settle(); } };
+}
+
+test('G-15: no notice while the payment is being saved, and the held write goes through', async () => {
+  await openCheckout('single');
+  const write = holdWrites();
+  await takeCash(900);
+  await write.held(1);
+  storage('stalled');
+  expect(notice()).toBeNull();
+  await write.end();
+  await completed([['cash', 900]]);
+});
+
+test.each<[string, Pane, string]>([['G-16', 'single', 'checkout-commit'], ['G-16s', 'split', 'tender-complete']])('%s: %s pane, the notice is there after a failed save and gone while Try again runs', async (_row, shown, again) => {
+  await openCheckout(shown);
+  const write = holdWrites();
+  await (shown === 'split' ? takeLeg : takeCash)(900);
+  await write.held(1);
+  storage('stalled');
+  expect(notice()).toBeNull();
+  const failed = async () => {
+    await write.end(new Error('disk full'));
+    expect(screen.getByText(/disk full/)).not.toBeNull();
+    expect(screen.getByTestId(again).getAttribute('aria-disabled')).not.toBe('true');
+    if (shown === 'single') expect(screen.getByTestId(again).textContent).toBe('Try again');
+    expect(notice()).not.toBeNull();
+  };
+  await failed();
+  await press(again);
+  await write.held(2);
+  expect(notice()).toBeNull();
+  await failed();
+  expect(await stored()).toEqual([]);
+  await press(again);
+  await write.held(3);
+  await write.end();
+  await completed([['cash', 900]]);
+});
+
+test('G-17: Checkout pressed on a dead database does not open, and the cart keeps its line', async () => {
+  await openTill('single');
+  storage('dead');
+  await press('cart-checkout');
+  await settle();
+  expect(screen.queryByTestId('checkout-tender')).toBeNull();
+  expect(stops()).toEqual([[STOP, 'error']]);
+  expect(screen.getByTestId('cart-checkout').textContent).toBe('Checkout $9.00');
 });
 
 test('G-13: Void keeps the cart, and clears it once the database is back', async () => {
@@ -225,7 +285,6 @@ test('G-13: Void keeps the cart, and clears it once the database is back', async
 
 test.each<Pane>(['single', 'split'])('G-14: the %s pane shows the notice while the database is stopped, but not over the Cancel payment question', async shown => {
   await openCheckout(shown);
-  const notice = () => screen.queryByTestId('checkout-storage-unavailable');
   if (shown === 'split') await takeLeg(400);
   expect(notice()).toBeNull();
   storage('stalled');
