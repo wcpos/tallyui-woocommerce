@@ -102,7 +102,19 @@ test('a store below WCPOS 2.1.0 has no permission registry', async () => {
   vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
   try {
+    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: false, reports: true });
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('C-3: a store at 1.10.20 starts without a word on the reports permission', async () => {
+  const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '1.10.20' }) });
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
+  try {
     expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: false });
+    expect('reports' in catalogue.cashier).toBe(false);
   } finally {
     await catalogue.stop();
   }
@@ -1057,11 +1069,11 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   expect(seen).toEqual([true, false]);
 });
 
-test.each<[string, () => Response, boolean]>([
-  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false],
+test.each<[string, () => Response, boolean, { reports: true }?]>([
+  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false, { reports: true }],
   ['a refused products request', () => new Response(null, { status: 403 }), false],
   ['a read still open at stop()', () => new Response(null, { status: 403 }), true],
-])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops) => {
+])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops, proved) => {
   const store = fakeStore({});
   let answer: (() => Response) | undefined;
   let open: (() => void) | undefined;
@@ -1091,7 +1103,7 @@ test.each<[string, () => Response, boolean]>([
   }
   open?.();
   await settle();
-  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true }]);
+  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true, ...proved }]);
   expect(reads()).toHaveLength(2);
   expect(catalogue.cashier).toEqual(start);
 });
