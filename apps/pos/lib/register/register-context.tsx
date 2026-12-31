@@ -270,6 +270,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     // Asked only for a register listed without totals. The closures are read after the store's answer: one written meanwhile counts.
     readStoreTotals: !deviceOnly && host && collections && listContext && catalogue?.connector.registerTotals
       ? async id => withOwnClosures(host, collections.closures, storeKey, id, await catalogue.connector.registerTotals!(listContext, id)) : undefined,
+    // A device clock that is wrong dates the whole session wrong, so an opening asks the store's.
+    readStoreClock: listContext && catalogue?.connector.storeClock ? () => catalogue.connector.storeClock!(listContext) : undefined,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
     labels: {
       // The closure's `register_name`: v2 stamps the bound register's name.

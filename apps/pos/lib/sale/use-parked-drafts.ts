@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
-import type { Order } from '@tallyui/pos';
+import { combineLatest } from 'rxjs';
+import { parkedOrderSummaries$, type Order } from '@tallyui/pos';
 import { saveOpenCartCount } from './open-cart-counts';
 import { parkCart, type ParkedCart } from './parked-carts';
 
@@ -22,8 +23,10 @@ export function useParkedDrafts(drafts: RxCollection | undefined): ParkedCart[] 
   const [parked, setParked] = useState<ParkedCart[]>([]);
   useEffect(() => {
     if (!drafts) return;
-    const subscription = drafts.find().$.subscribe(docs => {
-      const carts = docs.flatMap(doc => parkedRow(doc.toJSON() as DraftRow));
+    // The library knows which copy a mounted sale holds open, but says nothing when only a field it does not summarise changes.
+    const subscription = combineLatest([drafts.find().$, parkedOrderSummaries$(drafts)]).subscribe(([docs, summaries]) => {
+      const listed = new Set(summaries.map(({ id }) => id));
+      const carts = docs.flatMap(doc => listed.has(doc.id) ? parkedRow(doc.toJSON() as DraftRow) : []);
       saveOpenCartCount(drafts.database.name, carts.length);
       setParked(carts);
     });

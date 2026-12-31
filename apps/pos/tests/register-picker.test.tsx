@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities } from '@tallyui/core';
+import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities, StoreClock } from '@tallyui/core';
 import { adoptStoreCounters, advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
@@ -75,11 +75,13 @@ const UNREAD: CashierCapabilities = { known: false, reason: 'Unavailable' };
  * The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. Without
  * one the connector cannot list. `unread`: the store's capabilities could not be read. `props`: more for the sale screen.
  * `registerTotals`: the store's answer for a register listed without totals; none unless given, never the network.
+ * `storeClock`: the store's own time, likewise.
  * `cashier`: null while there is no list yet. `context`: no catalogue provider, or one with no catalogue, in that status.
  */
 function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>>,
   cashier = RIGHT as CashierCapabilities | null, context = undefined as 'none' | 'idle' | 'syncing' | 'error' | undefined,
-  registerTotals = (async () => undefined) as RegisterTotals } = {}) {
+  registerTotals = (async () => undefined) as RegisterTotals,
+  storeClock = (async () => undefined) as () => Promise<StoreClock | undefined> } = {}) {
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   let outbox!: ReturnType<typeof useOutbox>;
@@ -89,7 +91,7 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
     renders.push({ bound: snapshot.boundRegisterId, enabled: snapshot.enabled });
     return null;
   }
-  const connector = { ...createWooCommerceConnector(), listRegisters, registerTotals };
+  const connector = { ...createWooCommerceConnector(), listRegisters, registerTotals, storeClock };
   const catalogue = { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue;
   let value = context === 'none' ? NO_CATALOGUE
     : { catalogue: context ? null : catalogue, cashier: cashier ?? undefined, products: [], status: context ?? 'ready' as const };
@@ -2263,3 +2265,34 @@ test('#872 Y-2: the register the cashier picks brings its number alone when its 
   await boundTo(app, FRONT.id);
   expect(await figures(app)).toEqual([12, 4000, 50]);
 });
+
+const openedSessions = (app: ReturnType<typeof start>) => app.collections.register_sessions.find().exec();
+const openButton = () => screen.getByTestId('open-register-button');
+
+test('a device clock 15 minutes off the store\'s is asked about, and the second press opens the register once', async () => {
+  const storeClock = vi.fn(async () => ({ at: new Date(Date.now() + 15 * 60_000).toISOString() }));
+  const app = start(lists(FRONT), { storeClock });
+  await boundTo(app, FRONT.id);
+  await pressOpen();
+  await waitFor(() => expect(openButton().textContent).toBe('Open anyway'));
+  expect(screen.getByText(/^This device's clock shows .+, but the online store's shows /)).not.toBeNull();
+  expect([app.register.session, await openedSessions(app), storeClock.mock.calls.length]).toEqual([null, [], 1]);
+  // The card ignores a press in the first half second of its question.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 600); }));
+  fireEvent.click(openButton());
+  await screen.findByTestId('cart-empty');
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(await openedSessions(app)).toHaveLength(1);
+}, 20_000);
+
+test.each<[string, () => Promise<StoreClock | undefined>]>([['no time', async () => undefined], ['no answer', () => new Promise(() => {})]])(
+  'a store clock with %s opens the register without a question', async (_, answer) => {
+    const storeClock = vi.fn<() => Promise<StoreClock | undefined>>(answer);
+    const app = start(lists(FRONT), { storeClock });
+    await boundTo(app, FRONT.id);
+    await pressOpen();
+    // The library stops waiting for the store after three seconds.
+    await waitFor(() => expect(app.register.session?.status).toBe('open'), { timeout: 5_000 });
+    expect([storeClock.mock.calls.length, (await openedSessions(app)).length]).toEqual([1, 1]);
+    expect(screen.queryByText('Open anyway')).toBeNull();
+  }, 20_000);

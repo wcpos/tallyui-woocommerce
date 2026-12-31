@@ -223,7 +223,7 @@ test('row 4: reload after payout', async () => {
   await check(400, [400], true);
   await page.close();
   await openPage({ multiplePayments: true });
-  await screen.findByTestId('cart-restored');
+  await screen.findByLabelText('Edit quantity of Espresso');
   click('cart-checkout');
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
