@@ -1,13 +1,22 @@
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { SyncContext } from '@tallyui/core';
+import { getStorageHealth, type StorageHealth } from '@tallyui/database';
+import { BehaviorSubject } from 'rxjs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Orders from '../app/orders';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 
 const mocks = vi.hoisted(() => ({
   session: {} as unknown,
   catalogue: {} as unknown,
   customers: { search: vi.fn(), create: vi.fn() },
-  orderEdit: undefined as { context: SyncContext; customers: unknown } | undefined,
+  orderEdit: undefined as { context: SyncContext; customers: unknown; storageDegraded: boolean } | undefined,
+  storageRefuses: undefined as (() => boolean) | undefined,
+}));
+
+vi.mock('@tallyui/database', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tallyui/database')>()),
+  getStorageHealth: vi.fn(),
 }));
 
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
@@ -22,7 +31,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => mocks.customers }));
 vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));
 vi.mock('../components/orders-screen', () => ({
-  OrdersScreen: ({ orderEdit }: { orderEdit?: typeof mocks.orderEdit }) => { mocks.orderEdit = orderEdit; return null; },
+  OrdersScreen: ({ orderEdit, storageRefuses }: Partial<typeof mocks>) => { Object.assign(mocks, { orderEdit, storageRefuses }); return null; },
 }));
 
 const connector = {
@@ -92,4 +101,16 @@ test('only a cashier who may reopen sales gets the edit', () => {
   rerender(<Orders />);
   expect(mocks.orderEdit).toBeDefined();
   expect(mocks.orderEdit).toMatchObject({ canEditOrderStatus: true });
+});
+
+test('S-7: the health of the catalogue database reaches the resend and the edit form', () => {
+  const health = new BehaviorSubject<StorageHealth>({ status: 'ok', stalledWrites: 0 });
+  const { db } = mocks.catalogue as { db: unknown };
+  vi.mocked(getStorageHealth).mockImplementation(asked => asked === db ? health : undefined);
+  render(<Orders />);
+  expect([mocks.storageRefuses!(), mocks.orderEdit!.storageDegraded, getToasts()]).toEqual([false, false, []]);
+  act(() => health.next({ status: 'dead', stalledWrites: 1 }));
+  expect([mocks.storageRefuses!(), mocks.orderEdit!.storageDegraded]).toEqual([true, true]);
+  expect(getToasts()).toMatchObject([{ type: 'error', title: 'Local database unavailable — reload the app before sending a sale to the store.' }]);
+  act(() => dismissToast());
 });

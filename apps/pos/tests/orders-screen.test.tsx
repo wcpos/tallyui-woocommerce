@@ -72,13 +72,13 @@ function OrderStoreReady() {
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
 }
 
-async function setup(send: CommandTransport<OrderCreateEnvelope>['send'], history: OrderHistorySource | null = null, withSale = true) {
+async function setup(send: CommandTransport<OrderCreateEnvelope>['send'], history: OrderHistorySource | null = null, withSale = true, storageRefuses?: () => boolean) {
   render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
         <OrderStoreReady />
         {withSale && <SaleScreen {...props} />}
-        <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName={props.cashierName} />
+        <OrdersScreen onBack={() => {}} history={history} storeName={props.storeName} cashierName={props.cashierName} storageRefuses={storageRefuses} />
         <PortalHost />
       </OutboxProvider>
     </SessionProvider>,
@@ -123,6 +123,21 @@ test('a refused sale shows Not accepted, and Orders offers no Retry', async () =
   expect(table().getByText(reference)).not.toBeNull();
   expect(table().queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Needs attention' })).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test('S-5: Save to store on an Orders receipt sends nothing while the local database is stopped', async () => {
+  const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results', results: batch.map(envelope => ({ id: envelope.id,
+    status: 'rejected', error: { code: 'store_configuration', message: 'A store setting needs changing.' } })) }));
+  const storageRefuses = vi.fn(() => true);
+  await setup(send, null, true, storageRefuses);
+  await payCash();
+  await vi.waitFor(() => expect(table().getByText('Not accepted')).not.toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  fireEvent.click(await screen.findByTestId(/^order-open-/));
+  fireEvent.click(await screen.findByTestId('receipt-sync-order-button'));
+  await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+  expect(storageRefuses).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledTimes(1);
 }, 20_000);
 
