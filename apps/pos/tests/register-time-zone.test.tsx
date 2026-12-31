@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
+import type { RegisterInfo } from '@tallyui/core';
 import type { Closure, PosOrder, RegisterSession, StoreSettingsState } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CashierSheet } from '../components/cashier-sheet';
@@ -22,6 +23,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { StoreSettingsProvider, useTillStoreSettingsState } from '../lib/sale/store-settings-context';
+import { deviceTime } from '../lib/time/store-zone';
 import { sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
@@ -240,14 +242,15 @@ test.each([
   expect(drawerVerbs({ session: { status, ...stamps } }, undefined, tokyo).verbs).toMatch(verbs);
 });
 
-/** The real register and order store around a screen, with the store's zone read. */
-async function start(node: ReactNode, storeZone: Zone) {
+/** The real register and order store around a screen, with the store's zone read. `catalogue`: one for the register to list from. */
+async function start(node: ReactNode, storeZone: Zone, catalogue?: object) {
   let till!: ReturnType<typeof useRegister>;
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { till = useRegister(); outbox = useOutbox(); return null; }
-  await show(<OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
+  const tree = <OutboxProvider storage={getRxStorageMemory()} transportFor={() => ({ send: async () => ({ kind: 'results', results: [] }) })}>
     <RegisterProvider><Probe />{node}<PortalHost /></RegisterProvider>
-  </OutboxProvider>, storeZone);
+  </OutboxProvider>;
+  await show(catalogue ? <CatalogueContext.Provider value={{ catalogue: catalogue as never, products: [], productsLoaded: true, status: 'ready' }}>{tree}</CatalogueContext.Provider> : tree, storeZone);
   await waitFor(() => expect(till.boundRegisterId).not.toBeNull());
   if (!outbox.enabled || !outbox.orders) throw new Error('Order store not ready');
   return { get register() { return till; }, closures: outbox.orders.database.collections.closures! };
@@ -272,6 +275,50 @@ test.each<[Zone, string, string, string, string, string]>([
   setNow(later);
   await act(async () => { await till.register.actions.startCounting(); });
   await waitFor(() => expect(text('user-sheet-drawer-verbs-text')).toBe(`Counting since ${countingTime} · back to the count`));
+}, 20_000);
+
+const deviceClock = (iso: string) => {
+  const at = new Date(iso);
+  return [at.getHours(), at.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
+};
+test.each<[Zone, string, string, string]>([
+  [tokyo, '17:00', '2026-11-10T07:30Z', '2026-11-10T08:00Z'],
+  [tokyo, '17:00', '2026-11-10T08:30Z', '2026-11-11T08:00Z'],
+  [tokyo, '17:00', '2026-11-10T08:00:30Z', '2026-11-10T08:00Z'],
+  [losAngeles, '08:05', '2026-11-10T15:30Z', '2026-11-10T16:05Z'],
+  ['Asia/Kolkata', '21:15', '2026-11-10T15:30Z', '2026-11-10T15:45Z'],
+  // The clocks go back that night.
+  ['Europe/Berlin', '17:00', '2026-10-24T22:30Z', '2026-10-25T16:00Z'],
+  [unknown, '17:00', local(10, 9), local(10, 17)],
+  [undefined, '17:00', local(10, 9), local(10, 17)],
+])('in zone %s the store clock next shows %s after %s at %s, told on the device clock', (storeZone, time, now, at) => {
+  expect(deviceTime(time, storeZone, new Date(now))).toBe(deviceClock(at));
+});
+
+test.each<[Zone, string, string, string, string]>([
+  [tokyo, '17:00', '2026-11-10T07:30Z', '2026-11-10T07:50Z', '2026-11-10T08:05Z'],
+  [losAngeles, '16:00', '2026-11-10T15:30Z', '2026-11-10T16:30Z', '2026-11-11T00:05Z'],
+])('in zone %s a register that closes at %s, opened at %s, is not overdue at %s and is at %s', async (storeZone, expectedCloseTime, opened, before, after) => {
+  setNow(opened);
+  const listRegisters = vi.fn(async (): Promise<RegisterInfo[]> => [{ id: 'front', name: 'Front Counter', expectedCloseTime }]);
+  const connector = { ...createWooCommerceConnector(), listRegisters };
+  const till = await start(<SaleScreen storeSettings={noTaxSettings} connector={connector} currency="USD" products={products}
+    storeName="Shop" cashierName="Paul" cashierRef="2" status="ready" onSignOut={vi.fn()} onSwitchCashier={async () => null} cashiers={[]} />,
+  storeZone, { connector, capabilities: { orderCreate: 1, register: 1 } });
+  act(() => till.register.setSetting(true));
+  await waitFor(() => expect([till.register.registerList, till.register.boundRegisterId]).toEqual(['ready', 'front']));
+  await act(async () => { await till.register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(till.register.session?.status).toBe('open'));
+  for (const [now, overdue] of [[before, false], [after, true]] as const) {
+    setNow(now);
+    // A new list draws the provider again, at the new time.
+    const { registers } = till.register;
+    await act(async () => { till.register.refreshRegisters(); });
+    await waitFor(() => expect(till.register.registers).not.toBe(registers));
+    expect(till.register.overdue).toBe(overdue);
+    expect(screen.queryByTestId('register-column-overdue') !== null).toBe(overdue);
+  }
+  expect(listRegisters).toHaveBeenCalledTimes(3);
 }, 20_000);
 
 // The store's own receipt template: its printed stamp, beside the tax display the same context carries.

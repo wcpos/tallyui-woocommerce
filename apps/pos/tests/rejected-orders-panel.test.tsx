@@ -109,6 +109,19 @@ test('a second press while one requeue runs does nothing', async () => {
   await waitFor(() => expect(toasts()).toEqual([{ type: 'success', title: 'Queued to send again.', description: undefined }]));
 });
 
+test('S-3: a press while the local database is stopped does nothing, and the next press asks again', async () => {
+  await insertOrder('r1', { syncStatus: 'rejected' });
+  const onRequeue = vi.fn(() => new Promise<number>(() => {}));
+  render(<RejectedOrdersPanel orders={orders} onRequeue={onRequeue} storageRefuses={vi.fn(() => false).mockReturnValueOnce(true)} />);
+  const button = await screen.findByTestId('db-rejected-requeue-r1');
+  fireEvent.click(button);
+  expect(onRequeue).not.toHaveBeenCalled();
+  expect(toasts()).toEqual([]);
+  expect(button.getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(button);
+  expect(onRequeue).toHaveBeenCalledExactlyOnceWith(['r1']);
+});
+
 test('offers no Send again for a refusal kept for reconciliation', async () => {
   await insertOrder('x', { syncStatus: 'rejected', error: { code: 'idempotency_mismatch', message: 'Already created' } });
   render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />);

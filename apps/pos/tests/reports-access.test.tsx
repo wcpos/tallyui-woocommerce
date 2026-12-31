@@ -115,3 +115,11 @@ test('A-7: on a phone the denied page has one title, the bar\'s own', () => {
   expect(screen.queryByTestId('reports-bar-slot-row')).toBeNull();
   expect(within(screen.getByTestId('reports-bar')).getAllByText('Reports')).toHaveLength(1);
 });
+
+test('N-8: on a wide window the rail stands beside the denied page, and its POS item leaves for the till', () => {
+  onNavigate.mockClear();
+  open(LACKS);
+  expectDenied(REPORTS_DENIED);
+  fireEvent.click(within(screen.getByTestId('drawer-panel-permanent')).getByTestId('drawer-item-pos'));
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith('reports', 'pos');
+});

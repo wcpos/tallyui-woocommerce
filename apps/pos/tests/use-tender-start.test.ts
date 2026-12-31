@@ -241,3 +241,23 @@ test.each([
   expect(register.setTenderInProgress).not.toHaveBeenCalledWith(true);
   expect(say).not.toHaveBeenCalled();
 });
+
+test.each([
+  { when: 'at the press', stopsUnderWait: false },
+  { when: 'during the wait for the register session', stopsUnderWait: true },
+])('N-4: a sale that already holds a payment starts no tender when the database stops $when', async ({ stopsUnderWait }) => {
+  let stopped = !stopsUnderWait;
+  const register = { enabled: true, setTenderInProgress: vi.fn(), requireSaleSession: vi.fn(async () => { stopped = true; return { id: 'at-checkout' }; }) };
+  const sale = { stage: { kind: 'cart' }, startTender: vi.fn(), setTender: vi.fn(),
+    order: { payments: [{ id: 'held', method: 'cash', amountMinor: 400 }], totalMinor: 1234, lineItems: [{}, {}] } };
+  const say = vi.fn();
+  const storageRefuses = vi.fn(() => stopped);
+  const { result } = renderHook(() => useTenderStart(sale as never, { register: register as never, say, storageRefuses }));
+  await act(async () => { await result.current('cash'); });
+  expect(storageRefuses).toHaveBeenCalledTimes(stopsUnderWait ? 2 : 1);
+  expect(register.requireSaleSession).toHaveBeenCalledTimes(stopsUnderWait ? 1 : 0);
+  expect(sale.startTender).not.toHaveBeenCalled();
+  expect(say).not.toHaveBeenCalled();
+  // The payment it holds is still in progress for the register.
+  expect(register.setTenderInProgress.mock.calls).toEqual([[true]]);
+});
