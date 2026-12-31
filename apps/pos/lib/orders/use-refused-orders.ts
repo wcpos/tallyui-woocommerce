@@ -38,11 +38,12 @@ export function totalsApart(order: Pick<PosOrder, 'error' | 'currency'>): Totals
   return { reference, tillMinor, serverMinor, currency: order.currency };
 }
 
-export function totalsApartReason(apart: TotalsApart, fmt: FormatStoreMoney): string {
+/** `resend`: how the cashier sends the sale again from the screen that shows this. */
+export function totalsApartReason(apart: TotalsApart, fmt: FormatStoreMoney, resend = 'send this sale again'): string {
   const till = { amount: apart.tillMinor, currency: apart.currency };
   const server = { amount: apart.serverMinor, currency: apart.currency };
   const charged = fmt(till) ?? plainMoney(till);
-  return `Order #${apart.reference} comes to ${fmt(server) ?? plainMoney(server)} in WooCommerce, but this till charged ${charged}, so the store refused this sale. Correct the order in WooCommerce until it comes to ${charged}, but do not mark it paid or change its status, then send this sale again.`;
+  return `Order #${apart.reference} comes to ${fmt(server) ?? plainMoney(server)} in WooCommerce, but this till charged ${charged}, so the store refused this sale. Correct the order in WooCommerce until it comes to ${charged}, but do not mark it paid or change its status, then ${resend}.`;
 }
 
 export function refusedReason(order: PosOrder, fmt: FormatStoreMoney): string {

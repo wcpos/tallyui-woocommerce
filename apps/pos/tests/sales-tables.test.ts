@@ -249,6 +249,21 @@ test('categories table shares the period total and totals the parts', () => {
   expect(categoriesTable({ ...today, totalMinor: 0 }, categories, money).rows[0].cells[3]).toBe('—');
 }, 20_000);
 
+test('brands table is the categories table by brand', () => {
+  const brands = { unknownLines: 1, totalLines: 3, parts: [
+    { key: '51', label: 'Acme', amountMinor: 1738, quantity: 2 },
+    { key: 'nobrand', label: 'No brand', amountMinor: 858, quantity: 1 },
+  ] };
+  const table = categoriesTable(today, brands, money, 'brands');
+  expect(table.title).toBe('Sales by brand');
+  expect(table.head).toEqual(['Brand', 'Qty', 'Amount', 'Share']);
+  expect(table.rows.map(row => [row.key, ...row.cells])).toEqual([
+    ['51', 'Acme', '2', '$17.38', '60.0%'], ['nobrand', 'No brand', '1', '$8.58', '29.6%'],
+  ]);
+  expect(table.total).toEqual(['Total', '3', '$25.96', '']);
+  expect(table.status).toBe('3 orders · $28.96');
+}, 20_000);
+
 test('cashiers table averages each cashier and totals the period', () => {
   const period: Period = { ...today, count: 4, totalMinor: 1100, averageMinor: 275, byCashier: [
     { cashierRef: '7', count: 2, totalMinor: 701 },

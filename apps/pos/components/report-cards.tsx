@@ -3,19 +3,19 @@ import { Pressable, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
 import { Progress, Text } from '@tallyui/components';
-import type { CategoryFigures } from '../lib/reports/category-figures';
+import type { CategoryFigures, FigureGroup } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
 import { cashierLabel } from '../lib/reports/sales-tables';
 import { taxRowKey, type Period } from '../lib/reports/sales-room';
 import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
 
-export type ReportTable = 'orders' | 'payments' | 'where-sold' | 'taxes' | 'products' | 'categories' | 'cashiers' | 'refunds';
+export type ReportTable = 'orders' | 'payments' | 'where-sold' | 'taxes' | 'products' | 'categories' | 'brands' | 'cashiers' | 'refunds';
 type Money = (minor: number) => string;
 
-/** v2 reports/cards/card.tsx: a named card whose head carries its figure, and opens its table when it can. */
-export function ReportCard({ testID, name, figure, onOpen, children }: {
-  testID: string; name: string; figure: string; onOpen?: () => void; children?: ReactNode;
+/** v2 reports/cards/card.tsx: a named card whose head carries its figure, and opens its table when it can. `source` says whose sales it counts. */
+export function ReportCard({ testID, name, figure, source, onOpen, children }: {
+  testID: string; name: string; figure: string; source?: string; onOpen?: () => void; children?: ReactNode;
 }) {
   const head = <>
     <Text className="min-w-0 flex-1 text-base text-muted-foreground">{name}</Text>
@@ -29,6 +29,7 @@ export function ReportCard({ testID, name, figure, onOpen, children }: {
         ? <Pressable testID={`${testID}-open`} accessibilityRole="button" accessibilityLabel={name} onPress={onOpen}
           className="min-h-11 flex-row items-center justify-between gap-3 active:opacity-70">{head}</Pressable>
         : <View className="flex-row items-center justify-between gap-3">{head}</View>}
+      {source && <Text testID={`${testID}-source`} numberOfLines={1} className="text-sm text-muted-foreground">{source}</Text>}
       {children}
     </View>
   );
@@ -168,14 +169,16 @@ export function WhereSoldCard({ period, money, moneyWhole, onOpen }: CardProps &
   );
 }
 
+const noSales = (source?: string) => source ? 'No sales on this till in this period' : 'No sales in this period';
+
 /** v2 reports/cards/top-products.tsx: the four best sellers with their share of the period and units sold. */
-export function TopProductsCard({ period, money, products, onOpen }: {
-  period: Period; money: Money; products: readonly ProductFigure[]; onOpen(): void;
+export function TopProductsCard({ period, money, products, source, onOpen }: {
+  period: Period; money: Money; products: readonly ProductFigure[]; source?: string; onOpen(): void;
 }) {
   return (
-    <ReportCard testID="card-products" name="Top products" figure={String(period.items)} onOpen={onOpen}>
+    <ReportCard testID="card-products" name="Top products" figure={String(period.items)} source={source} onOpen={onOpen}>
       {products.length === 0
-        ? <Text testID="card-products-empty">No sales in this period</Text>
+        ? <Text testID="card-products-empty">{noSales(source)}</Text>
         : products.slice(0, 4).map((row, index) => {
           const share = period.totalMinor ? row.amountMinor / period.totalMinor : 0;
           return (
@@ -194,22 +197,26 @@ export function TopProductsCard({ period, money, products, onOpen }: {
   );
 }
 
+/** The Categories card's words, and v2 cards/brands.tsx's: the same card by brand. */
+const GROUP_WORDS = { categories: { name: 'Categories', one: 'category', other: 'categories' }, brands: { name: 'Brands', one: 'brand', other: 'brands' } };
+const realParts = ({ parts }: CategoryFigures) => parts.filter(row => !['unknown', 'uncategorised', 'nobrand'].includes(row.key)).length;
+
 /** v2 reports/cards/categories.tsx: the period's gross by category, with units sold and missing local products. */
-export function CategoriesCard({ period, money, moneyWhole, categories, onOpen }: CardProps & {
-  categories: CategoryFigures; onOpen(): void;
+export function CategoriesCard({ period, money, moneyWhole, categories, group = 'categories', source, onOpen }: CardProps & {
+  categories: CategoryFigures; group?: FigureGroup; source?: string; onOpen(): void;
 }) {
-  const n = categories.parts.filter(row => row.key !== 'unknown' && row.key !== 'uncategorised').length;
+  const n = realParts(categories), { name, one, other } = GROUP_WORDS[group], id = `card-${group}`;
   return (
-    <ReportCard testID="card-categories" name="Categories" figure={money(period.totalMinor)} onOpen={onOpen}>
+    <ReportCard testID={id} name={name} figure={money(period.totalMinor)} source={source} onOpen={onOpen}>
       {categories.parts.length === 0
-        ? <Text testID="card-categories-empty">No sales in this period</Text>
-        : <Donut testID="card-categories-donut" total={period.totalMinor} money={money}
-          centre={{ figure: moneyWhole(period.totalMinor), label: `${n} ${n === 1 ? 'category' : 'categories'}` }}
+        ? <Text testID={`${id}-empty`}>{noSales(source)}</Text>
+        : <Donut testID={`${id}-donut`} total={period.totalMinor} money={money}
+          centre={{ figure: moneyWhole(period.totalMinor), label: `${n} ${n === 1 ? one : other}` }}
           parts={categories.parts.map(row => ({
             key: row.key, label: row.label, value: row.amountMinor, valueText: money(row.amountMinor),
             shareText: shareText(row.amountMinor, period.totalMinor), note: `${row.quantity} sold`,
           }))} />}
-      {categories.unknownLines > 0 && <Text testID="card-categories-unknown" className="text-sm text-muted-foreground">
+      {categories.unknownLines > 0 && <Text testID={`${id}-unknown`} className="text-sm text-muted-foreground">
         {`${categories.unknownLines} of ${categories.totalLines} lines have no local product`}
       </Text>}
     </ReportCard>
@@ -310,17 +317,22 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
 const THREE_COLUMNS_MIN_WIDTH = 1000;
 const TWO_COLUMNS_MIN_WIDTH = 600;
 
-/** v2 reports/cards/index.tsx PeriodSection: Orders, Payments, Where sold, Top products, Categories, Cashiers, Taxes and Refunds in columns that follow the measured width. */
-export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable, cashiers = [], products = [],
-  categories = { parts: [], unknownLines: 0, totalLines: 0 }, allLeftOut, refundsRead, resetKey }: CardProps & {
+/** v2 reports/cards/index.tsx PeriodSection: Orders, Payments, Where sold, Top products, Categories, Brands, Cashiers, Taxes and Refunds in columns that follow the measured width. */
+export function ReportCards({ period, linePeriod, lineSource, money, moneyWhole, onOpenTable, cashiers = [], products = [],
+  categories = { parts: [], unknownLines: 0, totalLines: 0 }, brands, allLeftOut, refundsRead, resetKey }: CardProps & {
   /** The choices behind the figures: a new one tries a broken card again. */
   resetKey?: string;
   /** Refunds are known only from the store's orders: a till's own figures show no card rather than a false zero. */
   refundsRead?: boolean;
-  /** The period the product and category rows were counted from; defaults to period. */
+  /** The period the product, category and brand rows were counted from; defaults to period. The store's orders give no
+   *  product figures, so beside the store's figures these rows still count this till's sales. */
   linePeriod?: Period;
+  /** Whose sales linePeriod counts, named on those cards; given only when it is not the same as period's. */
+  lineSource?: string;
   onOpenTable(table: ReportTable): void; cashiers?: readonly ReportCashier[]; products?: readonly ProductFigure[];
   categories?: CategoryFigures; allLeftOut?: boolean;
+  /** v2 cards/index.tsx `branded`: the Brands card is drawn only when a sale of the period has a brand. */
+  brands?: CategoryFigures;
 }) {
   const [width, setWidth] = useState<number | null>(null);
   const columns = width === null ? 1 : width >= THREE_COLUMNS_MIN_WIDTH ? 3 : width >= TWO_COLUMNS_MIN_WIDTH ? 2 : 1;
@@ -328,8 +340,9 @@ export function ReportCards({ period, linePeriod, money, moneyWhole, onOpenTable
     <OrdersCard key="orders" period={period} money={money} allLeftOut={allLeftOut} onOpen={() => onOpenTable('orders')} />,
     <PaymentsCard key="payments" period={period} money={money} moneyWhole={moneyWhole} onOpen={() => onOpenTable('payments')} />,
     <WhereSoldCard key="where-sold" period={period} money={money} moneyWhole={moneyWhole} onOpen={() => onOpenTable('where-sold')} />,
-    <TopProductsCard key="products" period={linePeriod ?? period} money={money} products={products} onOpen={() => onOpenTable('products')} />,
-    <CategoriesCard key="categories" period={linePeriod ?? period} money={money} moneyWhole={moneyWhole} categories={categories} onOpen={() => onOpenTable('categories')} />,
+    <TopProductsCard key="products" period={linePeriod ?? period} money={money} products={products} source={lineSource} onOpen={() => onOpenTable('products')} />,
+    <CategoriesCard key="categories" period={linePeriod ?? period} money={money} moneyWhole={moneyWhole} categories={categories} source={lineSource} onOpen={() => onOpenTable('categories')} />,
+    ...(brands && realParts(brands) > 0 ? [<CategoriesCard key="brands" group="brands" period={linePeriod ?? period} money={money} moneyWhole={moneyWhole} categories={brands} source={lineSource} onOpen={() => onOpenTable('brands')} />] : []),
     <CashiersCard key="cashiers" period={period} money={money} moneyWhole={moneyWhole} cashiers={cashiers} onOpen={() => onOpenTable('cashiers')} />,
     <TaxesCard key="taxes" period={period} money={money} onOpen={() => onOpenTable('taxes')} />,
     ...(refundsRead ? [<RefundsCard key="refunds" period={period} money={money} onOpen={() => onOpenTable('refunds')} />] : []),

@@ -261,11 +261,84 @@ test('one real category reads 1 category, leaving out Uncategorised and Unknown 
   expect(within(screen.getByTestId('card-categories-donut')).getByText('1 category')).not.toBeNull();
 });
 
+const brands: CategoryFigures = {
+  parts: [
+    { key: '51', label: 'Acme', amountMinor: 78820, quantity: 3 },
+    { key: 'nobrand', label: 'No brand', amountMinor: 39410, quantity: 2 },
+    { key: '52', label: 'Zeta', amountMinor: 23646, quantity: 4 },
+    { key: 'unknown', label: 'Unknown product', amountMinor: 15764, quantity: 1 },
+  ], unknownLines: 1, totalLines: 5,
+};
+
+test('the Brands card is the Categories card by brand, counts real brands only, and opens the Brands table', () => {
+  const onOpenTable = cards({ categories, brands });
+  const card = within(screen.getByTestId('card-brands'));
+  expect(card.getByText('Brands')).not.toBeNull();
+  expect(card.getByText('2 brands')).not.toBeNull();
+  expect(text('card-brands-figure')).toBe(money(period.totalMinor));
+  expect(card.getAllByTestId(/^card-brands-donut-row-[a-z0-9]+$/).map(row => row.getAttribute('data-testid')))
+    .toEqual(['51', 'nobrand', '52', 'unknown'].map(key => `card-brands-donut-row-${key}`));
+  const zeta = within(screen.getByTestId('card-brands-donut-row-52'));
+  for (const content of ['Zeta', '$236.46', '15%', '4 sold']) expect(zeta.getByText(content)).not.toBeNull();
+  expect(text('card-brands-unknown')).toBe('1 of 5 lines have no local product');
+  fireEvent.click(screen.getByTestId('card-brands-open'));
+  expect(onOpenTable).toHaveBeenCalledExactlyOnceWith('brands');
+});
+
+test('one real brand reads 1 brand, leaving out No brand', () => {
+  cards({ brands: { ...brands, parts: brands.parts.slice(0, 2) } });
+  expect(within(screen.getByTestId('card-brands-donut')).getByText('1 brand')).not.toBeNull();
+});
+
+test.each([
+  ['only No brand and Unknown product', brands.parts.filter(row => ['nobrand', 'unknown'].includes(row.key))],
+  ['nothing sold', []],
+])('there is no Brands card with %s', (_, parts) => {
+  cards({ categories, brands: { ...brands, parts } });
+  expect(screen.queryByTestId('card-brands')).toBeNull();
+  expect(screen.getByTestId('card-categories')).not.toBeNull();
+});
+
 test('the Categories card reads an empty period', () => {
   cards({ period: empty });
   expect(text('card-categories-empty')).toBe('No sales in this period');
   expect(screen.queryByTestId('card-categories-donut')).toBeNull();
   expect(screen.queryByTestId('card-categories-unknown')).toBeNull();
+});
+
+const sources = () => screen.queryAllByTestId(/-source$/).map(line => [line.getAttribute('data-testid'), line.textContent]);
+
+test('with a line source and no sales, Top products and Categories name the till and say "on this till"', () => {
+  cards({ period: empty, lineSource: 'Front till' });
+  expect(sources()).toEqual([['card-products-source', 'Front till'], ['card-categories-source', 'Front till']]);
+  for (const id of ['products', 'categories']) expect(text(`card-${id}-empty`)).toBe('No sales on this till in this period');
+  // The other cards count the store, so their words stay.
+  for (const id of ['where-sold', 'cashiers']) expect(text(`card-${id}-empty`)).toBe('No sales in this period');
+});
+
+test('with a line source and sales, only Top products, Categories and Brands name the till, and no figure changes', () => {
+  const ids = ['orders', 'payments', 'where-sold', 'products', 'categories', 'brands', 'cashiers', 'taxes', 'refunds'];
+  const props = { products, categories, brands, refundsRead: true, linePeriod: { ...period, items: 9, totalMinor: 78820 } };
+  cards(props);
+  expect(sources()).toEqual([]);
+  const before = ids.map(id => text(`card-${id}`));
+  cleanup();
+  cards({ ...props, lineSource: 'Front till' });
+  const named = ['products', 'categories', 'brands'];
+  expect(sources()).toEqual(named.map(id => [`card-${id}-source`, 'Front till']));
+  expect(ids.map(id => text(`card-${id}`)!.replace('Front till', ''))).toEqual(before);
+  for (const id of named) {
+    expect(classesOf(`card-${id}-source`)).toEqual(expect.arrayContaining(['text-sm', 'text-muted-foreground']));
+    // Outside the button, whose name stays the card's.
+    expect(screen.getByTestId(`card-${id}-open`).contains(screen.getByTestId(`card-${id}-source`))).toBe(false);
+  }
+  expect(screen.getByRole('button', { name: 'Top products' })).toBe(screen.getByTestId('card-products-open'));
+});
+
+test('without a line source no card names a till, and the empty words stay', () => {
+  cards({ period: empty });
+  expect(sources()).toEqual([]);
+  for (const id of ['products', 'categories']) expect(text(`card-${id}-empty`)).toBe('No sales in this period');
 });
 
 test('the Cashiers card shows a donut row per cashier with their name, amount, share and orders', () => {
@@ -387,6 +460,16 @@ test('the grid follows the measured width: three, two or one column', () => {
   expect(rows()).toEqual([['card-orders', 'card-payments'], ['card-where-sold', 'card-products'], ['card-categories', 'card-cashiers'], ['card-taxes', null]]);
   layout('reports-period-section', 400);
   expect(rows()).toEqual([['card-orders'], ['card-payments'], ['card-where-sold'], ['card-products'], ['card-categories'], ['card-cashiers'], ['card-taxes']]);
+});
+
+test('the Brands card stands right after Categories, before Cashiers, in three, two and one columns', () => {
+  cards({ categories, brands });
+  const order = ['card-orders', 'card-payments', 'card-where-sold', 'card-products', 'card-categories', 'card-brands', 'card-cashiers', 'card-taxes'];
+  expect(rows()).toEqual(order.map(id => [id]));
+  layout('reports-period-section', 1200);
+  expect(rows()).toEqual([order.slice(0, 3), order.slice(3, 6), [...order.slice(6), null]]);
+  layout('reports-period-section', 700);
+  expect(rows()).toEqual([order.slice(0, 2), order.slice(2, 4), order.slice(4, 6), order.slice(6)]);
 });
 
 test('each card is v2\'s Card: the card fill on the page, its border and radius (cards/card.tsx:25)', () => {
