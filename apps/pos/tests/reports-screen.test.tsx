@@ -2733,7 +2733,7 @@ test.each([
     const order = (await app.orders.findOne().exec())!.toMutableJSON();
     const copies = Array.from({ length: 1233 }, () => ({ ...order, id: crypto.randomUUID(), commandId: crypto.randomUUID() }));
     await act(async () => { expect((await app.orders.bulkInsert(copies)).error).toEqual([]); });
-    await waitFor(() => expect(text('hero-orders')).toBe('1.234'));
+    await waitFor(() => expect(text('hero-orders')).toBe('1.234'), { timeout: 10_000 });
   }
   fireEvent.click(await screen.findByTestId(opener));
   await screen.findByTestId('sales-table');

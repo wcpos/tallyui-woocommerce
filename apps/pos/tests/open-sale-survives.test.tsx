@@ -19,7 +19,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
-import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
+import { ordersDatabaseName } from '../lib/sale/order-store';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
@@ -1161,8 +1161,8 @@ test.each([['failed', espressoMissing, 'remove: Espresso.'], ['failed', stockUnk
   });
 
 /** #932: Cancel wrote the void row of the $4, but the draft that no longer counts it was never saved. */
-async function voidRowOnly({ id: sale, payments: [{ id, method, amountMinor, sessionId }] }: any, books = orders().database.collections) {
-  await books.tender_voids.insert({ paymentId: id, saleId: sale, type: 'void', method, amountMinor, sessionId,
+async function voidRowOnly({ id: sale, payments: [{ id, method, amountMinor, sessionId }] }: any) {
+  await orders().database.collections.tender_voids.insert({ paymentId: id, saleId: sale, type: 'void', method, amountMinor, sessionId,
     currency: stores[0].currency, reason: 'cancelled', deviceTime: new Date().toISOString(), deviceTz: 'Europe/Madrid', registerId: 'web', cashierRef });
 }
 
@@ -1329,8 +1329,9 @@ test('#964 A-4 until the correction has ended no sale is put back and no draft i
   expect(await askedOnReturn()).toEqual(cancelledFour);
 });
 
-test('#964 A-5 a void row of the held $4 is on the sale when the till comes back to its cashier from another one', async () => {
+test('#964 A-8 a void row of the held $4 is on the sale when the till comes back to its cashier from another one', async () => {
   const page = await leaveWithFourHeld();
+  await editDraft(voidRowOnly);
   const [me, mine] = [loadSession()!, orders().database];
   saveCashiers({ [me.site.home]: [{ ...me, tokens: { ...me.tokens, user: { id: 3, uuid: 'sam', displayName: 'Sam' } } }] });
   const switchTo = async (uuid: string, name: string) => {
@@ -1339,13 +1340,6 @@ test('#964 A-5 a void row of the held $4 is on the sale when the till comes back
   };
   await switchTo('sam', ordersDatabaseName({ ...me, tokens: { ...me.tokens, user: { ...me.tokens.user, id: 3 } } }));
   await waitFor(() => expect(mine.closed).toBe(true));
-  // The till now holds Sam's store, so the first cashier's closed one is opened here by itself. As in A-1 the void row alone
-  // is written, the draft still counts the $4: what a Cancel whose draft write failed leaves behind.
-  const away = await openOrderStore(mine.name, storage);
-  const books = away.orders.database.collections;
-  const [stored] = await books.drafts.find().exec();
-  await voidRowOnly(JSON.parse(stored.data), books);
-  await away.close();
   await switchTo('cashier', mine.name);
   await waitFor(() => expect(register.saleSession?.id).toBeTruthy());
   page.show({ multiplePayments: true });

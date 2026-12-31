@@ -7,7 +7,7 @@ const empty = storeNumbers({ thousandSeparator: '', decimalSeparator: '' });
 
 test('count groups thousands and drops trailing zeros', () => {
   expect([1234567, 999, 0].map(eu.count)).toEqual(['1.234.567', '999', '0']);
-  expect([1234.5, 0.125, 1.0005, 2.0004].map(eu.count)).toEqual(['1.234,5', '0,125', '1,001', '2']);
+  expect([1234.5, 0.125, 1.0005, 4.0005, 2.0004].map(eu.count)).toEqual(['1.234,5', '0,125', '1,001', '4,001', '2']);
 });
 
 test('tenth always has one decimal, rounded half away from zero', () => {
