@@ -12,7 +12,7 @@ import { useOutbox } from '../sale/outbox-context';
 import { ordersDatabaseName } from '../sale/order-store';
 import { useStoreZone } from '../sale/store-settings-context';
 import { SOFTWARE_VERSION } from '../software';
-import { libraryZone } from '../time/store-zone';
+import { deviceTime, libraryZone } from '../time/store-zone';
 import { toast } from '../toast/toast';
 import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
@@ -234,6 +234,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   };
 
   const boundRegister = registers.find(register => register.id === boundRegisterId);
+  const zone = useStoreZone();
+  const closeTime = boundRegister?.expectedCloseTime;
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
   const hookResult = useRegisterSession({
@@ -249,7 +251,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       resolveCashierName: id => cashierNameFor(deviceCashiers(session, cashiers), id),
     },
     // The business day a session opens with; an open one keeps its own.
-    timezone: libraryZone(useStoreZone()), softwareVersion: SOFTWARE_VERSION, tenderInProgress,
+    timezone: libraryZone(zone), softwareVersion: SOFTWARE_VERSION, tenderInProgress,
+    // The store's local time; the library reads it on the device's clock.
+    expectedCloseTime: closeTime && deviceTime(closeTime, zone, new Date()),
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
   const chooseAnotherRegister = () => {
