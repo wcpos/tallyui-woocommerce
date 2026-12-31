@@ -1299,7 +1299,7 @@ const brandedProducts = [
   { id: 91, name: 'Mug', categories: [merch], brands: [yonder], minor: 700 },
 ];
 
-/** One paid sale whose order then holds a line of each branded product; returns a setter of which products it holds. */
+/** One paid sale whose order then holds a line of each branded product; returns a setter of which products it holds, with the app and the order on it. */
 async function sellBranded(synced: any[] = brandedProducts) {
   const app = await setup({ synced });
   await payCash();
@@ -1313,7 +1313,7 @@ async function sellBranded(synced: any[] = brandedProducts) {
     await waitFor(() => expect(text('hero-total')).toBe(`$${totalMinor / 100}.00`));
   };
   await hold([80, 84, 90, 91]);
-  return hold;
+  return Object.assign(hold, { app, order });
 }
 /** Exports the open table and returns the downloaded text's lines. */
 async function exportedLines() {
@@ -1442,6 +1442,55 @@ test('the Brands table exports its rows and has the footer of the other tables',
     '"Brand","Qty","Amount","Share"', '"Acme","2","$14.00","58.3%"', '"Yonder","1","$7.00","29.2%"', '"Zenith","1","$3.00","12.5%"',
     '"Total","4","$24.00",""',
   ]);
+}, 20_000);
+
+const allBrands = [['sales-table-row-52', 'Acme', '2', '$14.00', '58.3%'], ['sales-table-row-53', 'Yonder', '1', '$7.00', '29.2%'], ['sales-table-row-51', 'Zenith', '1', '$3.00', '12.5%']];
+
+test.each([
+  ['brand', '52', 'Acme'],
+  ['category', '25', 'Coffee'],
+])('a %s chosen in Top products neither names nor narrows a table opened over it', async (name, value, label) => {
+  await sellBranded();
+  await openCardTable('card-products-open');
+  const scope = text('sales-table-scope');
+  await chooseCategory(value, `detail-panel-${name}`);
+  expect(text('sales-table-scope')).toBe(`${scope} · ${label}`);
+  // Top products still stands: no close, which would reset the choice.
+  const table = await openCardTable('card-brands-open');
+  expect(table.hasText('Sales by brand')).toBe(true);
+  expect(text('sales-table-scope')).toBe(scope);
+  expect(table.rows).toEqual(allBrands);
+}, 20_000);
+
+test.each(['refused by the store', 'unticked in the Orders panel'])('the Brands table leaves out a sale %s', async how => {
+  const { app, order } = await sellBranded();
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe('$27.00'));
+  if (how === 'refused by the store') {
+    await waitFor(async () => expect((await app.orders.findOne(order.id).exec())?.syncStatus).toBe('applied'));
+    await act(async () => { await order.incrementalPatch({ syncStatus: 'rejected' }); });
+  } else {
+    fireEvent.click(screen.getByTestId('sales-room-orders-open'));
+    fireEvent.click(await screen.findByTestId(`orders-panel-tick-${order.id}`));
+  }
+  await waitFor(() => expect(text('hero-total')).toBe('$3.00'));
+  const table = await openCardTable('card-brands-open');
+  expect(table.hasText('Sales by brand')).toBe(true);
+  // The other sale's one Espresso.
+  expect(table.rows).toEqual([['sales-table-row-51', 'Zenith', '1', '$3.00', '100.0%']]);
+  expect(table.total).toEqual(['Total', '1', '$3.00']);
+}, 20_000);
+
+test('Print report prints the Brands table: title, scope, head, every row and the total', async () => {
+  const { app } = await sellBranded();
+  await openCardTable('card-brands-open');
+  const printed = await printTable();
+  expect(printed.dataPrint).toBe('table');
+  expect(printed.text).toContain('Sales by brand');
+  expect(text('sales-table-print-scope')).toBe(`Today · ${app.register.registerName}`);
+  expect(text('sales-table-print-head')).toBe('Brand — Qty — Amount — Share');
+  expect(printed.rows).toEqual(allBrands.map(([, ...cells]) => cells.join(' — ')));
+  expect(text('sales-table-print-total')).toBe('Total — 4 — $24.00');
 }, 20_000);
 
 test('the Categories card opens a table of categories', async () => {

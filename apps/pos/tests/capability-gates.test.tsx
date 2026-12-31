@@ -256,6 +256,10 @@ test.each<[string, number, 'quantity' | 'price']>([
   expect(screen.queryByRole('button', { name: /^Remove discount/ })).toBeNull();
   expect(total().getByText('$3.00')).not.toBeNull();
   till.as(EVERYTHING);
+  // The refused form closes with the change; opened again, it applies.
+  expect(screen.queryByRole('group', { name: 'Discount on Espresso' })).toBeNull();
+  fireEvent.click(screen.getByLabelText(`Edit ${popover} of Espresso`));
+  fireEvent.click(screen.getByTestId(`${popover}-popover-action-discount`));
   discountLine();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: /^Remove discount/ })).not.toBeNull();
@@ -361,13 +365,17 @@ test('row 14: an open discount panel applies nothing once the permission has gon
   // It does not come back with the permission.
   till.as(EVERYTHING);
   expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
-  // The line's form stays and refuses.
+  // The line's form closes with the permission too, and its Apply, still in reach, writes nothing.
   fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
   fireEvent.click(screen.getByTestId('price-popover-action-discount'));
+  const lineForm = within(screen.getByRole('group', { name: 'Discount on Espresso' }));
+  fireEvent.change(lineForm.getByLabelText('Discount value'), { target: { value: '10' } });
+  const applyToLine = lineForm.getByRole('button', { name: 'Apply' });
   till.as(without('discounts'));
-  discountLine();
-  expect(screen.getByRole('alert').textContent).toBe(DISCOUNTS_DENIED);
+  expect(screen.queryByRole('group', { name: 'Discount on Espresso' })).toBeNull();
+  fireEvent.click(applyToLine);
   expect(total().getByText('$3.00')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: /^Remove discount/ })).toBeNull();
 }, 20_000);
 
 test.each([
@@ -406,4 +414,63 @@ test('row 16: an open price editor changes no price once the permission has gone
   fireEvent.click(apply);
   await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
   expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+/** Opens Espresso's price editor and presses −10% without Apply; returns Apply. */
+function pickTenPercent() {
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  fireEvent.click(screen.getByTestId('price-discount-10'));
+  expect(screen.getByTestId('price-discount-10').textContent).toBe('−10%');
+  expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  return screen.getByTestId('price-popover-apply');
+}
+
+test('Q-1: a picked quick discount goes with the discount permission', async () => {
+  const till = await renderTill(EVERYTHING);
+  const apply = pickTenPercent();
+  till.as(without('discounts'));
+  fireEvent.click(apply);
+  await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+test("Q-1 on a phone: the line's open price form goes with the discount permission", async () => {
+  windowWidth(390);
+  const till = await renderTill(EVERYTHING);
+  openCartTab();
+  const openForm = () => {
+    openLineQuantity('Espresso');
+    fireEvent.click(screen.getByTestId('quantity-popover-action-price'));
+    return within(screen.getByTestId('price-form'));
+  };
+  const form = openForm();
+  fireEvent.click(form.getByTestId('price-discount-10'));
+  expect(form.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  const apply = form.getByRole('button', { name: 'Apply' });
+  till.as(without('discounts'));
+  expect(screen.queryByTestId('price-form')).toBeNull();
+  fireEvent.click(apply);
+  expect(total().getByText('$3.00')).not.toBeNull();
+  expect(openForm().queryAllByTestId(/^price-discount-/)).toHaveLength(0);
+}, 20_000);
+
+test('Q-2: a picked quick discount stays when another permission goes', async () => {
+  const till = await renderTill(EVERYTHING);
+  pickTenPercent();
+  till.as(without('coupons'));
+  expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
+}, 20_000);
+
+test('Q-3: after the discount permission goes the price can still be typed, with no quick keys', async () => {
+  const till = await renderTill(EVERYTHING);
+  pickTenPercent();
+  till.as(without('discounts'));
+  await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  expect(screen.queryAllByTestId(/^price-discount-/)).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('price-popover-keypad-key-2'));
+  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  await waitFor(() => expect(total().getByText('$2.00')).not.toBeNull());
 }, 20_000);

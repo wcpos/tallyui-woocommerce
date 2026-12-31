@@ -85,7 +85,8 @@ async function twoSales(second = { tile: 'product-tile-80', name: 'Espresso', qu
     fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
     await screen.findByText(EMPTY_CART_TEXT);
   }
-  await waitFor(() => expect(text('hero-total')).toBe(second.total));
+  // A loaded CI runner needs more than waitFor's default second for both sales to reach the reports (#990).
+  await waitFor(() => expect(text('hero-total')).toBe(second.total), { timeout: 10_000 });
   if (!outbox.enabled || !outbox.orders) throw new Error('Order store not ready');
   const orders = await outbox.orders.find().exec();
   const small = orders.find(order => order.totalMinor === 300)!.id;

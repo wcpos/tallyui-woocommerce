@@ -8,6 +8,8 @@ import { toast } from '../lib/toast/toast';
 
 // v2 common.failed_to_save_order (core.json:657); v2 pos_cart.order_synced is core.json:34, :38.
 export const SYNC_FAILED_TITLE = 'Failed to save order';
+// totalsApartReason's last step where the button below is drawn.
+export const PRESS_SAVE = 'press Save to store';
 
 type SyncState = Pick<PosOrder, 'syncStatus' | 'serverRefs' | 'error' | 'storeOrderId' | 'storeSettlement'>;
 
@@ -40,7 +42,7 @@ export function ReceiptSyncOrder({ posOrder, onRequeue }: {
       toast({ id, type: 'success', title: `Order #${posOrder.serverRefs.displayId ?? posOrder.serverRefs.orderId} synced` });
     } else if (posOrder.syncStatus === 'rejected') {
       const apart = totalsApart(posOrder);
-      toast({ id, type: 'error', title: SYNC_FAILED_TITLE, ...(apart && { description: totalsApartReason(apart, fmt), duration: LONG_MESSAGE_DURATION }) });
+      toast({ id, type: 'error', title: SYNC_FAILED_TITLE, ...(apart && { description: totalsApartReason(apart, fmt, PRESS_SAVE), duration: LONG_MESSAGE_DURATION }) });
     } else return; // pending: the store line already says "Awaiting store".
     guard.current = false;
     setWatching(null);
