@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type ListRegisters = () => Promise<RegisterInfo[]>;
+type RegisterTotals = (context: unknown, id: string) => Promise<RegisterInfo['counters']>;
 const lists = (...registers: RegisterInfo[]) => vi.fn<ListRegisters>(async () => registers);
 const pending = () => {
   let answer!: (registers: RegisterInfo[]) => void;
@@ -66,8 +67,9 @@ const pending = () => {
 /**
  * The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. Without
  * one the connector cannot list. `unread`: the store's capabilities could not be read. `props`: more for the sale screen.
+ * `registerTotals`: the store's answer for a register listed without totals; none unless given, never the network.
  */
-function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>> } = {}) {
+function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>>, registerTotals = (async () => undefined) as RegisterTotals } = {}) {
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   let outbox!: ReturnType<typeof useOutbox>;
@@ -77,7 +79,7 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
     renders.push({ bound: snapshot.boundRegisterId, enabled: snapshot.enabled });
     return null;
   }
-  const connector = { ...createWooCommerceConnector(), listRegisters };
+  const connector = { ...createWooCommerceConnector(), listRegisters, registerTotals };
   const value = { catalogue: { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
   const send: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
@@ -681,24 +683,28 @@ test('R8: a binding that cannot be removed stays drawn, and an empty list then k
   expect(await sessionRows()).toEqual([]);
 });
 
-/** GONE's session is closed and its closure row written; the close is finished once its reservation is applied. The
- *  register document is written by the library's own calls, in the order `writeClosure` makes them. */
-const seedClose = async ({ applied }: { applied: boolean }) => {
-  await bindTo(GONE);
-  await seedSession('reserved', GONE.id, 'closed');
-  await atRest(async ({ register_sessions, closures }, storeKey) => {
-    await mintClosureNumber(register_sessions, storeKey, GONE.id, {
-      id: 'reserved', session_id: 'reserved', register_id: GONE.id, number: 0,
+/** A closure of this till at register `at`: its session is closed and its row written; the close is finished once its
+ *  reservation is applied. The register document is written by the library's own calls, in the order `writeClosure` makes them. */
+const seedClosure = async (id: string, at: string, sales = 0, refunds = 0, { applied = true, store_key }: { applied?: boolean; store_key?: string } = {}) => {
+  await seedSession(id, at, 'closed');
+  await atRest(async ({ register_sessions, closures }, ownKey) => {
+    const storeKey = store_key ?? ownKey;
+    await mintClosureNumber(register_sessions, storeKey, at, {
+      id, session_id: id, register_id: at, number: 0, ...(store_key ? { store_key } : {}),
       opened_at: '2026-12-01T09:00:00Z', closed_at: '2026-12-01T17:00:00Z',
       till_expected: {}, expected: { cash: 10000 }, counted: { cash: 10000 }, variance: { cash: 0 },
-      period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0,
+      period_sales_total_minor: sales, period_refunds_total_minor: refunds, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0,
       unsynced_count: 0, unsynced_total_minor: 0, software_version: 'test',
       breakdowns: {}, order_ids: [], movement_ids: [], print_count: 0,
     } as unknown as Closure);
-    const { row } = (await readRegister(register_sessions))!.stores[storeKey].registers![GONE.id].closure_reservation!;
+    const { row } = (await readRegister(register_sessions))!.stores[storeKey].registers![at].closure_reservation!;
     await closures.insert({ ...row, order_ids: [], movement_ids: [] });
-    if (applied) await advancePerpetual(register_sessions, storeKey, GONE.id, { salesMinor: 0, refundsMinor: 0, closureId: 'reserved' });
+    if (applied) await advancePerpetual(register_sessions, storeKey, at, { salesMinor: sales, refundsMinor: refunds, closureId: id });
   });
+};
+const seedClose = async ({ applied }: { applied: boolean }) => {
+  await bindTo(GONE);
+  await seedClosure('reserved', GONE.id, 0, 0, { applied });
 };
 /** Has the next call of `call` store, or read, at once and answer after `release`. */
 function holdAnswer(call: typeof bindRegister | typeof unbindRegister | typeof readBoundRegister) {
@@ -1678,11 +1684,11 @@ test.each([
   expect(app.register.boundRegisterId).toBe(FRONT.id);
 });
 
-test('#872 N-5: a till whose register was renamed at the store takes the new name and the last closure number, never the running totals', async () => {
+test('#872 N-5: a till whose register was renamed at the store takes the new name, the last closure number and the store\'s running totals', async () => {
   await bindTo(numbered({ id: FRONT.id, name: 'Old name' }, 3, { counters: { lastClosureNumber: 3, perpetualSalesTotalMinor: 5300, perpetualRefundsTotalMinor: 200 } }));
   const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } }), BACK));
   await listReady(app);
-  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5300, perpetual_refunds_total_minor: 200 });
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5400, perpetual_refunds_total_minor: 250 });
   expect(await runningBinding(app)).toEqual(FRONT);
   expect(app.register.registerName).toBe(FRONT.name);
 });
@@ -1695,11 +1701,11 @@ test('#872 N-6: a till whose renamed register is in another currency still takes
   expect(app.register.registerName).toBe(BACK.name);
 });
 
-test('#872 N-7: at the start the till takes the number only, never the running totals', async () => {
+test('#872 N-7: at the start the till takes the number and the store\'s running totals', async () => {
   await bindTo(FRONT);
   const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5000, perpetualRefundsTotalMinor: 0 } }), BACK));
   await listReady(app);
-  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12 });
+  expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5000 });
 });
 
 test('#872 N-8: a number that cannot be saved at the start changes nothing for the till', async () => {
@@ -1728,4 +1734,138 @@ test('#872 N-10: a till with no register takes the number and both running total
   const app = start(lists(numbered(FRONT, 12, { counters: { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 } })));
   await boundTo(app, FRONT.id);
   expect(await countersOf(app, FRONT.id)).toEqual({ last_closure_number: 12, perpetual_sales_total_minor: 5400, perpetual_refunds_total_minor: 250 });
+});
+
+/** `register` as the store lists it: number 12 and running totals 5400/250, other tills' closures only. */
+const STORE_TOTALS = { lastClosureNumber: 12, perpetualSalesTotalMinor: 5400, perpetualRefundsTotalMinor: 250 };
+const totalled = (register: { id: string; name: string }, more: Partial<RegisterInfo> = {}) => numbered(register, 12, { counters: STORE_TOTALS, ...more });
+/** What the till has stored for FRONT: [last number, sales, refunds]. */
+const figures = async (app: ReturnType<typeof start>) => {
+  const till = await countersOf(app, FRONT.id);
+  return [till?.last_closure_number, till?.perpetual_sales_total_minor ?? 0, till?.perpetual_refunds_total_minor ?? 0];
+};
+const expectFigures = (app: ReturnType<typeof start>, ...expected: number[]) => waitFor(async () => expect(await figures(app)).toEqual(expected));
+/** A till bound to FRONT with 3000/0 from earlier and a closure of its own there of 1000/50: number 4, 4000/50. */
+async function ownAtFront(name = FRONT.name, options: Parameters<typeof seedClosure>[4] = {}) {
+  await bindTo(numbered({ id: FRONT.id, name }, 3, { counters: { lastClosureNumber: 3, perpetualSalesTotalMinor: 3000, perpetualRefundsTotalMinor: 0 } }));
+  await seedClosure('own', FRONT.id, 1000, 50, options);
+}
+
+test('#872 W-1: a till that comes back to a register by a switch keeps its own closure beside the store\'s totals', async () => {
+  await ownAtFront();
+  await bindTo(BACK);
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
+  expect(await figures(app)).toEqual([4, 4000, 50]);
+  await act(async () => { expect(await app.register.switchRegister(FRONT.id)).toBe(true); });
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 W-2: a till that comes back to a register by the picker keeps its own closure beside the store\'s totals', async () => {
+  await ownAtFront();
+  await atRest((collections, storeKey) => unbindRegister(collections.register_sessions, storeKey));
+  const app = start(lists(totalled(FRONT), BACK));
+  const row = await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  expect(await figures(app)).toEqual([4, 4000, 50]);
+  fireEvent.click(row);
+  await boundTo(app, FRONT.id);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 W-3, W-5, W-10: a till that stays at its register takes the store\'s totals beside its own closure, once, from the list alone', async () => {
+  await ownAtFront();
+  const registerTotals = vi.fn<RegisterTotals>(async () => ({ ...STORE_TOTALS, perpetualSalesTotalMinor: 9900 }));
+  for (const _start of ['first', 'again']) {
+    const app = start(lists(totalled(FRONT), BACK), { registerTotals });
+    await listReady(app);
+    await settle();
+    expect(await figures(app)).toEqual([12, 6400, 300]);
+    app.stop();
+    expect(await storedBinding()).toEqual(FRONT);
+  }
+  expect(registerTotals).not.toHaveBeenCalled();
+});
+
+test('#872 W-4: a till whose register was renamed takes the new name and the store\'s totals beside its own closure', async () => {
+  await ownAtFront('Old name');
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+  expect(await runningBinding(app)).toEqual(FRONT);
+});
+
+test('#872 W-6: closures at another register or for another store are not counted', async () => {
+  await ownAtFront();
+  await seedClosure('own-back', BACK.id, 700, 70);
+  await seedClosure('other-store', FRONT.id, 900, 90, { store_key: 'another-store' });
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 W-7: totals in a currency the till does not know are left alone; the number is taken', async () => {
+  await ownAtFront();
+  const app = start(lists(totalled(FRONT, { currencyMismatch: 'unknown' }), BACK));
+  await listReady(app);
+  await settle();
+  expect(await figures(app)).toEqual([12, 4000, 50]);
+});
+
+test('#872 W-8: totals the list leaves out are asked for, and stand beside the till\'s own closure', async () => {
+  await ownAtFront();
+  const app = start(lists(numbered(FRONT, 12), BACK), { registerTotals: async () => STORE_TOTALS });
+  await expectFigures(app, 12, 6400, 300);
+});
+
+test.each<[string, RegisterTotals]>([
+  ['gives none', async () => undefined],
+  ['fails', async () => { throw new Error('offline'); }],
+])('#872 W-9: a store that %s when asked for the totals changes nothing for the till', async (_row, answer) => {
+  await ownAtFront();
+  const registerTotals = vi.fn(answer);
+  const app = start(lists(numbered(FRONT, 12), BACK), { registerTotals });
+  await waitFor(() => expect(registerTotals).toHaveBeenCalledWith(expect.anything(), FRONT.id));
+  await settle();
+  expect(await figures(app)).toEqual([12, 4000, 50]);
+  expect(getToasts()).toEqual([]);
+  expect(app.register.boundRegisterId).toBe(FRONT.id);
+});
+
+test('#872 W-11: the totals asked for after a close stand beside the closure just written too', async () => {
+  await ownAtFront();
+  const registerTotals = vi.fn<RegisterTotals>(async () => STORE_TOTALS);
+  const app = start(lists(numbered(FRONT, 12), BACK), { registerTotals });
+  await expectFigures(app, 12, 6400, 300);
+  await openWithFloat(app);
+  await sellEspresso();
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  await screen.findByTestId('cart-empty');
+  registerTotals.mockResolvedValue({ ...STORE_TOTALS, perpetualSalesTotalMinor: 5600 });
+  await closeAfterSale(app);
+  const closed = (await readFresh(app.collections.closures, { selector: {} })).find(row => row.id !== 'own')!;
+  expect(closed.period_sales_total_minor).toBeGreaterThan(0);
+  expect(closed.period_refunds_total_minor).toBe(0);
+  await expectFigures(app, 13, 6600 + closed.period_sales_total_minor, 300);
+}, 30_000);
+
+test('#872 W-12: a closure whose close is not finished counts once, before and after it is finished', async () => {
+  await ownAtFront(FRONT.name, { applied: false });
+  // Finishing needs the time the session closed.
+  await atRest(async ({ register_sessions }) => {
+    await (await register_sessions.findOne('own').exec())!.incrementalPatch({ closed_at_gmt: '2026-12-01T17:00:00Z', counted: { cash: 10000 } });
+  });
+  const app = start(lists(totalled(FRONT), BACK));
+  await listReady(app);
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+  expect((await countersOf(app, FRONT.id))?.closure_reservation?.applied).toBe(false);
+  fireEvent.click(await screen.findByTestId('register-column-finish-close-button'));
+  await waitFor(async () => expect((await countersOf(app, FRONT.id))?.closure_reservation?.applied).toBe(true));
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+});
+
+test('#872 W-13: a first pick at a till with no closure of its own takes the store\'s totals as they are', async () => {
+  const app = start(lists(totalled(FRONT), BACK));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
+  await boundTo(app, FRONT.id);
+  expect(await figures(app)).toEqual([12, 5400, 250]);
 });
