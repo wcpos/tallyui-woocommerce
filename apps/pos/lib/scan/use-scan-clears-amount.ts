@@ -99,6 +99,8 @@ export function useScanEnds(listens = true): ScanEnds {
     } });
     function onKeyDown(event: KeyboardEvent) {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // A browser's autofill sends a keydown without a key.
+      if (typeof event.key !== 'string') return;
       const field = inField(event.target);
       if (event.key.length === 1) {
         const at = Date.now();
