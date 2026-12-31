@@ -56,9 +56,10 @@ function useCashierContext(connector: TallyConnector | undefined, session: Sessi
   return own?.context ?? null;
 }
 
-/** Stock edits through the store's API for the Products table. Unknown permissions stay closed (ADR 0006). */
-export function useStockEdit(catalogue: Catalogue | null | undefined, session: Session | null): StockEdit {
-  const permissions: CashierCapabilities = catalogue?.cashier ?? { known: false, reason: '' };
+/** Stock edits through the store's API for the Products table. Unknown permissions stay closed (ADR 0006). `now` is the
+ *  cashier's permissions of now; without them those of the catalogue's start count. */
+export function useStockEdit(catalogue: Catalogue | null | undefined, session: Session | null, now?: CashierCapabilities): StockEdit {
+  const permissions: CashierCapabilities = now ?? catalogue?.cashier ?? { known: false, reason: '' };
   const { canEditProducts, canEditVariations } = deriveUserCapabilities(permissions);
   // useProductEdit starts over when one of these changes identity, so each is stable between renders.
   const productEdit = useMemo(() => catalogue ? pullAfterUpdate(catalogue) : undefined, [catalogue]);

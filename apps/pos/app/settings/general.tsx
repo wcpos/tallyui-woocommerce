@@ -12,7 +12,7 @@ export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-bou
 
 export default function GeneralSettingsRoute() {
   const { session, ready } = useSession();
-  const { catalogue, error } = useCatalogue();
+  const { catalogue, cashier, error } = useCatalogue();
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);
@@ -25,6 +25,6 @@ export default function GeneralSettingsRoute() {
   if (!catalogue || !setting) return <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />;
   return <GeneralSettings store={catalogue.store} siteHome={session.site.home} defaultCustomer={{
     setting, customer: chosen, source: customers, onChange: save,
-    createBlockedReason: createCustomersBlockedReason(catalogue.cashier, session.site.home),
+    createBlockedReason: createCustomersBlockedReason(cashier ?? catalogue.cashier, session.site.home),
   }} />;
 }

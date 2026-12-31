@@ -21,7 +21,7 @@ export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-scr
 
 export default function Orders() {
   const { session, cashiers, ready } = useSession();
-  const { catalogue, error } = useCatalogue();
+  const { catalogue, cashier, error } = useCatalogue();
   const router = useRouter();
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
@@ -49,11 +49,11 @@ export default function Orders() {
   );
   return <><SessionHoldBanner /><OrdersScreen onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
-    orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(catalogue.cashier).canReopenSales
-      ? { connector, context: editContext, customers, storageDegraded, canEditOrderStatus: deriveUserCapabilities(catalogue.cashier).canEditOrderStatus } : undefined}
+    orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(cashier ?? catalogue.cashier).canReopenSales
+      ? { connector, context: editContext, customers, storageDegraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
-    cashiers={deviceCashiers(session, cashiers ?? [])} canViewOthersSales={canViewOthersSales(catalogue.cashier)}
+    cashiers={deviceCashiers(session, cashiers ?? [])} canViewOthersSales={canViewOthersSales(cashier ?? catalogue.cashier)}
     onCustomerSearch={customers ? text => customers.search(text).then(found => found.map(({ id, name }) => ({ id, name }))) : undefined} /></>;
 }

@@ -19,6 +19,7 @@ import {
 import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
 import { fetchCashierCapabilities, fetchPermissionRegistry, type CashierCapabilities } from '../auth/capabilities';
+import { watchPermissions } from '../auth/permissions-refresh';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
@@ -42,7 +43,10 @@ export interface Catalogue {
   scannerProfiles: ScannerProfileCollection;
   connector: TallyConnector;
   store: StoreInfo;
+  // The permissions as read at the start.
   cashier: CashierCapabilities;
+  // Those of now: they start as `cashier` and follow the store while signed in.
+  cashier$: Observable<CashierCapabilities>;
   capabilities?: ServerCapabilities;
   replication: TallyReplicationState<any>;
   // The coupons' replication; the Database page's Check for changes now resumes it.
@@ -98,6 +102,8 @@ export async function startCatalogue(
     fetchPermissionRegistry(session, context.headers, options.fetchImpl),
   ]);
   const cashier: CashierCapabilities = { ...permissions, registry };
+  const permissionsWatch = watchPermissions({ cashier, read: () => fetchCashierCapabilities(session, context.headers, options.fetchImpl) });
+  context.fetch = permissionsWatch.watch(context.fetch!);
   let unanswered: StoreTimeoutError | undefined;
   const capabilities = await connector.capabilities?.({
     ...context,
@@ -262,7 +268,7 @@ export async function startCatalogue(
   }
   return {
     db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
-    connector, store, cashier, capabilities, requestMetrics, syncCadence, cadence,
+    connector, store, cashier, cashier$: permissionsWatch.cashier$, capabilities, requestMetrics, syncCadence, cadence,
     get replication() { return replication; },
     get couponReplication() { return couponReplication; },
     notice$: products$.pipe(switchMap(state => state.notice$)),
@@ -289,6 +295,7 @@ export async function startCatalogue(
     },
     stop: trackOpen(async () => {
       stopped = true;
+      permissionsWatch.stop();
       await Promise.allSettled(swaps);
       for (const pullLog of pullLogs) pullLog.unsubscribe();
       await logStore.detach();
