@@ -301,6 +301,119 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('83.00');
 }, 20_000);
 
+// The count's notices (v2 register-count.tsx:448-461).
+const ONE_UNSYNCED = '1 record not yet on the server — the closure will carry it';
+const ONE_OPEN_CART = '1 cart still open · it waits for its cashier';
+type App = Awaited<ReturnType<typeof setup>>;
+
+async function openRegister() {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  const app = await setup();
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await screen.findByTestId('cart-empty');
+  // As above: a tile tapped before the open's passive effects still holds the closed till's refusal.
+  await act(async () => {});
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  return app;
+}
+
+async function parkEspresso() {
+  fireEvent.click(screen.getByText('Espresso'));
+  await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+  await screen.findByTestId('cart-empty');
+}
+
+/** The store does not answer until the returned function is called. */
+function holdStore(app: App) {
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  const applied = app.send.getMockImplementation()!;
+  app.send.mockImplementation(async (...args) => { await answered; return applied(...args); });
+  return answer;
+}
+
+async function startCount() {
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  await screen.findByTestId('count-amount');
+}
+
+const syncStatuses = async (app: App) => (await app.orders.find().exec()).map(order => order.syncStatus);
+
+test('the count names one parked cart, and the empty open sale is not one', async () => {
+  await openRegister();
+  await parkEspresso();
+  await startCount();
+  expect((await screen.findByTestId('count-open-carts')).textContent).toBe(ONE_OPEN_CART);
+  expect(screen.queryByTestId('count-unsynced')).toBeNull();
+}, 20_000);
+
+test('the count names two parked carts and the open sale with a product as three', async () => {
+  await openRegister();
+  await parkEspresso();
+  await parkEspresso();
+  fireEvent.click(screen.getByText('Espresso'));
+  await startCount();
+  expect((await screen.findByTestId('count-open-carts')).textContent).toBe('3 carts still open · they wait for their cashier');
+}, 20_000);
+
+test('with no cart open and every sale sent the count has no notice, and closes', async () => {
+  const app = await openRegister();
+  await payCash();
+  await waitFor(async () => expect(await syncStatuses(app)).toEqual(['applied']));
+  await startCount();
+  await act(async () => {});
+  expect(screen.queryByTestId('count-unsynced')).toBeNull();
+  expect(screen.queryByTestId('count-open-carts')).toBeNull();
+  fireEvent.change(screen.getByTestId('count-amount'), { target: { value: '103.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  expect((await screen.findByTestId('closure-number')).textContent).toBe('Closure #1');
+}, 20_000);
+
+test('the count names a sale the store has not answered, until it answers', async () => {
+  const app = await openRegister();
+  const answer = holdStore(app);
+  await payCash();
+  await startCount();
+  expect((await screen.findByTestId('count-unsynced')).textContent).toBe(ONE_UNSYNCED);
+  expect(screen.queryByTestId('count-open-carts')).toBeNull();
+  answer();
+  await waitFor(() => expect(screen.queryByTestId('count-unsynced')).toBeNull());
+  expect(await syncStatuses(app)).toEqual(['applied']);
+  expect(screen.getByTestId('count-amount')).not.toBeNull();
+}, 20_000);
+
+test('the count names only the pending sales of its own session', async () => {
+  const app = await openRegister();
+  holdStore(app);
+  await payCash();
+  await waitFor(async () => expect(await syncStatuses(app)).toEqual(['pending']));
+  const sold = (await app.orders.findOne().exec())!.toMutableJSON();
+  const copy = (changes: Partial<typeof sold>) => {
+    const id = crypto.randomUUID();
+    return app.orders.insert({ ...sold, id, saleId: id, ...changes });
+  };
+  await copy({});
+  await copy({ sessionId: crypto.randomUUID() });
+  await copy({ syncStatus: 'rejected' });
+  await startCount();
+  await waitFor(() => expect(screen.getByTestId('count-unsynced').textContent)
+    .toBe('2 records not yet on the server — the closure will carry them'));
+}, 20_000);
+
+test('the count names the unsent sale before the open cart', async () => {
+  const app = await openRegister();
+  holdStore(app);
+  await parkEspresso();
+  await payCash();
+  await startCount();
+  const unsynced = await screen.findByTestId('count-unsynced');
+  const carts = screen.getByTestId('count-open-carts');
+  expect([unsynced.textContent, carts.textContent]).toEqual([ONE_UNSYNCED, ONE_OPEN_CART]);
+  expect(unsynced.compareDocumentPosition(carts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}, 20_000);
+
 test('switching sessions off removes the register UI and allows a sale without a session', async () => {
   const app = await setup();
   await toggleRegisterSessions();
