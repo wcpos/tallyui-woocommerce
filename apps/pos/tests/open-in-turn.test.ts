@@ -101,3 +101,32 @@ test('O-8: a second close returns the first one and closes nothing again', async
   await closing;
   expect(one.db.close).toHaveBeenCalledTimes(1);
 });
+
+/** One stays open, two waits 20 seconds and then fails, three comes after that. */
+async function openTimedOutAndThird() {
+  vi.useFakeTimers();
+  const name = newName();
+  const broken = new Error('the name is in use');
+  const three = fake();
+  const first = await openInTurn(name, fake().open);
+  const second = expect(openInTurn(name, () => Promise.reject(broken))).rejects.toBe(broken);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await second;
+  const third = openInTurn(name, three.open);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(three.open).not.toHaveBeenCalled();
+  return { first, three, third };
+}
+
+test('L-5 (#779): after a caller whose wait ran out and that failed, the next one still waits for the open database', async () => {
+  const { first, three, third } = await openTimedOutAndThird();
+  await first.close();
+  expect((await third).db).toBe(three.db);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('L-5 (#779): that wait ends after 20 seconds too', async () => {
+  const { three, third } = await openTimedOutAndThird();
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await third).db).toBe(three.db);
+});
