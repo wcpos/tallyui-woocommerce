@@ -51,7 +51,7 @@ import { saleDiscountCodes } from '../lib/sale/discount-codes';
 import { taxClassOptions } from '../lib/sale/tax-classes';
 import { taxRateLabel } from '../lib/sale/tax-labels';
 import { refuseLockedAdd, tillLock } from '../lib/sale/till-lock';
-import { holdsSomething } from '../lib/sale/typed-address';
+import { holdsSomething, openWithoutProducts } from '../lib/sale/typed-address';
 import { saleScanHandlers } from '../lib/scan/sale-scan';
 import { useScanEnds } from '../lib/scan/use-scan-clears-amount';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
@@ -220,7 +220,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   useLayoutEffect(() => paying ? holdTill('payment') : undefined, [paying]);
   const saveToCustomer = useSaveToCustomer({ source: props.customers, order: sale.order,
     canEdit: deriveUserCapabilities(effective).canEditCustomers, who: `${props.siteHome}|${props.cashierRef}` });
-  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings);
+  const saleSettings = useHoldStoreSettings(isSaleOpen(sale.stage, sale.order), props.storeSettings,
+    sale.stage.kind === 'cart' ? openWithoutProducts(sale.order) : undefined);
   const bindLiveSale = register?.bindLiveSale;
   // @tallyui 5.6.1: the open session counts the live sale's taken legs; re-bound when its payments or stage change so the register re-reads them.
   useEffect(() => { bindLiveSale?.(() => saleRef.current.registerView()); }, [bindLiveSale, sale.order.payments, sale.stage.kind]);
