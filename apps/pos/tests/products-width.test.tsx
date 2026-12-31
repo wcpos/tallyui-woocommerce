@@ -9,6 +9,7 @@ import { classesOf } from './classes-of';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import { COARSE, stubMatchMedia } from './match-media';
 import { memoryStorage } from './memory-storage';
 
 const props: SaleScreenProps = {
@@ -204,4 +205,63 @@ test('a finished drag drops the preview so Restore shows 60', () => {
   expect(handle.getAttribute('aria-valuenow')).toBe('60');
   expect(productsPanel.style.flexGrow).toBe('60');
   expect(JSON.parse(localStorage.getItem(CATALOGUE_VIEW_KEY)!).width).toBe(60);
+});
+
+// Row 16: v2's grip (packages/components/src/panels/index.tsx, PanelResizeHandle).
+const GRIPS = ['bg-border', 'bg-muted-foreground', 'bg-primary'];
+
+/** The grip's one colour, and the same colour and opacity on each of the three dots. */
+function expectGrip(grip: string, dot: string[]) {
+  expect(classesOf('pos-resize-grip').filter(name => GRIPS.includes(name))).toEqual([grip]);
+  expect(screen.getAllByTestId(/^pos-resize-dot-/)).toHaveLength(3);
+  for (const n of [0, 1, 2]) {
+    expect(classesOf(`pos-resize-dot-${n}`).filter(name => /^(bg|opacity)-/.test(name))).toEqual(dot);
+  }
+}
+const expectAtRest = () => expectGrip('bg-border', ['bg-muted-foreground', 'opacity-0']);
+
+test('the grip is 48 px tall and at rest hides its three dots', () => {
+  render(<><SaleScreen {...props} /><PortalHost /></>);
+  expect(classesOf('pos-resize-grip')).toContain('h-12');
+  expect(classesOf('pos-resize-grip')).not.toContain('h-8');
+  expect(screen.getByTestId('pos-resize-grip').getAttribute('aria-hidden')).toBe('true');
+  expectAtRest();
+});
+
+test('the grip darkens and shows its dots while the mouse is over the handle', () => {
+  render(<><SaleScreen {...props} /><PortalHost /></>);
+  const handle = screen.getByTestId('pos-resize-handle');
+  fireEvent.pointerEnter(handle);
+  expectGrip('bg-muted-foreground', ['bg-background', 'opacity-100']);
+  fireEvent.pointerLeave(handle);
+  expectAtRest();
+});
+
+test('the grip is in the primary colour while it is dragged, and hovered again after the release', () => {
+  render(<><SaleScreen {...props} /><PortalHost /></>);
+  const handle = screen.getByTestId('pos-resize-handle');
+  fireEvent.pointerEnter(handle);
+  fireEvent.mouseDown(handle, { clientX: 540, clientY: 100, buttons: 1 });
+  fireEvent.mouseMove(handle, { clientX: 640, clientY: 100, buttons: 1 });
+  expectGrip('bg-primary', ['bg-primary-foreground', 'opacity-100']);
+  fireEvent.mouseUp(handle, { clientX: 640, clientY: 100 });
+  expectGrip('bg-muted-foreground', ['bg-background', 'opacity-100']);
+});
+
+test('a cancelled drag puts the grip back at rest', () => {
+  render(<><SaleScreen {...props} /><PortalHost /></>);
+  const handle = screen.getByTestId('pos-resize-handle');
+  fireEvent.mouseDown(handle, { clientX: 540, clientY: 100, buttons: 1 });
+  fireEvent.mouseMove(handle, { clientX: 640, clientY: 100, buttons: 1 });
+  expectGrip('bg-primary', ['bg-primary-foreground', 'opacity-100']);
+  fireEvent.contextMenu(handle);
+  expectAtRest();
+});
+
+test('on a touch screen the dots always show and a pointer enter changes nothing', () => {
+  stubMatchMedia({ ...COARSE });
+  render(<><SaleScreen {...props} /><PortalHost /></>);
+  expectGrip('bg-border', ['bg-muted-foreground', 'opacity-60']);
+  fireEvent.pointerEnter(screen.getByTestId('pos-resize-handle'));
+  expectGrip('bg-border', ['bg-muted-foreground', 'opacity-60']);
 });
