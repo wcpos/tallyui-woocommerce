@@ -5,6 +5,8 @@ import type { StoreSettings, StoreTaxRate } from '@tallyui/core';
 import { PortalHost } from '@tallyui/primitives';
 import { TaxSettings, shippingTaxClassLabel, wooTaxSettingsUrl } from '../components/settings/tax-settings';
 import { phoneLocation, phoneTags, ratePercent, rateTags } from '../components/settings/tax-rates-dialog';
+import { StoreMoneyContext } from '../lib/money/store-money';
+import { storeNumbers } from '../lib/money/store-number';
 import { classesOf } from './classes-of';
 import { GeneralSettings } from '../components/settings/general-settings';
 
@@ -325,4 +327,17 @@ test('General still shows its values as text, not switches', () => {
   render(<GeneralSettings store={store} siteHome={siteHome} />);
   expect(screen.queryAllByRole('switch')).toHaveLength(0);
   expect(screen.getByTestId('settings-general-locked-currency-value').textContent).toBe('AUD');
+});
+
+test.each([['a wide window', 900], ['a phone', 400]])("a rate reads in the store's decimal separator on %s", (_, width) => {
+  expect(ratePercent('8.2500', storeNumbers({ thousandSeparator: '.', decimalSeparator: ',' }))).toBe('8,25%');
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+  render(
+    <StoreMoneyContext.Provider value={{ currency: 'USD', format: { position: 'left', thousandSeparator: '.', decimalSeparator: ',' } }}>
+      <TaxSettings siteHome={siteHome} settings={{ ...settings, taxClassSlugs, allTaxRates: [{ ...allTaxRates[0]!, rate: '8.2500' }] }} />
+      <PortalHost />
+    </StoreMoneyContext.Provider>,
+  );
+  fireEvent.click(screen.getByText('View all tax rates'));
+  expect(within(screen.getByTestId('tax-rates-row-1')).getByText('8,25%')).not.toBeNull();
 });

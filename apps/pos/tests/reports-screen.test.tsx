@@ -34,10 +34,12 @@ import { AppRailShown } from '../components/app-rail';
 import { CatalogueView } from '../components/catalogue-view';
 import { ReportCards } from '../components/report-cards';
 import { ReportsScreen } from '../components/reports-screen';
+import { SalesSummaryPrint } from '../components/sales-summary-print';
 import { SaleScreen } from '../components/sale-screen';
 import { drawerResultClass } from '../components/till-strip';
 import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
+import { StoreMoneyContext, type StoreMoney } from '../lib/money/store-money';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { salesRoom } from '../lib/reports/sales-room';
@@ -87,7 +89,7 @@ async function choose(name: 'cashier' | 'compare' | 'scope' | 'status', value: s
 }
 
 /** `synced` stands in for the catalogue's synced products; without it ReportsScreen reads the default empty catalogue. */
-async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = false, synced, connector }: { multiplePayments?: boolean; storeSettings?: StoreSettings; rail?: boolean; synced?: any[]; connector?: TallyConnector } = {}) {
+async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = false, synced, connector, storeMoney }: { multiplePayments?: boolean; storeSettings?: StoreSettings; rail?: boolean; synced?: any[]; connector?: TallyConnector; storeMoney?: StoreMoney } = {}) {
   let register!: ReturnType<typeof useRegister>;
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
@@ -95,7 +97,11 @@ async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = f
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
   const onBack = vi.fn();
-  const reports = <ReportsScreen storeName={stores[0].name} currency={stores[0].currency} locale={stores[0].locale} onBack={onBack} />;
+  const reports = (
+    <StoreMoneyContext.Provider value={storeMoney}>
+      <ReportsScreen storeName={stores[0].name} currency={stores[0].currency} locale={stores[0].locale} onBack={onBack} />
+    </StoreMoneyContext.Provider>
+  );
   const view = render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
@@ -330,7 +336,7 @@ test('the Top products card lists the product the sale rang up', async () => {
   const product = within(screen.getByTestId('card-products-row-0'));
   expect(product.getByText('Espresso')).not.toBeNull();
   expect(product.getByText('$3.00')).not.toBeNull();
-  expect(product.getByText('100% · 1 sold')).not.toBeNull();
+  expect(product.getByText('100.0% · 1 sold')).not.toBeNull();
   expect(screen.queryByTestId('card-products-row-1')).toBeNull();
 });
 
@@ -1965,7 +1971,7 @@ test("Store scope counts the store's POS orders once the read lands, as v2 does"
   expect(screen.queryByTestId('hero-store-line')).toBeNull();
   expect(text('hero-refunded')).toBe("Refunded: $5.00 · counted on each order's day");
   expect(text('card-refunds-figure')).toBe('$5.00');
-  expect(text('card-refunds-kept')).toBe('80%');
+  expect(text('card-refunds-kept')).toBe('80.0%');
   const at = new Date(); const [y, m, d] = [at.getFullYear(), at.getMonth(), at.getDate()];
   expect(listOrders.mock.calls[0][1]).toMatchObject({
     createdVia: 'woocommerce-pos', dateRange: { after: new Date(y, m, d - 1).toISOString(), before: new Date(y, m, d + 1).toISOString() },
@@ -2635,3 +2641,41 @@ test('a closure whose figures cannot be worked out shows the bar with the list, 
   expect(screen.queryByTestId('closure-panel')).toBeNull();
   expect(screen.getByTestId('closure-row-odd')).not.toBeNull();
 }, 20_000);
+
+const euFormat: StoreMoney['format'] = { position: 'left', thousandSeparator: '.', decimalSeparator: ',' };
+
+// R2: the separators are the store's whatever the report's currency; only the money itself follows the currency.
+test.each([
+  ["the store's currency", stores[0].currency, '$3,00'],
+  ['another currency', 'EUR', '$3.00'],
+])("every table reads its shares in the store's number format, the report in %s", async (_, currency, amount) => {
+  await setup({ synced: brandedProducts.slice(0, 1), storeMoney: { currency, format: euFormat } });
+  await payCash();
+  await waitFor(() => expect(text('hero-total')).toBe(amount));
+  for (const [opener, row] of [
+    ['card-payments-open', ['sales-table-row-cash', 'Cash', '1', amount, '100,0%']],
+    ['card-where-sold-open', ['sales-table-row-store', 'In store', '1', amount, '100,0%']],
+    ['card-categories-open', ['sales-table-row-25', 'Coffee', '1', amount, '100,0%']],
+    ['card-brands-open', ['sales-table-row-51', 'Zenith', '1', amount, '100,0%']],
+    ['card-products-open', ['sales-table-row-80', 'Espresso', '1', amount]],
+  ] as const) {
+    const table = await openCardTable(opener);
+    expect(table.rows, opener).toEqual([row]);
+    await table.close();
+  }
+  await openCardTable('card-payments-open');
+  expect((await exportedLines())[1]).toBe(`"Cash","1","${amount}","100,0%"`);
+}, 30_000);
+
+test("the printed summary counts in the store's number format", () => {
+  const day = presetRange('today', new Date(), 'device');
+  const { today } = salesRoom([], { now: new Date(), currency: 'USD', range: day, preset: 'today', comparison: day });
+  const period = { ...today, count: 1235, items: 1234 };
+  render(
+    <StoreMoneyContext.Provider value={{ currency: 'USD', format: euFormat }}>
+      <SalesSummaryPrint storeName="Shop" scope="Today" date="Today" period={period} money={String} cashierName={String} />
+    </StoreMoneyContext.Provider>,
+  );
+  expect(text('sales-summary-orders-row-items')).toBe('Items sold — 1.234');
+  expect(text('sales-summary-sales-row-orders')).toBe('Orders — 1.235');
+});
