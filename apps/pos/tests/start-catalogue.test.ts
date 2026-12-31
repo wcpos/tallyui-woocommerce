@@ -97,6 +97,20 @@ test('a start reports each step it finishes, and a refused store info reports no
   expect(onProgress).not.toHaveBeenCalled();
 });
 
+test('E-2: a started catalogue reads the permissions again by hand', async () => {
+  const fetchImpl = fakeStore({});
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  const reads = () => fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
+  try {
+    expect(reads()).toHaveLength(1);
+    await expect(catalogue.permissions.refresh()).resolves.toEqual({ kind: 'unchanged' });
+    expect(reads()).toHaveLength(2);
+  } finally {
+    await catalogue.stop();
+  }
+});
+
 test('a store below WCPOS 2.1.0 has no permission registry', async () => {
   const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '2.0.9' }) });
   vi.stubGlobal('fetch', fetchImpl);

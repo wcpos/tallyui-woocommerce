@@ -5,8 +5,9 @@ import { useIsOnline } from '../lib/online/online-status';
 import { HealthSection } from './performance-screen';
 
 // v2's texts (core.json health.permissions.*), except that this till keeps the last list on a refusal too, and may hold none.
+// Nor does it say "Offline.": the button works only while the store counts as reachable.
 const FAILURES = {
-  offline: 'Offline.',
+  offline: 'The store did not answer.',
   refused: "The store refused to give this cashier's permissions.",
   failed: 'Could not read permissions.',
 };
