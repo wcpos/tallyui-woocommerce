@@ -945,10 +945,12 @@ test.each([['an empty cart', ''], ['a line in the cart', ' The items in this car
   expect([lines(), await stored(), result.current.parked]).toEqual([tail ? [['80', 1]] : [], [parkedSale], [parkedSale]]);
 });
 
-test('#964 P-6: while the check of the drafts is stuck Undo of a void stores the sale in Parked sales', async () => {
-  const { result, lines } = await setup([], { till: { storeWait: 'stuck' } });
-  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(`${STUCK} The sale is in Parked sales: reload the page, then resume it.`);
-  expect([lines(), await stored()]).toEqual([[], [parkedSale]]);
+test.each([['an empty cart', ''], ['a line in the cart', ' The items in this cart will have to be added again.']])(
+  '#964 P-6: while the check of the drafts is stuck Undo of a void stores the sale in Parked sales, with %s', async (_cart, tail) => {
+  const { result, lines, openLine } = await setup([], { till: { storeWait: 'stuck' } });
+  if (tail) openLine();
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(`${STUCK} The sale is in Parked sales: reload the page, then resume it.${tail}`);
+  expect([lines(), await stored()]).toEqual([tail ? [['80', 1]] : [], [parkedSale]]);
 });
 
 test('#964 P-7: a held sale waits while the store opens and while the check is stuck, then comes back by itself', async () => {

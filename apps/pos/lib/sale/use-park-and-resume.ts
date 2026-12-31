@@ -256,6 +256,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       }
       if (refusal === PAYING) return PAYING;
       return refusal === STUCK ? `${STUCK} The sale is in Parked sales: reload the page, then resume it.`
+          + (currentOrder.current?.lineItems.length ? ' The items in this cart will have to be added again.' : '')
         : `${refusal} The sale is in Parked sales: resume it in a moment.`;
     }
     setResumingId(id);
