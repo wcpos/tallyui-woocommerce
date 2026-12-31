@@ -89,7 +89,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 13 | Notification bell feed | core/components/notification-bell | W/components/notification-bell.tsx | NOT PLANNED | behaviour | L | No notification feed: the app keeps its own notices (ruled 26 Dec 2026) |
 | 14 | Wide breakpoint (768 wide, 480 high) | device.ts | W/lib/layout/wide.ts | MATCH | – | – | |
 | 15 | Sale screen splits into two panes | split at 768 × 480 | W/lib/layout/wide.ts `useIsSaleSplit` 900 × 480 | PARTIAL | look | S | 768 to 899 px wide gets the phone layout (small tablets in portrait); under 480 tall gets it too, as in v2 |
-| 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | UNVISITED | – | – | A handle exists; not compared |
+| 16 | Resizable panes | packages/resizable-panels | W/components/panel-resize-handle.tsx | MATCH | – | – | v2's grip and three dots, their colours at rest, under the pointer and while dragged, and the dots kept in sight on a touch screen; v2's wider invisible touch area around the handle is not built |
 | 17 | Phone tab bar (Products / Cart) | pos tabs | W/components/pos-phone-tab-bar.tsx | PARTIAL | look | S | No haptic (native only) |
 | 18 | Splash and loading | screens/splash | W/components/catalogue-unavailable.tsx | PARTIAL | look | S | v2's progress bar shows above "Connecting to…" and moves as each step of the start ends. Left: the mark above it, once the app has one of its own (ruled 26 Dec 2026) |
 | 19 | Light, dark, system | theme settings | W/components/settings/theme-settings.tsx | MATCH | – | – | |
