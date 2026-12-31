@@ -58,6 +58,8 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
   const onOpenChange = (open: boolean) => { if (!open) close(); };
   // The Cart's own rule for its Add charge control (chargesOffered), and the cashier's permission.
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= 5 && canAddCustomLines;
+  // A permission that goes while its dialog is open closes it: the menu no longer offers it.
+  if (dialog === 'discount' ? !discountOffered : dialog !== null && dialog !== 'customer' && !chargesOffered) setDialog(null);
   // The Cart's own rule for a custom item's Virtual and Downloadable rows (ADR-099): each only when the store records it.
   const facts = (sale.capabilities?.orderCreate ?? 1) >= CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION ? sale.capabilities?.customLineFacts : undefined;
   return <>

@@ -1056,3 +1056,42 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   if (name === 'products') expect(await firstValueFrom(catalogue.productsDownloaded$)).toBe(false);
   expect(seen).toEqual([true, false]);
 });
+
+test.each<[string, () => Response, boolean]>([
+  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false],
+  ['a refused products request', () => new Response(null, { status: 403 }), false],
+  ['a read still open at stop()', () => new Response(null, { status: 403 }), true],
+])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops) => {
+  const store = fakeStore({});
+  let answer: (() => Response) | undefined;
+  let open: (() => void) | undefined;
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    const { pathname } = new URL(String(input));
+    if (answer && pathname.endsWith('/products')) return answer();
+    if (!answer || !pathname.endsWith('/cashier/2')) return store(String(input), init);
+    if (stops) await new Promise<void>(resolve => { open = resolve; });
+    return Response.json({ id: 2, capabilities: ['edit_users'] });
+  });
+  const { catalogue } = await readyCatalogue(fetchImpl);
+  const reads = () => fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
+  const seen: unknown[] = [];
+  catalogue.cashier$.subscribe(value => seen.push(value));
+  const start = { known: true, granted: ['create_customers'], registry: true };
+  try {
+    expect(seen).toEqual([start]);
+    catalogue.setAccessToken('t2');
+    answer = products;
+    catalogue.replication.reSync();
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    // The read carries the token of now.
+    expect(new Headers(reads()[1][1]?.headers).get('Authorization')).toBe('Bearer t2');
+    if (!stops) await vi.waitFor(() => expect(seen).toHaveLength(2));
+  } finally {
+    await catalogue.stop();
+  }
+  open?.();
+  await settle();
+  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true }]);
+  expect(reads()).toHaveLength(2);
+  expect(catalogue.cashier).toEqual(start);
+});

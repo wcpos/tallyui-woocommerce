@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { combineLatest } from 'rxjs';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
+import type { CashierCapabilities } from '../auth/capabilities';
 import { SessionExpiredError } from '../auth/session';
 import { useSession } from '../auth/session-context';
 import { storageStartMessage } from '../storage-start-failure';
@@ -10,6 +11,8 @@ import type { Catalogue } from './start-catalogue';
 
 interface CatalogueContextValue {
   catalogue: Catalogue | null;
+  // The cashier's permissions of now; `catalogue.cashier` keeps those of the start.
+  cashier?: CashierCapabilities;
   products: any[];
   // The products were read, and some are stored or their download has ended (a store may have none).
   productsLoaded?: boolean;
@@ -74,6 +77,7 @@ export function CatalogueProvider({ children }: { children: ReactNode }): JSX.El
           const products = docs.map(doc => doc.toJSON()).sort((a, b) => a.name.localeCompare(b.name));
           setValue(previous => ({ ...previous, products, productsLoaded: products.length > 0 || downloaded, productsDownloaded: downloaded }));
         }));
+        subscriptions.push(started.cashier$.subscribe(cashier => setValue(previous => ({ ...previous, cashier }))));
         subscriptions.push(started.notice$.subscribe(notice => {
           setValue(previous => ({ ...previous, notice }));
           // As for the start's own 401 below: without a hold, one on the products alone shows no way to sign in.

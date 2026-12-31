@@ -14,7 +14,7 @@ export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-scr
 
 export default function Customers() {
   const { session, ready } = useSession();
-  const { catalogue, error } = useCatalogue();
+  const { catalogue, cashier, error } = useCatalogue();
   const router = useRouter();
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
@@ -28,6 +28,6 @@ export default function Customers() {
     </>
   );
   return <><SessionHoldBanner /><CustomersScreen source={customers} onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
-    canEditCustomers={deriveUserCapabilities(catalogue.cashier).canEditCustomers} defaultCountry={catalogue.store.address?.country}
-    editBlockedReason={editCustomersBlockedReason(catalogue.cashier)} createBlockedReason={createCustomersBlockedReason(catalogue.cashier, session.site.home)} /></>;
+    canEditCustomers={deriveUserCapabilities(cashier ?? catalogue.cashier).canEditCustomers} defaultCountry={catalogue.store.address?.country}
+    editBlockedReason={editCustomersBlockedReason(cashier ?? catalogue.cashier)} createBlockedReason={createCustomersBlockedReason(cashier ?? catalogue.cashier, session.site.home)} /></>;
 }
