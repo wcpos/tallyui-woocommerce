@@ -18,7 +18,7 @@ import {
 } from '@tallyui/pos';
 import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
-import { fetchCashierCapabilities, fetchPermissionRegistry, type CashierCapabilities } from '../auth/capabilities';
+import { fetchCashierCapabilities, fetchPluginRights, type CashierCapabilities } from '../auth/capabilities';
 import { watchPermissions } from '../auth/permissions-refresh';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
@@ -114,11 +114,11 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   };
   const store = await fetchStoreInfo(session, context.headers, options.fetchImpl);
   options.onProgress?.(25);
-  const [permissions, registry] = await Promise.all([
+  const [permissions, rights] = await Promise.all([
     fetchCashierCapabilities(session, context.headers, options.fetchImpl),
-    fetchPermissionRegistry(session, context.headers, options.fetchImpl),
+    fetchPluginRights(session, context.headers, options.fetchImpl),
   ]);
-  const cashier: CashierCapabilities = { ...permissions, registry };
+  const cashier: CashierCapabilities = { ...permissions, ...rights };
   const permissionsWatch = watchPermissions({ cashier, read: () => fetchCashierCapabilities(session, context.headers, options.fetchImpl) });
   context.fetch = permissionsWatch.watch(context.fetch!);
   let unanswered: StoreTimeoutError | undefined;

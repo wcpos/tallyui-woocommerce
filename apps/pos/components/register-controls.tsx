@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
+import type { RxCollection } from 'rxdb';
+import type { PosOrder } from '@tallyui/pos';
 import { ClosureSheet, RegisterColumn, RegisterCount, RegisterPanel, Skeleton, Switch, Text } from '@tallyui/components';
 import { Portal } from '@tallyui/primitives';
 import { useSession } from '../lib/auth/session-context';
@@ -10,6 +12,7 @@ import { printReceipt } from '../lib/receipts/print-receipt';
 import { toast } from '../lib/toast/toast';
 import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
 import { ClosurePrint } from './closure-print';
+import { CountNotices, useUnsyncedSales } from './count-notices';
 import { PrintSheet } from './print-sheet';
 
 /** `inset` false drops the p-4 a settings group wants (the cart settings sheet's plain rows have none). */
@@ -36,13 +39,16 @@ export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
   );
 }
 
-export function RegisterControls({ currency, storeName, locale, cartEmpty, children, panelOpen: controlledOpen, onPanelOpenChange }: {
+export function RegisterControls({ currency, storeName, locale, cartEmpty, children, panelOpen: controlledOpen, onPanelOpenChange, openCarts = 0, orders }: {
   currency: string; storeName: string; locale?: string; cartEmpty: boolean; children: ReactNode;
   /** Given together, the parent controls the panel (the cashier sheet's drawer door opens it); otherwise the panel keeps its own state. */
   panelOpen?: boolean; onPanelOpenChange?: (open: boolean) => void;
+  /** What the count's notices tell: the carts still open, and the orders its unsent sales are read from. */
+  openCarts?: number; orders?: RxCollection<PosOrder> | null;
 }) {
   const formatMoney = useFormatStoreMoney();
   const register = useRegister();
+  const unsynced = useUnsyncedSales(orders, register?.session?.id);
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const opener = auth && register?.session?.opened_by
     ? cashierNameFor(deviceCashiers(auth.session, auth.cashiers), register.session.opened_by) : undefined;
@@ -112,7 +118,9 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         pickerUnreachable={register.registerList === 'unreachable'} onPickerRetry={register.retryRegisters}
         pickerSwitchHint
         configuredFloatMinor={register.configuredFloatMinor} openCard={{ onChooseRegister: register.chooseAnotherRegister }}
-        currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency} />}>
+        currency={currency} cartEmpty={cartEmpty} countSlot={<RegisterCount register={register} currency={currency}
+          // RegisterCount draws its box and gap for any element, also one that renders nothing.
+          notices={unsynced > 0 || openCarts > 0 ? <CountNotices unsynced={unsynced} openCarts={openCarts} /> : null} />}>
         {children}
       </RegisterColumn>}
       <RegisterPanel register={register} currency={currency} open={panelOpen} onOpenChange={setPanelOpen}

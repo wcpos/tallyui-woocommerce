@@ -107,7 +107,7 @@ export function useSingleSave(sale: ReturnType<typeof useSale>) {
  * A restored sale may hold payments already: it then takes the rest, or completes a sale paid in full.
  * The multi-tender (split) path is the library pane, in `split-tender-pane.tsx`.
  */
-export function TenderPane({ sale, methods, voiding, singleSave, scanEnds, stockStop }: {
+export function TenderPane({ sale, methods, voiding, singleSave, scanEnds, stockStop, storageRefuses }: {
   sale: ReturnType<typeof useSale>;
   /** The caller's, which outlives this pane; without one the pane keeps its own. */
   singleSave?: ReturnType<typeof useSingleSave>;
@@ -117,6 +117,8 @@ export function TenderPane({ sale, methods, voiding, singleSave, scanEnds, stock
   /** `useSinglePaymentMethods`' rows, or Cash alone to complete a sale paid in full or free; never empty. */
   methods: readonly PaymentMethodDescriptor[];
   stockStop?: string;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
 }): JSX.Element | null {
   const tiles = methods.map(({ id, title }) => ({ ...METHODS.find(m => m.id === id)!, title }));
   const opening = tiles.find(m => sale.stage.kind === 'tender' && m.method === sale.stage.method) ?? tiles[0];
@@ -141,17 +143,17 @@ export function TenderPane({ sale, methods, voiding, singleSave, scanEnds, stock
     return null;
   }
   return <PaymentEntry key={count} sale={sale} voiding={voiding} singleSave={singleSave ?? own} scanEnds={scanEnds ?? ownEnds} tiles={tiles} opening={opening} onPick={setChosen}
-    stockStop={stockStop}
+    stockStop={stockStop} storageRefuses={storageRefuses}
     gone={gone} onPressed={() => setGone(undefined)} />;
 }
 
 type Tile = (typeof METHODS)[number] & { title: string };
 type MethodGone = { orderId: string; from: string; to: string };
-function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick, gone, onPressed, stockStop }: {
+function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete }, scanEnds, tiles, opening, onPick, gone, onPressed, stockStop, storageRefuses }: {
   sale: ReturnType<typeof useSale>; voiding?: () => boolean;
   singleSave: ReturnType<typeof useSingleSave>; scanEnds: ScanEnds; tiles: Tile[]; opening: Tile; onPick: (id: Tile['id']) => void;
   gone?: MethodGone; onPressed: () => void;
-  stockStop?: string;
+  stockStop?: string; storageRefuses?: () => boolean;
 }): JSX.Element | null {
   const formatMoney = useFormatStoreMoney();
   // The till takes one payment here, for what the payments a restored sale brought back leave to pay (balanceDueMinor is 0
@@ -215,6 +217,8 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   function press() {
     onPressed();
     if (taking.current || voiding?.()) return;
+    // Not for Try again: that payment is taken, and it only writes the finished sale once more.
+    if (!failed && storageRefuses?.()) return;
     // Nothing is taken now, so there is no payment to set and no offline question.
     // After a failed save the library still holds the finished sale and sends that same one again.
     if (settled || failed) { complete(settled ? undefined : { state, reference }); return; }
@@ -232,7 +236,7 @@ function PaymentEntry({ sale, voiding, singleSave: { kept, completing, complete 
   function take() {
     // Another order finished this sale and holds the customer's payment: it takes no more.
     if (taking.current || voiding?.() || saleNow.current.finishedElsewhere) return;
-    if (stock.refuses()) return;
+    if (storageRefuses?.() || stock.refuses()) return;
     // Cash carries the amount tendered; finalize caps it at the total and works out the change.
     if (method.method === 'cash') sale.setTender({ method: 'cash', amountMinor: state.entryMinor });
     else sale.setTender({ method: 'external', amountMinor: applied, ...(reference ? { reference } : {}) });

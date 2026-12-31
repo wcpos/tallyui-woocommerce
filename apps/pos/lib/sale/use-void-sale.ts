@@ -12,7 +12,9 @@ export interface VoidSale {
 }
 
 /** v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does. */
-export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeCart(cart: ParkedCart): Promise<string | null>; say(message: string | undefined): void; openedAt?: string }): VoidSale {
+export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeCart(cart: ParkedCart): Promise<string | null>; say(message: string | undefined): void; openedAt?: string;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean }): VoidSale {
   const stageNow = useRef(sale.stage);
   stageNow.current = sale.stage;
   const finishedNow = useRef(sale.finishedElsewhere);
@@ -20,6 +22,7 @@ export function useVoidSale(sale: ReturnType<typeof useSale>, context: { resumeC
 
   function voidSale() {
     if (sale.registerView().saleId !== sale.order.id) return; // An old handler: another sale is open now.
+    if (context.storageRefuses?.()) return;
     const voided = parkCart(sale.order, undefined, context.openedAt);
     sale.newSale();
     if (sale.registerView().saleId === sale.order.id) return;

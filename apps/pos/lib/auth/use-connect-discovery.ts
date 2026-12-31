@@ -24,7 +24,8 @@ const SITE_ERROR_CODES: Record<SiteError['code'], string | null> = {
   bot_challenge: 'HOST121', // BOT_CHALLENGE_BLOCKING_API
 };
 
-export type StartSignIn = (siteInput: string, onStage: (stage: ConnectStage) => void) => Promise<void>;
+// Resolves false when a later ask overtook the address lookup: the page stays.
+export type StartSignIn = (siteInput: string, onStage: (stage: ConnectStage) => void) => Promise<void | false>;
 
 export interface ConnectDiscovery {
   stage: ConnectStage | null;   // null when idle or after a failure
@@ -45,7 +46,8 @@ export function useConnectDiscovery(startSignIn: StartSignIn): ConnectDiscovery 
     setErrorCode(null);
     setStage('finding-store');
     try {
-      await startSignIn(siteInput, setStage);
+      // Any other answer keeps the stage: the page is leaving for the store's login.
+      if (await startSignIn(siteInput, setStage) === false) setStage(null);
     } catch (error) {
       setStage(null);
       if (error instanceof SiteError) {

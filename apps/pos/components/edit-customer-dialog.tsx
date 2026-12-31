@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { JSX, RefObject } from 'react';
 import { View } from 'react-native';
 import { CustomerTaxIdsChangedError, type Customer, type CustomerAddress, type CustomerPatch, type CustomerTaxId } from '@tallyui/core';
 import { shipsToBilling, toCustomerPatch, type CustomerEditValues } from '@tallyui/pos';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@tallyui/components';
 import { Button, CustomerForm, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, Text } from '@tallyui/components';
 import { customerErrorMessage } from '../lib/customers/customer-error';
 import type { CustomerSource } from '../lib/customers/customer-source';
@@ -25,18 +26,23 @@ export interface EditCustomerDialogProps {
 
 /** Every row that holds a number, a repeat too: `complete` of the whole list leaves a repeat out, and the store may hold one. */
 const numbered = (rows: Row[]) => rows.flatMap(row => complete([row]));
+const sameRows = (a: Row[], b: Row[]) => JSON.stringify(numbered(a)) === JSON.stringify(numbered(b));
+const trim = (values: CustomerEditValues) => ({ ...values, firstName: values.firstName.trim(), lastName: values.lastName.trim(),
+  email: values.email.trim(), phone: values.phone.trim(), company: values.company?.trim() });
 
 /** The library's CustomerEditor with the tax ids: it has no place for them, and does not save when only they changed.
- *  `onSaved` gets the tax ids that were sent, when any were. */
-function Editor({ customer, get, update, defaultCountry, onClose, onSaved }: Omit<EditCustomerDialogProps, 'onSaved'> & {
+ *  `onSaved` gets the tax ids that were sent, when any were. `unsaved` answers whether closing now would lose a change. */
+function Editor({ customer, get, update, defaultCountry, unsaved, onClose, onSaved }: Omit<EditCustomerDialogProps, 'onSaved'> & {
+  unsaved: RefObject<() => boolean>;
   onSaved(customer: Customer, sent?: CustomerTaxId[]): void;
 }): JSX.Element {
   // `shipping` undefined is "Same as billing".
-  const [values, setValues] = useState<CustomerEditValues>(() => ({
+  const [opened] = useState<CustomerEditValues>(() => ({
     firstName: customer.firstName ?? '', lastName: customer.lastName ?? '', email: customer.email ?? '', phone: customer.phone ?? '',
     company: customer.company, billing: customer.billing,
     shipping: shipsToBilling(customer.shipping, customer.billing) ? undefined : customer.shipping,
   }));
+  const [values, setValues] = useState(opened);
   /** What the store holds as far as this dialog knows: the connector refuses a save when it holds others. */
   const [seen, setSeen] = useState(() => heldTaxIds(customer));
   const [rows, setRows] = useState(() => rowsOf(seen));
@@ -46,6 +52,12 @@ function Editor({ customer, get, update, defaultCountry, onClose, onSaved }: Omi
   const savingRef = useRef(false);
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useLayoutEffect(() => {
+    // Against the opening values, not an empty patch: a stored name with a space round it gives a patch untouched.
+    const patchOf = (from: CustomerEditValues) => JSON.stringify(toCustomerPatch(customer, trim(from)));
+    // A running save closes without a question.
+    unsaved.current = () => !savingRef.current && (patchOf(values) !== patchOf(opened) || !sameRows(rows, rowsOf(seen)));
+  });
   const disabled = !useIsOnline() || saving || !values.email.trim();
   const clearErrors = () => { setEmailError(undefined); setError(undefined); };
   const change = (next: Partial<CustomerEditValues>) => { setValues(v => ({ ...v, ...next })); clearErrors(); };
@@ -53,12 +65,11 @@ function Editor({ customer, get, update, defaultCountry, onClose, onSaved }: Omi
 
   async function save() {
     if (disabled || savingRef.current) return;
-    const trimmed = { ...values, firstName: values.firstName.trim(), lastName: values.lastName.trim(), email: values.email.trim(),
-      phone: values.phone.trim(), company: values.company?.trim() };
+    const trimmed = trim(values);
     if (!isValidEmail(trimmed.email)) { setEmailError(INVALID_EMAIL_MESSAGE); return; }
     const taxIds = numbered(rows);
     // Against the rows as they were first drawn: `complete` writes a number and a country its own way.
-    const sent = JSON.stringify(taxIds) === JSON.stringify(numbered(rowsOf(seen))) ? undefined : taxIds;
+    const sent = sameRows(rows, rowsOf(seen)) ? undefined : taxIds;
     if (sent && sent.length > complete(rows).length) { setError('The same tax ID is in the list twice. Remove one of them, then save again.'); return; }
     const patch: CustomerPatch = { ...toCustomerPatch(customer, trimmed), ...(sent && { taxIds: sent, seenTaxIds: seen }) };
     if (!Object.keys(patch).length) { onSaved(customer); return; }
@@ -134,12 +145,16 @@ export function EditCustomerDialog({ customer, get, update, defaultCountry, onCl
     ...(emptied(patch.billing, patch) ? { billing: { ...kept(customer.billing, true), ...patch.billing } } : {}),
     ...(emptied(patch.shipping, patch) ? { shipping: { ...kept(customer.shipping ?? customer.billing, false), ...patch.shipping } } : {}),
   });
-  return (
-    <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
+  const unsaved = useRef(() => false);
+  const [asking, setAsking] = useState(false);
+  /** Cancel, Escape and the scrim. */
+  const leave = () => { if (unsaved.current()) setAsking(true); else onClose(); };
+  return <>
+    <Dialog open onOpenChange={next => { if (!next) leave(); }}>
       {/* v2 record-dialog/index.tsx:63 uses size xl (560px), as the add customer sheet does. */}
       <DialogContent side="right" testID="edit-customer-dialog" className="max-w-[560px]">
         <DialogHeader><DialogTitle>{`Edit ${customer.name || customer.email}`}</DialogTitle></DialogHeader>
-        <Editor key={customer.id} customer={customer} get={get} update={save} defaultCountry={defaultCountry} onClose={onClose}
+        <Editor key={customer.id} customer={customer} get={get} update={save} defaultCountry={defaultCountry} unsaved={unsaved} onClose={leave}
           onSaved={(saved, sent) => {
             const title = `${saved.name || saved.email} saved`, held = heldTaxIds(saved);
             const kept = !sent || (held.length === sent.length && sent.every(id => hasTaxId(held, id)) && held.every(id => hasTaxId(sent, id)));
@@ -150,5 +165,19 @@ export function EditCustomerDialog({ customer, get, update, defaultCountry, onCl
           }} />
       </DialogContent>
     </Dialog>
-  );
+    {asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
+      <AlertDialogContent testID="customer-unsaved">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+          <AlertDialogDescription>What you changed for this customer is not saved yet.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel asChild><Button variant="outline" testID="customer-unsaved-keep"><Text>Keep editing</Text></Button></AlertDialogCancel>
+          <AlertDialogAction asChild onPress={onClose}>
+            <Button variant="destructive" testID="customer-unsaved-leave"><Text>Leave without saving</Text></Button>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>}
+  </>;
 }

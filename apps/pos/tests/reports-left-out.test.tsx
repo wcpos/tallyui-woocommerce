@@ -10,10 +10,12 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { LeftOutChip } from '../components/report-chips';
 import { ReportsScreen } from '../components/reports-screen';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import { StoreMoneyContext } from '../lib/money/store-money';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import products from './fixtures/products.json';
@@ -201,3 +203,12 @@ test('a left-out order leaves Top products and Categories, and comes back when t
   expect(topProducts()).toEqual([['Cold Brew', '$4.00'], ['Espresso', '$3.00']]);
   expect(text('card-categories-donut-row-25-value')).toBe('$7.00');
 }, 30_000);
+
+test("the left-out chip counts in the store's number format", () => {
+  render(
+    <StoreMoneyContext.Provider value={{ currency: 'USD', format: { position: 'left', thousandSeparator: '.', decimalSeparator: ',' } }}>
+      <LeftOutChip count={1234} onOpen={() => {}} onClear={() => {}} />
+    </StoreMoneyContext.Provider>,
+  );
+  expect(text('hero-chip-left-out')).toBe('1.234 orders left out');
+});
