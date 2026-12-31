@@ -234,7 +234,7 @@ test('with scan sound on, an added product plays success and a parent or unknown
   expect(tones()).toEqual(['square 330', 'square 220']);
 });
 
-// useSale catches its own CartErrors, so onAdd returns false only for an error the cart rethrows: a price whose
+// useSale answers its own CartErrors as a string (#796); this is an error the cart rethrows: a price whose
 // minor units overflow to Infinity makes the cart builder throw a RangeError.
 test('with scan sound on, a scanned product the cart refuses plays failure, not success', () => {
   installFakeAudio();

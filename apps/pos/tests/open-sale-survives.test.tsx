@@ -19,19 +19,27 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import { cartLogger } from '../lib/sale/cart-log';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { SCAN_ALERT_TOAST_ID } from '../lib/scan/sale-scan';
+import { scanLogger } from '../lib/scan/scan-log';
+import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
 import { heldFor } from '../lib/till-hold';
+import { TILL_MESSAGE_TOAST_ID } from '../lib/toast/till-message';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
+import variations from './fixtures/variations.json';
 import { sessionsOff, toggleRegisterSessions } from './cart-head-helpers';
 import { EMPTY_CART_TEXT, setLineQuantity } from './cart-line-helpers';
+import { installFakeAudio, tones } from './fake-audio-context';
 import { memoryStorage } from './memory-storage';
 import { parkedRow, parkedTabs } from './open-orders-helpers';
+import { cartTabCount, productsPane } from './phone-tabs-helpers';
 import { takeCash, takeLeg } from './tender-helpers';
 
 configure({ asyncUtilTimeout: 5_000 });
@@ -1256,6 +1264,71 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   expect({ asked, finished, orders: await storedOrders(), paidOut, voidRows: await voids() })
     .toEqual({ asked: 'Take $10.00 in Cash', finished: true, orders: [{ total: 1000, payments: [['cash', 1000]] }], paidOut: [['paid_out', 400]], voidRows: 0 });
   if (row === 'T2') await waitFor(() => expect(register.expected.cash).toBe(10600));
+});
+
+/** A till with $4 held, back at the cart, and what a press of a product must not do. */
+async function refusedTill(props: Partial<SaleScreenProps> = {}, width = 600, view?: object) {
+  await reloadWithFourHeld(props, () => {
+    vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
+    localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', ...view }));
+  });
+  await screen.findByTestId('cart-restored');
+  await draftSaved(400);
+  act(() => dismissToast());
+  const logs = [vi.spyOn(cartLogger, 'info'), vi.spyOn(scanLogger, 'info')];
+  return async () => {
+    expect(logs.flatMap(log => log.mock.calls)).toEqual([]);
+    await draftSaved(400);
+    expect((await drafts())[0].lineItems.map(line => [line.name, line.quantity])).toEqual([['Espresso', 2], ['Cold Brew', 1]]);
+  };
+}
+const reason = expect.objectContaining({ id: TILL_MESSAGE_TOAST_ID, type: 'warning', title: SALE_HAS_PAYMENT });
+
+test('#796 A-1, A-5: with $4 held a tapped product says why it is refused, and is not "added to cart"', async () => {
+  const nothingAdded = await refusedTill();
+  fireEvent.click(productsPane().getByText('Espresso'));
+  expect(getToasts()).toEqual([reason]);
+  expect(cartTabCount()).toBe('3');
+  await nothingAdded();
+});
+
+test('#796 A-2: with $4 held a scanned product says why it is refused, with the failure tone', async () => {
+  const nothingAdded = await refusedTill();
+  installFakeAudio();
+  localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify({ enabled: true, theme: 'classic' }));
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '2000000000015' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toHaveLength(2);
+  expect(getToasts()).toEqual(expect.arrayContaining([reason,
+    expect.objectContaining({ id: SCAN_ALERT_TOAST_ID, type: 'error', title: 'Couldn’t add to cart', description: 'Espresso' })]));
+  expect(tones()).toEqual(['square 330', 'square 220']);
+  expect(input.value).toBe('');
+  await nothingAdded();
+});
+
+test('#796 A-3: with $4 held a refused variation says why and leaves the chooser open', async () => {
+  // "Any" size: a variant that leaves an attribute open waits on the cashier's pick, so the tap opens the chooser.
+  const [black] = variations.documents.map(doc => doc.payload);
+  const shirt = { ...products[2], variation_docs: [{ ...black, attributes: black.attributes.filter(({ name }) => name === 'Colour') }],
+    attributes: [['Size', 'S', 'M'], ['Colour', 'Black']].map(([name, ...options], position) => ({ id: 0, name, position, visible: true, variation: true, options })) };
+  const nothingAdded = await refusedTill({ products: [products[0], products[1], shirt] as typeof products }, 900, { view: 'table' });
+  fireEvent.click(screen.getByText('T-Shirt'));
+  const chooser = within(screen.getByTestId('variation-picker'));
+  fireEvent.click(chooser.getByText('M'));
+  fireEvent.click(chooser.getByTestId('variation-popover-add-to-cart'));
+  expect(getToasts()).toEqual([reason]);
+  expect(screen.getByTestId('variation-picker')).not.toBeNull();
+  await nothingAdded();
+});
+
+test('#796 A-4: with $4 held a refused product on backorder gets no backorder message', async () => {
+  const nothingAdded = await refusedTill({ storeSettings: { ...noTaxSettings, preventOverselling: true },
+    products: [{ ...products[0], stock_quantity: 0, stock_status: 'onbackorder', backorders: 'notify' }, products[1]] as typeof products },
+  600, { showOutOfStock: true });
+  fireEvent.click(productsPane().getByText('Espresso'));
+  expect(getToasts()).toEqual([reason]);
+  await nothingAdded();
 });
 
 const draftRows = async () => (await orders().database.collections.drafts.find().exec()).map((doc: any) => doc.toJSON(true));

@@ -244,7 +244,7 @@ export function TaxRatesDialog({ rates, taxClassSlugs, onClose, address, rateTab
               <SyncButton testID="tax-rates-sync" className="h-6 w-6" active={sync?.active ?? false} onSync={sync?.sync} />
             </View>
             {sync?.waiting ? <Text testID="tax-rates-held" className={SETTINGS_KEY_CLASS}>{sync.waiting === 'reload'
-              ? 'Store currency changed; reload the till to use the new settings' : 'Store settings changed; this applies after the current sale'}</Text> : null}
+              ? 'Store currency changed; reload the till to use the new settings' : `Store settings changed; this applies after the current sale${sync.held ? `. ${sync.held}` : ''}`}</Text> : null}
           </View>
           <SheetCloseButton testID="tax-rates-close" onPress={onClose} />
         </DialogFooter>
