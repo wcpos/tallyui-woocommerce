@@ -32,7 +32,7 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 type CartProps = ComponentProps<typeof Cart>;
 
 export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
-  canApplyDiscounts = true, canAddCustomLines = true }: {
+  canApplyDiscounts = true, canAddCustomLines = true, canEditTaxes = true }: {
   sale: CartProps['sale'];
   taxClasses?: CartProps['taxClasses'];
   shippingMethods?: CartProps['shippingMethods'];
@@ -43,6 +43,7 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
   chords?: boolean;                      // the till chords are live (sale-screen's gate)
   canApplyDiscounts?: boolean;           // the cashier's discount permission: the quick discount
   canAddCustomLines?: boolean;           // the cashier's custom line permission: custom item, fee and shipping
+  canEditTaxes?: boolean;                // the cashier's tax permission: the tax controls of all three
 }): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
@@ -103,7 +104,7 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
       <DialogContent testID={`add-${dialog}-dialog`} className="w-full max-w-lg">
         {/* As the library Cart wires its ChargeForm (4.2.0), plus `sku` for v2's custom item SKU; v2 cart/add-fee.tsx, add-shipping.tsx, add-misc-product.tsx. */}
         <ChargeForm kind={dialog === 'misc-product' ? 'custom' : dialog} currency={sale.order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses}
-          shippingMethods={shippingMethods}
+          shippingMethods={shippingMethods} taxReadOnly={!canEditTaxes}
           allowPercent pricesIncludeTax={sale.order.pricesIncludeTax} shippingNoTax={(sale.capabilities?.orderCreate ?? 0) >= 6} sku
           virtual={facts?.virtual === true} downloadable={facts?.downloadable === true}
           shippingTaxFromStore={sale.capabilities?.taxRounding?.granularity === 'woocommerce'} onClose={close}
