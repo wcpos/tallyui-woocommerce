@@ -681,6 +681,33 @@ test('L-19: an older plugin, which has neither permission, locks nothing', async
   }
 }, 20_000);
 
+// #1016: the tax controls of a fee already in the cart. 3.30 + 5.50 = 8.80; untaxed, at 0 % or with its tax inside, 3.30 + 5.00 = 8.30.
+test.each<[string, CashierCapabilities]>([
+  ['a cashier with every right', EVERYTHING],
+  ['an older plugin', { known: true, registry: false, granted: [] }],
+])('L-21: with %s every tax control of a fee in the cart can be used', async (_, cashier) => {
+  await renderTill(cashier, taxStore);
+  addCharge('fee');
+  expect(total().getByText('$8.80')).not.toBeNull();
+  // One edit per press; the states are in the order of TAX_CONTROLS.fee. Every control starts from $8.80.
+  for (const [name, states, sum] of [
+    ['No tax', ['false', 'true', 'true', 'false'], '$8.30'],
+    ['No tax', ['false', 'false', 'true', 'false'], '$8.80'], // taken back
+    ['Zero rate', ['false', 'false', 'false', 'true'], '$8.30'],
+    ['No class', ['false', 'false', 'true', 'false'], '$8.80'], // the class taken back
+    ['Amount Includes Tax', ['true', 'false', 'true', 'false'], '$8.30'],
+  ] as const) {
+    const form = editCharge('fee');
+    const controls = () => taxControls(form, TAX_CONTROLS.fee);
+    for (const control of controls()) expect(control.getAttribute('aria-disabled')).not.toBe('true');
+    fireEvent.click(controls()[TAX_CONTROLS.fee.indexOf(name)]);
+    expect(controls().map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'))).toEqual(states);
+    pressButton(form, 'Save');
+    expect(screen.queryByTestId('charge-form')).toBeNull();
+    expect(total().getByText(sum)).not.toBeNull();
+  }
+}, 20_000);
+
 test('L-20: an unread permission list locks the amount and the tax of a fee in the cart', async () => {
   const till = await renderTill(EVERYTHING, taxStore);
   addCharge('fee');

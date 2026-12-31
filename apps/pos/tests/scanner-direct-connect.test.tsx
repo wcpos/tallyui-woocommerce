@@ -248,7 +248,7 @@ test('D-2: a device scan that another screen owns closes the keypad once, for it
   const device = await deviceTill(<Claimer onScan={onScan} />);
   const escapes = vi.fn();
   const listen = (event: KeyboardEvent) => { if (event.key === 'Escape') escapes(); };
-  // Before the keypad opens: it stops its Escape at the window.
+  // At the window, in the capture phase: the library's popover stops the Escape at the document.
   window.addEventListener('keydown', listen, true);
   typeSeven();
   act(() => device.report('2000000000039'));

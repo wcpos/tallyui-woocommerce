@@ -8,8 +8,8 @@ import { thermalFitCss } from '../lib/receipts/store-receipt';
  * The store's own receipt template (web only). The frame is sandboxed without scripts, so the template's markup and CSS
  * stay inside it; it grows to its content on load, on a width change and before a print, so nothing is clipped on paper.
  */
-export function StoreReceipt({ html, doneLabel, onDone, onLoad, printed = false, paper = 'a4' }: {
-  html: string; doneLabel: string; onDone(): void; onLoad(): void; printed?: boolean; paper?: ReceiptPaperWidth;
+export function StoreReceipt({ html, doneLabel, onDone, onLoad, held = false, printed = false, paper = 'a4' }: {
+  html: string; doneLabel: string; onDone(): void; onLoad(): void; held?: boolean; printed?: boolean; paper?: ReceiptPaperWidth;
 }): JSX.Element {
   // A thermal body is fitted to its 58/80 mm paper as v2 does; the same document prints, so paper matches the preview.
   const fitCss = thermalFitCss(paper);
@@ -43,7 +43,7 @@ export function StoreReceipt({ html, doneLabel, onDone, onLoad, printed = false,
         <View className="flex-row gap-4">
           {/* v2 relabels its one print choice once printed, and keeps it outline: New sale alone is filled (receipt-stage.tsx:184-189). */}
           <Button variant="outline" testID="store-receipt-print" onPress={print}><Text>{printed || printedHere ? 'Print again' : 'Print receipt'}</Text></Button>
-          <Button testID="store-receipt-done" onPress={onDone}><Text>{doneLabel}</Text></Button>
+          <Button testID="store-receipt-done" disabled={held} aria-busy={held} onPress={onDone}><Text>{doneLabel}</Text></Button>
         </View>
       </View>
     </View>

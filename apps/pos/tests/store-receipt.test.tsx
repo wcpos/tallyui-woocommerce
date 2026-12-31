@@ -1,6 +1,6 @@
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
@@ -190,6 +190,89 @@ test('the receipt stage holds auto print until the store template has loaded', a
   const frame = await screen.findByTestId('store-receipt-frame');
   fireEvent.load(frame);
   await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+}, 20_000);
+
+/** Sells with the store's templates held back; the returned call lets them arrive. */
+async function sellBeforeTemplates() {
+  let arrive!: (templates: ReceiptTemplate[]) => void;
+  const pending = new Promise<ReceiptTemplate[]>(resolve => { arrive = resolve; });
+  await sellEspresso(() => pending);
+  await screen.findByTestId('receipt-order');
+  return (templates: ReceiptTemplate[]) => act(async () => { arrive(templates); });
+}
+const AUTO_DONE = 'Print receipt · New sale';
+const closeButton = () => screen.getByTestId('receipt-close');
+const doneButton = (name = AUTO_DONE) => screen.getByRole('button', { name });
+const isDisabled = (button: HTMLElement) => button.getAttribute('aria-disabled') === 'true';
+
+/** Both exits are disabled, and a press on each leaves the receipt on screen. */
+function expectHeld() {
+  expect(isDisabled(closeButton())).toBe(true);
+  expect(isDisabled(doneButton())).toBe(true);
+  expect(doneButton().getAttribute('aria-busy')).toBe('true');
+  fireEvent.click(closeButton());
+  fireEvent.click(doneButton());
+  expect(closeButton()).not.toBeNull();
+  expect(screen.queryByText(EMPTY_CART_TEXT)).toBeNull();
+}
+async function expectNewSaleWorks(name = AUTO_DONE) {
+  expect(isDisabled(closeButton())).toBe(false);
+  expect(isDisabled(doneButton(name))).toBe(false);
+  fireEvent.click(doneButton(name));
+  expect(await screen.findByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(screen.queryByTestId('receipt-close')).toBeNull();
+}
+
+test("with auto print on, both exits wait for the store's templates, its frame and the print", async () => {
+  saveReceiptSettings({ autoPrint: true, autoShow: true });
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  // jsdom loads the frame on its own; the frame hears no load until the test sends one.
+  const holdLoad = (event: Event) => event.stopImmediatePropagation();
+  document.addEventListener('load', holdLoad, true);
+  onTestFinished(() => document.removeEventListener('load', holdLoad, true));
+  const arrive = await sellBeforeTemplates();
+  expectHeld();
+  await arrive([marked]);
+  const frame = await screen.findByTestId('store-receipt-frame');
+  expect(doneButton()).toBe(screen.getByTestId('store-receipt-done'));
+  expectHeld();
+  expect(print).not.toHaveBeenCalled();
+  document.removeEventListener('load', holdLoad, true);
+  fireEvent.load(frame);
+  await waitFor(() => expect(isDisabled(doneButton())).toBe(false));
+  expect(print).toHaveBeenCalledTimes(1);
+  await expectNewSaleWorks();
+}, 20_000);
+
+test('with auto print on and no store templates, the built-in receipt holds its exits until it has printed', async () => {
+  saveReceiptSettings({ autoPrint: true, autoShow: true });
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const arrive = await sellBeforeTemplates();
+  expectHeld();
+  // A print by hand works meanwhile and frees nothing.
+  fireEvent.click(screen.getByRole('button', { name: 'Print receipt' }));
+  expect(print).toHaveBeenCalledTimes(1);
+  expectHeld();
+  print.mockClear();
+  await arrive([]);
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('receipt-order')).not.toBeNull();
+  expect(doneButton().getAttribute('aria-busy')).toBeNull();
+  await expectNewSaleWorks();
+  expect(print).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test('a failed auto print shows its error and frees both exits', async () => {
+  saveReceiptSettings({ autoPrint: true, autoShow: true });
+  vi.spyOn(window, 'print').mockImplementation(() => { throw new Error('blocked'); });
+  await sellEspresso(async () => []);
+  expect((await screen.findByTestId('print-sheet-error')).textContent).toBe('The receipt did not print: blocked');
+  await expectNewSaleWorks();
+}, 20_000);
+
+test('with auto print off, New sale ends the receipt before the templates arrive', async () => {
+  await sellBeforeTemplates();
+  await expectNewSaleWorks('New sale');
 }, 20_000);
 
 test('when the templates cannot be read, the receipt stage keeps the built-in receipt', async () => {

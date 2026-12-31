@@ -5,8 +5,9 @@ import { claimReceiptAutoPrint, installReceiptPrintStyle, nextReceiptArea, print
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
 
 // ready: false holds the auto print until the receipt that will print is on screen.
-export function ReceiptPrintSheet({ orderId, paperWidth = RECEIPT_PAPER_WIDTH, autoPrint = false, ready = true, printAgain = true, onAutoPrinted, children }: {
-  orderId: string | null; paperWidth?: ReceiptPaperWidth; autoPrint?: boolean; ready?: boolean; printAgain?: boolean; onAutoPrinted?: () => void; children: ReactNode;
+// onAttempted: no automatic print is coming any more for this order, whether it printed, failed or was used before.
+export function ReceiptPrintSheet({ orderId, paperWidth = RECEIPT_PAPER_WIDTH, autoPrint = false, ready = true, printAgain = true, onAttempted, onAutoPrinted, children }: {
+  orderId: string | null; paperWidth?: ReceiptPaperWidth; autoPrint?: boolean; ready?: boolean; printAgain?: boolean; onAttempted?: (orderId: string) => void; onAutoPrinted?: () => void; children: ReactNode;
 }): JSX.Element {
   const [area] = useState(nextReceiptArea);
   useEffect(() => installReceiptPrintStyle(area, paperWidth), [area, paperWidth]);
@@ -16,9 +17,10 @@ export function ReceiptPrintSheet({ orderId, paperWidth = RECEIPT_PAPER_WIDTH, a
   useEffect(() => {
     if (!autoPrint || !ready || orderId === null) return;
     const print = () => {
-      if (!claimReceiptAutoPrint(orderId)) return;
+      if (!claimReceiptAutoPrint(orderId)) { onAttempted?.(orderId); return; }
       const failure = printReceipt();
       setError(failure);
+      onAttempted?.(orderId);
       if (failure === null) onAutoPrinted?.();
     };
     // A mounted report document would print instead (print-receipt.ts), so the one attempt waits until none is left.

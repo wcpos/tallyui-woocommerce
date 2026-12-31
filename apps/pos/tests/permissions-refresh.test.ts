@@ -193,7 +193,8 @@ test.each<[string, CashierCapabilities, CashierCapabilities]>([
   expect(seen).toStrictEqual([start, { ...read, registry: true, reports: true }]);
 });
 
-test('P-1b: with a list that failed, an answer that is an error reads nothing; the next good one does', async () => {
+// A 403 is not among them: it starts a read whatever the list (permissions-refresh.ts, watch).
+test('P-1b: with a list that failed, a 500 and a 404 read nothing; the next good answer does', async () => {
   const { answer, read, seen } = watched(now(FAILED), B);
   await answer(500);
   await answer(404);
