@@ -20,7 +20,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
-import { useStorageStop } from '../lib/storage-health';
+import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
@@ -38,6 +38,7 @@ vi.setConfig({ testTimeout: 20_000 });
 addRxPlugin(RxDBMigrationSchemaPlugin);
 const connector = createWooCommerceConnector();
 const STOP = 'Local database unavailable — reload the app before taking payment or voiding a sale.';
+const SEND_STOP = 'Local database unavailable — reload the app before sending a sale to the store.';
 type Pane = 'single' | 'split';
 const db = {} as TallyDatabase;
 const catalogue = { catalogue: { db } as unknown as Catalogue, products: [], status: 'ready' as const };
@@ -95,6 +96,13 @@ test.each([['no database', undefined], ['a database without a watchdog', {} as T
   expect([result.current.refuses(), result.current.degraded, getToasts()]).toEqual([false, false, []]);
 });
 
+test.each(['stalled', 'dead'] as const)('S-1: a %s database refuses a sale sent again, and the one toast names that act', status => {
+  const { result } = renderHook(() => useStorageStop(db));
+  storage(status);
+  expect(result.current.refuses(SENDING_A_SALE)).toBe(true);
+  expect(getToasts()).toMatchObject([{ id: 'pos-storage-stop', type: 'error', title: SEND_STOP }]);
+});
+
 function Probe() {
   outbox = useOutbox();
   return outbox.enabled && outbox.orders ? <span>Order store ready</span> : null;
@@ -106,10 +114,12 @@ const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
 const press = async (testId: string) => { fireEvent.click(screen.getByTestId(testId)); await act(async () => {}); };
 const ledger = () => within(screen.getByTestId('checkout-ledger')).queryAllByTestId(/^checkout-leg-/);
 
-/** The till with 3 Espresso ($9.00, or free) in the cart. The function it gives draws the same till again with the other pane. */
-async function openTill(shown: Pane, { status = 'online-website-available', price = '3.00' }: { status?: OnlineStatus; price?: string } = {}) {
+/** The till with 3 Espresso ($9.00, or free) in the cart. `redraw` draws the same till again with the other pane. */
+async function openTill(shown: Pane, { status = 'online-website-available', price = '3.00', refuseFirst = false }: { status?: OnlineStatus; price?: string; refuseFirst?: boolean } = {}) {
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
     results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 900 } })) }));
+  if (refuseFirst) send.mockImplementationOnce(async batch => ({ kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'rejected',
+    error: { code: 'store_configuration', message: 'A store setting needs changing.' } })) }));
   const memory = getRxStorageMemory();
   const transportFor = () => ({ send });
   const till = (pane: Pane) => <OnlineStatusContext.Provider value={{ status }}><SessionProvider><CatalogueContext.Provider value={catalogue}>
@@ -123,13 +133,13 @@ async function openTill(shown: Pane, { status = 'online-website-available', pric
   const { rerender } = render(till(shown));
   await screen.findByText('Order store ready');
   for (let i = 0; i < 3; i++) fireEvent.click(screen.getByTestId('product-tile-80'));
-  return (pane: Pane) => rerender(till(pane));
+  return { send, redraw: (pane: Pane) => rerender(till(pane)) };
 }
 async function openCheckout(shown: Pane, more?: Parameters<typeof openTill>[1]) {
-  const redraw = await openTill(shown, more);
+  const till = await openTill(shown, more);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await screen.findByTestId(shown === 'split' ? more?.price ? 'tender-complete' : 'tender-method-pos_cash' : more?.price ? 'checkout-commit' : 'checkout-method-pos_card');
-  return redraw;
+  return till;
 }
 /** The press was refused: the toast says why, and nothing is stored. */
 async function refused() {
@@ -389,7 +399,7 @@ test.each<Pane>(['single', 'split'])('G-14: the %s pane shows the notice while t
 });
 
 test('N-5: a payment held in the single pane: no notice over the Cancel payment question, and it is back after Keep going', async () => {
-  const redraw = await openCheckout('split');
+  const { redraw } = await openCheckout('split');
   await takeLeg(400);
   await waitFor(() => expect(ledger()).toHaveLength(1));
   // As a sale brought back at a store that takes one payment: the single pane then holds it.
@@ -403,4 +413,23 @@ test('N-5: a payment held in the single pane: no notice over the Cancel payment 
   fireEvent.click(screen.getByTestId('checkout-cancel-keep-going'));
   expect(screen.getByTestId('checkout-commit')).not.toBeNull();
   expect(notice()).not.toBeNull();
+});
+
+test("S-4: Save to store on the till's receipt is refused and leaves the sale as it was; with the database back it is sent", async () => {
+  const { send } = await openCheckout('single', { refuseFirst: true });
+  await takeCash(900);
+  await screen.findByTestId('receipt-sync-order-button');
+  const sale = async () => { const [{ syncStatus, updatedAt }] = await orders().find().exec(); return { syncStatus, updatedAt }; };
+  const before = await sale();
+  expect(before.syncStatus).toBe('rejected');
+  storage('stalled');
+  await press('receipt-sync-order-button');
+  await settle();
+  expect(stops()).toEqual([[SEND_STOP, 'error']]);
+  expect(getToasts().some(item => item.title === 'Failed to save order')).toBe(false);
+  expect(await sale()).toEqual(before);
+  expect(send).toHaveBeenCalledTimes(1);
+  storage('ok');
+  await press('receipt-sync-order-button');
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
 });
