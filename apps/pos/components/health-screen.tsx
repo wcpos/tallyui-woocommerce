@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Loader, Text } from '@tallyui/components';
 import type { SyncCadenceRunner } from '@tallyui/database';
+import type { PermissionsRefresh } from '../lib/auth/permissions-refresh';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { useStorageEstimate } from '../lib/health/use-storage-estimate';
 import { useCheckStatusLabel } from '../lib/health/use-check-status';
@@ -12,16 +13,18 @@ import { useOnlineStatus } from '../lib/online/online-status';
 import { QueuedEmailsPanel } from './queued-emails-panel';
 import { DatabaseCounts, type DatabaseCountRow } from './database-counts';
 import { DatabaseStats } from './database-stats';
+import { PermissionsPanel } from './permissions-panel';
 import { RejectedOrdersPanel } from './rejected-orders-panel';
 import { StuckRecordsBanner } from './stuck-records-banner';
 import { DocsLink } from './docs-link';
 
 const HOW_SYNCING_WORKS_DOCS_URL = 'https://docs.wcpos.com/products/sync'; // v2 health/database.tsx:557
 
-export function HealthScreen({ receiptEmails, collections, runner }: {
+export function HealthScreen({ receiptEmails, collections, runner, permissions }: {
   receiptEmails: ReceiptEmailCollection; collections: DatabaseCountRow[];
   /** The catalogue polling runner, for the check line (as Logs reads it). */
   runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'>;
+  permissions?: PermissionsRefresh;
 }) {
   const outbox = useOutbox();
   const orders = outbox.enabled ? outbox.orders : null;
@@ -74,6 +77,7 @@ export function HealthScreen({ receiptEmails, collections, runner }: {
             {everything.syncing && <Loader size="sm" />}<Text>Check everything now</Text>
           </Button>
         </View>
+        {permissions && <PermissionsPanel permissions={permissions} />}
       </View>
     </View>
   );

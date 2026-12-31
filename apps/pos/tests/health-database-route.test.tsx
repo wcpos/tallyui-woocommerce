@@ -1,6 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { PermissionsRead } from '../lib/auth/permissions-refresh';
 import type { HealthScreen } from '../components/health-screen';
 import HealthDatabase from '../app/health/database';
 
@@ -11,11 +12,14 @@ const mocks = vi.hoisted(() => ({
     replication: { resume: vi.fn(async () => {}) },
     couponReplication: { resume: vi.fn(async () => {}) },
     clearAndSync: vi.fn(async (_key: string) => {}),
+    permissions: { reading$: {}, refresh: vi.fn<() => Promise<PermissionsRead | undefined>>() },
   },
+  token: 't1',
+  hold: vi.fn(),
 }));
 
 vi.mock('../lib/auth/session-context', () => ({
-  useSession: () => ({ ready: true, session: { site: { name: 'S' } } }),
+  useSession: () => ({ ready: true, session: { site: { name: 'S' }, tokens: { accessToken: mocks.token } }, hold: mocks.hold }),
 }));
 vi.mock('../lib/catalogue/catalogue-context', () => ({
   useCatalogue: () => ({ catalogue: mocks.catalogue, error: null }),
@@ -49,3 +53,19 @@ test('each Clear action clears its own collection, and parked sales have none', 
   expect(mocks.catalogue.clearAndSync.mock.calls).toEqual([['coupons'], ['products']]);
   expect(collections.find(row => row.key === 'parked')!.onClear).toBeUndefined();
 });
+
+test.each<[PermissionsRead['kind'], string[][]]>([['expired', [['t1']]], ['refused', []]])(
+  'P-5: a read by hand that ends %s holds the sign-in of the press only when it has expired', async (kind, held) => {
+    const result = { kind, kept: true } as PermissionsRead;
+    let end!: (read: PermissionsRead) => void;
+    mocks.catalogue.permissions.refresh.mockReturnValueOnce(new Promise(resolve => { end = resolve; }));
+    mocks.token = 't1';
+    const { rerender } = render(<HealthDatabase />);
+    expect(mocks.props!.permissions!.reading$).toBe(mocks.catalogue.permissions.reading$);
+    const running = mocks.props!.permissions!.refresh();
+    mocks.token = 't2';
+    rerender(<HealthDatabase />);
+    end(result);
+    expect(await running).toBe(result);
+    expect(mocks.hold.mock.calls).toEqual(held);
+  });

@@ -16,15 +16,18 @@ const formatLoad = (value: number) =>
 const formatCount = (value: number) => value.toLocaleString();
 
 /** v2 packages/components/src/section: a line-separated Store health section, hairline on top unless first. */
-export function HealthSection({ title, sub, first = false, testID, children }: {
-  title: string; sub?: string; first?: boolean; testID?: string; children: ReactNode;
+export function HealthSection({ title, sub, first = false, testID, action, children }: {
+  title: string; sub?: string; first?: boolean; testID?: string; action?: ReactNode; children: ReactNode;
 }) {
+  const head = (
+    <View className={action ? 'min-w-0 flex-1 gap-0.5' : 'gap-0.5'}>
+      <Text className="text-base font-semibold">{title}</Text>
+      {sub ? <Text className="text-xs text-muted-foreground">{sub}</Text> : null}
+    </View>
+  );
   return (
     <View testID={testID} className={first ? 'gap-3' : 'gap-3 border-t border-border pt-4'}>
-      <View className="gap-0.5">
-        <Text className="text-base font-semibold">{title}</Text>
-        {sub ? <Text className="text-xs text-muted-foreground">{sub}</Text> : null}
-      </View>
+      {action ? <View className="flex-row items-start justify-between gap-3">{head}{action}</View> : head}
       {children}
     </View>
   );

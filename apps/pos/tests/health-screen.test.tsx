@@ -307,3 +307,12 @@ test('How syncing works sits under the freshness line, beside Check everything n
   expect(lines.nextElementSibling).toBe(check);
   expect(classesOf('db-how-syncing-works')).toContain('ml-3');
 });
+
+test('P-4: the permissions panel comes last, and only with permissions', () => {
+  const { rerender } = render(<HealthScreen receiptEmails={receiptEmails} collections={collections}
+    permissions={{ reading$: new BehaviorSubject(false), refresh: async () => undefined }} />);
+  expect(screen.getByTestId('db-freshness').nextElementSibling).toBe(screen.getByTestId('health-permissions'));
+  expect(screen.getByTestId('health-permissions').nextElementSibling).toBeNull();
+  rerender(<HealthScreen receiptEmails={receiptEmails} collections={collections} />);
+  expect(screen.queryByTestId('health-permissions')).toBeNull();
+});
