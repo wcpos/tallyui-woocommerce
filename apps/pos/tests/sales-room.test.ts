@@ -355,6 +355,9 @@ function taxed(id: string, rates: [code: string, percent: string][], amount = 10
   builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
   return { ...finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 16 } }), id, createdAt: base.createdAt, syncStatus: 'applied' };
 }
+/** The same sale from before a line's tax kept its code. */
+const uncoded = (order: PosOrder): PosOrder => ({ ...order,
+  lines: order.lines.map(line => ({ ...line, taxLines: line.taxLines.map(({ code: _, ...tax }) => tax) })) });
 const gstPst: [string, string][] = [['CA-GST-1', '5'], ['CA-BC-PST-2', '5']];
 const [PST, GST] = ['Tax 5% (CA-BC-PST-2)', 'Tax 5% (CA-GST-1)'];
 
@@ -366,6 +369,8 @@ test.each<[string, () => PosOrder[], [string, number, number, number][], { taxMi
     [['Tax 5% (US-CA-TAX-1)', 10000, 500, 10500], ['Tax 5% (US-NY-TAX-1)', 4000, 200, 4200]], { taxMinor: 700, totalMinor: 14700 }],
   ['5: GST and QST, no shared percentage', () => [taxed('A', [['CA-GST-1', '5'], ['CA-QC-QST-2', '9.975']])],
     [['Tax 5%', 10000, 500, 10500], ['Tax 9.975%', 10000, 998, 10998]], { taxMinor: 1498, totalMinor: 11498 }],
+  ['6: an old sale without a code beside one with a code', () => [uncoded(taxed('A', [['CA-GST-1', '5']])), taxed('B', [['CA-GST-1', '5']], 4000)],
+    [['Tax 5%', 10000, 500, 10500], [GST, 4000, 200, 4200]], { taxMinor: 700, totalMinor: 14700 }],
 ])('one row per tax, also when two taxes have the same percentage (#981): %s', (_name, make, rows, totals) => {
   const { today } = salesRoom(make(), { now, currency: 'USD', ...day });
   expect(today.taxRates.map(({ label, netMinor, taxMinor, grossMinor }) => [label, netMinor, taxMinor, grossMinor])).toEqual(rows);

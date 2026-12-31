@@ -36,7 +36,8 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
     return order;
   };
   const showReceipt = () => { sale.stage = { kind: 'receipt' }; rerender(); };
-  return { result, order, changeSale, showReceipt, startSaving: () => { sale.saving = true; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
+  return { result, order, changeSale, showReceipt, startSaving: () => { sale.saving = true; rerender(); },
+    hold: (ids: string[]) => { sale.heldElsewhere = ids; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
 }
 
 test('#649 Cancel payments voids rounded cash legs latest first and journals each once', async () => {
@@ -542,6 +543,8 @@ test.each<Row>([
   { row: '9', payments: [{ ...H, sessionId: 'earlier' }, { ...R, sessionId: 'earlier' }], held: ['h'], journal: [[['r', 300]]], returned: ['r'], ends: 'complete' },
   { row: '10', payments: [{ ...H, locked: true }, R], held: ['h'], journal: [[['r', 300]]], voided: ['r'], ends: 'complete' },
   { row: '13', payments: [{ ...H, status: 'voided' }, R], held: ['h'], journal: [[['r', 300]]], voided: ['r'], ends: 'cancelTender' },
+  // A guard only: the library empties the held list as soon as no finished order is left (row 7).
+  { row: '14', payments: [H], held: ['h'], finished: null, journal: [[['h', 400]]], voided: ['h'], ends: 'cancelTender' },
 ])('817c row $row: confirm gives back only what the finished order does not hold, then $ends', async ({ payments, held, finished, journal, voided = [], removed = [], returned = [], ends }) => {
   const { result, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert } = setupFinished(payments, held, finished);
   act(() => result.current.requestCancel());
@@ -554,6 +557,16 @@ test.each<Row>([
   expect(cancelTender).toHaveBeenCalledTimes(ends === 'cancelTender' ? 1 : 0);
   expect(result.current.voidError).toBeUndefined();
   expect(result.current.cancelling).toBe(false);
+});
+
+test('817c row 15: a payment the finished order takes up while the question is open is not given back', async () => {
+  const { result, hold, voidTender, removeTender, cancelTender, complete, bulkInsert } = setupFinished([H], []);
+  act(() => result.current.requestCancel());
+  expect(result.current.cancelling).toBe(true);
+  hold(['h']);
+  await act(async () => { await result.current.confirmCancel(); });
+  for (const call of [bulkInsert, voidTender, removeTender, cancelTender]) expect(call).not.toHaveBeenCalled();
+  expect(complete).toHaveBeenCalledTimes(1);
 });
 
 test('817c row 1: two confirms at once complete once', async () => {
