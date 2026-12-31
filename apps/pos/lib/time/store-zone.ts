@@ -26,3 +26,16 @@ export function libraryZone(zone?: string): string {
 
 /** The calendar day before a `yyyy-MM-dd` day. */
 export const dayBefore = (day: string) => new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
+
+/** What this device's clock shows (`HH:mm`) when the clock in `zone` next shows `storeTime`, from `now`'s own minute on. */
+export function deviceTime(storeTime: string, zone: string | undefined, now: Date): string {
+  const [hours, minutes] = storeTime.split(':').map(Number) as [number, number];
+  const until = (at: Date) => {
+    const { hour, minute } = zoneParts(at, zone);
+    return (hours * 60 + minutes - hour * 60 - minute + 1440) % 1440;
+  };
+  const near = new Date(now.getTime() + until(now) * 60_000);
+  // The zone's clocks may have changed in between: then `near` is off by that change.
+  const { hour, minute } = zoneParts(new Date(near.getTime() + ((until(near) + 720) % 1440 - 720) * 60_000));
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}

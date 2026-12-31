@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, editCustomersBlockedReason, fetchCashierCapabilities, fetchPluginRights, REPORTS_DENIED, reportsBlockedReason } from '../lib/auth/capabilities';
+import { CREATE_CUSTOMERS_DENIED, CREATE_CUSTOMERS_DENIED_DEMO, DEMO_STORE_HOME, canEditStock, canViewExpectedCash, canViewOthersSales, createCustomersBlockedReason, deriveSellingCapabilities, deriveUserCapabilities, editCustomersBlockedReason, fetchCashierCapabilities, fetchPluginRights, REPORTS_DENIED, reportsBlockedReason } from '../lib/auth/capabilities';
 import type { CashierCapabilities } from '../lib/auth/capabilities';
 import type { Session } from '../lib/auth/session';
 
@@ -207,4 +207,18 @@ test.each<{ name: string; cashier: CashierCapabilities; allowed: boolean }>([
   { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, allowed: false },
 ])("others' sales: $name gives $allowed", ({ cashier, allowed }) => {
   expect(canViewOthersSales(cashier)).toBe(allowed);
+});
+
+const EXPECTED_CASH = 'view_woocommerce_pos_expected_cash';
+const REPORTS = 'view_woocommerce_pos_reports';
+test.each<{ name: string; cashier: CashierCapabilities | undefined; allowed: boolean }>([
+  { name: 'registry, its own right', cashier: { known: true, granted: [EXPECTED_CASH], registry: true }, allowed: true },
+  { name: 'registry, the reports right only', cashier: { known: true, granted: [REPORTS], registry: true }, allowed: false },
+  { name: 'no registry, the reports right', cashier: { known: true, granted: [REPORTS], registry: false }, allowed: true },
+  { name: 'no registry, its own right only', cashier: { known: true, granted: [EXPECTED_CASH] }, allowed: false },
+  { name: 'registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: true }, allowed: false },
+  { name: 'no registry, unread list', cashier: { known: false, reason: 'Unavailable', registry: false }, allowed: false },
+  { name: 'no list yet', cashier: undefined, allowed: false },
+])('expected cash: $name gives $allowed', ({ cashier, allowed }) => {
+  expect(canViewExpectedCash(cashier)).toBe(allowed);
 });

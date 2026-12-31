@@ -22,10 +22,12 @@ import { DocsLink } from './docs-link';
 
 const HOW_SYNCING_WORKS_DOCS_URL = 'https://docs.wcpos.com/products/sync'; // v2 health/database.tsx:557
 
-export function HealthScreen({ receiptEmails, collections, runner, permissions, clockSkew$ }: {
+export function HealthScreen({ receiptEmails, collections, runner, storageRefuses, permissions, clockSkew$ }: {
   receiptEmails: ReceiptEmailCollection; collections: DatabaseCountRow[];
   /** The catalogue polling runner, for the check line (as Logs reads it). */
   runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'>;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
   permissions?: PermissionsRefresh;
   clockSkew$?: Observable<number | undefined>;
 }) {
@@ -55,7 +57,7 @@ export function HealthScreen({ receiptEmails, collections, runner, permissions, 
         <DatabaseStats counts={counts} storageBytes={storageBytes} waiting={outbox.enabled ? outbox.state.pending : 0} />
         {/* v2 database.tsx: the attention panel follows the stat strip. */}
         <StuckRecordsBanner />
-        <RejectedOrdersPanel orders={orders} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
+        <RejectedOrdersPanel orders={orders} storageRefuses={storageRefuses} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
         {clockSkew$ && <ClockSkewNotice skew$={clockSkew$} />}
         {/* v2 database.tsx:708-715, a warning Notice (TallyUI has none): v2 notice band, warning tone. */}
         {offline && <View testID="db-offline-notice" className="rounded-lg border border-warning/45 bg-warning/15 px-3 py-2.5">

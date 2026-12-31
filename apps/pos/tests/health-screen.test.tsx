@@ -101,6 +101,16 @@ test('Send again goes through the outbox', async () => {
   expect(mocks.outbox.requeue).toHaveBeenCalledWith(['r1']);
 });
 
+test('S-6: Send again sends nothing while the local database is stopped', async () => {
+  mocks.outbox = { enabled: true, orders, state: { pending: 0, sending: false }, requeue: vi.fn(async () => 1) };
+  await insertOrder('r1', { syncStatus: 'rejected' });
+  const storageRefuses = vi.fn(() => true);
+  render(<HealthScreen receiptEmails={receiptEmails} collections={collections} storageRefuses={storageRefuses} />);
+  fireEvent.click(await screen.findByTestId('db-rejected-requeue-r1'));
+  expect(storageRefuses).toHaveBeenCalledTimes(1);
+  expect(mocks.outbox.requeue).not.toHaveBeenCalled();
+});
+
 test('a stuck sale puts the attention banner just after the stat strip, before the refused panel and the counts (v2 order)', async () => {
   mocks.outbox = { enabled: true, orders, requeue: vi.fn(async () => 0), flush: vi.fn(async () => {}), state: { pending: 1, sending: false,
     stuck: { commandIds: ['c1'], since: 1000, reason: 'Server error 500', orders: [{ commandId: 'c1', since: 1000, reason: 'Server error 500' }] } } };

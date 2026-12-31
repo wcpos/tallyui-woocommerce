@@ -119,6 +119,13 @@ export function canViewOthersSales(cashier: CashierCapabilities): boolean {
   return cashier.registry !== true || (cashier.known && cashier.granted.includes('view_others_woocommerce_pos_sales'));
 }
 
+/** Whether the cashier may see what the drawer should hold (v2 canViewExpectedCash): its own permission with the registry,
+ *  the reports one before it. An unread list gives false both times. */
+export function canViewExpectedCash(cashier: CashierCapabilities | undefined): boolean {
+  return !!cashier?.known && cashier.granted.includes(
+    cashier.registry === true ? 'view_woocommerce_pos_expected_cash' : 'view_woocommerce_pos_reports');
+}
+
 /** Why this cashier sees no Reports, or undefined. Only a plugin known to have the permission gates; an unread list stays closed there (ADR 0006). */
 export function reportsBlockedReason(cashier: CashierCapabilities): string | undefined {
   if (cashier.reports !== true) return undefined;

@@ -9,15 +9,17 @@ import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities } from '@tal
 import { adoptStoreCounters, advancePerpetual, bindRegister, ensureRegister, mintClosureNumber, readBoundRegister, readFresh, readRegister, RegisterHeldCashChangedError, unbindRegister, type Closure, type CommandTransport, type RegisterSession } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen } from '../components/sale-screen';
+import type { CashierCapabilities } from '../lib/auth/capabilities';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { loadSession, PENDING_KEY, saveSession } from '../lib/auth/session';
-import { CatalogueContext } from '../lib/catalogue/catalogue-context';
+import { CatalogueContext, NO_CATALOGUE } from '../lib/catalogue/catalogue-context';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import { REGISTER_LIST_WAIT_MS, RegisterProvider, useRegister } from '../lib/register/register-context';
+import { REGISTER_ID } from '../lib/register/register-id';
 import { pressChord } from '../lib/sale/till-chords';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { openAddMenuItem, openRegisterPanel, sessionsOff } from './cart-head-helpers';
@@ -54,7 +56,7 @@ beforeEach(() => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
 });
 
-afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); dismissToast(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type ListRegisters = () => Promise<RegisterInfo[]>;
 const lists = (...registers: RegisterInfo[]) => vi.fn<ListRegisters>(async () => registers);
@@ -63,11 +65,18 @@ const pending = () => {
   return { list: vi.fn<ListRegisters>(() => new Promise(resolve => { answer = resolve; })), answer: (...registers: RegisterInfo[]) => answer(registers) };
 };
 
+// The cashier's rights at a store without the permission registry, where the reports right shows the expected cash.
+const RIGHT: CashierCapabilities = { known: true, granted: ['view_woocommerce_pos_reports'], registry: false };
+const NO_RIGHT: CashierCapabilities = { known: true, granted: ['edit_products'], registry: false };
+const UNREAD: CashierCapabilities = { known: false, reason: 'Unavailable' };
+
 /**
  * The till at a store whose register list is `listRegisters`, as register-sessions-default.test.tsx mounts it. Without
  * one the connector cannot list. `unread`: the store's capabilities could not be read. `props`: more for the sale screen.
+ * `cashier`: null while there is no list yet. `context`: no catalogue provider, or one with no catalogue, in that status.
  */
-function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>> } = {}) {
+function start(listRegisters: ListRegisters | undefined, { capable = true, unread = false, props = {} as Partial<ComponentProps<typeof SaleScreen>>,
+  cashier = RIGHT as CashierCapabilities | null, context = undefined as 'none' | 'idle' | 'syncing' | 'error' | undefined } = {}) {
   let snapshot!: ReturnType<typeof useRegister>;
   let auth!: ReturnType<typeof useSession>;
   let outbox!: ReturnType<typeof useOutbox>;
@@ -78,7 +87,9 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
     return null;
   }
   const connector = { ...createWooCommerceConnector(), listRegisters };
-  const value = { catalogue: { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue, products: [], status: 'ready' as const };
+  const catalogue = { connector, capabilities: unread ? undefined : { orderCreate: 1, ...(capable ? { register: 1 } : {}) } } as unknown as Catalogue;
+  let value = context === 'none' ? NO_CATALOGUE
+    : { catalogue: context ? null : catalogue, cashier: cashier ?? undefined, products: [], status: context ?? 'ready' as const };
   const send: CommandTransport<OrderCreateEnvelope>['send'] = async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   });
@@ -107,6 +118,7 @@ function start(listRegisters: ListRegisters | undefined, { capable = true, unrea
     renders,
     get collections() { return (outbox as Extract<typeof outbox, { enabled: true }>).orders!.database.collections as Collections; },
     setOnline: (status: OnlineStatus) => view.rerender(tree(status)),
+    setCashier: (next: CashierCapabilities) => { value = { ...value, cashier: next }; view.rerender(tree('online-website-available')); },
     stop: () => view.unmount(),
   };
 }
@@ -1519,6 +1531,23 @@ test('134: opening the registers a second time asks the store a third time, and 
   expect(list).toHaveBeenCalledTimes(3);
 });
 
+test.each(['answered', 'failed'] as const)('N-7: after a request that %s the registers opened again ask the store again, and its new name is shown', async first => {
+  const list = lists(FRONT, { ...BACK, name: 'Bar' }).mockResolvedValueOnce([FRONT, BACK]);
+  if (first === 'failed') list.mockRejectedValueOnce(new Error('offline')); else list.mockResolvedValueOnce([FRONT, BACK]);
+  await atFront(list);
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await settle();
+  expect(screen.getByTestId(`user-sheet-register-${BACK.id}`).textContent).toContain(BACK.name);
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  await waitFor(() => expect(screen.queryByTestId('user-sheet')).toBeNull());
+  await openSheet();
+  fireEvent.click(screen.getByTestId('user-sheet-register-switch'));
+  await waitFor(() => expect(screen.getByTestId(`user-sheet-register-${BACK.id}`).textContent).toContain('Bar'));
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 test.each([
   ['and one other is left', [BACK]],
   ['and two others are left', [BACK, GONE]],
@@ -1642,6 +1671,133 @@ test.each([
   expect(screen.queryByTestId('user-sheet-row-register')).toBeNull();
   expect(screen.getByTestId('user-sheet-description').textContent).toBe(storeName);
 });
+
+// #1008, the truth table of `blind`. `at`: the register the till is bound to, stored before the start.
+const noList = () => vi.fn<ListRegisters>(async () => { throw new Error('offline'); });
+test.each<{ name: string; at: 'own' | 'front'; list?: ListRegisters; options: Parameters<typeof start>[1]; blind: boolean }>([
+  { name: 'no catalogue provider', at: 'own', options: { context: 'none' }, blind: false },
+  { name: 'a connector that cannot list, right missing', at: 'own', options: { cashier: NO_RIGHT }, blind: false },
+  { name: 'a store without registers, right missing', at: 'own', list: lists(), options: { capable: false, cashier: NO_RIGHT }, blind: false },
+  { name: 'a store without registers, list unread', at: 'own', list: lists(), options: { capable: false, cashier: UNREAD }, blind: false },
+  { name: 'registers, right granted', at: 'front', list: lists(FRONT), options: { cashier: RIGHT }, blind: false },
+  { name: 'registers, right missing', at: 'front', list: lists(FRONT), options: { cashier: NO_RIGHT }, blind: true },
+  { name: 'registers but none listed, right missing', at: 'own', list: lists(), options: { cashier: NO_RIGHT }, blind: true },
+  { name: 'registers, list unread', at: 'front', list: lists(FRONT), options: { cashier: UNREAD }, blind: true },
+  { name: 'registers, no list yet', at: 'front', list: lists(FRONT), options: { cashier: null }, blind: true },
+  { name: 'catalogue idle', at: 'own', options: { context: 'idle', cashier: null }, blind: true },
+  { name: 'catalogue syncing', at: 'own', options: { context: 'syncing', cashier: null }, blind: true },
+  { name: 'capabilities unread, own register', at: 'own', list: noList(), options: { unread: true, cashier: NO_RIGHT }, blind: false },
+  { name: 'catalogue error, own register', at: 'own', options: { context: 'error', cashier: null }, blind: false },
+  { name: 'capabilities unread, store register, right missing', at: 'front', list: noList(), options: { unread: true, cashier: NO_RIGHT }, blind: true },
+  { name: 'capabilities unread, store register, right granted', at: 'front', list: noList(), options: { unread: true, cashier: RIGHT }, blind: false },
+  { name: 'catalogue error, store register, no list yet', at: 'front', options: { context: 'error', cashier: null }, blind: true },
+  { name: 'catalogue error, store register, right granted', at: 'front', options: { context: 'error', cashier: RIGHT }, blind: false },
+])('blind: $name gives $blind', async ({ at, list, options, blind }) => {
+  const id = at === 'front' ? FRONT.id : await atRest(async ({ register_sessions }, key) => {
+    const own = await ensureRegister(register_sessions, REGISTER_ID);
+    await bindRegister(register_sessions, key, { id: own.id, name: own.name });
+    return own.id;
+  });
+  if (at === 'front') await bindTo(FRONT);
+  const app = start(list, options);
+  await boundTo(app, id);
+  await waitFor(() => expect(app.register.deviceRegisterId).toEqual(expect.any(String)));
+  await act(async () => {});
+  expect(app.register.boundRegisterId).toBe(id);
+  expect(app.register.blind).toBe(blind);
+});
+
+test('the right to see expected cash going makes a mounted till blind and takes its open X-report away', async () => {
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-print'));
+  expect(await screen.findByTestId('register-panel-print-sheet')).not.toBeNull();
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected: $100.00');
+  expect(app.register.blind).toBe(false);
+  app.setCashier(NO_RIGHT);
+  expect(app.register.blind).toBe(true);
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull();
+  // It stays away when the right comes back.
+  app.setCashier(RIGHT);
+  await act(async () => {});
+  expect(screen.queryByTestId('register-panel-print-sheet')).toBeNull();
+});
+
+/** Counts the untouched float and closes, up to the closing sheet. */
+async function closeToSheet() {
+  await openRegisterPanel();
+  fireEvent.click(await screen.findByTestId('register-panel-close'));
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  await screen.findByTestId('closure-number');
+  await settle();
+}
+
+test('B-9: a blind cashier\'s closing sheet has no printed page behind it, and Done brings the opening card back', async () => {
+  const app = start(lists(FRONT), { cashier: NO_RIGHT });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  expect(app.register.blind).toBe(true);
+  await closeToSheet();
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  expect(screen.queryByTestId('closure-print-document')).toBeNull();
+  fireEvent.click(screen.getByTestId('closure-done'));
+  expect(await screen.findByTestId('open-register-card')).not.toBeNull();
+  expect(screen.queryByTestId('closure-number')).toBeNull();
+}, 20_000);
+
+test('B-10: the printed page behind an open closing sheet goes with the right to see expected cash and comes back with it', async () => {
+  const app = start(lists(FRONT), { cashier: RIGHT });
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  await closeToSheet();
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
+  app.setCashier(NO_RIGHT);
+  await waitFor(() => expect(screen.queryByTestId('closure-print-document')).toBeNull());
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+  app.setCashier(RIGHT);
+  expect((await screen.findByTestId('closure-print-document')).textContent).toContain('Expected');
+  expect(screen.getByTestId('closure-number')).not.toBeNull();
+}, 20_000);
+
+/** A till bound to Front Counter, opened at 10:00 on the device's clock and drawn again, from a new list, at 12:00. */
+async function openTenToNoon(...registers: RegisterInfo[]) {
+  const list = lists(...registers);
+  const app = await atFront(list);
+  const setNow = (hour: number) => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 10, hour) }); };
+  setNow(10);
+  await openWithFloat(app);
+  expect(app.register.overdue).toBe(false);
+  setNow(12);
+  list.mockResolvedValueOnce([...registers]);
+  const before = app.register.registers;
+  await act(async () => { app.register.refreshRegisters(); });
+  await waitFor(() => expect(app.register.registers).not.toBe(before));
+  return app;
+}
+
+test("the close time of another register does not make this till's overdue", async () => {
+  const app = await openTenToNoon(FRONT, { ...BACK, expectedCloseTime: '11:00' });
+  expect(app.register.registers[1]!.expectedCloseTime).toBe('11:00');
+  expect(app.register.overdue).toBe(false);
+  expect(screen.queryByTestId('register-column-overdue')).toBeNull();
+}, 20_000);
+
+test.each(['an empty', 'a filled'])('past its close time, with %s cart, the till offers Close register while the cart is empty', async cart => {
+  const app = await openTenToNoon({ ...FRONT, expectedCloseTime: '11:00' }, BACK);
+  expect(app.register.overdue).toBe(true);
+  expect(screen.queryByTestId('register-column-overdue')).not.toBeNull();
+  if (cart === 'a filled') {
+    await ringEspresso();
+    expect(screen.queryByTestId('register-column-overdue')).toBeNull();
+    return;
+  }
+  fireEvent.click(screen.getByTestId('register-column-close-overdue'));
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+}, 20_000);
 
 /** `register` as the store lists it, or as the till has it stored, with its last closure number. */
 const numbered = (register: { id: string; name: string }, lastClosureNumber: number, more: Partial<RegisterInfo> = {}): RegisterInfo =>
