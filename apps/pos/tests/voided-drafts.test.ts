@@ -1,3 +1,4 @@
+import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { RxStorage } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -5,6 +6,7 @@ import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { cashReturnId } from '@tallyui/pos';
 import type { CashMovement, Closure, PosOrder, RegisterSession, TenderVoid } from '@tallyui/pos';
 import { openOrderStore } from '../lib/sale/order-store';
+import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { applyTenderVoids } from '../lib/sale/voided-drafts';
 
 const TAKEN = '2026-12-26T10:00:00.000Z';
@@ -272,3 +274,135 @@ test('#939 P17 a payout read that throws rejects the open; the next open voids t
   const store = await openOrderStore(name, storage);
   try { expect(JSON.parse((await draftRows(store))[SALE].data)).toEqual(sale([voided(cash)])); } finally { await store.close(); }
 }, 5_000);
+
+// #965: the sessions tell whether a payment was taken again after its cancel; the clock only where they do not.
+const takenIn = (leg: Leg, sessionId: string | undefined, clock: 'before' | 'after'): Leg =>
+  ({ ...leg, sessionId, takenAt: clock === 'before' ? TAKEN : '2026-12-26T10:09:00.000Z' });
+const closed = (letter: string, number: number, movements: string[] = [], register = 'web'): Closure =>
+  ({ ...closureOf(`session-${letter}`, movements), number, register_id: register });
+const listed = [payout(cash).id];
+const inB = { sessionId: 'session-b' };
+const openC = session('session-c', 'open');
+const [aBefore, aAfter, bBefore, cBefore] = [takenIn(cash, 'session-a', 'before'), takenIn(cash, 'session-a', 'after'),
+  takenIn(cash, 'session-b', 'before'), takenIn(cash, 'session-c', 'before')];
+const [cardA, cardC] = [takenIn(external, 'session-a', 'after'), takenIn(external, 'session-c', 'before')];
+const [cardBefore, cardAfter] = [takenIn(external, 'session-b', 'before'), takenIn(external, 'session-b', 'after')];
+const [noneBefore, noneAfter] = [takenIn(cash, undefined, 'before'), takenIn(cash, undefined, 'after')];
+const twoA = takenIn(two, 'session-a', 'before');
+
+test.each<[string, Leg[], Leg[], Omit<Seed, 'drafts'>]>([
+  ['B-2 closure 1, payout in the open session, clock after', [aAfter], [voided(aAfter)], { payouts: [payout(cash)], closures: [closed('a', 1)] }],
+  ['B-2 the same while that session is counted', [aAfter], [voided(aAfter)],
+    { payouts: [payout(cash)], sessions: [session('session-b', 'counting')], closures: [closed('a', 1)] }],
+  ['B-3 closure 1, payout in closure 2, clock after', [aAfter], [voided(aAfter)],
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 1), closed('b', 2, listed)] }],
+  ['B-7 no session, clock before', [noneBefore], [voided(noneBefore)], { payouts: [payout(cash)] }],
+  ['B-9 external of closure 1, void row in the open session, clock after', [cardA], [voided(cardA)], { voids: [voidOf(external, inB)], closures: [closed('a', 1)] }],
+  ['B-11 void row of its own session, clock before', [cardBefore], [voided(cardBefore)], { voids: [voidOf(external, inB)] }],
+  ['B-12 of two paid out, the one taken again in that session stays', [bBefore, twoA], [bBefore, voided(twoA)],
+    { payouts: [payout(cash), payout(two)], closures: [closed('a', 1)] }],
+])('#965 %s: the payment is voided', async (_row, payments, expected, seed) => {
+  await expectCorrected({ sessions: [openB], ...seed, drafts: [row(sale(payments))] }, sale(expected));
+});
+
+test.each<[string, Leg, Omit<Seed, 'drafts'>]>([
+  ['B-1 payout in the session of the payment, clock before', bBefore, { payouts: [payout(cash)] }],
+  ['B-4 open session, payout in closure 2, clock before', cBefore, { payouts: [payout(cash)], sessions: [closedB, openC], closures: [closed('b', 2, listed)] }],
+  ['B-5 closure 3, payout in closure 2, clock before', cBefore,
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('b', 2, listed), closed('c', 3)] }],
+  ['B-6 closure 1 of another register, clock after', aAfter, { payouts: [payout(cash)], closures: [closed('a', 1, [], 'other')] }],
+  ['B-7 no session, clock after', noneAfter, { payouts: [payout(cash)] }],
+  ['B-8 closed without a closure, clock after', aAfter, { payouts: [payout(cash)], sessions: [openB, session('session-a', 'closed')] }],
+  ['B-10 external of the open session, void row in closure 2, clock before', cardC,
+    { voids: [voidOf(external, inB)], sessions: [closedB, openC], closures: [closed('b', 2)] }],
+  ['B-11 void row of its own session, clock after', cardAfter, { voids: [voidOf(external, inB)] }],
+  ['B-13 closure 10, payout in closure 9, clock before', aBefore,
+    { payouts: [payout(cash)], sessions: [closedB], closures: [closed('a', 10), closed('b', 9, listed)] }],
+])('#965 %s: the draft is not written', async (_row, payment, seed) => {
+  await expectUntouched({ sessions: [openB], ...seed, drafts: [row(sale([payment]))] });
+});
+
+/** An open store with a draft for each of `ids`, whose cash was cancelled after the store had opened. */
+async function openWith(ids: string[], storage: RxStorage<any, any> = getRxStorageMemory()) {
+  const store = await openOrderStore(newName(), storage);
+  const books = store.orders.database.collections as any;
+  const legs = ids.map(id => ({ ...cash, id: `p-${id}` }));
+  await books.drafts.bulkInsert(ids.map((id, i) => row({ ...sale([legs[i]]), id })));
+  await books.tender_voids.bulkInsert(ids.map((saleId, i) => voidOf(legs[i], { saleId })));
+  return { store, check: (wanted: () => boolean) => applyTenderVoids(books.drafts, books.tender_voids, store.orders, books, wanted),
+    /** Each draft's payments by status, and how often it was written. */
+    written: async () => Object.values(await draftRows(store)).map(({ data, _rev }) =>
+      [JSON.parse(data).payments.map((payment: Leg) => payment.status), parseInt(String(_rev), 10)]) };
+}
+
+test('#964 V-1 a check that is no longer wanted writes nothing and ends', async () => {
+  const { store, check, written } = await openWith(['a']);
+  try {
+    await check(() => false);
+    expect(await written()).toEqual([[['captured'], 1]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-2 a check left between two drafts corrects the first alone', async () => {
+  const { store, check, written } = await openWith(['a', 'b']);
+  try {
+    let asked = 0;
+    await check(() => ++asked === 1);
+    expect([asked, await written()]).toEqual([2, [[['voided'], 2], [['captured'], 1]]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-3 a check left while it waits for its last read writes nothing', async () => {
+  const { store, check, written } = await openWith(['a']);
+  try {
+    let [wanted, release] = [true, () => {}];
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const read = vi.spyOn(store.orders, 'find').mockImplementationOnce(() => ({ exec: () => gate.then(() => []) }) as any);
+    const ended = check(() => wanted);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    wanted = false;
+    release();
+    await ended;
+    expect(await written()).toEqual([[['captured'], 1]]);
+  } finally { await store.close(); }
+});
+
+test('#964 V-4 a patch still on its way when the screen was left lands before the next check hands the orders over', async () => {
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  // As in a browser's storage the writes keep their order: while the first is held, a later one waits behind it.
+  let [gate, release, sent, landed] = [Promise.resolve(), () => {}, 0, 0];
+  storage.createStorageInstance = async params => {
+    const instance = await create(params);
+    if (params.collectionName !== 'drafts') return instance;
+    const write = instance.bulkWrite.bind(instance);
+    instance.bulkWrite = async (rows, context) => {
+      sent++;
+      await gate;
+      const result = await write(rows, context);
+      landed += result.error.length ? 0 : 1;
+      return result;
+    };
+    return instance;
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { store, written } = await openWith(['a'], storage);
+  try {
+    [sent, landed] = [0, 0];
+    gate = new Promise<void>(resolve => { release = resolve; });
+    const first = renderHook(() => useCorrectedOrders(store.orders));
+    await waitFor(() => expect(sent).toBe(1));
+    first.unmount();
+    const landedWhenGiven: number[] = [];
+    const second = renderHook(() => {
+      const { orders } = useCorrectedOrders(store.orders);
+      if (orders) landedWhenGiven.push(landed);
+    });
+    await waitFor(() => expect(sent).toBe(2));
+    expect(landedWhenGiven).toEqual([]);
+    release();
+    await waitFor(() => expect(landedWhenGiven).toEqual([1]));
+    expect([await written(), sent, warn.mock.calls]).toEqual([[[['voided'], 2]], 2, []]);
+    second.unmount();
+  } finally { release(); await store.close(); }
+});
