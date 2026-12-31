@@ -407,3 +407,42 @@ test('row 16: an open price editor changes no price once the permission has gone
   await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
   expect(total().getByText('$3.00')).not.toBeNull();
 }, 20_000);
+
+/** Opens Espresso's price editor and presses −10% without Apply; returns Apply. */
+function pickTenPercent() {
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  fireEvent.click(screen.getByTestId('price-discount-10'));
+  expect(screen.getByTestId('price-discount-10').textContent).toBe('−10%');
+  expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  return screen.getByTestId('price-popover-apply');
+}
+
+test('Q-1: a picked quick discount goes with the discount permission', async () => {
+  const till = await renderTill(EVERYTHING);
+  const apply = pickTenPercent();
+  till.as(without('discounts'));
+  fireEvent.click(apply);
+  await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
+test('Q-2: a picked quick discount stays when another permission goes', async () => {
+  const till = await renderTill(EVERYTHING);
+  pickTenPercent();
+  till.as(without('coupons'));
+  expect(screen.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
+}, 20_000);
+
+test('Q-3: after the discount permission goes the price can still be typed, with no quick keys', async () => {
+  const till = await renderTill(EVERYTHING);
+  pickTenPercent();
+  till.as(without('discounts'));
+  await waitFor(() => expect(screen.queryByTestId('price-popover')).toBeNull());
+  fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
+  expect(screen.queryAllByTestId(/^price-discount-/)).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('price-popover-keypad-key-2'));
+  fireEvent.click(screen.getByTestId('price-popover-apply'));
+  await waitFor(() => expect(total().getByText('$2.00')).not.toBeNull());
+}, 20_000);
