@@ -2224,3 +2224,42 @@ test('#872 W-16: a till that has its register starts there though its own closur
   expect(await figures(app)).toEqual([4, 4000, 50]);
   expect(await screen.findByTestId('open-register-card')).not.toBeNull();
 });
+
+test('#872 X-5: a closure whose number is reserved after the till read its own closures is counted beside the store\'s totals', async () => {
+  const { app, answer } = await waitingAt(FRONT);
+  const { closures, register_sessions } = app.collections;
+  const rows = holdReads(closures, ownClosures);
+  answer(totalled(FRONT), BACK);
+  // The rows are read, none, and their answer is held: the register document is not read yet.
+  await waitFor(() => expect(rows.held).toHaveBeenCalledTimes(1));
+  await mintClosureNumber(register_sessions, ordersDatabaseName(loadSession()!), FRONT.id, {
+    id: 'late', session_id: 'late', register_id: FRONT.id, number: 0, opened_at: '2026-12-01T09:00:00Z', closed_at: '2026-12-01T17:00:00Z',
+    period_sales_total_minor: 1000, period_refunds_total_minor: 50, order_ids: [], movement_ids: [],
+  } as unknown as Closure);
+  expect(rows.held).toHaveBeenCalledTimes(1);
+  expect(app.register.registerList).toBe('loading');
+  expect(await figures(app)).toEqual([1, 0, 0]);
+  await act(async () => rows.release());
+  await listReady(app);
+  // The late closure is this till's number 1, so the store's 12 is the higher one and stays.
+  expect(await figures(app)).toEqual([12, 6400, 300]);
+  expect(await readFresh(closures, { selector: {} })).toEqual([]);
+});
+
+test('#872 Y-1: the only register, bound without asking, brings its number alone when its currency is unknown', async () => {
+  await ownAtFront();
+  await atRest((collections, storeKey) => unbindRegister(collections.register_sessions, storeKey));
+  const app = start(lists(totalled(FRONT, { currencyMismatch: 'unknown' })));
+  await boundTo(app, FRONT.id);
+  await listReady(app);
+  expect(await figures(app)).toEqual([12, 4000, 50]);
+});
+
+test('#872 Y-2: the register the cashier picks brings its number alone when its currency is unknown', async () => {
+  await ownAtFront();
+  await atRest((collections, storeKey) => unbindRegister(collections.register_sessions, storeKey));
+  const app = start(lists(totalled(FRONT, { currencyMismatch: 'unknown' }), BACK));
+  fireEvent.click(await screen.findByTestId(`register-picker-row-${FRONT.id}`));
+  await boundTo(app, FRONT.id);
+  expect(await figures(app)).toEqual([12, 4000, 50]);
+});

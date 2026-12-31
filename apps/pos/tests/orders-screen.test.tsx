@@ -1545,6 +1545,18 @@ test('one pass at a time, but one without an answer for a minute gives way and i
   expect(statusOf('901')).toBe('Completed');
 });
 
+test('O-2: a pass without an answer gives way at the next minute, also when that comes half a second early by the clock', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+  const getMany = manyOf([copy('901', 'completed')]).mockReturnValueOnce(new Promise(() => {}));
+  await setupRefresh([copy('901', 'processing')], getMany);
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(Date.now() - 500);
+  await pass();
+  expect(getMany).toHaveBeenCalledTimes(2);
+  expect(statusOf('901')).toBe('Completed');
+});
+
 test('a source that cannot read many orders leaves the list as it is', async () => {
   const { list } = await setupRefresh([copy('901', 'processing')]);
   await pass();

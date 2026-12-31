@@ -193,6 +193,16 @@ test.each<[string, CashierCapabilities, CashierCapabilities]>([
   expect(seen).toStrictEqual([start, { ...read, registry: true, reports: true }]);
 });
 
+test('P-1b: with a list that failed, an answer that is an error reads nothing; the next good one does', async () => {
+  const { answer, read, seen } = watched(now(FAILED), B);
+  await answer(500);
+  await answer(404);
+  expect(read).not.toHaveBeenCalled();
+  await answer(200);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(seen).toStrictEqual([now(FAILED), now(B)]);
+});
+
 // #1016: the read by hand.
 const D = list('d', 'c', 'both', 'a');
 test.each<[string, CashierCapabilities, CashierCapabilities, unknown, CashierCapabilities[]]>([
@@ -200,6 +210,7 @@ test.each<[string, CashierCapabilities, CashierCapabilities, unknown, CashierCap
   ['R-2: two rights more', now(A), D, { kind: 'updated', granted: 2, removed: 0 }, [now(D)]],
   ['R-3: the same rights in another order', now(A), list('both', 'a'), { kind: 'unchanged' }, []],
   ['R-4: a first list', now(FAILED), B, { kind: 'updated', granted: 2, removed: 0 }, [now(B)]],
+  ['P-2b: a first list that is empty', now(FAILED), list(), { kind: 'updated', granted: 0, removed: 0 }, [now(list())]],
 ])('%s, read by hand', async (_, start, read, result, after) => {
   const { refresh, seen } = watched(start, read);
   expect(await refresh()).toEqual(result);
