@@ -34,7 +34,8 @@ interface SessionContextValue {
   switchCashier(uuid: string): Promise<string | null>;
   removeCashier(uuid: string): void;
   ready: boolean;
-  startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void>;
+  /** Resolves false when a later ask overtook the address lookup: the page stays. */
+  startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void | false>;
   completeSignIn(search: string): Session;
   /** Signs out at once, for a screen without a till: no sale is parked. */
   signOut(): void;
@@ -50,7 +51,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [roster, setRoster] = useState<Roster>({});
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
-  // Counts every ask to leave the till (a switch, signing in a saved cashier, adding a cashier, signing in again, signing out): only the latest ask may still happen.
+  // Counts every ask to leave the till (a switch, signing in a saved cashier, a plain sign-in, adding a cashier, signing in again, signing out): only the latest ask may still happen.
   // The till's refusal answers every ask, an overtaken one too: the later ask may end without an answer.
   const leaveAsked = useRef(0);
   // Another tab has the till, and with it the stored session: whatever was still waiting here writes nothing.
@@ -98,13 +99,16 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     return () => { mounted = false; clearInterval(interval); };
   }, [updateSession]);
 
-  async function startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void> {
+  async function startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void | false> {
+    const asked = ++leaveAsked.current;
     const site = await discoverSite(siteInput, undefined, onStage);
+    if (gone.current || asked !== leaveAsked.current) return false;
     onStage?.('saving');
     startSignInAt(site);
   }
 
   function startSignInAt(site: StoreSite): void {
+    leaveAsked.current++;
     const state = newState();
     try {
       globalThis.sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, site }));
@@ -113,9 +117,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   }
 
   async function startAddCashier(): Promise<string | null> {
-    const asked = ++leaveAsked.current;
     const active = current.current;
     if (!active) return null;
+    const asked = ++leaveAsked.current;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
     if (gone.current || asked !== leaveAsked.current) return null;
@@ -129,9 +133,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   }
 
   async function startReauth(): Promise<string | null> {
-    const asked = ++leaveAsked.current;
     const active = current.current;
     if (!active) return null;
+    const asked = ++leaveAsked.current;
     const refusal = await runBeforeLeave();
     if (refusal !== null) return refusal;
     if (gone.current || asked !== leaveAsked.current) return null;
