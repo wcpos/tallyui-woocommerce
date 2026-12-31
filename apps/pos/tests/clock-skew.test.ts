@@ -85,6 +85,39 @@ test('R-6: one warning per watch, also when the skew went away and came back', a
   }]]);
 });
 
+test('R-9: a watched request goes out exactly as given and its answer comes back as it is', async () => {
+  const answer = new Response('body', { headers: { Date: at(0) } });
+  const send = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => answer);
+  const input = new URL('https://shop.example/products');
+  const init: RequestInit = { method: 'POST', body: '{}', signal: new AbortController().signal };
+  expect(await watchClock({ logger: { warn: vi.fn() }, now: () => T }).watch(send)(input, init)).toBe(answer);
+  expect(send).toHaveBeenCalledExactlyOnceWith(input, init);
+  expect(send.mock.calls[0][0]).toBe(input);
+  expect(send.mock.calls[0][1]).toBe(init);
+});
+
+test('R-10: of two requests under way at once each is judged by its own start', async () => {
+  let time = T;
+  const clock = watchClock({ logger: { warn: vi.fn() }, now: () => time });
+  const skew = () => (clock.skew$ as BehaviorSubject<number | undefined>).value;
+  const answers: ((response: Response) => void)[] = [];
+  const watched = clock.watch(() => new Promise(resolve => { answers.push(resolve); }));
+  const dated = (seconds: number) => new Response(null, { headers: { Date: at(seconds) } });
+  // A: 0 s to 10 s, middle 5 s, dated 5 + 61 = 66 s. By B's start (8 s) its middle would be 9 s and the skew 57 s: none.
+  // B: 8 s to 12 s, middle 10 s, dated 10 s: 0 s apart.
+  const a = watched('https://shop.example/a');
+  time = T + 8000;
+  const b = watched('https://shop.example/b');
+  time = T + 10_000;
+  answers[0](dated(66));
+  await a;
+  expect(skew()).toBe(61);
+  time = T + 12_000;
+  answers[1](dated(10));
+  await b;
+  expect(skew()).toBeUndefined();
+});
+
 test.each([
   [61, '1 min ahead of'], [90, '2 min ahead of'], [-90, '2 min behind'],
   [7199, '120 min ahead of'], [7200, '2.0 h ahead of'], [-9000, '2.5 h behind'],

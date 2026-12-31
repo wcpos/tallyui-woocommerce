@@ -24,3 +24,13 @@ test('R-8: a skew known before the page opened shows on mount', () => {
   render(<ClockSkewNotice skew$={new BehaviorSubject<number | undefined>(-300)} />);
   expect(screen.getByTestId('db-clock-skew').textContent).toContain('5 min behind');
 });
+
+test('R-8: with another store the notice follows that store and lets go of the first', () => {
+  const first = new BehaviorSubject<number | undefined>(300);
+  const { rerender } = render(<ClockSkewNotice skew$={first} />);
+  expect(screen.getByTestId('db-clock-skew').textContent).toBe(skewText(300));
+  rerender(<ClockSkewNotice skew$={new BehaviorSubject<number | undefined>(-600)} />);
+  expect(screen.getByTestId('db-clock-skew').textContent).toBe(skewText(-600));
+  act(() => first.next(900));
+  expect(screen.getByTestId('db-clock-skew').textContent).toBe(skewText(-600));
+});

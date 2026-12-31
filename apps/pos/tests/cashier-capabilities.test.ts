@@ -160,9 +160,9 @@ test.each<{ name: string; reply: () => Response; registry: boolean; reports?: tr
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: true, reports: true as const })),
   ...['nonsense', '', 'v', '2', 1.9]
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: true })),
-  ...['2.0.0', '2.0.9', 'v2.0.9']
+  ...['2.0.0', '2.0.0-beta.1', '2.0.9', 'v2.0.9']
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: false, reports: true as const })),
-  ...['1.10.20', '1.9.0', ' 1.9.0 ']
+  ...['1.10.20', '1.11.10', '1.9.0', ' 1.9.0 ']
     .map(version => ({ name: JSON.stringify(version), reply: () => Response.json({ wcpos_version: version }), registry: false })),
   { name: 'a missing field', reply: () => Response.json({ name: 'Store' }), registry: false },
   { name: 'HTTP 404', reply: () => Response.json({ wcpos_version: '2.1.0' }, { status: 404 }), registry: false },

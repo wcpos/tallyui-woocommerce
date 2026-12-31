@@ -1759,10 +1759,12 @@ test('a store with registers switched off: the cashier sheet shows the number of
   const app = start(lists(), { capable: false, cashier: LACKS });
   await openWithFloat(app);
   await openSheet();
-  expect((await screen.findByTestId('user-sheet-drawer-figure')).textContent).toBe('0 sales');
+  const drawer = await screen.findByTestId('user-sheet-drawer');
+  expect(within(drawer).getByTestId('user-sheet-drawer-figure').textContent).toBe('0 sales');
+  expect(drawer.getAttribute('aria-label')).toBe('In the drawer, 0 sales');
   expect(screen.getByTestId('user-sheet').textContent).not.toContain('100.00');
   app.setCashier(HOLDS);
-  await waitFor(() => expect(screen.getByTestId('user-sheet-drawer-figure').textContent).toBe('$100.00'));
+  await waitFor(() => expect(within(screen.getByTestId('user-sheet-drawer')).getByTestId('user-sheet-drawer-figure').textContent).toBe('$100.00'));
 }, 20_000);
 
 test('the right to see expected cash going makes a mounted till blind and takes its open X-report away', async () => {
@@ -2302,7 +2304,8 @@ test('#872 X-5: a closure whose number is reserved after the till read its own c
   const { closures, register_sessions } = app.collections;
   const rows = holdReads(closures, ownClosures);
   answer(totalled(FRONT), BACK);
-  // The rows are read, none, and their answer is held: the register document is not read yet.
+  // The rows are read, none, and their answer is held. The register document was read before, for the binding; it is
+  // read again for the reserved closure only after these rows.
   await waitFor(() => expect(rows.held).toHaveBeenCalledTimes(1));
   await mintClosureNumber(register_sessions, ordersDatabaseName(loadSession()!), FRONT.id, {
     id: 'late', session_id: 'late', register_id: FRONT.id, number: 0, opened_at: '2026-12-01T09:00:00Z', closed_at: '2026-12-01T17:00:00Z',
