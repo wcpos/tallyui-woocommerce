@@ -118,6 +118,9 @@ test('a blind cashier sees the count but no expected figures or money terms', ()
   expect(screen.getByTestId('closure-term-sales-amount').textContent).toBe('3');
   expect(screen.getByTestId('closure-term-no-sales-amount').textContent).toBe('1');
   expect(screen.getByTestId('closure-tender-counted-card').textContent).toBe('Card · Counted');
+  // The print carries the expected figures.
+  expect(screen.queryByTestId('closure-reprint')).toBeNull();
+  expect(screen.getByTestId('closure-panel-close')).not.toBeNull();
 });
 
 test('Print closure and Close call back, and there is no Recount', () => {

@@ -4,9 +4,10 @@ import type { Session } from './session';
 // `registry`: true on WCPOS 2.1.0 or later, whose plugin grants the selling permissions; absent or false on an older
 // plugin, which has none to grant.
 // `reports`: true when the plugin is known to have the reports permission (WCPOS 2.0.0 or later); absent otherwise.
+// `failure`: why the list could not be read; absent for any other status and an unreadable answer.
 export type CashierCapabilities =
   | { known: true; granted: readonly string[]; registry?: boolean; reports?: boolean }
-  | { known: false; reason: string; registry?: boolean; reports?: boolean };
+  | { known: false; reason: string; failure?: 'offline' | 'expired' | 'refused'; registry?: boolean; reports?: boolean };
 
 export interface UserCapabilities {
   canEditProducts: boolean;
@@ -38,7 +39,7 @@ export const DISCOUNTS_DENIED: string = "You don't have permission to apply disc
 export const EDIT_PRODUCTS_DENIED: string = "You don't have permission to edit products. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const CREATE_CUSTOMERS_DENIED: string = "You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const EDIT_CUSTOMERS_DENIED: string = "You don't have permission to edit customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
-export const REPORTS_DENIED: string = 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access.';
+export const REPORTS_DENIED: string = 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access. Then press Refresh permissions in Store health > Database.';
 // The public demo's store (ADR 0007): its cashier is locked down, so no one on the demo can grant this.
 export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
 // The demo's denied message does not suggest asking an administrator to grant access.
@@ -51,9 +52,12 @@ export async function fetchCashierCapabilities(
   try {
     response = await fetchImpl(`${session.site.wcposApiUrl}/cashier/${session.tokens.user.id}`, { headers });
   } catch {
-    return { known: false, reason: 'Could not read your permissions from the store.' };
+    return { known: false, reason: 'Could not read your permissions from the store.', failure: 'offline' };
   }
-  if (!response.ok) return { known: false, reason: `Could not read your permissions from the store (HTTP ${response.status}).` };
+  if (!response.ok) return {
+    known: false, reason: `Could not read your permissions from the store (HTTP ${response.status}).`,
+    ...(response.status === 401 && { failure: 'expired' }), ...(response.status === 403 && { failure: 'refused' }),
+  };
   const unreadable = 'The store sent an unreadable permission list.';
   try {
     const body = await response.json();
@@ -113,6 +117,13 @@ export function canEditStock(cashier: CashierCapabilities): boolean {
 /** Whether the cashier may see other cashiers' sales (v2 user-capabilities.ts:118); an unread list fails closed (ADR 0006). */
 export function canViewOthersSales(cashier: CashierCapabilities): boolean {
   return cashier.registry !== true || (cashier.known && cashier.granted.includes('view_others_woocommerce_pos_sales'));
+}
+
+/** Whether the cashier may see what the drawer should hold (v2 canViewExpectedCash): its own permission with the registry,
+ *  the reports one before it. An unread list gives false both times. */
+export function canViewExpectedCash(cashier: CashierCapabilities | undefined): boolean {
+  return !!cashier?.known && cashier.granted.includes(
+    cashier.registry === true ? 'view_woocommerce_pos_expected_cash' : 'view_woocommerce_pos_reports');
 }
 
 /** Why this cashier sees no Reports, or undefined. Only a plugin known to have the permission gates; an unread list stays closed there (ADR 0006). */

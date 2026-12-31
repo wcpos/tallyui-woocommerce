@@ -1,17 +1,20 @@
-import { expect, test } from 'vitest';
-import { createRxDatabase, type RxJsonSchema } from 'rxdb';
+import { afterEach, expect, test, vi } from 'vitest';
+import { createRxDatabase, type RxJsonSchema, type RxStorage, type RxStorageInstanceCreationParams } from 'rxdb';
 import { addRxPlugin } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { WEB_STORAGE_ENGINE } from '@tallyui/database';
 import type { PosOrder } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName } from '../lib/catalogue/start-catalogue';
-import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
+import { getOrdersHealth, openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import schemaV9 from './fixtures/pos-orders-schema-v9.json';
 import schemaV11 from './fixtures/pos-orders-schema-v11.json';
 
 // Upgrade tests build an old-schema store before openOrderStore runs, so they register the plugin themselves rather than relying on test order.
 addRxPlugin(RxDBMigrationSchemaPlugin);
+
+afterEach(() => vi.useRealTimers());
 
 const session: Session = {
   site: { name: 'Store', home: 'hello', wpApiUrl: '', wcposApiUrl: '', authUrl: '' },
@@ -124,6 +127,23 @@ test('opens another name independently', async () => {
   } finally {
     await first.close();
   }
+});
+
+test('R5 (#779): an opening waits longer than 20 seconds for the earlier store, then opens', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = await openOrderStore(name, storage);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const settled = vi.fn();
+  const opening = openOrderStore(name, storage);
+  opening.then(settled, settled);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(settled).not.toHaveBeenCalled();
+  vi.useRealTimers();
+  await first.close();
+  const second = await opening;
+  expect(second.orders.database.closed).toBe(false);
+  await second.close();
 });
 
 test('closes after a collection fails', async () => {
@@ -325,4 +345,86 @@ test("keeps a till's version-11 orders byte for byte when the store opens at the
   } finally {
     await store.close();
   }
+});
+
+/** A memory storage with the web engine's mark, so its writes are watched. `hold` keeps the next write to a collection waiting until `answer`. */
+function webStorage() {
+  const memory = getRxStorageMemory();
+  let next = '';
+  let answer!: () => void;
+  const storage: RxStorage<any, any> = Object.assign(Object.create(memory), { tallyEngine: WEB_STORAGE_ENGINE,
+    createStorageInstance: async (params: RxStorageInstanceCreationParams<any, any>) => {
+      const instance = await memory.createStorageInstance(params);
+      const write = instance.bulkWrite.bind(instance);
+      instance.bulkWrite = async (...args) => {
+        if (params.collectionName === next) { next = ''; await new Promise<void>(resolve => { answer = resolve; }); }
+        return write(...args);
+      };
+      return instance;
+    } });
+  return { storage, hold: (collection: string) => { next = collection; }, answer: () => answer() };
+}
+
+type Store = Awaited<ReturnType<typeof openOrderStore>>;
+/** Holds a write of `store` past its 10 s limit, without waiting for it; the returned function answers the write. */
+async function stall(web: ReturnType<typeof webStorage>, store: Store) {
+  const real = globalThis.setTimeout;
+  const limits: (() => void)[] = [];
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== 10_000) return real(run, ms, ...rest as []);
+    limits.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  web.hold('cash_movements');
+  const write = store.orders.database.collections.cash_movements.insert({ id: crypto.randomUUID(), session_id: 's1', type: 'no_sale', amountMinor: 0, reason: '', created_at_gmt: '2026-12-31T09:00:00' });
+  await vi.waitFor(() => expect(limits).toHaveLength(1));
+  timers.mockRestore();
+  limits[0]();
+  return async () => { web.answer(); await write; };
+}
+function statuses(store: Store) {
+  const seen: string[] = []; // The status at this moment, then every later one.
+  getOrdersHealth(store.orders)!.subscribe(health => seen.push(health.status));
+  return seen;
+}
+
+test('O-1: on the web engine a write held past its limit stalls the health until it is answered', async () => {
+  const web = webStorage();
+  const store = await openOrderStore(`tallywoo_orders_${crypto.randomUUID()}`, web.storage);
+  const seen = statuses(store);
+  expect(seen).toEqual(['ok']);
+  const answer = await stall(web, store);
+  expect(seen).toEqual(['ok', 'stalled']);
+  await answer();
+  expect(seen).toEqual(['ok', 'stalled', 'ok']);
+  await store.close();
+});
+
+test('O-2: any other storage, and no orders collection, has no health', async () => {
+  const store = await openOrderStore(`tallywoo_orders_${crypto.randomUUID()}`, getRxStorageMemory());
+  expect([store.orders, null, undefined].map(getOrdersHealth)).toEqual([undefined, undefined, undefined]);
+  await store.close();
+});
+
+test('O-3: two stores on one storage each have their own health', async () => {
+  const web = webStorage();
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const first = await openOrderStore(name, web.storage);
+  const second = await openOrderStore(`${name}_other`, web.storage);
+  const answer = await stall(web, first);
+  expect([statuses(first), statuses(second)]).toEqual([['stalled'], ['ok']]);
+  await answer();
+  await Promise.all([first.close(), second.close()]);
+});
+
+test('O-4: a store opened again has a new health', async () => {
+  const web = webStorage();
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const first = await openOrderStore(name, web.storage);
+  await first.close();
+  const second = await openOrderStore(name, web.storage);
+  expect(getOrdersHealth(first.orders)).toBeDefined();
+  expect(getOrdersHealth(second.orders)).not.toBe(getOrdersHealth(first.orders));
+  expect(statuses(second)).toEqual(['ok']);
+  await second.close();
 });

@@ -257,6 +257,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   }, [orders, refusedIds]);
   // An X-report's sheet closes when the session it shows ends.
   useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
+  // An X-report's and a closure's hold the expected cash, so they close when the right to see it goes.
+  useEffect(() => { if (register.blind && sheet && sheet !== 'summary') closeSheet(); }, [register.blind]);
   // Only the store's orders carry refunds: without them the card goes, and its table with it, never a false zero.
   const refundsGone = openTable === 'refunds' && !storeOrders;
   useEffect(() => { if (refundsGone) closeTable(); }, [refundsGone]);
@@ -296,8 +298,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
               <ReportChips testID="closures-cashier" allLabel="All cashiers" cashiers={reportCashierRows} cashierId={closuresCashier} onCashier={setClosuresCashier} />
             </View>
             {/* v2 `ClosuresExportButton`: the CSV holds closures, so with Open selected there is nothing to export. */}
-            <ClosuresExportButton disabled={closureFilter === 'open'}
-              onPress={() => downloadCsv(closuresCsv(closures, currency, deviceCashiers(session, cashiers), storeName), `closures-${closuresRange.from}-${closuresRange.to}.csv`)} />
+            {/* It has Expected and Difference, so a blind cashier gets none. */}
+            {!register.blind && <ClosuresExportButton disabled={closureFilter === 'open'}
+              onPress={() => downloadCsv(closuresCsv(closures, currency, deviceCashiers(session, cashiers), storeName), `closures-${closuresRange.from}-${closuresRange.to}.csv`)} />}
           </View>
           <ListErrorBoundary resetKey={[closuresRange.from, closuresRange.to, closuresCashier, closureFilter].join(':')}>{() => <View testID="reports-closures" className="gap-2">
             {/* v2 feeds the strip every row and open session, whatever the All / Open / Closed tab shows. */}

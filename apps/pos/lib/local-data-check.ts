@@ -2,15 +2,19 @@ import { createRxDatabase, type RxDatabase, type RxStorage } from 'rxdb';
 import { addPosOrderCollection, addRegisterSessionCollection, cashMovementSchema, closureSchema, replacedOrderIds, tenderVoidCollection } from '@tallyui/pos';
 import { appStorage, trackOpen } from './app-storage';
 import { localSessions } from './local-data-reset';
+import { openInTurn } from './open-in-turn';
 import { ordersDatabaseName } from './sale/order-store';
 
 /** What Clear All Local Data would lose, across every orders database the reset deletes. */
 export type LocalDataCheck = { unsent: number; localOnly: number; unchecked: string[] };
 export type OpenedOrders = { db: RxDatabase; close(): Promise<void> };
 
+/** A cashier is looking at the dialog, so the check waits less for its turn than a till that opens. */
+export const CHECK_WAIT_LIMIT_MS = 5_000;
+
 /** The collections openOrderStore adds, without ensureRegister or the tender-void guard: the check never writes. */
-export async function openOrdersForCheck(name: string, storage: RxStorage<any, any> = appStorage()): Promise<OpenedOrders> {
-  const db = await createRxDatabase({ name, storage, multiInstance: false });
+async function openNow(name: string, storage?: RxStorage<any, any>): Promise<RxDatabase> {
+  const db = await createRxDatabase({ name, storage: storage ?? appStorage(), multiInstance: false });
   try {
     await addPosOrderCollection(db);
     await addRegisterSessionCollection(db);
@@ -19,7 +23,12 @@ export async function openOrdersForCheck(name: string, storage: RxStorage<any, a
     await db.close();
     throw error;
   }
-  return { db, close: trackOpen(async () => { await db.close(); }) };
+  return db;
+}
+
+export async function openOrdersForCheck(name: string, storage?: RxStorage<any, any>): Promise<OpenedOrders> {
+  const { db, close } = await openInTurn(name, () => openNow(name, storage), CHECK_WAIT_LIMIT_MS);
+  return { db, close: trackOpen(close) };
 }
 
 async function countDatabase(db: RxDatabase): Promise<{ unsent: number; localOnly: number }> {

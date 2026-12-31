@@ -34,7 +34,7 @@ function watched(cashier: CashierCapabilities, ...reads: (CashierCapabilities | 
     await tick();
     return response;
   }
-  return { answer, read, seen, stop: watcher.stop, later: (ms: number) => { clock += ms; } };
+  return { answer, read, seen, stop: watcher.stop, refresh: watcher.refresh, reading$: watcher.reading$, later: (ms: number) => { clock += ms; } };
 }
 
 test('rows 1 to 3: a new fingerprint reads the list once, and the next one reads it again at once', async () => {
@@ -189,4 +189,77 @@ test.each<[string, CashierCapabilities, CashierCapabilities]>([
   const { answer, seen } = watched(start, read);
   await answer(200, F1);
   expect(seen).toStrictEqual([start, { ...read, registry: true, reports: true }]);
+});
+
+// #1016: the read by hand.
+const D = list('d', 'c', 'both', 'a');
+test.each<[string, CashierCapabilities, CashierCapabilities, unknown, CashierCapabilities[]]>([
+  ['R-1: one right for another', now(A), B, { kind: 'updated', granted: 1, removed: 1 }, [now(B)]],
+  ['R-2: two rights more', now(A), D, { kind: 'updated', granted: 2, removed: 0 }, [now(D)]],
+  ['R-3: the same rights in another order', now(A), list('both', 'a'), { kind: 'unchanged' }, []],
+  ['R-4: a first list', now(FAILED), B, { kind: 'updated', granted: 2, removed: 0 }, [now(B)]],
+])('%s, read by hand', async (_, start, read, result, after) => {
+  const { refresh, seen } = watched(start, read);
+  expect(await refresh()).toEqual(result);
+  expect(seen).toStrictEqual([start, ...after]);
+});
+
+const lists: [boolean, CashierCapabilities][] = [[true, now(A)], [false, now(FAILED)]];
+test.each(lists.flatMap(([kept, start]) => ([
+  ['expired', () => new Response(null, { status: 401 })],
+  ['refused', () => new Response(null, { status: 403 })],
+  ['failed', () => new Response(null, { status: 500 })],
+  ['offline', () => { throw new TypeError('Failed to fetch'); }],
+  ['failed', () => Response.json({})],
+] as [string, () => Response][]).map(([kind, response]) => ({ kind, response, kept, start }))))(
+  'R-5: a read by hand that ends $kind keeps the last list, known: $kept', async ({ kind, response, kept, start }) => {
+    const { refresh, seen } = watched(start, readOf(response)());
+    expect(await refresh()).toEqual({ kind, kept });
+    expect(seen).toEqual([start]);
+  });
+
+test('R-5: a read that throws is failed', async () => {
+  expect(await watched(now(A)).refresh()).toEqual({ kind: 'failed', kept: true });
+});
+
+test('R-6: by hand it reads at once after a failed read, and the next 403 waits 60 seconds from there', async () => {
+  const { answer, read, refresh, later } = watched(now(A), FAILED, B, C);
+  await answer(200, F1);
+  later(1_000);
+  expect(await refresh()).toEqual({ kind: 'updated', granted: 1, removed: 1 });
+  later(59_999);
+  await answer(403);
+  expect(read).toHaveBeenCalledTimes(2);
+  later(1);
+  await answer(403);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test.each(['by hand', 'automatic'])('R-7: while a read runs (%s) a press reads nothing', async first => {
+  let end!: (cashier: CashierCapabilities) => void;
+  const { answer, read, refresh, reading$, seen } = watched(now(A), new Promise(resolve => { end = resolve; }), C);
+  const reading: boolean[] = [];
+  reading$.subscribe(value => reading.push(value));
+  const running = first === 'by hand' ? refresh() : answer(200, F1);
+  await tick();
+  expect(await refresh()).toBeUndefined();
+  expect(reading).toEqual([false, true]);
+  end(B);
+  await running;
+  await tick();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(reading).toEqual([false, true, false]);
+  expect(seen).toEqual([now(A), now(B)]);
+});
+
+test.each([['a list', B], ['a failure', FAILED]])('R-8: stopped during a read by hand that ends with %s', async (_, answer) => {
+  let end!: (cashier: CashierCapabilities) => void;
+  const { read, refresh, seen, stop } = watched(now(A), new Promise(resolve => { end = resolve; }), C);
+  const running = refresh();
+  stop();
+  end(answer);
+  expect(await running).toBeUndefined();
+  expect(await refresh()).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(seen).toEqual([now(A)]);
 });

@@ -59,7 +59,7 @@ import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
-import { useStorageStop } from '../lib/storage-health';
+import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -549,7 +549,8 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         <>
           {/* M6's order notes can take the price-change reason via onPriceChange. */}
           {/* B7: quantity and price open keypad popovers, as v2's cart/cells/quantity-keypad.tsx and cart/cells/price.tsx do. */}
-          <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
+          <CartWithSettings sale={{ ...sale, startTender: startTenderChecked, setQuantity: setQuantityChecked }} selling={selling} lineEditor="popover" lineCommit="close" taxClasses={taxClassOptions(props.storeSettings.taxClassSlugs)}
+            // v2 packages/components/src/quantity-keypad/LEDGER.md: every close but Escape keeps the typed number.
             shippingMethods={shippingMethods}
             notice={<>{stockWaiting && hasLines ? <StockWaitingNotice notice={props.notice} unmet={unmet} /> : null}<CartConditionsNotice unmet={unmet.filter(u => u.fix !== 'wait')}
               onReduce={u => u.fit > 0 ? sale.setQuantity(u.lineId, u.fit) : withRemovedToasts(sale).remove(u.lineId)} onRemove={u => withRemovedToasts(sale).remove(u.lineId)} /></>}
@@ -643,7 +644,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <ReceiptNotSent order={receiptOrder} />
           </ReceiptPrintSheet>
           </ReceiptZoom>
-          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
+          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} storageRefuses={() => storage.refuses(SENDING_A_SALE)} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
           {mailer && receiptEmails && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmail collection={receiptEmails}
             orderId={sale.stage.posOrder.id} defaultEmail={receiptOrder.customer?.email ?? ''}
             localOnly={!receiptOrder.serverRefs?.orderId} /> : null}

@@ -3,7 +3,7 @@ import { Platform, View } from 'react-native';
 import { Button, Text } from '@tallyui/components';
 import { toast } from '../lib/toast/toast';
 
-/** v2 storage-outage-banner.tsx:24-65. Keep its copy: the outbox shares the catalogue database. */
+/** v2 storage-outage-banner.tsx:24-65. The till has two local databases: the products side shows this for the catalogue, the checkout for either. */
 export function StorageOutageBanner({ degraded, onViewStatus }: { degraded: boolean; onViewStatus?: () => void }): JSX.Element | null {
   if (!degraded) return null;
   return (

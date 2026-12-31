@@ -101,6 +101,16 @@ test('Send again goes through the outbox', async () => {
   expect(mocks.outbox.requeue).toHaveBeenCalledWith(['r1']);
 });
 
+test('S-6: Send again sends nothing while the local database is stopped', async () => {
+  mocks.outbox = { enabled: true, orders, state: { pending: 0, sending: false }, requeue: vi.fn(async () => 1) };
+  await insertOrder('r1', { syncStatus: 'rejected' });
+  const storageRefuses = vi.fn(() => true);
+  render(<HealthScreen receiptEmails={receiptEmails} collections={collections} storageRefuses={storageRefuses} />);
+  fireEvent.click(await screen.findByTestId('db-rejected-requeue-r1'));
+  expect(storageRefuses).toHaveBeenCalledTimes(1);
+  expect(mocks.outbox.requeue).not.toHaveBeenCalled();
+});
+
 test('a stuck sale puts the attention banner just after the stat strip, before the refused panel and the counts (v2 order)', async () => {
   mocks.outbox = { enabled: true, orders, requeue: vi.fn(async () => 0), flush: vi.fn(async () => {}), state: { pending: 1, sending: false,
     stuck: { commandIds: ['c1'], since: 1000, reason: 'Server error 500', orders: [{ commandId: 'c1', since: 1000, reason: 'Server error 500' }] } } };
@@ -218,6 +228,19 @@ test('online: no offline notice', async () => {
   expect(screen.queryByTestId('db-offline-notice')).toBeNull();
 });
 
+test('R-10: offline with a clock skew shows both notices, the clock first; without the prop no clock notice', () => {
+  const offlineScreen = (clockSkew$?: BehaviorSubject<number | undefined>) => <OnlineStatusContext.Provider value={{ status: 'offline' }}>
+    <HealthScreen receiptEmails={receiptEmails} collections={collections} clockSkew$={clockSkew$} /></OnlineStatusContext.Provider>;
+  const { rerender } = render(offlineScreen(new BehaviorSubject<number | undefined>(300)));
+  const clock = screen.getByTestId('db-clock-skew');
+  const offline = screen.getByTestId('db-offline-notice');
+  expect(clock.compareDocumentPosition(offline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(classesOf('db-clock-skew')).toEqual(classesOf('db-offline-notice'));
+  rerender(offlineScreen());
+  expect(screen.queryByTestId('db-clock-skew')).toBeNull();
+  expect(screen.getByTestId('db-offline-notice')).not.toBeNull();
+});
+
 // v2 database.tsx:815-863, the Freshness station.
 const toasts = () => getToasts().map(({ type, title, description }) => ({ type, title, description }));
 function checkRows(products: () => Promise<void>, coupons: () => Promise<void>): DatabaseCountRow[] {
@@ -306,4 +329,13 @@ test('How syncing works sits under the freshness line, beside Check everything n
   expect(lines.contains(check)).toBe(false);
   expect(lines.nextElementSibling).toBe(check);
   expect(classesOf('db-how-syncing-works')).toContain('ml-3');
+});
+
+test('P-4: the permissions panel comes last, and only with permissions', () => {
+  const { rerender } = render(<HealthScreen receiptEmails={receiptEmails} collections={collections}
+    permissions={{ reading$: new BehaviorSubject(false), refresh: async () => undefined }} />);
+  expect(screen.getByTestId('db-freshness').nextElementSibling).toBe(screen.getByTestId('health-permissions'));
+  expect(screen.getByTestId('health-permissions').nextElementSibling).toBeNull();
+  rerender(<HealthScreen receiptEmails={receiptEmails} collections={collections} />);
+  expect(screen.queryByTestId('health-permissions')).toBeNull();
 });

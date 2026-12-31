@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
 import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { canViewExpectedCash } from '../auth/capabilities';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
 import { NO_CATALOGUE, useCatalogue } from '../catalogue/catalogue-context';
@@ -12,11 +13,12 @@ import { useOutbox } from '../sale/outbox-context';
 import { ordersDatabaseName } from '../sale/order-store';
 import { useStoreZone } from '../sale/store-settings-context';
 import { SOFTWARE_VERSION } from '../software';
-import { libraryZone } from '../time/store-zone';
+import { deviceTime, libraryZone } from '../time/store-zone';
 import { toast } from '../toast/toast';
 import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
 import { useRegisterSessionsSetting } from './register-setting';
+import { withOwnClosures } from './store-counters';
 
 type LiveSaleView = NonNullable<UseRegisterSessionOptions['liveSale']>;
 type Register = ReturnType<typeof useRegisterSession> & {
@@ -105,8 +107,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const own = host && device?.host === host ? device : null;
   // The device's own register serves a store that offers no list, and a till whose catalogue could not start.
   // Capabilities that could not be read are undefined, which is not "no registers": the store is asked for its list.
-  const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error'
-    || (!!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register)));
+  const withoutRegisters = !!catalogue && (!catalogue.connector.listRegisters || (!!catalogue.capabilities && !catalogue.capabilities.register));
+  const deviceOnly = catalogueValue === NO_CATALOGUE || catalogueValue.status === 'error' || withoutRegisters;
   const list = host && listed?.host === host && listed.catalogue === catalogue ? listed : null;
   const registers = list?.registers ?? NO_REGISTERS;
   const registerList = list?.state ?? (host && !own && failedHost === host ? 'unreachable' : 'loading');
@@ -145,15 +147,23 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
           // Keeping nothing leaves the till without a register, so it takes its own.
           const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
-          // The store's last closure number comes along, so a day closed offline does not print a number the store has used.
+          // The store's counters come along, so a day closed offline does not print a number the store has used, and the
+          // running totals count the closures of other tills beside this till's own.
           const row = registers.find(register => register.id === (bind ?? bound)?.id);
-          // Bound again after a rename, the till takes the number only: the store's totals would swallow its own unsent ones.
-          const counters = row?.counters && bind?.id === bound?.id ? { lastClosureNumber: row.counters.lastClosureNumber } : row?.counters;
-          // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
-          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters, currencyMismatch: row.currencyMismatch } : bind);
-          else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
-          // The number only, never the running totals; the till goes on without it when it cannot be saved.
-          else if (row?.counters) await adoptStoreCounters(host, storeKey, row.id, [{ lastClosureNumber: row.counters.lastClosureNumber }]).catch(() => {});
+          if (bind) {
+            // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
+            const info = row && row.currencyMismatch !== 'other'
+              ? { ...bind, counters: await withOwnClosures(collections.closures, storeKey, row.id, row.counters), currencyMismatch: row.currencyMismatch } : bind;
+            if (!live) return;
+            await bindRegister(host, storeKey, info);
+          } else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
+          else if (row?.counters) {
+            // The totals of a row whose currency is not known to be the till's are never taken.
+            const { lastClosureNumber } = row.counters;
+            try {
+              await adoptStoreCounters(host, storeKey, row.id, [row.currencyMismatch ? { lastClosureNumber } : await withOwnClosures(collections.closures, storeKey, row.id, row.counters)]);
+            } catch { /* The till goes on without them when they cannot be read or saved. */ }
+          }
           const stored = bind ?? (choice === 'choose' ? null : bound);
           if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
@@ -200,11 +210,11 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const picking = useRef(new WeakSet<Host>());
   const pickRegister = (id: string) => {
     const picked = registers.find(register => register.id === id);
-    if (!host || !unbound || !picked || picked.currencyMismatch === 'other' || picking.current.has(host)) return;
+    if (!host || !collections || !unbound || !picked || picked.currencyMismatch === 'other' || picking.current.has(host)) return;
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
-      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: picked.counters, currencyMismatch: picked.currencyMismatch });
+      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: await withOwnClosures(collections.closures, storeKey, picked.id, picked.counters), currencyMismatch: picked.currencyMismatch });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
@@ -228,7 +238,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           toast({ type: 'error', title: `${target.name} is no longer available. Choose another register.` });
           return false;
         }
-        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: found.counters, currencyMismatch: found.currencyMismatch });
+        await bindRegister(host, storeKey, { id: found.id, name: found.name, counters: await withOwnClosures(collections.closures, storeKey, found.id, found.counters), currencyMismatch: found.currencyMismatch });
         if (latestHost.current === host) setBinding({ host, id: found.id, name: found.name });
         return true;
       });
@@ -241,14 +251,24 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   };
 
   const boundRegister = registers.find(register => register.id === boundRegisterId);
+  const zone = useStoreZone();
+  const closeTime = boundRegister?.expectedCloseTime;
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
+  // A store without registers is never blind: its plugin (1.10.x) has no such permission, so nobody could be granted the
+  // figure. While the store cannot be read, a till on the device's own register counts as one at such a store.
+  const storeUnread = catalogueValue.status === 'error' || (!!catalogue && !catalogue.capabilities);
+  const blind = catalogueValue !== NO_CATALOGUE && !withoutRegisters
+    && !(storeUnread && !!own && boundRegisterId === own.id) && !canViewExpectedCash(catalogueValue.cashier);
   const hookResult = useRegisterSession({
     sessions: host, movements: collections?.cash_movements ?? null,
     closures: collections?.closures ?? null, orders, register: host, storeKey,
     drafts: collections?.drafts ?? null,
     liveSale: () => liveSale.current?.() ?? { takenLegs: [], saving: false },
     registerId: boundRegisterId, storeRegister: boundRegister, enabled,
+    // Asked only for a register listed without totals. The closures are read after the store's answer: one written meanwhile counts.
+    readStoreTotals: !deviceOnly && collections && listContext && catalogue?.connector.registerTotals
+      ? async id => withOwnClosures(collections.closures, storeKey, id, await catalogue.connector.registerTotals!(listContext, id)) : undefined,
     actor: { id: user ? String(user.id) : '', name: user?.displayName ?? '' },
     labels: {
       // The closure's `register_name`: v2 stamps the bound register's name.
@@ -256,7 +276,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       resolveCashierName: id => cashierNameFor(deviceCashiers(session, cashiers), id),
     },
     // The business day a session opens with; an open one keeps its own.
-    timezone: libraryZone(useStoreZone()), softwareVersion: SOFTWARE_VERSION, tenderInProgress,
+    timezone: libraryZone(zone), softwareVersion: SOFTWARE_VERSION, tenderInProgress, blind,
+    // The store's local time; the library reads it on the device's clock.
+    expectedCloseTime: closeTime && deviceTime(closeTime, zone, new Date()),
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
   const chooseAnotherRegister = () => {
