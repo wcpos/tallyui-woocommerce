@@ -139,6 +139,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
+  const opening = useRef(0); // The last form asked for: a customer's late answer for an older one changes nothing.
   const canOpen = canEditCustomers === true && source?.update !== undefined;
   const openBlocked = !canOpen && source?.update ? editBlockedReason : undefined; // v2 cells/actions.tsx:25; without `update` the rights are not why.
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
@@ -198,12 +199,15 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   function clear() { set(''); }
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
   async function openCustomer(row: Customer) {
+    const mine = ++opening.current;
     if (!source?.get) { setEditing(row); return; }
     try {
       const fresh = await source.get(row.id);
+      if (mine !== opening.current) return;
       if (fresh) setEditing(fresh);
       else toast({ type: 'error', title: 'Customer not found', description: 'The store no longer has this customer.' });
     } catch (cause) {
+      if (mine !== opening.current) return;
       toast({ type: 'error', title: 'Could not open customer', description: customerErrorMessage(cause, 'search') });
     }
   }
@@ -287,7 +291,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   );
   const listing = !error && results.length > 0;
   const addButton = <IconButton testID="customers-add-button" accessibilityLabel="Add new customer" variant="ghost" accessibilityHint={createBlockedReason}
-    disabled={createBlockedReason !== undefined} onPress={() => setAdding(true)}><AddCustomerIcon size={20} /></IconButton>;
+    disabled={createBlockedReason !== undefined} onPress={() => { opening.current++; setAdding(true); }}><AddCustomerIcon size={20} /></IconButton>;
 
   return (
     <View testID="screen-customers" className="flex-1 bg-background">

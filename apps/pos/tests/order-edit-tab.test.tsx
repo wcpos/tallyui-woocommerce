@@ -855,6 +855,72 @@ test('a Sync of one order is shown after an address of another was saved', async
   expect(totals()).toEqual(both('$9.00'));
 });
 
+const second: StoreOrder = { ...ada, id: '902', reference: '902' };
+const busy = () => ['order-modal-receipt', 'order-modal-sync'].map(disabled);
+/** Closes the open order and opens another one on its Edit tab. */
+async function turnTo(id: string) {
+  await press('dialog-footer-close');
+  expect(screen.queryByTestId('order-modal')).toBeNull();
+  await press(`history-open-${id}`);
+  await press('order-modal-tabs-tab-edit');
+  await screen.findByTestId('order-edit-form-billing-fields-city');
+}
+
+test('851 a running save greys Receipt and Sync of its own order only', async () => {
+  const answerSave = hold(update);
+  await openAddresses(ada, onePage(ada, second));
+  await saveCity('Paris');
+  expect(busy()).toEqual([true, true]);
+  await turnTo('902');
+  expect(busy()).toEqual([false, false]);
+  await turnTo('901');
+  expect(busy()).toEqual([true, true]);
+  await answerSave({ status: 'saved', snapshot: { ...snapshot, billingAddress: paris } });
+  expect(busy()).toEqual([false, false]);
+});
+
+test('851 a running Sync greys its own order only, and its end does not free the Sync of another', async () => {
+  const [answerFirst, answerSecond] = [hold(sync), hold(sync)];
+  await openAddresses(ada, onePage(ada, second));
+  await press('order-modal-sync');
+  expect(busy()).toEqual([false, true]);
+  await turnTo('902');
+  expect(busy()).toEqual([false, false]);
+  await press('order-modal-sync');
+  expect(sync.mock.calls).toEqual([['901'], ['902']]);
+  await answerFirst(ada);
+  expect(busy()).toEqual([false, true]);
+  await answerSecond(second);
+  expect(busy()).toEqual([false, false]);
+});
+
+test('851 the end of one save frees its own order and leaves the other one waiting', async () => {
+  const [answerFirst, answerSecond] = [hold(update), hold(update)];
+  getOrders.mockResolvedValue([second]);
+  await openAddresses(ada, onePage(ada, second));
+  await saveCity('Paris');
+  await turnTo('902');
+  await saveCity('Rome');
+  expect(busy()).toEqual([true, true]);
+  await answerSecond({ status: 'saved', snapshot: { ...snapshot, billingAddress: { ...billing, city: 'Rome' } } });
+  expect(busy()).toEqual([false, false]);
+  await turnTo('901');
+  expect(busy()).toEqual([true, true]);
+  await answerFirst({ status: 'refused', code: 'order_state' });
+  expect(busy()).toEqual([false, false]);
+});
+
+test('851 a press beside the sheet asks before leaving a typed note', async () => {
+  await openOrder();
+  await typeNote();
+  // The scrim has no testID: it is the element before the one that centres the sheet, and its child takes the press.
+  const scrim = screen.getByTestId('order-modal').parentElement!.previousElementSibling!.firstElementChild!;
+  await act(async () => { fireEvent.click(scrim); });
+  expect(text('order-unsaved')).toContain('Not saved yet: note.');
+  expect(screen.getByTestId('order-modal')).not.toBeNull();
+  expect(note().value).toBe('Side door');
+});
+
 // RNW attaches onLayout to the node and jsdom has no ResizeObserver: rows shorter than the list ask for the next page.
 type Measured = Element & { __reactLayoutHandler(event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }): void };
 const report = (node: Element | null, height: number) =>
