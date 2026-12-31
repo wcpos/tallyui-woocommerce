@@ -8,7 +8,8 @@ const F1 = '0123456789abcdef', F2 = 'fedcba9876543210';
 const list = (...granted: string[]): CashierCapabilities => ({ known: true, granted });
 const A = list('a', 'both'), B = list('b', 'both'), C = list('c');
 const FAILED: CashierCapabilities = { known: false, reason: 'HTTP 500' };
-const now = (cashier: CashierCapabilities, registry = true): CashierCapabilities => ({ ...cashier, registry });
+/** What the till holds of a plugin with the registry, which has the reports permission too, or of an older one with neither. */
+const now = (cashier: CashierCapabilities, registry = true): CashierCapabilities => ({ ...cashier, registry, ...(registry && { reports: true }) });
 const tick = () => new Promise(resolve => setTimeout(resolve));
 const session: Session = {
   site: { name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json',
@@ -169,4 +170,23 @@ test('row 19: a failed read keeps the held fingerprint, so only the new one is r
   await answer(200, F2);
   expect(read).toHaveBeenCalledTimes(3);
   expect(seen).toEqual([now(C), now(A), now(B)]);
+});
+
+test('P-1: a 403 keeps reports as it was: true stays true, and an absent key stays absent', async () => {
+  // A released 2.0.x: the reports permission without the registry, and never a fingerprint.
+  const held = watched({ ...A, registry: false, reports: true }, B);
+  await held.answer(403);
+  expect(held.seen[1]).toStrictEqual({ ...B, registry: false, reports: true });
+  const absent = watched({ ...A, registry: false }, B);
+  await absent.answer(403);
+  expect(absent.seen[1]).toStrictEqual({ ...B, registry: false });
+});
+
+test.each<[string, CashierCapabilities, CashierCapabilities]>([
+  ['another list', { ...A, registry: false }, B],
+  ['the same list and registry', { ...A, registry: true }, A],
+])('P-2: a fingerprint proves the reports permission, with %s', async (_, start, read) => {
+  const { answer, seen } = watched(start, read);
+  await answer(200, F1);
+  expect(seen).toStrictEqual([start, { ...read, registry: true, reports: true }]);
 });

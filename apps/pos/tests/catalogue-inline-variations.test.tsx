@@ -205,3 +205,81 @@ test('on the till inline mode and Add put the variation in the cart', () => {
   expect(cartTabCount()).toBe('1');
   expect(popover()).toBeNull();
 });
+
+// #867: the searchable list is drawn inline in the popover, so it is a layer of its own for Escape.
+const wideWindow = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+const listField = () => screen.queryByTestId('variation-combobox-search');
+// The search field takes the focus from the cashier's press; the key goes to whatever holds the focus.
+const openList = () => { fireEvent.click(screen.getByTestId('variation-combobox-Colour')); listField()!.focus(); };
+const escape = () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+test('Escape in the open variation list closes the list and keeps the popover and its picks; the next closes the popover', () => {
+  wideWindow();
+  const { onAddEntry } = renderView([shirtIn(colours)]);
+  openPopover();
+  pick('S');
+  const picked = () => screen.getByTestId('variant-option-Size-S').getAttribute('aria-pressed');
+  expect(picked()).toBe('true');
+  openList();
+  escape();
+  expect(listField()).toBeNull();
+  expect(popover()).not.toBeNull();
+  expect(picked()).toBe('true');
+  escape();
+  expect(popover()).toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
+test('in a category level three Escapes close the variation list, the popover and the level, one each', () => {
+  wideWindow();
+  view({ browseBy: 'categories', variationsStyle: 'inline' });
+  const { onAddEntry } = renderView([shirtIn(colours)]);
+  fireEvent.click(screen.getByTestId('browse-term-27'));
+  openPopover();
+  openList();
+  escape();
+  expect(listField()).toBeNull();
+  expect(popover()).not.toBeNull();
+  escape();
+  expect(popover()).toBeNull();
+  expect(screen.queryByTestId('browse-root')).toBeNull();
+  // The anchored popover does not hand the focus back, so the third Escape needs it on a tile in the level again.
+  screen.getByTestId('variable-product-tile-102').focus();
+  escape();
+  expect(screen.getByTestId('browse-root')).not.toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
+test('with the variation list open one press outside closes the popover without adding', () => {
+  wideWindow();
+  const { onAddEntry } = renderView([shirtIn(colours)]);
+  openPopover();
+  openList();
+  fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+  expect(popover()).toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
+test('after a pick from the variation list one Escape closes the popover', () => {
+  wideWindow();
+  const { onAddEntry } = renderView([shirtIn(colours)]);
+  openPopover();
+  openList();
+  fireEvent.click(screen.getByTestId('variation-option-White'));
+  expect(listField()).toBeNull();
+  expect(screen.getByTestId('variation-combobox-Colour').textContent).toBe('White');
+  escape();
+  expect(popover()).toBeNull();
+  expect(onAddEntry).not.toHaveBeenCalled();
+});
+
+test('with ten values Escape in the open select closes the select and keeps the popover', () => {
+  wideWindow();
+  renderView([shirtIn(colours.slice(0, 10))]);
+  openPopover();
+  fireEvent.click(screen.getByTestId('variation-select-Colour'));
+  expect(screen.getByTestId('variation-option-White')).not.toBeNull();
+  escape();
+  expect(screen.queryByTestId('variation-option-White')).toBeNull();
+  expect(popover()).not.toBeNull();
+});

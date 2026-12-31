@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
-import { bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
 import { canViewExpectedCash } from '../auth/capabilities';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
@@ -13,7 +13,7 @@ import { useOutbox } from '../sale/outbox-context';
 import { ordersDatabaseName } from '../sale/order-store';
 import { useStoreZone } from '../sale/store-settings-context';
 import { SOFTWARE_VERSION } from '../software';
-import { libraryZone } from '../time/store-zone';
+import { deviceTime, libraryZone } from '../time/store-zone';
 import { toast } from '../toast/toast';
 import { chooseRegister, unfinishedOutside } from './register-binding';
 import { REGISTER_ID } from './register-id';
@@ -146,8 +146,15 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
           const choice = bound && sessionSeen.current.has(host) ? 'keep' : chooseRegister({ bound, registers, unfinished: outside ? { id: outside, name: outsideName ?? 'This till' } : null });
           // Keeping nothing leaves the till without a register, so it takes its own.
           const bind = choice === 'keep' ? (bound ? null : { id: own.id, name: own.name }) : choice === 'choose' ? null : choice.bind;
-          if (bind) await bindRegister(host, storeKey, bind);
+          // The store's last closure number comes along, so a day closed offline does not print a number the store has used.
+          const row = registers.find(register => register.id === (bind ?? bound)?.id);
+          // Bound again after a rename, the till takes the number only: the store's totals would swallow its own unsent ones.
+          const counters = row?.counters && bind?.id === bound?.id ? { lastClosureNumber: row.counters.lastClosureNumber } : row?.counters;
+          // The library refuses to bind a row in another currency; a till that is on one already only takes its new name.
+          if (bind) await bindRegister(host, storeKey, row && row.currencyMismatch !== 'other' ? { ...bind, counters, currencyMismatch: row.currencyMismatch } : bind);
           else if (choice === 'choose' && bound) await unbindRegister(host, storeKey);
+          // The number only, never the running totals; the till goes on without it when it cannot be saved.
+          else if (row?.counters) await adoptStoreCounters(host, storeKey, row.id, [{ lastClosureNumber: row.counters.lastClosureNumber }]).catch(() => {});
           const stored = bind ?? (choice === 'choose' ? null : bound);
           if (latestHost.current === host) setBinding(stored && { host, ...stored });
         });
@@ -198,7 +205,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     picking.current.add(host);
     void inTurn(host, async () => {
       if (await readBoundRegister(host, storeKey)) return;
-      await bindRegister(host, storeKey, { id: picked.id, name: picked.name });
+      await bindRegister(host, storeKey, { id: picked.id, name: picked.name, counters: picked.counters, currencyMismatch: picked.currencyMismatch });
       if (latestHost.current === host) setBinding({ host, id: picked.id, name: picked.name });
     }).catch(saveFailed)
       .finally(() => { picking.current.delete(host); });
@@ -235,6 +242,8 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   };
 
   const boundRegister = registers.find(register => register.id === boundRegisterId);
+  const zone = useStoreZone();
+  const closeTime = boundRegister?.expectedCloseTime;
   const enabled = setting && outbox.enabled && !!boundRegisterId;
   const user = session?.tokens.user;
   // A store without registers is never blind: its plugin (1.10.x) has no such permission, so nobody could be granted the
@@ -255,7 +264,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       resolveCashierName: id => cashierNameFor(deviceCashiers(session, cashiers), id),
     },
     // The business day a session opens with; an open one keeps its own.
-    timezone: libraryZone(useStoreZone()), softwareVersion: SOFTWARE_VERSION, tenderInProgress, blind,
+    timezone: libraryZone(zone), softwareVersion: SOFTWARE_VERSION, tenderInProgress, blind,
+    // The store's local time; the library reads it on the device's clock.
+    expectedCloseTime: closeTime && deviceTime(closeTime, zone, new Date()),
   });
   if (host && hookResult.session) sessionSeen.current.add(host);
   const chooseAnotherRegister = () => {

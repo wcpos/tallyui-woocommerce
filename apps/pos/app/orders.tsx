@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, usePathname, useRouter } from 'expo-router';
 import type { SyncContext } from '@tallyui/core';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
 import { OrdersScreen } from '../components/orders-screen';
@@ -23,6 +23,8 @@ export default function Orders() {
   const { session, cashiers, ready } = useSession();
   const { catalogue, cashier, error } = useCatalogue();
   const router = useRouter();
+  // The web stack keeps Orders mounted under a pushed screen: it reads its rows again only while it shows.
+  const shown = usePathname() === '/orders';
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
   const storageDegraded = useStorageDegraded(catalogue?.db);
@@ -47,7 +49,7 @@ export default function Orders() {
     <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />
     </>
   );
-  return <><SessionHoldBanner /><OrdersScreen onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
+  return <><SessionHoldBanner /><OrdersScreen shown={shown} onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
     orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(cashier ?? catalogue.cashier).canReopenSales
       ? { connector, context: editContext, customers, storageDegraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}

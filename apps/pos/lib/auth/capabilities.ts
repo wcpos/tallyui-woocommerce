@@ -3,9 +3,10 @@ import type { Session } from './session';
 
 // `registry`: true on WCPOS 2.1.0 or later, whose plugin grants the selling permissions; absent or false on an older
 // plugin, which has none to grant.
+// `reports`: true when the plugin is known to have the reports permission (WCPOS 2.0.0 or later); absent otherwise.
 export type CashierCapabilities =
-  | { known: true; granted: readonly string[]; registry?: boolean }
-  | { known: false; reason: string; registry?: boolean };
+  | { known: true; granted: readonly string[]; registry?: boolean; reports?: boolean }
+  | { known: false; reason: string; registry?: boolean; reports?: boolean };
 
 export interface UserCapabilities {
   canEditProducts: boolean;
@@ -37,6 +38,7 @@ export const DISCOUNTS_DENIED: string = "You don't have permission to apply disc
 export const EDIT_PRODUCTS_DENIED: string = "You don't have permission to edit products. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const CREATE_CUSTOMERS_DENIED: string = "You don't have permission to create customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
 export const EDIT_CUSTOMERS_DENIED: string = "You don't have permission to edit customers. An administrator can grant it in WP Admin > POS > Settings > Access.";
+export const REPORTS_DENIED: string = 'Report access is not permitted. An administrator can grant it in WP Admin > POS > Settings > Access.';
 // The public demo's store (ADR 0007): its cashier is locked down, so no one on the demo can grant this.
 export const DEMO_STORE_HOME = 'https://tally-woo-demo.wcpos.com';
 // The demo's denied message does not suggest asking an administrator to grant access.
@@ -67,27 +69,27 @@ export async function fetchCashierCapabilities(
   }
 }
 
-/** Whether the store's plugin has the permission registry (2.1.0 or later). An answer that cannot be read counts as a
- *  plugin that has it, so it never opens the gates (ADR 0006). */
-export async function fetchPermissionRegistry(
+/** `registry`: the plugin has the permission registry (2.1.0 or later); an unreadable answer counts as having it, so it never opens
+ *  the gates (ADR 0006). `reports`: it has the reports permission (2.0.0 or later), only when its version was read. */
+export async function fetchPluginRights(
   session: Session, headers: Record<string, string>, fetchImpl: typeof fetch = fetchWithDeadline,
-): Promise<boolean> {
+): Promise<{ registry: boolean; reports?: true }> {
   try {
     const response = await fetchImpl(`${session.site.wcposApiUrl}/site`, { headers });
-    if (response.status === 404) return false; // a plugin with no such route is older
-    if (response.status !== 200) return true;
+    if (response.status === 404) return { registry: false }; // a plugin with no such route is older
+    if (response.status !== 200) return { registry: true };
     const body = await response.json();
-    if (body === null || typeof body !== 'object' || Array.isArray(body)) return true;
-    if (body.wcpos_version === undefined) return false;
-    if (typeof body.wcpos_version !== 'string') return true;
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) return { registry: true };
+    if (body.wcpos_version === undefined) return { registry: false };
+    if (typeof body.wcpos_version !== 'string') return { registry: true };
     // Major and minor only, as in v2 (utils/src/permission-registry.ts), so 2.1.0-beta.1 has the registry. Unlike v2,
     // which reads "nonsense" as older, a version with no major and minor counts as having it.
     const version = /^v?(\d+)\.(\d+)/i.exec(body.wcpos_version.trim());
-    if (!version) return true;
+    if (!version) return { registry: true };
     const major = Number(version[1]);
-    return major > 2 || (major === 2 && Number(version[2]) >= 1);
+    return { registry: major > 2 || (major === 2 && Number(version[2]) >= 1), ...(major >= 2 && { reports: true }) };
   } catch {
-    return true;
+    return { registry: true };
   }
 }
 
@@ -118,6 +120,13 @@ export function canViewOthersSales(cashier: CashierCapabilities): boolean {
 export function canViewExpectedCash(cashier: CashierCapabilities | undefined): boolean {
   return !!cashier?.known && cashier.granted.includes(
     cashier.registry === true ? 'view_woocommerce_pos_expected_cash' : 'view_woocommerce_pos_reports');
+}
+
+/** Why this cashier sees no Reports, or undefined. Only a plugin known to have the permission gates; an unread list stays closed there (ADR 0006). */
+export function reportsBlockedReason(cashier: CashierCapabilities): string | undefined {
+  if (cashier.reports !== true) return undefined;
+  if (!cashier.known) return `${cashier.reason} Reload the app to try again.`;
+  return cashier.granted.includes('view_woocommerce_pos_reports') ? undefined : REPORTS_DENIED;
 }
 
 export function deriveUserCapabilities(cashier: CashierCapabilities): UserCapabilities {

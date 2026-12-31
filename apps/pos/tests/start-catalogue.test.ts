@@ -102,7 +102,19 @@ test('a store below WCPOS 2.1.0 has no permission registry', async () => {
   vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
   try {
+    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: false, reports: true });
+  } finally {
+    await catalogue.stop();
+  }
+});
+
+test('C-3: a store at 1.10.20 starts without a word on the reports permission', async () => {
+  const fetchImpl = fakeStore({ site: () => Response.json({ wcpos_version: '1.10.20' }) });
+  vi.stubGlobal('fetch', fetchImpl);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
+  try {
     expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: false });
+    expect('reports' in catalogue.cashier).toBe(false);
   } finally {
     await catalogue.stop();
   }
@@ -928,6 +940,96 @@ test('a start whose look for a stored product fails closes the database, and the
   }
 });
 
+test('T-1 (#737): a start waits until the stopping catalogue of the same name has closed its database', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  let letGo!: () => void;
+  const held = new Promise<void>(resolve => { letGo = resolve; });
+  const order: string[] = [];
+  const close = first.db.close.bind(first.db);
+  vi.spyOn(first.db, 'close').mockImplementation(async () => {
+    await held;
+    const result = await close();
+    order.push('first closed');
+    return result;
+  });
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  vi.mocked(createTallyDatabase).mockClear().mockImplementationOnce(options => {
+    order.push(`second opens, first closed: ${first.db.closed}`);
+    return original(options);
+  });
+  const onProgress = vi.fn();
+  const stopping = first.stop();
+  const second = startCatalogue(session, { storage, onProgress });
+  try {
+    await vi.waitFor(() => expect(first.db.close).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onProgress).toHaveBeenCalledWith(50));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(createTallyDatabase).not.toHaveBeenCalled();
+    expect(onProgress).not.toHaveBeenCalledWith(75);
+    letGo();
+    await second;
+    expect(order).toEqual(['first closed', 'second opens, first closed: true']);
+    expect(createTallyDatabase).toHaveBeenCalledTimes(1);
+  } finally {
+    letGo();
+    await stopping;
+    await (await second).stop();
+  }
+});
+
+/** The next start's addCollections, after its database opened, rejects with `broken`. */
+function breakNextAddCollections(broken: Error) {
+  const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
+  const held: { db?: Awaited<ReturnType<typeof createTallyDatabase>> } = {};
+  vi.mocked(createTallyDatabase).mockImplementationOnce(async options => {
+    held.db = await original(options);
+    vi.spyOn(held.db, 'addCollections').mockRejectedValueOnce(broken);
+    return held.db;
+  });
+  return held;
+}
+
+test('T-2 (#737): a start that fails after its database opened closes it, and the next start succeeds', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const broken = new Error('the collections could not be added');
+  const held = breakNextAddCollections(broken);
+  await expect(startCatalogue(session, { storage })).rejects.toBe(broken);
+  expect(held.db?.closed).toBe(true);
+  await (await startCatalogue(session, { storage })).stop();
+});
+
+test('T-3 (#737): a failed start keeps its own error when the close fails too', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const broken = new Error('the collections could not be added');
+  const held = breakNextAddCollections(broken);
+  const failing = startCatalogue(session, {
+    storage: getRxStorageMemory(),
+    // 75 comes after the open and before addCollections.
+    onProgress: percent => { if (percent === 75) vi.spyOn(held.db!, 'close').mockRejectedValueOnce(new Error('the close failed')); },
+  });
+  await expect(failing).rejects.toBe(broken);
+  vi.mocked(held.db!.close).mockRestore();
+  await held.db!.close();
+});
+
+test.each([false, true])('T-4 (#737): a failed step of stop() is reported and the database closed (the close fails too: %s)', async closeFails => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  const broken = new Error('the replication could not be cancelled');
+  vi.spyOn(first.replication, 'cancel').mockRejectedValueOnce(broken);
+  const close = vi.spyOn(first.db, 'close');
+  if (closeFails) close.mockRejectedValueOnce(new Error('the close failed'));
+  await expect(first.stop()).rejects.toBe(broken);
+  expect(close).toHaveBeenCalledTimes(1);
+  if (closeFails) await first.db.close();
+  expect(first.db.closed).toBe(true);
+  await (await startCatalogue(session, { storage })).stop();
+});
+
 /** Waits until the products' first download has ended and records what productsDownloaded$ says from there. */
 async function downloadsOf(catalogue: Catalogue) {
   await firstValueFrom(catalogue.productsDownloaded$.pipe(filter(Boolean)));
@@ -1057,11 +1159,11 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   expect(seen).toEqual([true, false]);
 });
 
-test.each<[string, () => Response, boolean]>([
-  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false],
+test.each<[string, () => Response, boolean, { reports: true }?]>([
+  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false, { reports: true }],
   ['a refused products request', () => new Response(null, { status: 403 }), false],
   ['a read still open at stop()', () => new Response(null, { status: 403 }), true],
-])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops) => {
+])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops, proved) => {
   const store = fakeStore({});
   let answer: (() => Response) | undefined;
   let open: (() => void) | undefined;
@@ -1091,7 +1193,7 @@ test.each<[string, () => Response, boolean]>([
   }
   open?.();
   await settle();
-  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true }]);
+  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true, ...proved }]);
   expect(reads()).toHaveLength(2);
   expect(catalogue.cashier).toEqual(start);
 });

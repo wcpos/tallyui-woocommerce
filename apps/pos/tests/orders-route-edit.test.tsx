@@ -7,12 +7,14 @@ const mocks = vi.hoisted(() => ({
   session: {} as unknown,
   catalogue: {} as unknown,
   customers: { search: vi.fn(), create: vi.fn() },
+  pathname: '/orders', shown: undefined as boolean | undefined,
   orderEdit: undefined as { context: SyncContext; customers: unknown } | undefined,
 }));
 
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
 vi.mock('expo-router', () => ({
   Redirect: () => null,
+  usePathname: () => mocks.pathname,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), canGoBack: () => false, back: vi.fn() }),
 }));
 vi.mock('../lib/auth/session-context', () => ({ useSession: () => ({ ready: true, session: mocks.session }) }));
@@ -22,7 +24,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => mocks.customers }));
 vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));
 vi.mock('../components/orders-screen', () => ({
-  OrdersScreen: ({ orderEdit }: { orderEdit?: typeof mocks.orderEdit }) => { mocks.orderEdit = orderEdit; return null; },
+  OrdersScreen: ({ orderEdit, shown }: { orderEdit?: typeof mocks.orderEdit; shown?: boolean }) => { Object.assign(mocks, { orderEdit, shown }); return null; },
 }));
 
 const connector = {
@@ -43,8 +45,16 @@ const open = (cashier: unknown, withConnector: unknown = connector) => {
   };
 };
 
-beforeEach(() => { mocks.orderEdit = undefined; signIn('first'); open(mayReopen); });
+beforeEach(() => { mocks.orderEdit = undefined; mocks.pathname = '/orders'; signIn('first'); open(mayReopen); });
 afterEach(cleanup);
+
+test('the screen is shown on /orders and not under a pushed route', () => {
+  const { rerender } = render(<Orders />);
+  expect(mocks.shown).toBe(true);
+  mocks.pathname = '/health/database';
+  rerender(<Orders />);
+  expect(mocks.shown).toBe(false);
+});
 
 test('the customer source reaches the order edit', () => {
   render(<Orders />);

@@ -16,6 +16,7 @@ import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch
 import { DEFAULT_ORDERS_SORT, sortableOrderFields, type OrdersSort } from '../lib/orders/order-days';
 import { orderPaymentOptions } from '../lib/orders/order-payment-methods';
 import { refreshBuyer } from '../lib/orders/store-buyer';
+import { useOrderRefresh } from '../lib/orders/use-order-refresh';
 import { useStoreBuyer } from '../lib/orders/use-store-buyer';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
@@ -53,7 +54,7 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit, shown = true }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
@@ -68,6 +69,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   receiptEmails?: ReceiptEmailCollection;
   /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
   mailer?: ReceiptMailer | null;
+  /** False while another route covers the screen: it stays mounted, and asks the store for nothing by itself. */
+  shown?: boolean;
 }) {
   const outbox = useOutbox();
   const zone = useStoreZone(), timezone = zone ?? 'device';
@@ -137,6 +140,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   // v2's page gutter (ground.ts:46-72): the bar, the table card (OrdersTable) and this page's notes; the receipt keeps 16.
   const gutter = useAreaGutter();
   const request = useRef(0);
+  useOrderRefresh({ active: shown && !viewing && !opened, history, orders, request, setOrders });
   // v2 counts prints, not opens (use-receipt-data.ts:108-109): the receipt is a copy only once printed, as the sale's COPY n.
   const receiptId = opened ? opened.posOrder?.id ?? opened.data.header.orderNumber : null;
   const copies = useReceiptPrintCount(receiptId);

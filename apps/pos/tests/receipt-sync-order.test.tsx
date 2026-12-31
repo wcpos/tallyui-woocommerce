@@ -286,6 +286,15 @@ test('a sale refused over the total names Save to store, which is there, on its 
   expect(screen.getByTestId(BUTTON).textContent).toBe('Save to store');
 }, 20_000);
 
+test('a sale refused over the total for good is not told to press Save to store on its Orders receipt, which has no such button', async () => {
+  await sellEspresso(vi.fn<Send>(async batch => ({ kind: 'results', results: batch.map(envelope => rejected(envelope, 'total_mismatch', 'No.',
+    { storeCode: 'total_mismatch', orderId: '305', displayId: '305', tillMinor: 1200, serverMinor: 1210 })) })), 4);
+  await screen.findByTestId(`${TOTALS}-text`);
+  await openOrdersReceipt();
+  expect((await screen.findByTestId(`${TOTALS}-text`)).textContent).toMatch(/, then send this sale again in Health, under Database\.$/);
+  expect(screen.queryByTestId(BUTTON)).toBeNull();
+}, 20_000);
+
 // The till's changed sale is stored; the store's list then brings order 305, and its receipt opens from that row.
 async function openStoreRowReceipt(clientOrderId: (saleId: string) => string) {
   let answer!: (page: { orders: StoreOrder[]; hasMore: boolean }) => void;
