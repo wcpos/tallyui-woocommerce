@@ -32,11 +32,11 @@ const ALIGN: Partial<Record<OrdersColumnId, string>> = { number: 'items-center',
 const ICON_COLUMNS: readonly OrdersColumnId[] = ['customer_note', 'created_via', 'receipt'];
 const ICON_CELL = 'w-[46px] flex-none px-0';
 // v2's orders flex (initial-settings.json:381): Status takes 1.6, an address 2 and Cashier 1.4, head and cells alike;
-// the rest keep the default 1 from TableHead's and TableCell's own `flex-1`. Two have a least width, so that a narrow
-// window breaks no word: 100 px holds "Yesterday ·" and "Wed 30 Dec ·" above the time, 56 px "Cash" and "Card". The other
-// dates have none: with all fifteen columns on, the open arrow would leave a 600 px table.
-const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6]', billing: 'flex-[2]', shipping: 'flex-[2]', customer_note: ICON_CELL,
-  date_created_gmt: 'min-w-[100px]', created_via: ICON_CELL, cashier: 'flex-[1.4]', payment_method: 'min-w-[56px]', receipt: ICON_CELL };
+// the rest keep the default 1 from TableHead's and TableCell's own `flex-1`. Three have a least width, so that a
+// narrow window breaks no word: 100 px holds "Completed" beside its dot and "Wed 30 Dec ·" above the time, 60 px "Cash".
+// The other dates have none: with all fifteen columns on, the open arrow would leave a 600 px table.
+const FLEX: Partial<Record<OrdersColumnId, string>> = { status: 'flex-[1.6] min-w-[100px]', billing: 'flex-[2]', shipping: 'flex-[2]', customer_note: ICON_CELL,
+  date_created_gmt: 'min-w-[100px]', created_via: ICON_CELL, cashier: 'flex-[1.4]', payment_method: 'min-w-[60px]', receipt: ICON_CELL };
 // v2's body cell (components/src/table/index.tsx:129, `flex-col justify-center px-3 py-1.5`): every cell centres its
 // content on the row, as the 32 px chip already sat. The row is v2's order row: its list sizes one at 56
 // (orders/index.tsx:203 `estimatedItemSize`) under the row's 1 px rule (data-table/rows.tsx:116 `border-b`), the
