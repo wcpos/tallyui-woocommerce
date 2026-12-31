@@ -11,7 +11,7 @@ const { session, signInSaved } = vi.hoisted(() => {
   const site = { name: 'Store', home: 'https://shop.example', wpApiUrl: '', wcposApiUrl: '', authUrl: '' };
   const user = { id: 1, uuid: '12345678-1234-1234-1234-123456789aaa', displayName: 'Cashier' };
   const tokens = { accessToken: 'access', refreshToken: 'refresh', expiresAt: 1791325400, user };
-  const signInSaved = vi.fn<(home: string, uuid: string) => Promise<void>>();
+  const signInSaved = vi.fn<(home: string, uuid: string) => Promise<boolean>>();
   return { signInSaved, session: { session: null as object | null, signInSaved, savedSites: [{ site, cashiers: [{ site, tokens }] }],
     startSignIn: vi.fn(), startSignInAt: vi.fn(), removeSaved: vi.fn(), removeSavedSite: vi.fn() } };
 });
@@ -65,7 +65,7 @@ beforeEach(() => {
   mounts = 0;
   // jsdom has none; React Navigation measures its container with one.
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  signInSaved.mockResolvedValue(undefined);
+  signInSaved.mockResolvedValue(true);
 });
 afterEach(() => { cleanup(); session.session = null; vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
@@ -86,7 +86,7 @@ test.each([
 
 test('Open POS navigates only after the sign-in has resolved', async () => {
   let resolveSignIn = () => {};
-  signInSaved.mockReturnValue(new Promise<void>(done => { resolveSignIn = done; }));
+  signInSaved.mockReturnValue(new Promise<boolean>(done => { resolveSignIn = () => done(true); }));
   await signedOut('/catalogue', '/orders');
   await openPos();
   expect(signInSaved).toHaveBeenCalledWith('https://shop.example', '12345678-1234-1234-1234-123456789aaa');
@@ -102,6 +102,20 @@ test('a rejected sign-in does not navigate', async () => {
   await openPos();
   expect(screen.getByText('Could not sign in. Try again.')).not.toBeNull();
   expect(stack()).toEqual(['catalogue', 'connect']);
+});
+
+test('N-1: a sign-in that did nothing does not navigate and shows no error', async () => {
+  let answer = (_signedIn: boolean) => {};
+  signInSaved.mockReturnValue(new Promise<boolean>(done => { answer = done; }));
+  await signedOut('/catalogue', '/orders');
+  await openPos();
+  const busy = () => screen.queryByTestId('open-pos-button')?.getAttribute('aria-disabled') === 'true';
+  expect(busy()).toBe(true);
+  await act(async () => answer(false));
+  // Usable again: the answer has arrived.
+  await waitFor(() => expect(busy()).toBe(false));
+  expect(stack()).toEqual(['catalogue', 'connect']);
+  expect(screen.queryByText('Could not sign in. Try again.')).toBeNull();
 });
 
 const signedIn = { site: { home: 'https://shop.example' } };

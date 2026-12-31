@@ -540,7 +540,7 @@ test('signInSaved signs a saved cashier in from their stored sign-in', async () 
   vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ access_token: 'new-a', expires_in: 3600 }), { status: 200 }));
   const { result } = renderHook(useSession, { wrapper });
   await act(async () => {});
-  await act(() => result.current.signInSaved(home, a.tokens.user.uuid));
+  expect(await act(() => result.current.signInSaved(home, a.tokens.user.uuid))).toBe(true); // L-9
   const next = { ...a, tokens: { ...a.tokens, accessToken: 'new-a', expiresAt: now + 3600 }, signedInAt: expect.any(Number) };
   expect(result.current.session).toEqual(next);
   expect(loadSession()).toEqual(next);
@@ -591,6 +591,80 @@ test('signInSaved keeps a cashier the store refused', async () => {
   expect(result.current.session).toBeNull();
   expect(loadSession()).toBeNull();
   expect(loadCashiers()[home]).toEqual([due]);
+});
+
+const bOther: Session = { site: { ...site, home: 'https://other.example' }, tokens: { ...b.tokens, expiresAt: now + 300 } };
+
+// The sign-in page: nobody is signed in; `b`, `c` and `a` are saved at `home`, `bOther` at a second store.
+async function waitingSignIns() {
+  const till = await waitingSwitches();
+  act(() => till.result.current.signOut());
+  saveCashiers({ ...loadCashiers(), [bOther.site.home]: [bOther] });
+  const ask = (cashier: Session) => till.result.current.signInSaved(cashier.site.home, cashier.tokens.user.uuid);
+  return { ...till, ask };
+}
+
+test.each([['L-1: the same store', c], ['L-3: another store', bOther]])('of two Open POS presses the later one stays signed in when the earlier answers last, %s', async (_name, later) => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const answers = [ask(b), ask(later)];
+  await act(async () => { renewals[1](); await answers[1]; });
+  const before = state();
+  expect(before.session).toMatchObject({ site: later.site, tokens: { user: later.tokens.user } });
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  expect(await Promise.all(answers)).toEqual([false, true]);
+});
+
+test('L-2: of two Open POS presses the earlier one signs nobody in when it answers first', async () => {
+  const { result, renewals, state, ask } = await waitingSignIns();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  await act(async () => { renewals[1](); await answers[1]; });
+  expect(result.current.session!.tokens.user).toEqual(c.tokens.user);
+  expect(loadSession()).toEqual(result.current.session);
+  expect(await Promise.all(answers)).toEqual([false, true]);
+});
+
+test.each<{ name: string; meanwhile(current: ReturnType<typeof useSession>): void; left?: Session[] }>([
+  { name: 'L-4: the cashier was removed', meanwhile: current => current.removeSaved(home, b.tokens.user.uuid), left: [c, a] },
+  { name: 'L-5: the store was removed', meanwhile: current => current.removeSavedSite(home) },
+  { name: 'L-6: signed out', meanwhile: current => current.signOut(), left: [b, c, a] },
+])('Open POS does nothing when its renewal answers after $name', async ({ meanwhile, left }) => {
+  const { result, renewals, state, ask } = await waitingSignIns();
+  const answer = ask(b);
+  act(() => meanwhile(result.current));
+  const before = state();
+  const sites = result.current.savedSites;
+  expect(before.session).toBeNull();
+  expect(before.roster[home]?.map(entry => entry.tokens.user)).toEqual(left?.map(entry => entry.tokens.user));
+  await act(async () => { renewals[0](); await answer; });
+  expect(state()).toEqual(before);
+  expect(result.current.savedSites).toEqual(sites);
+  expect(await answer).toBe(false);
+});
+
+test('L-7: the earlier Open POS stays dropped when the later one fails', async () => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const before = state();
+  expect(before.session).toBeNull();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[1](500); await expect(answers[1]).rejects.toThrow('refresh failed: 500'); });
+  await act(async () => { renewals[0](); await answers[0]; });
+  expect(state()).toEqual(before);
+  expect(await answers[0]).toBe(false);
+});
+
+test('L-8: an overtaken Open POS that the store refuses still says so, and the later cashier stays', async () => {
+  const { renewals, state, ask } = await waitingSignIns();
+  const answers = [ask(b), ask(c)];
+  await act(async () => { renewals[1](); await answers[1]; });
+  const before = state();
+  expect(before.session!.tokens.user).toEqual(c.tokens.user);
+  await act(async () => { renewals[0](401); await expect(answers[0]).rejects.toBeInstanceOf(SessionExpiredError); });
+  expect(state()).toEqual(before);
 });
 
 test('signInSaved rejects an unknown cashier', async () => {

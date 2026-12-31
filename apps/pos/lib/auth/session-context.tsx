@@ -20,8 +20,8 @@ interface SessionContextValue {
   cashiers: Session[];
   /** The saved stores and their saved cashiers (the active cashier is not among them). */
   savedSites: SavedSite[];
-  /** Signs in a saved cashier of store `home` from their stored sign-in, refreshing it first. */
-  signInSaved(home: string, uuid: string): Promise<void>;
+  /** Signs in a saved cashier of store `home` from their stored sign-in, refreshing it first. Resolves true when it did, false when it did nothing. */
+  signInSaved(home: string, uuid: string): Promise<boolean>;
   /** Starts a plain sign-in at a saved store, skipping discovery: Add another user and Re-authenticate on Connect. */
   startSignInAt(site: StoreSite): void;
   /** Forgets one saved cashier of store `home`. */
@@ -50,7 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   const [roster, setRoster] = useState<Roster>({});
   const [ready, setReady] = useState(false);
   const current = useRef<Session | null>(null);
-  // Counts every ask to leave the till (a switch, adding a cashier, signing in again, signing out): only the latest ask may still happen.
+  // Counts every ask to leave the till (a switch, signing in a saved cashier, adding a cashier, signing in again, signing out): only the latest ask may still happen.
   // The till's refusal answers every ask, an overtaken one too: the later ask may end without an answer.
   const leaveAsked = useRef(0);
   // Another tab has the till, and with it the stored session: whatever was still waiting here writes nothing.
@@ -222,11 +222,15 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     setRoster(updated);
   }
 
-  async function signInSaved(home: string, uuid: string): Promise<void> {
-    const target = (loadCashiers()[home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
+  async function signInSaved(home: string, uuid: string): Promise<boolean> {
+    const saved = () => (loadCashiers()[home] ?? []).find(entry => entry.tokens.user.uuid === uuid);
+    const target = saved();
     if (!target) throw new Error('No such cashier');
+    const asked = ++leaveAsked.current;
+    // A failed renewal rejects even when overtaken: the page shows it beside its own store, while that store is open.
     const next = { ...(await refreshSession(target)), signedInAt: Date.now() };
-    if (gone.current) return;
+    // Overtaken by a later ask, or the cashier or their store was removed meanwhile (#757).
+    if (gone.current || asked !== leaveAsked.current || !saved()) return false;
     const previous = current.current;
     saveSession(next);
     updateSession(next);
@@ -234,6 +238,7 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
     if (previous && previous.site.home !== home) updated = rosterAfterSignOut(updated, previous);
     saveCashiers(updated);
     setRoster(updated);
+    return true;
   }
 
   function removeSaved(home: string, uuid: string): void {
