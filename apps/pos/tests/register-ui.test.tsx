@@ -7,6 +7,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { RegisterControls } from '../components/register-controls';
 import { SaleScreen } from '../components/sale-screen';
 import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
@@ -300,6 +301,62 @@ test('open, pay out, sell, count and close, then reuse the counted float', async
   await waitFor(() => expect(screen.queryByTestId('closure-sheet')).toBeNull());
   expect(screen.getByTestId('open-register-card')).not.toBeNull();
   expect((screen.getByTestId('open-register-amount') as HTMLInputElement).value).toBe('83.00');
+}, 20_000);
+
+/** RegisterControls by itself: SaleScreen always controls the panel. */
+async function setupControls(panel: { panelOpen?: boolean; onPanelOpenChange?: (open: boolean) => void } = {}) {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  let register!: ReturnType<typeof useRegister>;
+  function Probe() { register = useRegister(); return null; }
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => ({ send: vi.fn() })} storage={getRxStorageMemory()}>
+        <RegisterProvider>
+          <Probe />
+          <RegisterControls currency="USD" storeName={stores[0].name} cartEmpty {...panel}>{null}</RegisterControls>
+          <PortalHost />
+        </RegisterProvider>
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await screen.findByTestId('open-register-card');
+  return { get register() { return register; } };
+}
+
+/** Opens and closes the till once, and leaves its closure sheet: the opening card is back with its last closure. */
+async function closeOnce(app: Awaited<ReturnType<typeof setupControls>>) {
+  fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('open-register-button'));
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  await act(async () => { await app.register.actions.startCounting(); });
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.click(screen.getByTestId('count-close'));
+  fireEvent.click(await screen.findByTestId('closure-done'));
+  await waitFor(() => expect(screen.queryByTestId('closure-sheet')).toBeNull());
+  const row = await screen.findByTestId('open-register-last-closure');
+  await act(async () => {});
+  return row;
+}
+
+test('the last closure on the opening card opens the register panel, which shows it', async () => {
+  const row = await closeOnce(await setupControls());
+  expect(row.getAttribute('role')).toBe('button');
+  expect(screen.queryByTestId('register-panel')).toBeNull();
+  fireEvent.click(row);
+  expect(within(await screen.findByTestId('register-panel')).getByTestId('register-panel-last-closure').textContent).toContain('Closure 1');
+}, 20_000);
+
+test('a press on the last closure asks a parent that controls the panel to open it', async () => {
+  const onPanelOpenChange = vi.fn();
+  const row = await closeOnce(await setupControls({ panelOpen: false, onPanelOpenChange }));
+  onPanelOpenChange.mockClear();
+  fireEvent.click(row);
+  expect(onPanelOpenChange.mock.calls).toEqual([[true]]);
+}, 20_000);
+
+test('a register that was never closed has no last closure on its opening card', async () => {
+  await setupControls();
+  expect(screen.queryByTestId('open-register-last-closure')).toBeNull();
 }, 20_000);
 
 const pressKeys = (pad: string, keys: string) => {
