@@ -112,6 +112,9 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       await voidTenders([payment], reason, true);
       return stayRef.current === stay;
     }
+    // Asked again: the answer may have changed while an earlier payment was paid out.
+    const refusal = legRefusal(sale, payment);
+    if (refusal) { setVoidError(`The payment was kept: ${refusal}`); return false; }
     if (!(await voidTenders([payment], reason)) || stayRef.current !== stay) return false;
     if (!takeOff(payment)) { setVoidError(VOID_RECORDED_KEPT); return false; }
     return true;

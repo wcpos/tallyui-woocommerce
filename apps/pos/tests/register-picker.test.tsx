@@ -2371,3 +2371,19 @@ test.each<[string, () => Promise<StoreClock | undefined>]>([['no time', async ()
     expect([storeClock.mock.calls.length, (await openedSessions(app)).length]).toEqual([1, 1]);
     expect(screen.queryByText('Open anyway')).toBeNull();
   }, 20_000);
+
+test("the register's actions know this till's own cash", async () => {
+  const app = start(lists(FRONT));
+  await boundTo(app, FRONT.id);
+  await openWithFloat(app);
+  const cash = { paymentId: crypto.randomUUID(), takenAt: new Date().toISOString() };
+  const asked = (noSessionRegisterId: string) => app.register.actions.noSessionCash({ ...cash, noSessionRegisterId });
+  const returned = (noSessionRegisterId: string) =>
+    app.register.actions.returnEarlierCash({ ...cash, saleId: crypto.randomUUID(), noSessionRegisterId, amountMinor: 400, reason: 'Cash given back' });
+  const answers: string[] = [];
+  await act(async () => {
+    for (const id of [REGISTER_ID, BACK.id]) answers.push(await asked(id), await returned(id));
+  });
+  expect(answers).toEqual(['not_named', 'same_session', 'other_register', 'other_register']);
+  expect(await app.collections.cash_movements.find().exec()).toEqual([]);
+}, 20_000);

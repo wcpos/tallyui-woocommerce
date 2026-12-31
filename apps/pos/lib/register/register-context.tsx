@@ -307,8 +307,13 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   };
   const startCounting: typeof hookResult.actions.startCounting = () => hookResult.actions.startCounting().catch(rethrow);
   const closeSession: typeof hookResult.actions.closeSession = input => hookResult.actions.closeSession(input).catch(rethrow);
+  // Sales carry the till id, the drawer the bound register's: cash this till took with no session is the bound register's own.
+  const ownCash = <T extends { noSessionRegisterId?: string }>(input: T): T =>
+    boundRegisterId && input.noSessionRegisterId === REGISTER_ID ? { ...input, noSessionRegisterId: boundRegisterId } : input;
+  const noSessionCash: typeof hookResult.actions.noSessionCash = input => hookResult.actions.noSessionCash(ownCash(input));
+  const returnEarlierCash: typeof hookResult.actions.returnEarlierCash = input => hookResult.actions.returnEarlierCash(ownCash(input));
   return <RegisterContext.Provider value={{
-    ...hookResult, actions: { ...hookResult.actions, openSession, startCounting, closeSession }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
+    ...hookResult, actions: { ...hookResult.actions, openSession, startCounting, closeSession, noSessionCash, returnEarlierCash }, enabled, boundRegisterId, registerName, bindLiveSale, setTenderInProgress, setting, setSetting,
     registers, registerList, unbound, pickRegister, chooseAnotherRegister, switchRegister, retryRegisters, refreshRegisters, deviceRegisterId: own?.id ?? null,
     configuredFloatMinor: boundRegister?.defaultFloatMinor ?? null,
   }}>{children}</RegisterContext.Provider>;
