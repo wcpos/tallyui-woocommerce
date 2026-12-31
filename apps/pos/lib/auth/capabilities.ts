@@ -5,9 +5,10 @@ import type { Session } from './session';
 // plugin, which has none to grant.
 // `reports`: true when the plugin is known to have the reports permission (WCPOS 2.0.0 or later); absent otherwise.
 // `failure`: why the list could not be read; absent for any other status and an unreadable answer.
+// `unreported`: the plugin answers but reports no permissions, so asking again is pointless.
 export type CashierCapabilities =
   | { known: true; granted: readonly string[]; registry?: boolean; reports?: boolean }
-  | { known: false; reason: string; failure?: 'offline' | 'expired' | 'refused'; registry?: boolean; reports?: boolean };
+  | { known: false; reason: string; failure?: 'offline' | 'expired' | 'refused'; unreported?: true; registry?: boolean; reports?: boolean };
 
 export interface UserCapabilities {
   canEditProducts: boolean;
@@ -64,6 +65,7 @@ export async function fetchCashierCapabilities(
     if (body === null || typeof body !== 'object') return { known: false, reason: unreadable };
     if (body.capabilities === undefined) return {
       known: false, reason: "This store's WCPOS plugin does not report your permissions. Update the plugin to unlock this.",
+      unreported: true,
     };
     if (!Array.isArray(body.capabilities)) return { known: false, reason: unreadable };
     const granted = [...new Set((body.capabilities as unknown[]).filter((c: unknown): c is string => typeof c === 'string' && c.length > 0))];
