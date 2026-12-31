@@ -12,6 +12,7 @@ const macrotask = () => new Promise(resolve => setTimeout(resolve, 0));
 let count = 0;
 // The turns live as long as the page, so each test has a name of its own.
 const newName = () => `a${++count}`;
+const GAVE_UP = new Error("The till's earlier data is still being closed. Reload this page.");
 
 test('O-1: a second open of a name waits until the first has closed', async () => {
   const name = newName();
@@ -48,17 +49,36 @@ test('O-3: another name does not wait', async () => {
   expect((await openInTurn(newName(), two.open)).db).toBe(two.db);
 });
 
-test('O-4: the wait ends after 20 seconds', async () => {
+test('O-4: the wait ends after 20 seconds, without opening', async () => {
   vi.useFakeTimers();
   expect(OPEN_WAIT_LIMIT_MS).toBe(20_000);
   const name = newName();
-  const two = fake();
-  await openInTurn(name, fake().open);
+  const [two, three] = [fake(), fake()];
+  const settled = vi.fn();
+  const first = await openInTurn(name, fake().open);
   const second = openInTurn(name, two.open);
+  second.then(settled, settled);
   await vi.advanceTimersByTimeAsync(19_999);
-  expect(two.open).not.toHaveBeenCalled();
+  expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(two.open).toHaveBeenCalledTimes(1);
+  await expect(second).rejects.toEqual(GAVE_UP);
+  expect(two.open).not.toHaveBeenCalled();
+  await first.close();
+  expect((await openInTurn(name, three.open)).db).toBe(three.db);
+});
+
+test('G-1 (#779): without a limit it waits as long as it takes', async () => {
+  vi.useFakeTimers();
+  const name = newName();
+  const two = fake();
+  const settled = vi.fn();
+  const first = await openInTurn(name, fake().open);
+  const second = openInTurn(name, two.open, null);
+  second.then(settled, settled);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(settled).not.toHaveBeenCalled();
+  await first.close();
   expect((await second).db).toBe(two.db);
 });
 
@@ -100,4 +120,36 @@ test('O-8: a second close returns the first one and closes nothing again', async
   expect(close()).toBe(closing);
   await closing;
   expect(one.db.close).toHaveBeenCalledTimes(1);
+});
+
+/** One stays open, two waits 20 seconds and gives up, three comes after that. */
+async function openTimedOutAndThird() {
+  vi.useFakeTimers();
+  const name = newName();
+  const [two, three] = [fake(), fake()];
+  const first = await openInTurn(name, fake().open);
+  const second = openInTurn(name, two.open);
+  second.catch(() => {});
+  await vi.advanceTimersByTimeAsync(20_000);
+  await expect(second).rejects.toEqual(GAVE_UP);
+  expect(two.open).not.toHaveBeenCalled();
+  const third = openInTurn(name, three.open);
+  third.catch(() => {});
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(three.open).not.toHaveBeenCalled();
+  return { first, three, third };
+}
+
+test('L-5 (#779): after a caller whose wait ran out, the next one still waits for the open database', async () => {
+  const { first, three, third } = await openTimedOutAndThird();
+  await first.close();
+  expect((await third).db).toBe(three.db);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('L-5 (#779): that wait ends after 20 seconds too', async () => {
+  const { three, third } = await openTimedOutAndThird();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(third).rejects.toEqual(GAVE_UP);
+  expect(three.open).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createRxDatabase, type RxJsonSchema, type RxStorage, type RxStorageInstanceCreationParams } from 'rxdb';
 import { addRxPlugin } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
@@ -13,6 +13,8 @@ import schemaV11 from './fixtures/pos-orders-schema-v11.json';
 
 // Upgrade tests build an old-schema store before openOrderStore runs, so they register the plugin themselves rather than relying on test order.
 addRxPlugin(RxDBMigrationSchemaPlugin);
+
+afterEach(() => vi.useRealTimers());
 
 const session: Session = {
   site: { name: 'Store', home: 'hello', wpApiUrl: '', wcposApiUrl: '', authUrl: '' },
@@ -125,6 +127,23 @@ test('opens another name independently', async () => {
   } finally {
     await first.close();
   }
+});
+
+test('R5 (#779): an opening waits longer than 20 seconds for the earlier store, then opens', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const first = await openOrderStore(name, storage);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const settled = vi.fn();
+  const opening = openOrderStore(name, storage);
+  opening.then(settled, settled);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(settled).not.toHaveBeenCalled();
+  vi.useRealTimers();
+  await first.close();
+  const second = await opening;
+  expect(second.orders.database.closed).toBe(false);
+  await second.close();
 });
 
 test('closes after a collection fails', async () => {

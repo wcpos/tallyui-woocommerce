@@ -7,6 +7,7 @@ import type { PosOrder } from '@tallyui/pos';
 import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
 import { databaseName } from '../catalogue/start-catalogue';
+import { openInTurn } from '../open-in-turn';
 import { REGISTER_ID } from '../register/register-id';
 import { guardTenderVoids } from './tender-voids';
 import { applyTenderVoids } from './voided-drafts';
@@ -15,10 +16,6 @@ export function ordersDatabaseName(session: Session): string {
   return databaseName(session).replace('tallywoo_', 'tallywoo_orders_');
 }
 
-// RxDB refuses a second open of the same name until close finishes (DB8).
-// Browser Forward mounts the new provider while the old provider is still closing.
-const closedByName = new Map<string, Promise<void>>();
-
 const healthByOrders = new WeakMap<object, Observable<StorageHealth>>();
 
 /** The storage health of the database `orders` is in; undefined for a storage without a watch (native), as `getStorageHealth` for the catalogue. */
@@ -26,13 +23,7 @@ export function getOrdersHealth(orders: object | null | undefined): Observable<S
   return orders ? healthByOrders.get(orders) : undefined;
 }
 
-export async function openOrderStore(
-  name: string, storage?: RxStorage<any, any>,
-): Promise<{ orders: RxCollection<PosOrder>; close(): Promise<void> }> {
-  const previous = closedByName.get(name);
-  let release!: () => void;
-  closedByName.set(name, new Promise<void>(resolve => { release = resolve; }));
-  if (previous) await previous;
+async function openNow(name: string, storage?: RxStorage<any, any>) {
   let db;
   try {
     const plain = storage ?? appStorage();
@@ -51,12 +42,18 @@ export async function openOrderStore(
     guardTenderVoids(db.tender_voids);
     await ensureRegister(db.register_sessions, REGISTER_ID);
     await applyTenderVoids(db.drafts, db.tender_voids, orders, db.collections);
-    return { orders, close: trackOpen(async () => {
-      try { await orders.database.close(); } finally { release(); }
-    }) };
+    return { orders, close: () => orders.database.close() };
   } catch (error) {
     try { await db?.close(); } catch {}
-    release();
     throw error;
   }
+}
+
+// In turn: Browser Forward mounts the new provider while the old provider is still closing.
+export async function openOrderStore(
+  name: string, storage?: RxStorage<any, any>,
+): Promise<{ orders: RxCollection<PosOrder>; close(): Promise<void> }> {
+  // No limit: outbox-context.tsx tells the cashier after 20 seconds, and a late close still makes the till ready.
+  const { db, close } = await openInTurn(name, () => openNow(name, storage), null);
+  return { orders: db.orders, close: trackOpen(close) };
 }
