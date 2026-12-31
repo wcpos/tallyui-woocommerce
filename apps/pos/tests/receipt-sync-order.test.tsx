@@ -180,9 +180,10 @@ test('a resend refused over the total explains how to correct the order in the f
   fireEvent.click(await screen.findByTestId(BUTTON));
   await vi.waitFor(() => expect(getToasts()).toContainEqual(expect.objectContaining({
     type: 'error', title: 'Failed to save order',
-    description: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then send this sale again.',
+    description: 'Order #85 comes to $13.20 in WooCommerce, but this till charged $12.00, so the store refused this sale. Correct the order in WooCommerce until it comes to $12.00, but do not mark it paid or change its status, then press Save to store.',
     duration: 10_000,
   })));
+  expect(screen.getByTestId('receipt-store-line').textContent).toBe('Not confirmed by the store · order #85');
 }, 20_000);
 
 test('the Orders receipt of a refused sale offers Save to store, and resending it clears the line with the receipt still open', async () => {
@@ -273,6 +274,16 @@ test('the store refuses the sale over the total: the receipt says so, until the 
   fireEvent.click(screen.getByTestId(BUTTON));
   await vi.waitFor(() => expect(screen.queryByTestId(TOTALS)).toBeNull());
   expect(screen.getByTestId('receipt-store-line').textContent).toBe(AWAITING);
+}, 20_000);
+
+test('a sale refused over the total names Save to store, which is there, on its own receipt and on its Orders row', async () => {
+  await sellEspresso(vi.fn<Send>(async batch => ({ kind: 'results', results: batch.map(envelope => rejected(envelope, 'invalid_payload', 'No.',
+    { storeCode: 'total_mismatch', orderId: '305', displayId: '305', tillMinor: 1200, serverMinor: 1210 })) })), 4);
+  expect((await screen.findByTestId(`${TOTALS}-text`)).textContent).toMatch(/, then press Save to store\.$/);
+  expect(screen.getByTestId(BUTTON).textContent).toBe('Save to store');
+  await openOrdersReceipt();
+  expect((await screen.findByTestId(`${TOTALS}-text`)).textContent).toMatch(/, then press Save to store\.$/);
+  expect(screen.getByTestId(BUTTON).textContent).toBe('Save to store');
 }, 20_000);
 
 // The till's changed sale is stored; the store's list then brings order 305, and its receipt opens from that row.
