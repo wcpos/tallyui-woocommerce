@@ -524,11 +524,19 @@ test('where the store does not sort by date, the Date Created head reads descend
   expect(headSorts()).toEqual([['Order Number', null], ['Date Created', 'descending'], ['Total', null], ['', null]]);
 });
 
+test('where the store sorts by every field but date, the Date Created head reads descending and is no button', () => {
+  render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key }) => key !== 'date')} onSort={vi.fn()} onOpen={vi.fn()}
+    now={() => now} visible={['number', 'date_created_gmt', 'cashier', 'total']} />);
+  expect(headSorts()).toEqual([['Order Number', 'none'], ['Date Created', 'descending'], ['Cashier', null], ['Total', 'none'], ['', null]]);
+  expect(pressable()).toEqual(['number', 'total']);
+});
+
 test.each(['asc', 'desc'])('a head with only one direction stays plain (%s)', only => {
   render(<OrdersTable local={[]} store={[storeOrder]} sorts={sorts.filter(({ key, direction }) => key !== 'total' || direction === only)}
     onSort={vi.fn()} onOpen={vi.fn()} now={() => now} />);
   expect(pressable()).toEqual(['status', 'number', 'customer_id', 'date_created_gmt', 'payment_method']);
   expect(screen.getByTestId('orders-head-total').textContent).toBe('Total');
+  expect(screen.getByTestId('orders-head-total').getAttribute('aria-sort')).toBeNull();
 });
 
 test("`last` sales stand after the store's rows, `local` ones before them, and no count is below its rows", () => {

@@ -434,6 +434,26 @@ test('Q-1: a picked quick discount goes with the discount permission', async () 
   expect(total().getByText('$3.00')).not.toBeNull();
 }, 20_000);
 
+test("Q-1 on a phone: the line's open price form goes with the discount permission", async () => {
+  windowWidth(390);
+  const till = await renderTill(EVERYTHING);
+  openCartTab();
+  const openForm = () => {
+    openLineQuantity('Espresso');
+    fireEvent.click(screen.getByTestId('quantity-popover-action-price'));
+    return within(screen.getByTestId('price-form'));
+  };
+  const form = openForm();
+  fireEvent.click(form.getByTestId('price-discount-10'));
+  expect(form.getByTestId('price-discount-10').getAttribute('aria-pressed')).toBe('true');
+  const apply = form.getByRole('button', { name: 'Apply' });
+  till.as(without('discounts'));
+  expect(screen.queryByTestId('price-form')).toBeNull();
+  fireEvent.click(apply);
+  expect(total().getByText('$3.00')).not.toBeNull();
+  expect(openForm().queryAllByTestId(/^price-discount-/)).toHaveLength(0);
+}, 20_000);
+
 test('Q-2: a picked quick discount stays when another permission goes', async () => {
   const till = await renderTill(EVERYTHING);
   pickTenPercent();
