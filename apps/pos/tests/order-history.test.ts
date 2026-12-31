@@ -41,6 +41,16 @@ test('orderHistorySource get reads one order through getOrders and is absent wit
   expect(orderHistorySource({ ...createWooCommerceConnector(), getOrders: undefined }, () => context)!.get).toBeUndefined();
 });
 
+test('getMany asks getOrders once for all the ids with the present context, and is absent without it', async () => {
+  const getOrders = vi.fn<NonNullable<TallyConnector['getOrders']>>(async () => [order]);
+  let present = context;
+  const source = orderHistorySource({ ...createWooCommerceConnector(), getOrders }, () => present)!;
+  present = { ...context, headers: { Authorization: 'Bearer renewed' } };
+  expect(await source.getMany!(['901', '902'])).toEqual([order]);
+  expect(getOrders).toHaveBeenCalledExactlyOnceWith(present, ['901', '902']);
+  expect(orderHistorySource({ ...createWooCommerceConnector(), getOrders: undefined }, () => context)!.getMany).toBeUndefined();
+});
+
 test('buyer reads the edit snapshot with the current context and is absent without orderEdit', async () => {
   const connector = createWooCommerceConnector();
   const snapshot = { billingAddress: { firstName: 'Tess' } };

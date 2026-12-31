@@ -59,6 +59,7 @@ import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { backorderToast, entryStockDocs, evaluateStock, existingCartQuantity, lineStockDocs, stockGuardToast, stockNotLoadedToast } from '../lib/stock/stock-guard';
 import { stockStopText, unmetStock } from '../lib/stock/conditions';
 import { holdTill } from '../lib/till-hold';
+import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 import { toast } from '../lib/toast/toast';
 import { showAddedToCartToast } from '../lib/toast/added-to-cart-toast';
 import { sayAboutCashier, sayAtTill, unsayAtTill } from '../lib/toast/till-message';
@@ -287,7 +288,10 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
-  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore });
+  const { catalogue } = useCatalogue();
+  // Asked at every press that takes money, finishes or voids a sale (#1006).
+  const storage = useStorageStop(catalogue?.db);
+  const startTender = useTenderStart(sale, { register, say: sayAtTill, unsay: unsayAtTill, orderStore, storageRefuses: storage.refuses });
   const paymentCounts = hasPayment(sale.order);
   // Stock cannot be checked: the products are not read yet, or their download has not ended and none, or not a line's, is stored.
   const stockWaiting = props.storeSettings.preventOverselling === true && (props.productsLoaded === false || unmet.some(u => u.fix === 'wait')) && !paymentCounts;
@@ -325,7 +329,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
-  const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt });
+  const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt, storageRefuses: storage.refuses });
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
     hold, onSwitchCashier: props.onSwitchCashier, onAddCashier: props.onAddCashier, onSignOut: props.onSignOut,
@@ -346,7 +350,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cartChords = chords && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
   const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
-  const storeCountry = useCatalogue().catalogue?.store?.address?.country;
+  const storeCountry = catalogue?.store?.address?.country;
   const stripIds = stripCartIds(parked, sale.order, currentOpenedAt);
   // A finished sale still has its lines, on the receipt or when another order finished it, and it is not open.
   const openCarts = sale.stage.kind === 'cart' && !sale.finishedElsewhere ? stripIds.length : parked.length;
@@ -526,7 +530,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // WCPOS v2's two-pane checkout: wide, the tender takes the products column and the cart column keeps the ledger.
   const checkoutColumn = <CheckoutColumn sale={sale} outbox={outbox.enabled} multi={props.multiplePayments === true}
     wide={split} cancel={tenderCancel} offlineLegs={offlineLegs} singleSave={singleSave} scanEnds={scanEnds} singleMethods={singleMethods} tender={splitTender}
-    stockStop={stockStopText(unmet)}
+    stockStop={stockStopText(unmet)} storage={storage}
     methodsReady={splitMethodsReady} problem={splitMethods.problem}
     reading={tillMethods.reading} retry={tillMethods.retry} />;
   const syncLine = outbox.enabled && syncLineShown(outbox.state) ? <View testID="sync-status">
@@ -639,7 +643,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           <ReceiptNotSent order={receiptOrder} />
           </ReceiptPrintSheet>
           </ReceiptZoom>
-          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
+          {outbox.enabled ? <ReceiptSyncOrder posOrder={receiptOrder} storageRefuses={() => storage.refuses(SENDING_A_SALE)} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} /> : null}
           {mailer && receiptEmails && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmail collection={receiptEmails}
             orderId={sale.stage.posOrder.id} defaultEmail={receiptOrder.customer?.email ?? ''}
             localOnly={!receiptOrder.serverRefs?.orderId} /> : null}

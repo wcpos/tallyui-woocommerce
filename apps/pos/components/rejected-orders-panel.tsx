@@ -11,9 +11,11 @@ import { queuedAgo } from './queued-emails-panel';
 // v2 core.json:2640 resolution_failed_hint, "reload WCPOS" as "reload the app" (the app never names itself to a cashier).
 const REQUEUE_FAILED = { type: 'error', title: 'Couldn’t queue that again.', description: 'Try again. If it keeps failing, reload the app.' } as const;
 
-export function RejectedOrdersPanel({ orders, onRequeue, now = () => new Date() }: {
+export function RejectedOrdersPanel({ orders, onRequeue, storageRefuses, now = () => new Date() }: {
   orders: RxCollection<PosOrder> | null;
   onRequeue(orderIds: string[]): Promise<number>;
+  /** True, with a toast, while the local database is stopped (`useStorageStop`). */
+  storageRefuses?: () => boolean;
   now?: () => Date;
 }): JSX.Element | null {
   const { rows, readError } = useRefusedOrdersRead(orders);
@@ -22,7 +24,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, now = () => new Date() 
   const guard = useRef(false);
 
   async function requeue(id: string) {
-    if (guard.current) return;
+    if (guard.current || storageRefuses?.()) return;
     guard.current = true;
     setBusy(true);
     try {

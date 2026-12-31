@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, usePathname, useRouter } from 'expo-router';
 import type { SyncContext } from '@tallyui/core';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
 import { OrdersScreen } from '../components/orders-screen';
@@ -14,7 +14,7 @@ import { orderHistorySource } from '../lib/orders/order-history';
 import { receiptMailer } from '../lib/receipts/receipt-mailer';
 import { useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { customerSource } from '../lib/customers/customer-source';
-import { useStorageDegraded } from '../lib/storage-health';
+import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 
 // As on the till, a screen render error leaves the navigation rail usable.
 export { RouteErrorScreen as ErrorBoundary } from '../components/route-error-screen';
@@ -23,9 +23,11 @@ export default function Orders() {
   const { session, cashiers, ready } = useSession();
   const { catalogue, cashier, error } = useCatalogue();
   const router = useRouter();
+  // The web stack keeps Orders mounted under a pushed screen: it reads its rows again only while it shows.
+  const shown = usePathname() === '/orders';
   const connector = catalogue?.connector;
   const context = useRequestContext(connector, session);
-  const storageDegraded = useStorageDegraded(catalogue?.db);
+  const storage = useStorageStop(catalogue?.db);
   const siteUrl = session?.site.wcposApiUrl;
   const userId = session?.tokens.user.id;
   // One object for a cashier at a site, its token read at each request: a renewed token must not start the edit form
@@ -47,10 +49,11 @@ export default function Orders() {
     <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />
     </>
   );
-  return <><SessionHoldBanner /><OrdersScreen onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
+  return <><SessionHoldBanner /><OrdersScreen shown={shown} onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
+    storageRefuses={() => storage.refuses(SENDING_A_SALE)}
     orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(cashier ?? catalogue.cashier).canReopenSales
-      ? { connector, context: editContext, customers, storageDegraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}
+      ? { connector, context: editContext, customers, storageDegraded: storage.degraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}

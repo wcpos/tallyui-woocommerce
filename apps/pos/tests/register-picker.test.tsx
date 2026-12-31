@@ -54,7 +54,7 @@ beforeEach(() => {
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all' }));
 });
 
-afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); dismissToast(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type ListRegisters = () => Promise<RegisterInfo[]>;
 const lists = (...registers: RegisterInfo[]) => vi.fn<ListRegisters>(async () => registers);
@@ -1642,6 +1642,42 @@ test.each([
   expect(screen.queryByTestId('user-sheet-row-register')).toBeNull();
   expect(screen.getByTestId('user-sheet-description').textContent).toBe(storeName);
 });
+
+/** A till bound to Front Counter, opened at 10:00 on the device's clock and drawn again, from a new list, at 12:00. */
+async function openTenToNoon(...registers: RegisterInfo[]) {
+  const list = lists(...registers);
+  const app = await atFront(list);
+  const setNow = (hour: number) => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 10, hour) }); };
+  setNow(10);
+  await openWithFloat(app);
+  expect(app.register.overdue).toBe(false);
+  setNow(12);
+  list.mockResolvedValueOnce([...registers]);
+  const before = app.register.registers;
+  await act(async () => { app.register.refreshRegisters(); });
+  await waitFor(() => expect(app.register.registers).not.toBe(before));
+  return app;
+}
+
+test("the close time of another register does not make this till's overdue", async () => {
+  const app = await openTenToNoon(FRONT, { ...BACK, expectedCloseTime: '11:00' });
+  expect(app.register.registers[1]!.expectedCloseTime).toBe('11:00');
+  expect(app.register.overdue).toBe(false);
+  expect(screen.queryByTestId('register-column-overdue')).toBeNull();
+}, 20_000);
+
+test.each(['an empty', 'a filled'])('past its close time, with %s cart, the till offers Close register while the cart is empty', async cart => {
+  const app = await openTenToNoon({ ...FRONT, expectedCloseTime: '11:00' }, BACK);
+  expect(app.register.overdue).toBe(true);
+  expect(screen.queryByTestId('register-column-overdue')).not.toBeNull();
+  if (cart === 'a filled') {
+    await ringEspresso();
+    expect(screen.queryByTestId('register-column-overdue')).toBeNull();
+    return;
+  }
+  fireEvent.click(screen.getByTestId('register-column-close-overdue'));
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+}, 20_000);
 
 /** `register` as the store lists it, or as the till has it stored, with its last closure number. */
 const numbered = (register: { id: string; name: string }, lastClosureNumber: number, more: Partial<RegisterInfo> = {}): RegisterInfo =>
