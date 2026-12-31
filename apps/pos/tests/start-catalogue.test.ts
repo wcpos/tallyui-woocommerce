@@ -70,12 +70,15 @@ function fakeStore({ status = 200, advertised = [], site, coupons = [], productL
   });
 }
 
+/** A /site the till can read; one it cannot makes the next good answer read the permissions again (#1008). */
+const readableSite = () => Response.json({ wcpos_version: '2.1.0' });
+
 test('reads cashier capabilities with the connector authorization headers', async () => {
-  const fetchImpl = fakeStore({});
+  const fetchImpl = fakeStore({ site: readableSite });
   vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), fetchImpl: fetchImpl as unknown as typeof fetch });
   try {
-    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: true });
+    expect(catalogue.cashier).toEqual({ known: true, granted: ['create_customers'], registry: true, reports: true });
     const cashierRequests = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
     expect(cashierRequests).toHaveLength(1);
     expect(new Headers(cashierRequests[0][1]?.headers).get('Authorization')).toBe('Bearer t1');
@@ -98,7 +101,7 @@ test('a start reports each step it finishes, and a refused store info reports no
 });
 
 test('E-2: a started catalogue reads the permissions again by hand', async () => {
-  const fetchImpl = fakeStore({});
+  const fetchImpl = fakeStore({ site: readableSite });
   vi.stubGlobal('fetch', fetchImpl);
   const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
   const reads = () => fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
@@ -108,6 +111,37 @@ test('E-2: a started catalogue reads the permissions again by hand', async () =>
     expect(reads()).toHaveLength(2);
   } finally {
     await catalogue.stop();
+  }
+});
+
+test('#1008: permissions and a plugin version the start could not read are read again while the products download', async () => {
+  // Only the till's clock is the test's: a read before `up` fails again and waits 60 seconds.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const store = fakeStore({});
+  let up = false;
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const { pathname } = new URL(String(input));
+    const site = pathname.endsWith('/site');
+    if (!site && !pathname.endsWith('/cashier/2')) return store(String(input), init);
+    if (!up) return new Response(null, { status: 500 });
+    return Response.json(site ? { wcpos_version: '2.0.11' } : { id: 2, capabilities: ['view_woocommerce_pos_reports'] });
+  }));
+  try {
+    const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+    up = true;
+    try {
+      expect(catalogue.cashier).toMatchObject({ known: false, registry: true });
+      await catalogue.replication.awaitInitialReplication();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      vi.setSystemTime(Date.now() + 60_000);
+      catalogue.replication.reSync();
+      await vi.waitFor(async () => expect(await firstValueFrom(catalogue.cashier$))
+        .toStrictEqual({ known: true, granted: ['view_woocommerce_pos_reports'], registry: false, reports: true }));
+    } finally {
+      await catalogue.stop();
+    }
+  } finally {
+    vi.useRealTimers();
   }
 });
 
@@ -1173,12 +1207,13 @@ test.each(['products', 'coupons'] as const)('R18: stop() while clearAndSync(%s) 
   expect(seen).toEqual([true, false]);
 });
 
-test.each<[string, () => Response, boolean, { reports: true }?]>([
-  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false, { reports: true }],
+test.each<[string, () => Response, boolean, { registry: true; reports: true }?]>([
+  ['a products answer with a new fingerprint', () => Response.json([], { headers: { 'X-WCPOS-Permissions': '0123456789abcdef' } }), false, { registry: true, reports: true }],
   ['a refused products request', () => new Response(null, { status: 403 }), false],
   ['a read still open at stop()', () => new Response(null, { status: 403 }), true],
 ])('cashier$ (#687 rows 1, 7, 12): %s', async (_, products, stops, proved) => {
-  const store = fakeStore({});
+  // An older plugin: its /site was read, so only the answer under test starts a read.
+  const store = fakeStore({ site: () => new Response(null, { status: 404 }) });
   let answer: (() => Response) | undefined;
   let open: (() => void) | undefined;
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
@@ -1192,7 +1227,7 @@ test.each<[string, () => Response, boolean, { reports: true }?]>([
   const reads = () => fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/cashier/2'));
   const seen: unknown[] = [];
   catalogue.cashier$.subscribe(value => seen.push(value));
-  const start = { known: true, granted: ['create_customers'], registry: true };
+  const start = { known: true, granted: ['create_customers'], registry: false };
   try {
     expect(seen).toEqual([start]);
     catalogue.setAccessToken('t2');
@@ -1207,7 +1242,7 @@ test.each<[string, () => Response, boolean, { reports: true }?]>([
   }
   open?.();
   await settle();
-  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: true, ...proved }]);
+  expect(seen).toEqual(stops ? [start] : [start, { known: true, granted: ['edit_users'], registry: false, ...proved }]);
   expect(reads()).toHaveLength(2);
   expect(catalogue.cashier).toEqual(start);
 });
