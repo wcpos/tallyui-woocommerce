@@ -2716,6 +2716,30 @@ test.each([
   expect((await exportedLines())[1]).toBe(`"Cash","1","${amount}","100,0%"`);
 }, 30_000);
 
+// The Orders and Refunds tables count their rows, so only a period of over 999 shows the separator there.
+test.each([
+  ['card-products-open', 'All products1.234$3.702,00', '1.234 orders · $3.702,00'],
+  ['sales-room-orders-open', 'Counted$3.702,00', '1.234 of 1.234 counted'],
+  ['card-cashiers-open', 'Total1.234$3,00$3.702,00', '1.234 orders · $3.702,00'],
+  ['card-taxes-open', 'Total$3.702,00$0,00$3.702,00', '1.234 orders · $3.702,00'],
+  ['card-refunds-open', 'Refunded$12,34', '1.234 refunds · $12,34'],
+])("the table behind %s counts in the store's number format", async (opener, total, status) => {
+  const refunds = Array.from({ length: 1234 }, (_, index) => ({ id: `r${index}`, amountMinor: 1 }));
+  const app = await setup({ storeMoney: { currency: stores[0].currency, format: euFormat },
+    ...(opener === 'card-refunds-open' && { connector: storeConnector(async () => ({ orders: [storeOrder({ totalMinor: 1234, refunds })], hasMore: false, total: 1 })) }) });
+  if (opener !== 'card-refunds-open') {
+    await payCash();
+    await waitFor(async () => expect((await app.orders.findOne().exec())?.syncStatus).toBe('applied'));
+    const order = (await app.orders.findOne().exec())!.toMutableJSON();
+    const copies = Array.from({ length: 1233 }, () => ({ ...order, id: crypto.randomUUID(), commandId: crypto.randomUUID() }));
+    await act(async () => { expect((await app.orders.bulkInsert(copies)).error).toEqual([]); });
+    await waitFor(() => expect(text('hero-orders')).toBe('1.234'), { timeout: 10_000 });
+  }
+  fireEvent.click(await screen.findByTestId(opener));
+  await screen.findByTestId('sales-table');
+  expect([text('sales-table-total'), text('sales-table-status')]).toEqual([total, status]);
+}, 60_000);
+
 test("the printed summary counts in the store's number format", () => {
   const day = presetRange('today', new Date(), 'device');
   const { today } = salesRoom([], { now: new Date(), currency: 'USD', range: day, preset: 'today', comparison: day });
