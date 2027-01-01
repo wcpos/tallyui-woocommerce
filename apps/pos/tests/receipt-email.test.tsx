@@ -498,11 +498,15 @@ test('after a cancelled request was refused, the next address is sent and its ow
   await answer({ status: 'failed', attempts: 1, error: refusal });
   expectNextDialog();
   act(() => dismissToast());
-  await pressSend(next);
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  const other = await vi.waitFor(() => collection.findOne({ selector: { email: next, status: 'queued', attempts: 0 } }).exec(true));
+  await settle();
   expectWaiting();
-  await answer({ status: 'sent', attempts: 1, error: '' });
+  await act(async () => { await other.incrementalPatch({ status: 'sent', attempts: 1, error: '' }); });
+  await settle();
   expectClosed();
   expect(toasts()).toEqual([sentToast]);
+  expect((await request())?.toJSON()).toMatchObject({ status: 'failed', error: refusal });
 });
 
 test('offline, a request cancelled before its write landed says queued once and leaves the next dialog open', async () => {

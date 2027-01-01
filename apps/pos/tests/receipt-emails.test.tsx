@@ -170,6 +170,36 @@ test('a refused address is corrected in the open dialog and posted once more', a
   await settle();
   expect(toastTitles()).toEqual(['Email sent']);
   expect(send.mock.calls).toEqual([['115', email, undefined], ['115', 'right@example.invalid', undefined]]);
+  expect(await collection.find().exec()).toHaveLength(1);
+});
+
+test('cancelling after a refusal keeps the failed address when the next dialog sends another', async () => {
+  const error = 'The store refused the email: Invalid address';
+  render(<><ReceiptEmail collection={collection} orderId="sale" defaultEmail={email} /><PortalHost /></>);
+  await sendFromDialog();
+  const first = await vi.waitFor(() => collection.findOne('sale').exec(true));
+  await act(async () => { await first.incrementalPatch({ status: 'failed', attempts: 1, error }); });
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-email-error').textContent).toBe(error));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Email Receipt' }));
+  fireEvent.change(await vi.waitFor(() => screen.getByLabelText('Email Address')), { target: { value: second } });
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  const other = await vi.waitFor(() => collection.findOne({ selector: { email: second, status: 'queued' } }).exec(true));
+  expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email, status: 'failed', error }, { email: second }]);
+  await act(async () => { await other.incrementalPatch({ status: 'sent', attempts: 1 }); });
+  await vi.waitFor(() => expect(screen.queryByLabelText('Email Address')).toBeNull());
+  expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email, status: 'failed', error }, { email: second, status: 'sent' }]);
+});
+
+test('order 90 shows its own failed address and no refusal from order 901', async () => {
+  await collection.insert({ id: '90', email, status: 'sent', attempts: 1, queuedAt: new Date(0).toISOString() });
+  await collection.insert({ id: '901', email: second, status: 'failed', error: 'Invalid address', attempts: 1, queuedAt: new Date(1).toISOString() });
+  render(<ReceiptEmail collection={collection} orderId="90" defaultEmail={email} />);
+  await settle();
+  expect(screen.queryByTestId('receipt-email-failed-address')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await collection.insert({ id: '90~1234abcd', email, status: 'failed', error: 'Invalid order', attempts: 1, queuedAt: new Date(2).toISOString() });
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-email-failed-address').textContent).toBe(`Not sent to ${email}.`));
 });
 
 test('a store that cannot be reached closes the dialog with the queued toast after one post', async () => {
@@ -251,11 +281,59 @@ test('a second address queued during a send leaves the first result on the sendi
   ]));
 });
 
-// Guard: the plain row was already reused after a send or failure.
-test.each(['sent', 'failed'] as const)('a %s plain row is reused for a different address', async status => {
-  await (await queueReceiptEmail(collection, 'sale', email)).incrementalPatch({ status });
+test('a sent plain row is reused for a different address', async () => {
+  await (await queueReceiptEmail(collection, 'sale', email)).incrementalPatch({ status: 'sent' });
   await queueReceiptEmail(collection, 'sale', second);
   expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email: second, status: 'queued' }]);
+});
+
+test('a failed plain row stays unchanged when another address is queued', async () => {
+  const first = await queueReceiptEmail(collection, 'sale', email);
+  const before = (await first.incrementalPatch({ status: 'failed', attempts: 1, error: 'Invalid address' })).toJSON();
+  await queueReceiptEmail(collection, 'sale', second);
+  expect((await request())?.toJSON()).toEqual(before);
+  expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale' }, { id: expect.stringMatching(/^sale~[0-9a-f]{8}$/), email: second, status: 'queued' },
+  ]);
+});
+
+test('a correction leaves a request that was retried meanwhile alone', async () => {
+  const first = await queueReceiptEmail(collection, 'sale', email);
+  await first.incrementalPatch({ status: 'failed', error: 'Invalid address' });
+  const retried = await queueReceiptEmail(collection, 'sale', email);
+  await queueReceiptEmail(collection, 'sale', second, undefined, { replaces: first.id });
+  expect((await request())?.toJSON()).toEqual(retried.toJSON());
+  expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale' }, { id: expect.stringMatching(/^sale~[0-9a-f]{8}$/), email: second, status: 'queued' },
+  ]);
+});
+
+test('a correction replaces the failed copy even when the plain row was sent', async () => {
+  const first = await queueReceiptEmail(collection, 'sale', email);
+  const copy = await queueReceiptEmail(collection, 'sale', second);
+  const before = (await first.incrementalPatch({ status: 'sent' })).toJSON();
+  await copy.incrementalPatch({ status: 'failed', attempts: 1, error: 'Invalid address' });
+  await queueReceiptEmail(collection, 'sale', 'right@example.invalid', undefined, { replaces: copy.id });
+  expect((await request())?.toJSON()).toEqual(before);
+  expect(copy.getLatest()).toMatchObject({ email: 'right@example.invalid', status: 'queued', attempts: 0 });
+});
+
+test('a correction for order 90 cannot replace a failed row of order 901', async () => {
+  const longer = await queueReceiptEmail(collection, '901', email);
+  const before = (await longer.incrementalPatch({ status: 'failed', error: 'Invalid address' })).toJSON();
+  await (await queueReceiptEmail(collection, '90', email)).incrementalPatch({ status: 'failed', error: 'Invalid order' });
+  const queued = await queueReceiptEmail(collection, '90', second, undefined, { replaces: '901' });
+  expect((await collection.findOne('901').exec())?.toJSON()).toEqual(before);
+  expect(queued.id).toMatch(/^90~[0-9a-f]{8}$/);
+});
+
+test('a failed read writes nothing and the next request for the same order reads again', async () => {
+  const query = vi.spyOn(collection.storageInstance, 'query').mockRejectedValueOnce(new Error('disk'));
+  await expect(queueReceiptEmail(collection, 'sale', email)).rejects.toThrow('disk');
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(await request()).toBeNull();
+  await expect(queueReceiptEmail(collection, 'sale', email)).resolves.toMatchObject({ id: 'sale', email });
+  expect((await request())?.toJSON()).toMatchObject({ email, status: 'queued', attempts: 0 });
 });
 
 test('requeueing either waiting address updates its own row and billing switch', async () => {
@@ -289,12 +367,12 @@ test('order 90 never takes an address from order 901', async () => {
   expect((await collection.findOne('90').exec())?.email).toBe(second);
 });
 
-test('upserts a trimmed request on a failed row and clears error and sentAt', async () => {
+test('a correction upserts a trimmed request on the named failed plain row and clears error and sentAt', async () => {
   await collection.insert({ id: 'sale', email, status: 'failed', queuedAt: '2026-01-01T00:00:00.000Z',
     attempts: 3, nextAttemptAt: '2026-01-01T00:02:00.000Z', lastAttemptAt: '2026-01-01T00:01:00.000Z',
     sentAt: '2026-01-01T00:01:00.000Z', error: 'Previous error' });
   const now = new Date('2026-02-01T00:00:00.000Z');
-  await queueReceiptEmail(collection, 'sale', ' a@b.co ', now);
+  await queueReceiptEmail(collection, 'sale', ' a@b.co ', now, { replaces: 'sale' });
   expect((await request())?.toJSON()).toEqual({ id: 'sale', email: 'a@b.co', status: 'queued', queuedAt: now.toISOString(), attempts: 0, saveToBilling: false });
   expect(await collection.find().exec()).toHaveLength(1);
 });
