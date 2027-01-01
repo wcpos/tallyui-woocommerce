@@ -89,7 +89,8 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
     <ScrollView testID="checkout-scroll" className="flex-1" contentContainerClassName="grow" keyboardShouldPersistTaps="handled">
       {cancelling && live.length > 0 ? <>
         {voidLine}
-        <CancelPaymentView payments={live} currency={sale.order.currency} marks={finishedOrderMarks(sale)} onKeep={keepPayments} onConfirm={confirmCancel} />
+        <CancelPaymentView payments={live} methods={multi ? tender.methods : singleMethods} currency={sale.order.currency}
+          marks={finishedOrderMarks(sale)} onKeep={keepPayments} onConfirm={confirmCancel} />
       </> : !multi ? <>
         <CheckoutTitleBar disabled={sale.saving} onClose={() => leaveCheckout(sale, multi, requestCancel)} />
         {voidLine}
@@ -109,7 +110,7 @@ export function CheckoutColumn({ sale, outbox, multi, wide, cancel, offlineLegs,
           : problem ? <MethodsProblem problem={problem} reading={reading} retry={retry} />
           : <Text testID="tender-methods-loading" className="p-4 text-center text-muted-foreground">Loading payment methods…</Text>}
         {/* Wide, the legs are in the cart column's ledger; under the tender only their offline count stays. */}
-        {!wide ? <LedgerPane order={sale.order} recordedOffline={offlineLegs.ids} onRemove={sale.saving ? undefined : id => { void removeLeg(id); }} />
+        {!wide ? <LedgerPane order={sale.order} methods={tender.methods} recordedOffline={offlineLegs.ids} onRemove={sale.saving ? undefined : id => { void removeLeg(id); }} />
           : offline > 0 ? <Text testID="checkout-offline-legs" className="px-2 text-sm text-muted-foreground">{`${offline} ${offline === 1 ? 'payment' : 'payments'} recorded offline`}</Text> : null}
       </>}
     </ScrollView>

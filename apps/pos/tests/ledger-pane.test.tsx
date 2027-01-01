@@ -1,5 +1,5 @@
 import { setLineQuantity } from './cart-line-helpers';
-import { classesOf } from './classes-of';
+import { classesOf, textPropsOf } from './classes-of';
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
@@ -15,6 +15,8 @@ import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { timeLabel } from '../lib/orders/order-days';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeLeg } from './tender-helpers';
@@ -87,7 +89,7 @@ function OrderStoreReady() {
 }
 
 /** Espresso ×2 ($6.00) in the cart of a store that takes several payments per order, then the cart's `button`. */
-async function renderSale(button: 'Cash' | 'Card terminal' = 'Cash', width = 900) {
+async function renderSale(button: 'Cash' | 'Card terminal' = 'Cash', width = 900, connector = createWooCommerceConnector()) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results',
@@ -98,7 +100,7 @@ async function renderSale(button: 'Cash' | 'Card terminal' = 'Cash', width = 900
     <SessionProvider>
       <OutboxProvider transportFor={() => fakeTransport} storage={getRxStorageMemory()}>
         <OrderStoreReady />
-        <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+        <SaleScreen storeSettings={noTaxSettings} connector={connector} currency={stores[0].currency} products={products}
           storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
           multiplePayments />
         <PortalHost />
@@ -121,6 +123,17 @@ const text = (testId: string) => screen.getByTestId(testId).textContent;
 // The split path is the library TenderPane (ADR-094 B-2b): Take records a leg, Complete sale finishes.
 const disabled = () => screen.getByTestId('tender-take').getAttribute('aria-disabled');
 const legs = () => screen.queryAllByTestId(/^checkout-leg-/);
+
+test("N-8: the ledger and cancellation show the store's card title after a split payment", async () => {
+  const [cash, card] = APP_PAYMENT_METHODS;
+  await renderSale('Card terminal', 900, { ...createWooCommerceConnector(),
+    paymentMethods: async () => [cash, { ...card, title: 'Store terminal' }] });
+  fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'T-1' } });
+  await takeLeg(200, 'pos_card');
+  expect.soft(screen.getByTestId(/^checkout-leg-/).textContent).toContain('Store terminal');
+  fireEvent.click(screen.getByTestId('checkout-close'));
+  expect(screen.getByTestId(/^checkout-cancel-leg-/).textContent).toBe('Void $2.00 on Store terminal');
+}, 20_000);
 
 test('the ledger beside the tender shows the total and no payments yet', async () => {
   await renderSale();
@@ -218,7 +231,7 @@ test('a failed save keeps Complete sale, and Complete sale finishes the sale', a
   await takeLeg(600);
   await waitFor(() => expect(within(screen.getByTestId('tender-pane')).getByRole('alert').textContent).toContain('disk full'));
   expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).not.toBe('true');
-  expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full');
+  expect(text('checkout-ledger-paid-in-full')).toMatch(/^Paid in full · \d\d:\d\d$/);
   fireEvent.click(screen.getByTestId('tender-complete'));
   expect(await screen.findByTestId('receipt-order')).not.toBeNull();
   // One order, one idempotency key: the Retry re-sends the rejected insert's order, not a second one.
@@ -249,7 +262,7 @@ test("a refusal at completion shows the store's reason with Complete sale and le
   expect(screen.getByTestId('tender-complete').getAttribute('aria-disabled')).not.toBe('true');
   fireEvent.click(screen.getByTestId('tender-complete'));
   expect(legs().map(leg => leg.textContent)).toEqual([expect.stringContaining('$2.00'), expect.stringContaining('$4.00')]);
-  expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full');
+  expect(text('checkout-ledger-paid-in-full')).toMatch(/^Paid in full · \d\d:\d\d$/);
   expect(screen.queryByTestId('receipt-order')).toBeNull();
 }, 20_000);
 
@@ -315,6 +328,67 @@ describe('ledger legs', () => {
   }) as unknown as Order;
   const cash20: Payment = { id: 'c1', method: 'cash', amountMinor: 1650, tenderedMinor: 2000, changeMinor: 350 };
   const card: Payment = { id: 'k1', method: 'card', amountMinor: 350 };
+  const at905 = new Date(2027, 0, 1, 9, 5).toISOString();
+  const at1030 = new Date(2027, 0, 1, 10, 30).toISOString();
+  const at1145 = new Date(2027, 0, 1, 11, 45).toISOString();
+
+  test('N-1: the store title is used for a known method and Card or Cash otherwise', () => {
+    const terminal = { ...APP_PAYMENT_METHODS[1], id: 'pos_terminal', title: 'Store terminal' };
+    render(<LedgerPane methods={[terminal]} order={order([
+      { ...card, methodId: 'pos_terminal' }, { ...card, id: 'k2', methodId: 'unknown' }, cash20,
+    ], { total: 2350, paid: 2350, balance: 0 })} />);
+    expect(within(legs()[0]).getByText('Store terminal')).toBeTruthy();
+    expect(within(legs()[1]).getByText('Card')).toBeTruthy();
+    expect(within(legs()[2]).getByText('Cash')).toBeTruthy();
+  });
+
+  test('N-2: only the voided name and amount are struck through', () => {
+    render(<LedgerPane order={order([{ ...card, status: 'voided' }, { ...cash20, status: 'captured' }],
+      { total: 2000, paid: 1650, balance: 350 })} />);
+    expect(textPropsOf(screen.getByText('Card')).classes).toContain('line-through');
+    expect(textPropsOf(within(legs()[0]).getByText('$3.50')).classes).toContain('line-through');
+    expect(classesOf('checkout-status-leg-k1')).not.toContain('line-through');
+    expect(textPropsOf(screen.getByText('Voided')).classes).not.toContain('line-through');
+    expect(textPropsOf(screen.getByText('Cash')).classes).not.toContain('line-through');
+    expect(textPropsOf(screen.getByText('$16.50')).classes).not.toContain('line-through');
+    expect(classesOf('checkout-status-leg-c1')).not.toContain('line-through');
+  });
+
+  test('N-3: readable times follow the name row before the reference, even on voided legs', () => {
+    render(<LedgerPane order={order([
+      { ...card, takenAt: at905, reference: 'T-1' }, cash20, { ...card, id: 'bad', takenAt: 'not a date' },
+      { ...card, id: 'void', status: 'voided', takenAt: at1145 },
+    ], { total: 2350, paid: 2350, balance: 0 })} />);
+    const row = within(legs()[0]).getByText('Card').parentElement!;
+    const time = screen.getByTestId('checkout-time-leg-k1');
+    expect(time.textContent).toBe('09:05');
+    expect(row.nextElementSibling).toBe(time);
+    expect(time.nextElementSibling).toBe(screen.getByText('T-1'));
+    expect(screen.queryByTestId('checkout-time-leg-c1')).toBeNull();
+    expect(screen.queryByTestId('checkout-time-leg-bad')).toBeNull();
+    expect(text('checkout-time-leg-void')).toBe('11:45');
+  });
+
+  test.each([true, false])('N-4: Paid in full shows the last settled time with closing=%s', closing => {
+    render(<LedgerPane closing={closing} order={order([
+      { ...card, status: 'captured', takenAt: at905 }, { ...card, id: 'k2', status: 'captured', takenAt: at1030 },
+      { ...card, id: 'k3', status: 'voided', takenAt: at1145 },
+    ], { total: 700, paid: 700, balance: 0 })} />);
+    expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full · 10:30');
+  });
+
+  test('N-5: Paid in full never borrows a time from an earlier payment', () => {
+    render(<LedgerPane order={order([
+      { ...card, status: 'captured', takenAt: at905 }, { ...card, id: 'k2', status: 'captured' },
+    ], { total: 700, paid: 700, balance: 0 })} />);
+    expect(text('checkout-ledger-paid-in-full')).toBe('Paid in full');
+  });
+
+  test('N-6: timeLabel reads the store zone and omits unreadable dates', () => {
+    expect(timeLabel('2027-01-01T12:00:00Z', 'Asia/Tokyo')).toBe('21:00');
+    expect(timeLabel('2027-01-01T12:00:00Z', 'America/New_York')).toBe('07:00');
+    expect(timeLabel('not a date')).toBe('');
+  });
 
   test('a cash leg shows what was tendered and the change; a card leg does not', () => {
     // A card leg never shows a tendered line, even if a figure were set on it (v2 guards on kind === 'cash').

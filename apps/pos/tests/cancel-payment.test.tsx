@@ -8,10 +8,12 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { CancelPaymentView } from '../components/cancel-payment-view';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { APP_PAYMENT_METHODS } from '../lib/sale/till-payment-methods';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeLeg } from './tender-helpers';
@@ -72,6 +74,24 @@ function OrderStoreReady() {
   orders = outbox.orders;
   return <span>Order store ready</span>;
 }
+
+test('N-7: cancellation names the terminal, keeps cash instructions and falls back to Card', () => {
+  const [cash, card] = APP_PAYMENT_METHODS;
+  const methods = [{ ...cash, title: 'Till cash' }, { ...card, title: 'Store terminal' }];
+  const payment = { id: 'terminal', method: 'card', methodId: card.id, amountMinor: 1000 };
+  render(<CancelPaymentView currency="USD" methods={methods} marks={new Map([['verify', 'check']])}
+    onKeep={() => {}} onConfirm={() => {}} payments={[
+      payment, { ...payment, id: 'verify' },
+      { id: 'cash', method: 'cash', methodId: cash.id, amountMinor: 400 },
+      { id: 'other', method: 'external', methodId: 'unknown', amountMinor: 300 },
+    ]} />);
+  expect(screen.getAllByTestId(/^checkout-cancel-leg-/).map(leg => leg.textContent)).toEqual([
+    'Void $10.00 on Store terminal',
+    '$10.00 Store terminal. Check the finished order before giving this back.',
+    'Return $4.00 cash to the customer',
+    'Void $3.00 on Card',
+  ]);
+});
 
 test('The X with a cash leg asks before cancelling, and Keep taking payment returns with the leg', async () => {
   await takeLeg(200);
