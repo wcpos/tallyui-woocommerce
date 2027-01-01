@@ -11,7 +11,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { ServerCapabilities, StoreSettings } from '@tallyui/core';
 import { catalogueEntries, createOrderBuilder, saleTaxContexts, TAX_IDS_INVALID, TaxProvider, useSale } from '@tallyui/pos';
 import { saleTaxIds } from '../lib/customers/sale-tax-ids';
-import { parkCart, parkedCartSchema, parkedCartMigrationStrategies, restoreCart } from '../lib/sale/parked-carts';
+import { copiedOrderId, parkCart, parkedCartSchema, parkedCartMigrationStrategies, restoreCart, sameSale } from '../lib/sale/parked-carts';
 import type { ParkedCart } from '../lib/sale/parked-carts';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
@@ -81,7 +81,7 @@ test('parks a real order with quantities, totals and only Discount fields', () =
   const order = orderFixture();
   const now = new Date('2026-10-06T10:30:00.000Z');
   const parked = parkCart(order, now);
-  expect(parked.id).toMatch(/^[\da-f-]{36}$/);
+  expect(parked.id).toMatch(/^\d+-\d+~[\da-f]{8}$/);
   expect(parkCart(order).id).not.toBe(parked.id);
   expect(parked.parkedAt).toBe(now.toISOString());
   expect(parked.itemCount).toBe(3);
@@ -1696,4 +1696,39 @@ test('a restored typed price stays typed; a parked price that is not today\'s an
   expect(problems).toEqual([]);
   expect(pricesOf(order)).toEqual([['Espresso', 225, true], ['Cold Brew', 400, undefined]]);
   expect(order.totalMinor).toBe(parked.totalMinor);
+});
+
+test('#1052 A-1: the id of a copy names its order, a plain id names none', () => {
+  const orderId = crypto.randomUUID();
+  expect([copiedOrderId(`${orderId}~1a2b3c4d`), copiedOrderId(orderId)]).toEqual([orderId, undefined]);
+  const order = { ...orderFixture(), id: '1767250000000-12345' };
+  const [one, other] = [parkCart(order).id, parkCart(order).id];
+  expect([copiedOrderId(one), copiedOrderId(other), one === other, one.length <= 64]).toEqual([order.id, order.id, false, true]);
+});
+
+const fullCart: ParkedCart = {
+  ...parkCart({ ...orderFixture(true), customer: gee, addresses: { billing }, addressSource: 'entered', note: 'Call first', meta: [{ key: 'table', value: '4' }] }),
+  taxExempt: true, coupons: ['ten'],
+  fees: [{ name: 'Service', amountMinor: 500, taxStatus: 'none' }], shipping: [{ name: 'Courier', amountMinor: 700, taxStatus: 'none' }],
+};
+const reversed = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).reverse()) as T;
+
+test('#1052 A-2: the same content is the same sale, whatever its id, times, key order and undefined fields', () => {
+  const again = reversed({ ...fullCart, id: 'again', parkedAt: '2026-12-01T00:00:00.000Z', totalMinor: 1, itemCount: 1,
+    customer: reversed({ ...gee, billing: undefined }), lines: fullCart.lines.map(line => reversed({ ...line, picks: undefined })) });
+  expect(Object.keys(again)).not.toEqual(Object.keys(fullCart));
+  expect([sameSale(fullCart, again), sameSale(again, fullCart)]).toEqual([true, true]);
+});
+
+const [firstLine, ...otherLines] = fullCart.lines;
+test.each<[string, Partial<ParkedCart>]>([
+  ['quantity', { lines: [{ ...firstLine, quantity: 3 }, ...otherLines] }], ['line discount', { lines: [{ ...firstLine, discounts: [] }, ...otherLines] }],
+  ['price', { lines: [{ ...firstLine, price: { ...firstLine.price!, unitMinor: 310 } }, ...otherLines] }],
+  ['order discount', { orderDiscounts: [{ ...orderDiscount, value: 11 }] }], ['note', { note: undefined }],
+  ['customer', { customer: { ...gee, id: '8' } }], ['fee', { fees: [{ ...fullCart.fees![0], amountMinor: 501 }] }],
+  ['shipping line', { shipping: [{ ...fullCart.shipping![0], name: 'Pickup' }] }], ['coupon', { coupons: ['ten', 'five'] }],
+  ['tax exempt', { taxExempt: undefined }], ['meta', { meta: [{ key: 'table', value: '5' }] }],
+  ['address', { addresses: { billing: { ...billing, postcode: 'N1 1AB' } } }],
+])('#1052 A-2: another %s is another sale', (_field, change) => {
+  expect([sameSale(fullCart, { ...fullCart, ...change }), sameSale({ ...fullCart, ...change }, fullCart)]).toEqual([false, false]);
 });
