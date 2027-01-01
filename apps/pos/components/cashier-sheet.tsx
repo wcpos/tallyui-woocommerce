@@ -139,7 +139,8 @@ export function CashierSheet(props: {
   paying?: boolean;
   /** v2 user-sheet.tsx:367: the cashier rows are held while the drawer is being counted. */
   counting?: boolean;
-  /** v2 user-sheet.tsx:1038 (bound && !loaded): Sign out waits until the register's session is read. */
+  /** The register's session is not read yet, and that read has no deadline: Sign out asks, as the register may be open.
+   *  v2 holds Sign out instead (user-sheet.tsx:1038, bound && !loaded). */
   reading?: boolean;
   storeName?: string;
   /** Given only at a store with another register to go to: the Register row and its pane. */
@@ -159,7 +160,7 @@ export function CashierSheet(props: {
   onRemove?(uuid: string): void;
   onAddAnother(): void;
   onSignOut(): void;
-  /** An open register asks to start its count before signing out. */
+  /** An open register: Sign out asks with this title, and offers to start the count. */
   openRegister?: { title: string; onClose(): Promise<boolean> };
 }): JSX.Element {
   const online = useIsOnline();
@@ -281,7 +282,7 @@ export function CashierSheet(props: {
             `outline-destructive` (button/index.tsx:53, border-destructive bg-card, the label in the foreground ink), apart
             on the left, and the Close dismiss on the right; a full-width rule over pt-4. */}
         <View testID="user-sheet-footer" className={`-mx-4 flex-row items-center border-t border-border px-4 pt-4 ${pane.shown ? 'justify-end' : 'justify-between'}`}>
-          {!pane.shown && <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying || props.reading} onPress={() => { if (props.openRegister) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>}
+          {!pane.shown && <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying} onPress={() => { if (props.openRegister || props.reading) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>}
           <SheetCloseButton testID="user-sheet-close" onPress={() => setOpen(false)} />
         </View>
       </DialogContent>
@@ -321,17 +322,18 @@ export function CashierSheet(props: {
       </AlertDialogContent>
     </AlertDialog>}
     {open && <SwitchRegisterQuestion pane={pane} />}
-    {/* v2 switch-confirm.tsx:261-304: offer to close the register before signing out. */}
-    {asking && props.openRegister && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
+    {/* v2 switch-confirm.tsx:261-304: offer to close the register before signing out. Asked too while the register is read, without
+        Close register; it stays up when the read ends, and then follows what was read. */}
+    {asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
       <AlertDialogContent testID="sign-out-confirm">
         <AlertDialogHeader>
-          <AlertDialogTitle>{props.openRegister.title}</AlertDialogTitle>
+          <AlertDialogTitle>{props.openRegister?.title ?? 'The register may still be open. Sign out anyway?'}</AlertDialogTitle>
           <AlertDialogDescription>A till left open stays open for the next cashier. The closure records who closed it.</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel asChild onPress={() => setAsking(false)}><Button variant="outline" testID="sign-out-confirm-cancel"><Text>Cancel</Text></Button></AlertDialogCancel>
           <Button variant="outline" testID="sign-out-confirm-anyway" onPress={() => { setAsking(false); setOpen(false); props.onSignOut(); }}><Text>Sign out anyway</Text></Button>
-          <AlertDialogAction asChild onPress={() => { const ask = props.openRegister!; setAsking(false); void ask.onClose().then(ok => { if (ok) setOpen(false); }); }}><Button testID="sign-out-confirm-close-register"><Text>Close register</Text></Button></AlertDialogAction>
+          {props.openRegister && <AlertDialogAction asChild onPress={() => { const ask = props.openRegister!; setAsking(false); void ask.onClose().then(ok => { if (ok) setOpen(false); }); }}><Button testID="sign-out-confirm-close-register"><Text>Close register</Text></Button></AlertDialogAction>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

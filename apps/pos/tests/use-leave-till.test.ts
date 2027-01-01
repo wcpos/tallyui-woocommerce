@@ -149,12 +149,11 @@ test('U-2: a till that goes during a payment leaves none in flight', () => {
   expect(paying.current).toBe(false);
 });
 
-test("U-3: an older till that goes late does not clear the newer one's payment", () => {
+test.each([['older', 0], ['newer', 1]])('U-3: two tills pay, and the %s one that goes first does not clear the payment of the other', (_name, first) => {
   const paying = elsewhere();
-  const older = till(TENDER);
-  const newer = till(TENDER);
-  older.unmount();
+  const tills = [till(TENDER), till(TENDER)];
+  tills[first].unmount();
   expect(paying.current).toBe(true);
-  newer.unmount();
+  tills[1 - first].unmount();
   expect(paying.current).toBe(false);
 });

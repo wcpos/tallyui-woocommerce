@@ -65,7 +65,7 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
       if (refusal !== null) toast({ id: 'leave-refused', type: 'error', title: refusal });
     } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
   }
-  // v2 switch-confirm.tsx:261-268: every screen asks about the open register; before the store's money is known, without a figure.
+  // v2 switch-confirm.tsx:272-279: every screen asks about the open register; before the store's money is known, without a figure.
   const signOutTitle = signOutQuestion(register, storeMoney
     && drawerFigureText(register, minor => sheetMoney(minor, storeMoney.currency, undefined, storeMoney)));
   return <View testID={testID}>

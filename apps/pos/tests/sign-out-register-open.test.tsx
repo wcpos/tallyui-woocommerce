@@ -7,6 +7,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
+import { AppRailArea } from '../components/app-rail';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
@@ -17,6 +18,7 @@ import stores from './fixtures/stores.json';
 import { sessionsOff } from './cart-head-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { REGISTER_SESSIONS_KEY } from '../lib/register/register-setting';
+import type { RailKey } from '../lib/layout/rail-routes';
 
 const wide = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
 
@@ -46,7 +48,7 @@ async function setup(onSignOut: () => void, cashiers: { uuid: string; name: stri
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({
     kind: 'results', results: batch.map(envelope => ({ id: envelope.id, status: 'applied', serverRefs: { orderId: '115', totalMinor: 300 } })),
   }));
-  render(
+  const till = (
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
         <RegisterProvider>
@@ -57,10 +59,13 @@ async function setup(onSignOut: () => void, cashiers: { uuid: string; name: stri
           <PortalHost />
         </RegisterProvider>
       </OutboxProvider>
-    </SessionProvider>,
+    </SessionProvider>
   );
+  // The till stays mounted while another area is over it.
+  const at = (area: RailKey) => <AppRailArea.Provider value={area}>{till}</AppRailArea.Provider>;
+  const { rerender } = render(at('pos'));
   await waitFor(() => expect(register.boundRegisterId).not.toBeNull());
-  return { get register() { return register; }, get outbox() { return outbox; } };
+  return { get register() { return register; }, get outbox() { return outbox; }, goTo: (area: RailKey) => rerender(at(area)) };
 }
 
 const shell = () => screen.getByTestId('register-bar-shell');
@@ -150,7 +155,7 @@ test('T-1: the count started from the sheet holds the other cashier, and the she
   expect(screen.queryByTestId('switch-confirm')).toBeNull();
 }, 20_000);
 
-test('T-2: in a narrow window a count started elsewhere brings the Cart tab forward once; Products stays a press away', async () => {
+test('T-2: in a narrow window a count started elsewhere brings the Cart tab forward once, and again on coming back from another area; Products stays a press away', async () => {
   localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
   const selected = (tab: string) => screen.getByTestId(`pos-tab-${tab}`).getAttribute('aria-selected');
@@ -167,4 +172,7 @@ test('T-2: in a narrow window a count started elsewhere brings the Cart tab forw
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   expect(app.register.session?.status).toBe('counting');
   expect(selected('products')).toBe('true');
+  app.goTo('orders');
+  app.goTo('pos');
+  expect(selected('cart')).toBe('true');
 }, 20_000);

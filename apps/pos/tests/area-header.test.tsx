@@ -148,18 +148,31 @@ test.each([
   expect(signedInStill()).toBe(true);
 });
 
-test.each([['A-4: starts the count, then goes to the till', 'open', 1], ['A-6: goes to the count that runs', 'counting', 0]])(
-  'Close register from an area, %s', async (_name, status, starts) => {
-    const navigate = vi.fn();
-    barRegister({ session: { status } });
-    startCounting.mockImplementation(async () => { expect(navigate).not.toHaveBeenCalled(); });
-    openAreaSheet({ navigate });
-    await press('user-sheet-sign-out');
-    await press('sign-out-confirm-close-register');
-    expect(startCounting).toHaveBeenCalledTimes(starts);
-    expect(navigate.mock.calls).toEqual([['pos']]);
-    expect(signedInStill()).toBe(true);
-  });
+test('A-4: Close register from an area goes to the till only once the count has started', async () => {
+  const navigate = vi.fn();
+  let started!: () => void;
+  barRegister();
+  startCounting.mockReturnValue(new Promise<void>(resolve => { started = resolve; }));
+  openAreaSheet({ navigate });
+  await press('user-sheet-sign-out');
+  await press('sign-out-confirm-close-register');
+  expect(startCounting).toHaveBeenCalledTimes(1);
+  expect(navigate).not.toHaveBeenCalled();
+  await act(async () => { started(); });
+  expect(navigate.mock.calls).toEqual([['pos']]);
+  expect(signedInStill()).toBe(true);
+});
+
+test('A-6: Close register from an area goes to the count that runs', async () => {
+  const navigate = vi.fn();
+  barRegister({ session: { status: 'counting' } });
+  openAreaSheet({ navigate });
+  await press('user-sheet-sign-out');
+  await press('sign-out-confirm-close-register');
+  expect(startCounting).not.toHaveBeenCalled();
+  expect(navigate.mock.calls).toEqual([['pos']]);
+  expect(signedInStill()).toBe(true);
+});
 
 test('A-5: a count that cannot start stays in the area and says so', async () => {
   const navigate = vi.fn();
@@ -193,13 +206,15 @@ test.each([['no session', { session: null }], ['sessions off', { enabled: false 
     await waitFor(() => expect(loadSession()).toBeNull());
   });
 
-test("A-9: Sign out waits while the register's session is read", async () => {
+test("A-9: while the register's session is read Sign out asks, and Sign out anyway signs out", async () => {
   barRegister({ session: null, loading: true });
   openAreaSheet();
-  expect(isDisabled('user-sheet-sign-out')).toBe(true);
-  await press('user-sheet-sign-out');
-  expect(signedInStill()).toBe(true);
   expect(isDisabled('user-sheet-user-b')).toBe(false);
+  await press('user-sheet-sign-out');
+  expect(within(screen.getByTestId('sign-out-confirm')).getByText('The register may still be open. Sign out anyway?')).not.toBeNull();
+  expect(signedInStill()).toBe(true);
+  await press('sign-out-confirm-anyway');
+  await waitFor(() => expect(loadSession()).toBeNull());
 });
 
 test('A-10: the hand-over from an area says the drawer stays open on the register', () => {
