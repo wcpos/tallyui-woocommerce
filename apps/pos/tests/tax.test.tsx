@@ -17,7 +17,7 @@ import stores from './fixtures/taxes/stores.json';
 import classes from './fixtures/taxes/tax-classes.json';
 import taxes from './fixtures/taxes/taxes.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
-import { openAddMenuItem } from './cart-head-helpers';
+import { applyOrderDiscount, chooseChargeTax, openAddMenuItem } from './cart-head-helpers';
 
 const connector = createWooCommerceConnector();
 const CHARGES: ServerCapabilities = { orderCreate: 5, lineTax: { none: true, classes: true },
@@ -121,13 +121,13 @@ test('taxes a reduced-rate fee, leaves a No-tax fee and inherited shipping untax
   const bag = within(screen.getByTestId('charge-form'));
   fireEvent.change(bag.getByLabelText('Fee Name'), { target: { value: 'Bag' } });
   fireEvent.change(bag.getByLabelText('Amount'), { target: { value: '2.00' } });
-  fireEvent.click(within(bag.getByRole('group', { name: 'Tax class' })).getByRole('button', { name: 'Reduced rate' }));
+  await chooseChargeTax(bag, 'class-reduced-rate');
   fireEvent.click(bag.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('fee');
   const service = within(screen.getByTestId('charge-form'));
   fireEvent.change(service.getByLabelText('Fee Name'), { target: { value: 'Service' } });
   fireEvent.change(service.getByLabelText('Amount'), { target: { value: '1.00' } });
-  fireEvent.click(service.getByRole('switch', { name: 'No tax' }));
+  await chooseChargeTax(service, 'not-taxable');
   fireEvent.click(service.getByRole('button', { name: 'Add to Cart' }));
   openAddMenuItem('shipping');
   const shipping = within(screen.getByTestId('charge-form'));
@@ -144,6 +144,22 @@ test('taxes a reduced-rate fee, leaves a No-tax fee and inherited shipping untax
   }, 0);
   expect(taxMinor).toBe(30);
   expect(within(footer.getByText('Total').parentElement!).getByText('$11.80')).not.toBeNull();
+}, 20_000);
+
+test.each(['misc-product', 'fee'] as const)('P-6: the %s Tax select applies No tax and the reduced class', async item => {
+  renderTill(CHARGES);
+  await addToCart('Croissant');
+  // Croissant $3.69 including tax, then $2 untaxed and $2 at 5.5%.
+  for (const [option, sum] of [['not-taxable', '$5.69'], ['class-reduced-rate', '$7.80']]) {
+    openAddMenuItem(item);
+    const form = within(screen.getByTestId('charge-form'));
+    fireEvent.change(form.getByLabelText(item === 'fee' ? 'Fee Name' : 'Name'), { target: { value: option } });
+    fireEvent.change(form.getByLabelText(item === 'fee' ? 'Amount' : 'Price'), { target: { value: '2.00' } });
+    await chooseChargeTax(form, option);
+    fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
+    const footer = within(screen.getByTestId('cart-footer'));
+    expect(within(footer.getByText('Total').parentElement!).getByText(sum)).not.toBeNull();
+  }
 }, 20_000);
 
 test('does not mount the sale while taxes are pending', async () => {
@@ -182,13 +198,15 @@ test.each(['Order discount', 'Discount'])('inclusive stores take a sale with %s 
   await addToCart('Espresso');
   await screen.findByText('Order store ready');
   // The order discount is the + menu's Add discount; a wide line's Discount is in its price popover.
-  if (control === 'Order discount') openAddMenuItem('discount');
-  else {
+  if (control === 'Order discount') {
+    openAddMenuItem('discount');
+    applyOrderDiscount('10');
+  } else {
     fireEvent.click(screen.getByLabelText('Edit price of Espresso'));
     fireEvent.click(screen.getByTestId('price-popover-action-discount'));
+    fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   }
-  fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
   expect(screen.queryByText("Discounts can't be sold on a tax-inclusive store yet. Remove the discount to take payment.")).toBeNull();

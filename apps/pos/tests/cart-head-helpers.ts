@@ -7,6 +7,18 @@ export function openAddMenuItem(item: 'customer' | 'misc-product' | 'fee' | 'dis
   fireEvent.click(screen.getByTestId(`cart-add-menu-${item}`));
 }
 
+export function applyOrderDiscount(value: string, unit: 'Percent' | 'Amount' = 'Percent') {
+  const dialog = within(screen.getByTestId('add-discount-dialog'));
+  fireEvent.click(within(dialog.getByTestId('discount-percent-switch')).getByRole('button', { name: unit }));
+  fireEvent.change(dialog.getByTestId('discount-amount-input'), { target: { value } });
+  fireEvent.click(dialog.getByTestId('add-discount-submit'));
+}
+
+export async function chooseChargeTax(form: ReturnType<typeof within>, option: string) {
+  fireEvent.click(form.getByTestId('charge-form-tax'));
+  fireEvent.click(await screen.findByTestId(`charge-form-tax-${option}`));
+}
+
 /** v2's one door to the register panel: the bar's avatar opens the cashier sheet, whose drawer figure opens the panel.
  *  Scoped to the till's bar: the reports header draws its own avatar.
  *  The drawer door is awaited with a longer timeout because the sheet draws it only once the session stream reports the register open, which can lag the cart on a loaded worker. */

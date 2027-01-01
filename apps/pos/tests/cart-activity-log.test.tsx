@@ -27,7 +27,7 @@ import { scanLogger } from '../lib/scan/scan-log';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, TALLYUI_LOGGERS, type LogCollection } from '../lib/logs/log-store';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
-import { openAddMenuItem, sessionsOff } from './cart-head-helpers';
+import { applyOrderDiscount, openAddMenuItem, sessionsOff } from './cart-head-helpers';
 import { openParkedList, parkedRow } from './open-orders-helpers';
 
 configure({ asyncUtilTimeout: 5_000 });
@@ -102,7 +102,7 @@ function addCharge(item: 'misc-product' | 'fee' | 'shipping', name: string, amou
   openAddMenuItem(item);
   const form = within(within(screen.getByTestId(`add-${item}-dialog`)).getByTestId('charge-form'));
   fireEvent.change(form.getByLabelText(item === 'fee' ? 'Fee Name' : item === 'shipping' ? 'Shipping Method Title' : 'Name'), { target: { value: name } });
-  fireEvent.change(form.getByLabelText('Amount'), { target: { value: amount } });
+  fireEvent.change(form.getByLabelText(item === 'misc-product' ? 'Price' : 'Amount'), { target: { value: amount } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
 }
 
@@ -116,9 +116,7 @@ test('adds, fees, shipping, custom line and quick discount each log once, in ord
   addCharge('misc-product', 'Gift wrap', '3.00');
   await waitFor(() => expect(screen.queryByTestId('add-misc-product-dialog')).toBeNull());
   openAddMenuItem('discount');
-  const form = within(screen.getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   expect(info.mock.calls.map(call => call[0])).toEqual([
     'Espresso added to cart', 'Fee added: Bag', 'Shipping added: Delivery', 'Gift wrap added to cart', 'Quick discount added',
@@ -235,10 +233,7 @@ test('the store keeps barcode rows', async () => {
 test('a refused quick discount logs nothing', async () => {
   await renderTill();
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  fireEvent.click(dialog.getByRole('button', { name: 'Amount' }));
-  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '5' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('5', 'Amount');
   expect((await screen.findByRole('alert')).textContent).toBe('The discount is more than the order');
   expect(info.mock.calls.map(call => call[0])).toEqual([]);
 }, 20_000);
@@ -270,7 +265,7 @@ test('a charge the sale refuses logs nothing', () => {
     setCustomer: vi.fn(),
   };
   render(<>
-    <CartAddMenu sale={sale as any} coupons={null} couponsOffered={false} />
+    <CartAddMenu side="left" sale={sale as any} coupons={null} couponsOffered={false} />
     <PortalHost />
   </>);
   addCharge('fee', 'Bag', '0.20');
