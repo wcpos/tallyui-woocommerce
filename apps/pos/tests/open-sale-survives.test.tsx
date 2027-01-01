@@ -1680,8 +1680,8 @@ test('#964 S-2 after a first opening that ended late a return to the sale screen
   expect(await copies()).toBe(1);
 });
 
-/** Parks the $10 with "+"; the page stops after the copy is stored and before the library has removed its draft, then reloads. */
-async function reloadWhileParking(change: (draft: any) => void = () => {}) {
+/** Parks the $10 with "+"; the page stops after the copy is stored and before the library has removed its draft. */
+async function stopWhileParking(change: (draft: any) => void = () => {}, before?: () => Promise<void> | void) {
   const page = await openPage();
   await ringTen();
   await draftSaved();
@@ -1690,12 +1690,24 @@ async function reloadWhileParking(change: (draft: any) => void = () => {}) {
   fireEvent.click(screen.getByTestId('new-order-tab'));
   await waitFor(async () => expect([await copies(), (await drafts()).length]).toEqual([1, 0]));
   page.show(null);
+  await before?.();
   const draft = JSON.parse(row.data);
   change(draft);
   await orders().database.collections.drafts.insert({ ...row, data: JSON.stringify(draft) });
   await page.close();
   act(() => dismissToast());
+}
+async function reloadWhileParking(change?: (draft: any) => void) {
+  await stopWhileParking(change);
   return openPage();
+}
+/** A page load that opens no register session. */
+async function loadWithoutSession() {
+  startPass.runs.clear();
+  startPass.storedHere.clear();
+  render(till({}));
+  await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId && !register.loading).toBe(true));
+  expect(register.saleSession).toBeUndefined();
 }
 async function openOnce() {
   expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
@@ -1768,4 +1780,26 @@ test('#1052 C-7 guard: a sale parked before the till has its order store stays, 
   await ringTen();
   await draftSaved();
   expect([await copies(), parkedTabs().length]).toEqual([1, 1]);
+});
+
+test('#1052 C-8: with the register closed the draft alone stays, and the sale is there once after the register opens', async () => {
+  await stopWhileParking(undefined, closeRegister);
+  await loadWithoutSession();
+  await waitFor(async () => expect([await copies(), (await drafts()).length]).toEqual([0, 1]));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  await tapParked();
+  expect(await screen.findByLabelText('Edit quantity of Cold Brew')).not.toBeNull();
+  expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toContain('2');
+  await openOnce();
+});
+
+test('#1052 C-9 guard: with register sessions off the copy stays, in one tab: the draft would not be shown', async () => {
+  await stopWhileParking(undefined, sessionsOff);
+  await loadWithoutSession();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await waitFor(() => expect(startPass.runs.size).toBe(1));
+  await act(async () => { await Promise.all(startPass.runs.values()); });
+  expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
 });

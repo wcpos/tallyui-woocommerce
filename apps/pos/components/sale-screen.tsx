@@ -182,7 +182,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   // The cashier's receipt template pick, in memory and for one order (v2 use-template-renderer.ts:267-285).
   const [templatePick, setTemplatePick] = useState<{ orderId: string; id: string } | null>(null);
-  const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null, parkedCarts, !!register?.enabled);
+  const corrected = useCorrectedOrders(outbox.enabled ? outbox.orders : null, parkedCarts, !!register?.setting);
   // Null while it waits, as while the store opens: useSale takes undefined for a till without one.
   const outboxOrders = corrected.orders ?? null;
   // The store itself is open: only the check of its drafts is waited for, however late the opening ended.
