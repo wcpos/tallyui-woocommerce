@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
-import { recordRegisterFact, registerFactsLogger, type OutboxState, type RegisterFact } from '@tallyui/pos';
-import { addRxPlugin, createRxDatabase, type RxDatabase } from 'rxdb';
+import { addPosOrderCollection, recordRegisterFact, registerFactsLogger, type OutboxState, type PosOrder, type RegisterFact } from '@tallyui/pos';
+import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
@@ -13,6 +13,7 @@ import { attachLogStore, logRecordId, logRecordMigrationStrategies, logRecordSch
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter, outboxSyncStats,
   waitsForStore, withoutDrawerFigures, type OutboxSyncStats } from '../lib/logs/log-view';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
+import { StoreMoneyContext } from '../lib/money/store-money';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { memoryStorage } from './memory-storage';
@@ -1043,4 +1044,524 @@ test('withoutDrawerFigures drops the detail of a cut register entry and keeps an
     const other = { ...rows[0], detail };
     expect(withoutDrawerFigures(other)).toBe(other);
   }
+});
+
+// --- The order a row is about, and the reading and failed states (spec 0101k) ---
+
+/** Holds or fails the collection's storage reads from here on; `calls` counts every read asked for, `asked` lists their ids. */
+function gateReads(target: RxCollection<any>) {
+  const instance = target.storageInstance;
+  const query = instance.query.bind(instance);
+  let held: (() => void)[] | null = null;
+  const gate = {
+    error: null as Error | null,
+    hold() { held = []; },
+    async release() { const waiting = held ?? []; held = null; await act(async () => { waiting.forEach(go => go()); }); },
+    calls: () => spy.mock.calls.length,
+    asked: () => spy.mock.calls.map(([prepared]) => (prepared.query.selector as { id?: { $in?: string[] } }).id?.$in),
+  };
+  const spy = vi.spyOn(instance, 'query').mockImplementation(async prepared => {
+    if (held) await new Promise<void>(go => held!.push(go));
+    if (gate.error) throw gate.error;
+    return query(prepared);
+  });
+  return gate;
+}
+// Time for a read that nothing holds to answer and be drawn, before a test says that a state still stands.
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+const phoneWidth = () => vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+
+const anOrder = (id: string, fields: Partial<PosOrder> = {}): PosOrder => ({
+  id, commandId: crypto.randomUUID(), createdAt: '2026-11-10T11:00:00.000Z', updatedAt: '2026-11-10T11:00:00.000Z', syncStatus: 'applied',
+  currency: 'USD', pricesIncludeTax: false, lines: [], payments: [], customer: null,
+  subtotalMinor: 4500, discountMinor: 0, taxMinor: 0, totalMinor: 4500,
+  taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, ...fields,
+});
+// The store's own total differs, so a name that took it would show.
+const numbered = (orderId: string, displayId?: string) => ({ serverRefs: { orderId, totalMinor: 9999, ...(displayId && { displayId }) } });
+/** Writes a log row about `recordId` (none: a row without a record) and gives its id. */
+async function logAbout(sequence: number, recordId?: string, fields: Partial<LogRecord> = {}): Promise<string> {
+  const id = logRecordId(now() + sequence, sequence);
+  await act(async () => { await collection.insert({ id, timestamp: now(), level: 'info', scope: 'outbox', message: `Row ${sequence}`,
+    ...(recordId && { syncRecord: { collection: 'pos_orders', recordId, outcome: 'ok' } }), ...fields }); });
+  return id;
+}
+const nameOf = (id: string) => screen.queryByTestId(`logs-record-${id}`)?.textContent;
+const named = (id: string, text: string) => waitFor(() => expect(nameOf(id)).toBe(text));
+
+test('a row about an order names it by the number the store shows, with its total, after the scope', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77', '1042')));
+  const id = await logAbout(10, 'o1');
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: #1042 · $45.00');
+  const subline = screen.getByTestId(`logs-record-${id}`).parentElement!;
+  expect(subline.textContent).toBe('outbox·Order: #1042 · $45.00');
+  expect(subline.contains(screen.getByTestId(`logs-scope-${id}`))).toBe(true);
+  expect(classesOf(`logs-record-${id}`)).toEqual(expect.arrayContaining(['text-xs', 'text-muted-foreground/80']));
+  expect(classesOf(`logs-record-${id}`)).not.toContain('font-mono');
+});
+
+test("an order without a display number is named by the store's order id", async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const id = await logAbout(10, 'o1');
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: #77 · $45.00');
+});
+
+test("an order without a number is named by its customer and total, or by its total alone", async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', { customer: { name: 'Ada Byron' } }), anOrder('o2', { customer: { name: '  ' }, totalMinor: 1250 })]);
+  const first = await logAbout(10, 'o1');
+  const second = await logAbout(11, 'o2');
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(first, 'Order: Ada Byron · $45.00');
+  expect(nameOf(second)).toBe('Order: $12.50');
+});
+
+test("the total reads in the store's money format, and in the order's own currency when that is another one", async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', numbered('77')), anOrder('o2', { ...numbered('78'), currency: 'JPY', totalMinor: 500 })]);
+  const first = await logAbout(10, 'o1');
+  const second = await logAbout(11, 'o2');
+  render(<StoreMoneyContext.Provider value={{ currency: 'USD', format: { symbol: 'US$', position: 'right_space', decimalSeparator: ',', thousandSeparator: '.', decimals: 2 } }}>
+    <LogsScreen {...props} collection={collection} orders={orders} />
+  </StoreMoneyContext.Provider>);
+  await waitFor(() => expect(nameOf(first)?.replace(/\s/g, ' ')).toBe('Order: #77 · 45,00 US$'));
+  expect(nameOf(second)).toBe('Order: #78 · ¥500');
+});
+
+test('a row about an order this device does not have says so', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o2', numbered('78')));
+  const id = await logAbout(10, 'o1');
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order (not on this device)');
+});
+
+test('a row about an order reads Order until the orders are read', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const id = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  gate.hold();
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order');
+  await settle();
+  expect(gate.calls()).toBe(1);
+  expect(nameOf(id)).toBe('Order');
+  await gate.release();
+  await named(id, 'Order: #77 · $45.00');
+});
+
+test('a row about an order reads Order when the orders cannot be read, and while their store is not open', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const id = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  const view = render(<LogsScreen {...props} collection={collection} orders={null} />);
+  await named(id, 'Order');
+  await settle();
+  expect(nameOf(id)).toBe('Order');
+  expect(gate.calls()).toBe(0);
+  gate.error = new Error('The orders could not be read');
+  view.rerender(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await waitFor(() => expect(gate.calls()).toBe(1));
+  await settle();
+  expect(nameOf(id)).toBe('Order');
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+});
+
+test('the name takes the number when the store accepts the order while the screen is open', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', { syncStatus: 'pending' }));
+  const id = await logAbout(10, 'o1');
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: $45.00');
+  await act(async () => { await (await orders.findOne('o1').exec())!.incrementalPatch({ syncStatus: 'applied', ...numbered('77', '1042') }); });
+  await named(id, 'Order: #1042 · $45.00');
+});
+
+test('a second order joins while the first keeps its name', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', numbered('77')), anOrder('o2', numbered('78'))]);
+  const first = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(first, 'Order: #77 · $45.00');
+  gate.hold();
+  const second = await logAbout(11, 'o2');
+  await named(second, 'Order');
+  expect(nameOf(first)).toBe('Order: #77 · $45.00');
+  await waitFor(() => expect(gate.calls()).toBe(2));
+  await settle();
+  expect([nameOf(first), nameOf(second)]).toEqual(['Order: #77 · $45.00', 'Order']);
+  await gate.release();
+  await named(second, 'Order: #78 · $45.00');
+  expect(nameOf(first)).toBe('Order: #77 · $45.00');
+});
+
+test('the orders of another store forget every name at once', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const id = await logAbout(10, 'o1');
+  const otherDb = await createRxDatabase({ name: `logs_screen_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  try {
+    const others = await addPosOrderCollection(otherDb);
+    const view = render(<LogsScreen {...props} collection={collection} orders={orders} />);
+    await named(id, 'Order: #77 · $45.00');
+    const gate = gateReads(others);
+    gate.hold();
+    view.rerender(<LogsScreen {...props} collection={collection} orders={others} />);
+    expect(nameOf(id)).toBe('Order');
+    await settle();
+    expect(nameOf(id)).toBe('Order');
+    await gate.release();
+    await named(id, 'Order (not on this device)');
+    view.unmount();
+  } finally {
+    await otherDb.close();
+  }
+});
+
+test.each(['wide', 'phone'])('guard: a row about another kind of record, or about none, has no name and no dot (%s)', async width => {
+  if (width === 'phone') phoneWidth();
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const ids = [await logAbout(10, undefined, { syncRecord: { collection: 'customers', recordId: 'o1', outcome: 'ok' } }), await logAbout(11)];
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await screen.findByTestId(`logs-row-${ids[0]}`);
+  await settle();
+  expect(screen.queryAllByTestId(/^logs-record-/)).toEqual([]);
+  for (const id of ids) {
+    expect(within(screen.getByTestId(`logs-row-${id}`)).getByText('outbox')).not.toBeNull();
+    expect(within(screen.getByTestId(`logs-row-${id}`)).queryAllByText(/·|Order/)).toEqual([]);
+  }
+  expect(gate.calls()).toBe(0);
+});
+
+test('on a phone the name stands between the scope and the time taken', async () => {
+  phoneWidth();
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77', '1042')));
+  const id = await logAbout(10, 'o1', { durationMs: 1500 });
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await waitFor(() => expect(screen.getByTestId(`logs-record-sm-${id}`).textContent).toBe('Order: #1042 · $45.00'));
+  expect(screen.getByTestId(`logs-subline-sm-${id}`).textContent).toBe('outbox·Order: #1042 · $45.00·1.5 s');
+  expect(screen.queryByTestId(`logs-record-${id}`)).toBeNull();
+});
+
+test('rows about the same order, and later rows that bring no new order, read the orders once', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const ids = [await logAbout(10, 'o1'), await logAbout(11, 'o1'), await logAbout(12, 'o1')];
+  const gate = gateReads(orders);
+  const view = render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  for (const id of ids) await named(id, 'Order: #77 · $45.00');
+  await screen.findByTestId(`logs-row-${await logAbout(13)}`);
+  await named(await logAbout(14, 'o1'), 'Order: #77 · $45.00');
+  view.rerender(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await settle();
+  expect(gate.calls()).toBe(1);
+});
+
+/** A store change to order `id`; `orders` is read for the document now, so that a gate set later does not touch it. */
+async function changeOf(orders: RxCollection<PosOrder>, id: string) {
+  const doc = (await orders.findOne(id).exec())!;
+  return (fields: Partial<PosOrder>) => act(async () => { await doc.incrementalPatch(fields); });
+}
+const dropLog = (id: string) => act(async () => { await (await collection.findOne(id).exec())!.remove(); });
+
+test('a name lost to a failed read comes back with the next change to the orders', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const change = await changeOf(orders, 'o1');
+  const id = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: #77 · $45.00');
+  gate.error = new Error('The orders could not be read');
+  await act(async () => { await orders.insert(anOrder('o2')); });
+  await named(id, 'Order');
+  expect(screen.queryByTestId('error-boundary-fallback')).toBeNull();
+  gate.error = null;
+  await change(numbered('77', '1042'));
+  await named(id, 'Order: #1042 · $45.00');
+});
+
+test('a name comes back after two failed reads, and nothing is read between the changes to the orders', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const change = await changeOf(orders, 'o1');
+  const id = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: #77 · $45.00');
+  gate.error = new Error('The orders could not be read');
+  for (const [other, calls] of [['o2', 2], ['o3', 3]] as const) {
+    await act(async () => { await orders.insert(anOrder(other)); });
+    await named(id, 'Order');
+    await settle();
+    expect(gate.calls()).toBe(calls);
+    expect(nameOf(id)).toBe('Order');
+  }
+  gate.error = null;
+  await change(numbered('77', '1042'));
+  await named(id, 'Order: #1042 · $45.00');
+  expect(gate.calls()).toBe(4);
+});
+
+test('orders that went away and came back show no old total while they are read again', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const change = await changeOf(orders, 'o1');
+  const id = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  const view = render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(id, 'Order: #77 · $45.00');
+  view.rerender(<LogsScreen {...props} collection={collection} orders={null} />);
+  expect(nameOf(id)).toBe('Order');
+  await change({ totalMinor: 5000 });
+  gate.hold();
+  view.rerender(<LogsScreen {...props} collection={collection} orders={orders} />);
+  expect(nameOf(id)).toBe('Order');
+  await settle();
+  expect(nameOf(id)).toBe('Order');
+  await gate.release();
+  await named(id, 'Order: #77 · $50.00');
+});
+
+test('back from the orders of another store a name waits for its own read, and the late answer of the other changes nothing', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const id = await logAbout(10, 'o1');
+  const otherDb = await createRxDatabase({ name: `logs_screen_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  try {
+    const others = await addPosOrderCollection(otherDb);
+    await others.insert(anOrder('o1', numbered('99')));
+    const [gate, otherGate] = [gateReads(orders), gateReads(others)];
+    const view = render(<LogsScreen {...props} collection={collection} orders={orders} />);
+    await named(id, 'Order: #77 · $45.00');
+    otherGate.hold();
+    view.rerender(<LogsScreen {...props} collection={collection} orders={others} />);
+    await waitFor(() => expect(otherGate.calls()).toBe(1));
+    gate.hold();
+    view.rerender(<LogsScreen {...props} collection={collection} orders={orders} />);
+    expect(nameOf(id)).toBe('Order');
+    await settle();
+    expect(nameOf(id)).toBe('Order');
+    await gate.release();
+    await named(id, 'Order: #77 · $45.00');
+    await otherGate.release();
+    await settle();
+    expect(nameOf(id)).toBe('Order: #77 · $45.00');
+    view.unmount();
+  } finally {
+    await otherDb.close();
+  }
+});
+
+test('an order whose last row left the log is not read, and a later row about it shows no old name', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const change = await changeOf(orders, 'o1');
+  const first = await logAbout(10, 'o1');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(first, 'Order: #77 · $45.00');
+  await dropLog(first);
+  await waitFor(() => expect(nameOf(first)).toBeUndefined());
+  await change({ totalMinor: 5000 });
+  await settle();
+  expect(gate.calls()).toBe(1);
+  gate.hold();
+  const second = await logAbout(11, 'o1');
+  await screen.findByTestId(`logs-record-${second}`);
+  expect(nameOf(second)).toBe('Order');
+  await settle();
+  expect(nameOf(second)).toBe('Order');
+  await gate.release();
+  await named(second, 'Order: #77 · $50.00');
+});
+
+test('an order whose row left the log is not asked for any more, and the other keeps its name meanwhile', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', numbered('77')), anOrder('o2', numbered('78'))]);
+  const first = await logAbout(10, 'o1');
+  const second = await logAbout(11, 'o2');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(second, 'Order: #78 · $45.00');
+  gate.hold();
+  await dropLog(first);
+  await waitFor(() => expect(gate.calls()).toBe(2));
+  expect(gate.asked()[1]).toEqual(['o2']);
+  await settle();
+  expect([nameOf(first), nameOf(second)]).toEqual([undefined, 'Order: #78 · $45.00']);
+  await gate.release();
+  await settle();
+  expect(nameOf(second)).toBe('Order: #78 · $45.00');
+});
+
+test('an order that left the log while another stayed shows no old name when it comes back before the next read', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', numbered('77')), anOrder('o2', numbered('78'))]);
+  const change = await changeOf(orders, 'o1');
+  const first = await logAbout(10, 'o1');
+  const stays = await logAbout(11, 'o2');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(first, 'Order: #77 · $45.00');
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  gate.hold();
+  await dropLog(first);
+  await waitFor(() => expect(nameOf(first)).toBeUndefined());
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  await change({ totalMinor: 5000 });
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  const second = await logAbout(12, 'o1');
+  await screen.findByTestId(`logs-record-${second}`);
+  expect([nameOf(second), nameOf(stays)]).toEqual(['Order', 'Order: #78 · $45.00']);
+  await settle();
+  expect([nameOf(second), nameOf(stays)]).toEqual(['Order', 'Order: #78 · $45.00']);
+  await gate.release();
+  await named(second, 'Order: #77 · $50.00');
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+});
+
+test('guard: two orders swapped for two others in one render show no old name when they come back', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert(['o1', 'o2', 'o3', 'o4'].map((id, at) => anOrder(id, numbered(`${77 + at}`))));
+  const change = await changeOf(orders, 'o1');
+  const before = [await logAbout(10, 'o1'), await logAbout(11, 'o2')];
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(before[0], 'Order: #77 · $45.00');
+  expect(nameOf(before[1])).toBe('Order: #78 · $45.00');
+  gate.hold();
+  // The outer act draws only once the log has settled, so the four writes are one render.
+  const swap = async (from: string[], sequence: number, to: string[]) => {
+    const ids: string[] = [];
+    await act(async () => {
+      for (const [at, id] of to.entries()) ids.push(await logAbout(sequence + at, id));
+      for (const id of from) await dropLog(id);
+      await settle();
+    });
+    return ids;
+  };
+  const others = await swap(before, 12, ['o3', 'o4']);
+  expect(gate.asked()).toEqual([['o2', 'o1'], ['o4', 'o3']]);
+  expect(others.map(nameOf)).toEqual(['Order', 'Order']);
+  await change({ totalMinor: 5000 });
+  const back = await swap(others, 14, ['o1', 'o2']);
+  expect(back.map(nameOf)).toEqual(['Order', 'Order']);
+  await settle();
+  expect(back.map(nameOf)).toEqual(['Order', 'Order']);
+  await gate.release();
+  await named(back[0], 'Order: #77 · $50.00');
+});
+
+test('guard: three rows about one order ask for it once', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.insert(anOrder('o1', numbered('77')));
+  const ids = [await logAbout(10, 'o1'), await logAbout(11, 'o1'), await logAbout(12, 'o1')];
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  for (const id of ids) await named(id, 'Order: #77 · $45.00');
+  expect(gate.asked()).toEqual([['o1']]);
+});
+
+/** What stands in the list's place, and how many rows. */
+const place = () => ({ loading: !!screen.queryByTestId('logs-loading'), empty: !!screen.queryByTestId('logs-empty'),
+  failed: screen.queryByTestId('error-boundary-fallback-message')?.textContent, rows: shownRows().length });
+const LOADING = { loading: true, empty: false, failed: undefined, rows: 0 };
+const FAILED = { loading: false, empty: false, failed: 'The log could not be read', rows: 0 };
+const listed = (count: number) => ({ loading: false, empty: count === 0, failed: undefined, rows: count });
+const readAgain = () => fireEvent.click(screen.getByTestId('error-boundary-fallback-dismiss'));
+
+test('a loader stands in for the list until the log is read, and only then does an empty log say so', async () => {
+  await collection.find().remove();
+  const gate = gateReads(collection);
+  gate.hold();
+  render(<LogsScreen {...props} collection={collection} />);
+  expect(place()).toEqual(LOADING);
+  await settle();
+  expect(gate.calls()).toBe(1);
+  expect(place()).toEqual(LOADING);
+  expect(screen.getByTestId('logs-footer').textContent).toBe('Showing 0 of 0');
+  expect(screen.getByTestId('logs-stat-events-value').textContent).toBe('0');
+  expect(screen.getByTestId('logs-heading-event')).not.toBeNull();
+  await gate.release();
+  await waitFor(() => expect(place()).toEqual(listed(0)));
+});
+
+test('a log that cannot be read shows the error, not an empty log', async () => {
+  const gate = gateReads(collection);
+  gate.error = new Error(FAILED.failed);
+  render(<LogsScreen {...props} collection={collection} />);
+  await waitFor(() => expect(place()).toEqual(FAILED));
+  await settle();
+  expect(place()).toEqual(FAILED);
+  expect(screen.getByTestId('logs-footer').textContent).toBe('Showing 0 of 0');
+});
+
+test('dismissing the error reads the log again, as often as it fails', async () => {
+  const gate = gateReads(collection);
+  gate.error = new Error(FAILED.failed);
+  render(<LogsScreen {...props} collection={collection} />);
+  await waitFor(() => expect(place()).toEqual(FAILED));
+  gate.hold();
+  readAgain();
+  expect(place()).toEqual(LOADING);
+  await settle();
+  expect(gate.calls()).toBe(2);
+  expect(place()).toEqual(LOADING);
+  await gate.release();
+  await waitFor(() => expect(place()).toEqual(FAILED));
+  gate.error = null;
+  readAgain();
+  await waitFor(() => expect(place()).toEqual(listed(3)));
+  expect(gate.calls()).toBe(3);
+  // The list still follows the log.
+  await logAbout(10);
+  await waitFor(() => expect(place()).toEqual(listed(4)));
+});
+
+test('a log that cannot be read any more after a retry shows the error in place of its rows', async () => {
+  const gate = gateReads(collection);
+  gate.error = new Error(FAILED.failed);
+  render(<LogsScreen {...props} collection={collection} />);
+  await waitFor(() => expect(place()).toEqual(FAILED));
+  gate.error = null;
+  readAgain();
+  await waitFor(() => expect(place()).toEqual(listed(3)));
+  gate.error = new Error(FAILED.failed);
+  await logAbout(10);
+  await waitFor(() => expect(place()).toEqual(FAILED));
+  // Guard: the later failure can be retried too.
+  gate.error = null;
+  readAgain();
+  await waitFor(() => expect(place()).toEqual(listed(4)));
+});
+
+test.each(['rows', 'a failure'])('another log starts over with the loader after %s of the former one', async former => {
+  const { others } = await db.addCollections<{ others: LogCollection }>({
+    others: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies } });
+  await others.insert({ id: logRecordId(now(), 20), timestamp: now(), level: 'info', scope: 'sale', message: 'Other log' });
+  if (former === 'a failure') gateReads(collection).error = new Error(FAILED.failed);
+  const gate = gateReads(others);
+  gate.hold();
+  const view = render(<LogsScreen {...props} collection={collection} />);
+  await waitFor(() => expect(place()).toEqual(former === 'rows' ? listed(3) : FAILED));
+  view.rerender(<LogsScreen {...props} collection={others} />);
+  expect(place()).toEqual(LOADING);
+  await settle();
+  expect(place()).toEqual(LOADING);
+  await gate.release();
+  await waitFor(() => expect(place()).toEqual(listed(1)));
+  expect(screen.getByText('Other log')).not.toBeNull();
 });

@@ -5,7 +5,7 @@ import { loadLogsLastViewed } from '../lib/logs/unread-errors';
 import { memoryStorage } from './memory-storage';
 
 const mocks = vi.hoisted(() => ({ catalogue: null as any, outbox: { enabled: false } as any, sync: undefined as any,
-  register: null as { blind: boolean } | null, hideDrawerFigures: undefined as unknown }));
+  register: null as { blind: boolean } | null, hideDrawerFigures: undefined as unknown, orders: undefined as unknown }));
 vi.mock('expo-router', () => ({
   Redirect: ({ href }: { href: string }) => <span data-testid="redirect" data-href={href} />,
 }));
@@ -15,14 +15,14 @@ vi.mock('../lib/auth/session-context', () => ({
 vi.mock('../lib/catalogue/catalogue-context', () => ({ useCatalogue: () => ({ catalogue: mocks.catalogue, error: 'x' }) }));
 vi.mock('../lib/sale/outbox-context', () => ({ useOutbox: () => mocks.outbox }));
 vi.mock('../lib/register/register-context', () => ({ useRegister: () => mocks.register }));
-vi.mock('../components/logs-screen', () => ({ LogsScreen: ({ sync, hideDrawerFigures }: { sync: unknown; hideDrawerFigures: unknown }) => {
-  Object.assign(mocks, { sync, hideDrawerFigures });
+vi.mock('../components/logs-screen', () => ({ LogsScreen: ({ sync, hideDrawerFigures, orders }: Record<string, unknown>) => {
+  Object.assign(mocks, { sync, hideDrawerFigures, orders });
   return null;
 } }));
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
-  Object.assign(mocks, { catalogue: null, outbox: { enabled: false }, sync: undefined, register: null, hideDrawerFigures: undefined });
+  Object.assign(mocks, { catalogue: null, outbox: { enabled: false }, sync: undefined, register: null, hideDrawerFigures: undefined, orders: undefined });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -55,4 +55,19 @@ test('the Logs page hides the drawer figures only while the cashier counts blind
   mocks.hideDrawerFigures = undefined;
   view.rerender(<HealthLogs />);
   expect(mocks.hideDrawerFigures).toBe(false);
+});
+
+test("the Logs page names orders from the outbox's store, and from none while it opens or the outbox is off", () => {
+  mocks.catalogue = { logs: {}, store: { name: 'Shop' } };
+  const orders = {};
+  const state = { pending: 0, sending: false };
+  mocks.outbox = { enabled: true, orders, state };
+  const view = render(<HealthLogs />);
+  expect(mocks.orders).toBe(orders);
+  mocks.outbox = { enabled: true, orders: null, state };
+  view.rerender(<HealthLogs />);
+  expect(mocks.orders).toBeNull();
+  mocks.outbox = { enabled: false, orders };
+  view.rerender(<HealthLogs />);
+  expect(mocks.orders).toBeNull();
 });
