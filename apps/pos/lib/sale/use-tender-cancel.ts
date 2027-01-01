@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, legStatus, SALE_FINISHED } from '@tallyui/pos';
+import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, EARLIER_CASH_OTHER_REGISTER, legStatus, SALE_FINISHED } from '@tallyui/pos';
 import type { Payment, TenderVoid, useSale } from '@tallyui/pos';
 import { recordTenderVoids, type TenderVoidCollection } from './tender-voids';
 import { REGISTER_ID } from '../register/register-id';
@@ -12,6 +12,8 @@ function legRefusal(sale: ReturnType<typeof useSale>, payment: Payment): string 
   if (sale.stage.kind === 'receipt') return SALE_FINISHED;
   if (sale.order.afterClose?.payments.some(leg => leg.id === payment.id)) return AFTER_CLOSE_PAYMENTS_CHANGED;
   if (payment.locked) return 'The store already holds this payment.';
+  // voidTender refuses this only after the journal is written; its other answers have their own path.
+  if (sale.voidRefusal(payment.id) === 'other_register') return EARLIER_CASH_OTHER_REGISTER;
   return undefined;
 }
 
@@ -110,6 +112,9 @@ export function useTenderCancel(sale: ReturnType<typeof useSale>, context: Tende
       await voidTenders([payment], reason, true);
       return stayRef.current === stay;
     }
+    // Asked again: the answer may have changed while an earlier payment was paid out.
+    const refusal = legRefusal(sale, payment);
+    if (refusal) { setVoidError(`The payment was kept: ${refusal}`); return false; }
     if (!(await voidTenders([payment], reason)) || stayRef.current !== stay) return false;
     if (!takeOff(payment)) { setVoidError(VOID_RECORDED_KEPT); return false; }
     return true;
