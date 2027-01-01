@@ -1,13 +1,16 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createOrderBuilder, orderDraftSchema, type Order, type PosOrder } from '@tallyui/pos';
+import { REGISTER_ID } from '../lib/register/register-id';
 import { leftOverKey, oneCopyAtStart, START_PASS_LIMIT_MS, startPass } from '../lib/sale/one-copy-at-start';
+import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
 import { parkCart, parkedCartMigrationStrategies, parkedCartSchema, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useParkedCarts } from '../lib/sale/use-parked-carts';
+import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { memoryStorage } from './memory-storage';
 
 addRxPlugin(RxDBMigrationSchemaPlugin);
@@ -112,7 +115,6 @@ test.each<[string, Change]>([
 });
 
 test.each<[string, unknown]>([
-  ['with a voided payment', changed(order => { order.payments = [{ id: 'p', method: 'cash', amountMinor: 400, status: 'voided' }]; })],
   ['with an entered payment', changed(order => { order.enteredPayment = { paymentId: 'p', method: 'cash', amountMinor: 1000, at: NOON }; })],
   ['that is discarded', changed(order => { order.discarded = true; })], ['that cannot be read', '{"id":'], ['without a payments list', changed(order => { delete order.payments; })],
 ])('S-4 a draft %s: both stay', async (_name, data) => {
@@ -249,4 +251,55 @@ test('S-14 a till without a parked-carts collection has had its pass', async () 
   await draft();
   await start(true, 'orders', null);
   await expectLeft([A]);
+});
+
+const voided = { id: 'p', method: 'cash', amountMinor: 400, status: 'voided' };
+test.each([
+  [true, REGISTER_ID, [voided]],
+  [true, 'other', [voided, { ...voided, id: 'q' }]],
+  [false, REGISTER_ID, [voided]],
+  [false, undefined, [voided]],
+])('S-15 sessionsOn=%s, register=%s: all payments voided, the copy goes', async (sessionsOn, registerId, payments) => {
+  await keep(copy('a'));
+  await draft(changed(order => { order.live.registerId = registerId; order.payments = payments; }));
+  await expectLeft([], () => start(sessionsOn));
+});
+
+const guards: [string, Change][] = [
+  ['missing live mark', order => { delete order.live; }],
+  ['missing at', order => { delete order.live.at; }],
+  ['empty session id', order => { order.live.sessionId = ''; }],
+  ['voided and captured', order => { order.payments.push({ ...voided, id: 'q', status: 'captured' }); }],
+  ['failed', order => { order.payments[0].status = 'failed'; }],
+  ['pending', order => { order.payments[0].status = 'pending'; }],
+  ['no payment status', order => { delete order.payments[0].status; }],
+  ['entered payment', order => { order.enteredPayment = { paymentId: 'q', method: 'cash', amountMinor: 1000, at: NOON }; }],
+  ['different quantity', two],
+  ['discarded', order => { order.discarded = true; }],
+];
+test.each<[boolean, string, Change]>([
+  ...[true, false].flatMap(on => guards.map(([name, change]): [boolean, string, Change] => [on, name, change])),
+  [false, 'another register', order => { order.live.registerId = 'other'; }],
+  [false, 'all reopened', order => { order.payments[0].reopened = true; }],
+])('S-16 guard sessionsOn=%s, %s: the copy stays', async (sessionsOn, _name, change) => {
+  await keep(copy('a'));
+  await draft(changed(order => {
+    order.live.registerId = REGISTER_ID;
+    order.payments = [{ ...voided }];
+    change(order);
+  }));
+  await expectLeft([A], () => start(sessionsOn));
+});
+
+test.each([
+  [REGISTER_ID, [], [ORDER]],
+  ['other', [A], []],
+])('S-17 sessions off, register=%s: only the listed draft loses its copy', async (registerId, left, listed) => {
+  await keep(copy('a'));
+  await draft(changed(order => { order.live.registerId = registerId; order.payments = [voided]; }));
+  await expectLeft(left, () => start(false));
+  saveOpenCartCount(db.name, 3);
+  const { result } = renderHook(() => useParkedDrafts(drafts, { sessionsOn: false, registerId: REGISTER_ID, cartId: 'none' }));
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(listed.length || undefined));
+  expect(result.current.map(cart => cart.id)).toEqual(listed);
 });
