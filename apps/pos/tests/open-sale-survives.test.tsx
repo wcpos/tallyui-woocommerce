@@ -527,6 +527,11 @@ test('#1057 D-4: a close that was interrupted keeps the sale too', async () => {
   // The copy of a sale the till could not leave is taken back: the one that stands says the cart is empty.
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
   expect(await parkedLines()).toEqual(TEN_PARKED);
+  // E-3: a product is refused here; added, it would be parked at once as a sale of its own.
+  fireEvent.click(screen.getByText('Espresso'));
+  expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-price-check-refused' }));
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect(await parkedLines()).toEqual(TEN_PARKED);
   await page.close();
   render(till({}));
   // The card to finish the close stands over the strip.

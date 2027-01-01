@@ -42,6 +42,8 @@ function useMark(real: ReturnType<typeof useSale>) {
   const [marked, setMarked] = useState<string>();
   return { sale: { ...real, finishedElsewhere: marked === real.order.id ? 'Order 115 finished this sale.' : null }, setMarked };
 }
+/** One object for every render: a new one is new tax settings, on which the library restarts a cart without products. */
+const noRates = {};
 const said = () => getToasts().map(({ title }) => title);
 let db: RxDatabase;
 let collection: ParkedCartCollection;
@@ -92,7 +94,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     wrapper: ({ children }: { children: ReactNode }) => {
       const [gone, setGone] = useState(false);
       leaveTill = () => setGone(true);
-      return createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children: gone ? null : children });
+      return createElement(TaxProvider, { ratesPpm: noRates, pricesIncludeTax: false, children: gone ? null : children });
     },
   });
   // The list is read; a held sale comes back by itself and may have left it already, for the cart.
