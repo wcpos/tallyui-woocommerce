@@ -1856,6 +1856,9 @@ test('#955 P-3 L: taking up a leftover draft of a completed sale cannot take ano
   fireEvent.click(commit());
   await receipt();
   expect([await drafts(), await storedOrders()].map(rows => rows.length)).toEqual([1, 1]);
+  // With its good note the finished sale is not listed (#1085): a damaged one keeps it there to be taken up.
+  page.show(null);
+  await editDraft(draft => { draft.enteredPayment.amountMinor = String(draft.enteredPayment.amountMinor); });
   await page.close();
   sessionsOff();
   await loadWithoutSession();
@@ -2005,16 +2008,20 @@ test('C-12 guard: with sessions off, another register’s draft with a voided pa
   expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
 });
 
-// The $10 cash is on the draft as a taken payment. A payment the till only filled in stays on the draft as a note, and such a sale is still listed.
-test('#1085 T-13: a sale paid in full in cash, then completed, its page closed on the receipt, is not listed with sessions off', async () => {
-  const page = await reloadWithFourHeld({}, draft => { Object.assign(draft.payments[0], { amountMinor: 1000, tenderedMinor: 1000 }); });
-  await screen.findByTestId('cart-restored');
-  fireEvent.click(screen.getByTestId('cart-checkout'));
-  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Complete sale');
+test('#1085 T-13: a cash sale completed with the filled-in amount, its page closed on the receipt, is not listed with sessions off', async () => {
+  const page = await openPage();
+  fireEvent.click(await screen.findByText('Espresso'));
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await checkout('pos_cash');
+  const left = async () => (await drafts()).map((draft: any) => [draft.payments, draft.enteredPayment]);
+  const noteOnly = [[[], expect.objectContaining({ paymentId: expect.any(String), method: 'cash', amountMinor: 300 })]];
+  await waitFor(async () => expect(await left()).toEqual(noteOnly));
   fireEvent.click(commit());
   await receipt();
-  const paid = [{ total: 1000, payments: [['cash', 1000]] }];
-  expect([(await drafts()).length, await storedOrders()]).toEqual([1, paid]);
+  const paid = [{ total: 300, payments: [['cash', 300]] }];
+  // The leftover draft still carries the amount as a note, and no payment.
+  expect(await left()).toEqual(noteOnly);
+  expect(await storedOrders()).toEqual(paid);
   await page.close();
   sessionsOff();
   await loadWithoutSession();

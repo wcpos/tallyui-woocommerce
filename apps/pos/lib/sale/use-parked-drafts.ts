@@ -22,7 +22,7 @@ export function hasLiveMark(order: DraftData): boolean {
 }
 
 // The same checks as the library's own enteredPaymentOf (@tallyui/pos order/order-drafts.ts), which it does not export.
-function isEnteredPayment(note: unknown): boolean {
+function isEnteredPayment(note: unknown): note is { paymentId: string } {
   if (!note || typeof note !== 'object') return false;
   const { paymentId, registerId, method, methodId, amountMinor, reference, at } = note as Record<string, unknown>;
   const optional = [registerId, methodId, reference].every(value => value === undefined || typeof value === 'string');
@@ -36,12 +36,14 @@ export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   return isEnteredPayment(enteredPayment) || order.payments.some(leg => leg.reopened !== true);
 }
 
-/** Whether the stored orders that finished this sale hold every payment of its draft. In doubt it is not finished, so the row stays. */
+/** Whether the stored orders that finished this sale hold every payment of its draft. In doubt it is not finished, so the row stays.
+ *  The note counts like a payment: the till completes an amount it only filled in under the note's payment id. */
 function isFinished({ enteredPayment, payments }: DraftData, saleId: string, finished: PosOrder[]): boolean {
   const own = finished.filter(order => order.saleId === saleId);
   // The library stores captured payments only, without a status; one that does carry another status is not taken for captured.
   const captured = new Set(own.flatMap(order => order.payments.filter((leg: { status?: PaymentLegStatus; id: string }) => legStatus(leg) === 'captured').map(leg => leg.id)));
-  return enteredPayment == null && own.length > 0 &&
+  const noteHeld = enteredPayment == null || (isEnteredPayment(enteredPayment) && captured.has(enteredPayment.paymentId));
+  return noteHeld && own.length > 0 &&
     payments.every(leg => !!leg && (legStatus(leg) === 'voided' || captured.has(leg.id)));
 }
 
