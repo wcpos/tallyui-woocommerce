@@ -2060,6 +2060,48 @@ test('V-1 Store counts a refund today of an earlier POS sale and excludes a web 
   expect(table.queryByTestId('sales-table-row-r-901')).toBeNull();
 }, 20_000);
 
+test('V-4 only a missing order counts as unmatched when another order has no createdVia', async () => {
+  const connector = storeConnector(statusRead(), async () => ({
+    refunds: [refundToday('900'), refundToday('901'), refundToday('902')], orphans: [], hasMore: false,
+  }));
+  connector.getOrders = async () => [
+    storeOrder({ id: '900', createdVia: 'woocommerce-pos' }), storeOrder({ id: '901' }),
+  ];
+  await setup({ connector });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  const table = within(await screen.findByTestId('sales-table'));
+  expect(table.getAllByTestId(/^sales-table-row-/)).toEqual([table.getByTestId('sales-table-row-r-900')]);
+  expect(text('sales-table-status')).toBe('1 refund · $5.00 · 1 not counted');
+}, 20_000);
+
+test('V-5 This week shows the refund day beside its time', async () => {
+  const at = new Date();
+  at.setHours(9, 15, 0, 0);
+  const connector = storeConnector(statusRead(), async () => ({
+    refunds: [{ ...refundToday('900'), refundedAt: at.toISOString() }], orphans: [], hasMore: false,
+  }));
+  connector.getOrders = async () => [storeOrder({ id: '900', reference: '1042', createdVia: 'woocommerce-pos' })];
+  await setup({ connector });
+  await choosePeriod('thisWeek');
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  const row = await screen.findByTestId('sales-table-row-r-900');
+  expect(row.textContent).toMatch(/^#\S+?[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} · 09:15Broken\$5\.00$/);
+}, 20_000);
+
+test('V-6 opening the table keeps the POS refund figures without reading again', async () => {
+  const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({
+    refunds: [refundToday('900'), refundToday('901')], orphans: [], hasMore: false,
+  }));
+  const connector = storeConnector(statusRead(), listRefunds);
+  connector.getOrders = async () => [storeOrder({ createdVia: 'woocommerce-pos' }), storeOrder({ id: '901' })];
+  await setup({ connector });
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$5.00'));
+  fireEvent.click(screen.getByTestId('card-refunds-open'));
+  const status = await screen.findByTestId('sales-table-status');
+  expect(listRefunds).toHaveBeenCalledTimes(1);
+  expect(status.textContent).toBe('1 refund · $5.00');
+}, 20_000);
+
 test('N-3 the Refunds table counts a matched refund and reports an orphan as not counted', async () => {
   const connector = storeConnector(statusRead(), async () => ({
     refunds: [refundToday('900')], orphans: [{ id: 'r-999', orderId: '999', refundedAt: new Date().toISOString() }], hasMore: false,

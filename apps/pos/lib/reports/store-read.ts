@@ -6,6 +6,18 @@ import { mergeRoomOrders, type ReportStatusMode, type RoomOrder } from './room-o
 
 export type ReportScope = 'store' | 'till';
 
+// useStoreRefundsInRange skips a different createdVia but marks an undefined one unscoped.
+// Every POS order has createdVia, so a returned order without it is from another source.
+export function posRefundsConnector(connector: TallyConnector): TallyConnector {
+  const { getOrders } = connector;
+  if (!getOrders) return connector;
+  return {
+    ...connector,
+    getOrders: async (context, ids) => (await getOrders(context, ids)).map(order =>
+      order.createdVia === undefined ? { ...order, createdVia: '' } : order),
+  };
+}
+
 /**
  * useStoreOrdersInRange restarts its read at page 1 for a new context object, so there is one per connector and site.
  * Its headers read that site's newest token at each request; after a sign-out or a site change it keeps the last one.

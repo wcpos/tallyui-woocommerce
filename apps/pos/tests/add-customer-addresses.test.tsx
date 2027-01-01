@@ -57,7 +57,7 @@ function mount({ taxBasedOn = 'billing', customer, typed, storeCountry = 'US', b
   function Till() {
     const sale = useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities, taxContextFor });
     till.sale = sale;
-    return <CartAddMenu sale={sale} coupons={null} couponsOffered={false} customers={customers} />;
+    return <CartAddMenu side="left" sale={sale} coupons={null} couponsOffered={false} customers={customers} />;
   }
   const catalogue = { store: { address: { country: storeCountry } } } as unknown as Catalogue;
   render(<CatalogueContext.Provider value={{ ...NO_CATALOGUE, catalogue }}>

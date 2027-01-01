@@ -67,16 +67,25 @@ export function dayLabel(iso: string, now: Date, zone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const key = dayKey(date, zone);
+  return relative(key, now, zone) ?? dayName(key);
+}
+
+export function dayName(key: string): string {
   const [, m, d] = key.split('-').map(Number);
-  return relative(key, now, zone) ?? `${WEEKDAYS[new Date(key).getUTCDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`;
+  return `${WEEKDAYS[new Date(key).getUTCDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`;
+}
+
+export function timeLabel(iso: string, zone?: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const { hour, minute } = zoneParts(date, zone);
+  return `${pad(hour)}:${pad(minute)}`;
 }
 
 /** v2's Date Created cell (`dateTime`): 'Today · 14:41', 'Yesterday · 09:05', else 'EEE d MMM · HH:mm'. */
 export function dateTimeLabel(iso: string, now: Date, zone?: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const { hour, minute } = zoneParts(date, zone);
-  return `${dayLabel(iso, now, zone)} · ${pad(hour)}:${pad(minute)}`;
+  const time = timeLabel(iso, zone);
+  return time ? `${dayLabel(iso, now, zone)} · ${time}` : '';
 }
 
 export type OrderTableRow = { kind: 'store'; order: StoreOrder } | { kind: 'local'; order: PosOrder };

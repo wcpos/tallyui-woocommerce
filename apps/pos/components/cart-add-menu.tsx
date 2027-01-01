@@ -1,18 +1,21 @@
 // v2's cart "+" menu (WCPOS monorepo `packages/core/src/screens/main/pos/cart/add-cart-items-menu.tsx`) lists
-// Add custom item (v2 a1c1d3340 / core.json:1074), Add Fee, Add Discount and Add Shipping, each opening its own dialog.
-import { useState } from 'react';
+// Add custom item (v2 a1c1d3340 / core.json:1074), Add Fee, Add Discount and Add Shipping, each opening a panel over the products.
+import { useContext, useEffect, useState } from 'react';
 import type { ComponentProps, JSX } from 'react';
 import { View } from 'react-native';
 import { Path } from 'react-native-svg';
 import type { RxCollection } from 'rxdb';
-import { Cart, ChargeForm, createSvgIcon, Dialog, DialogContent, DialogHeader, DialogTitle, DiscountForm, DropdownMenu, DropdownMenuContent,
+import { Cart, ChargeForm, createSvgIcon, DiscountForm, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Text } from '@tallyui/components';
 import { CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION } from '@tallyui/pos';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
+import type { PanelPosition } from '../lib/catalogue/catalogue-view-state';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import { useChord } from '../lib/sale/use-search-chord';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { AddCustomerDialog } from './add-customer-dialog';
+import { AppRailArea } from './app-rail';
+import { CartAddPanel } from './cart-add-panel';
 import { CouponPicker } from './coupon-entry';
 import { BoxIcon } from './icons';
 import { Segmented } from './segmented';
@@ -31,8 +34,9 @@ const ICON = { size: 18, strokeWidth: 1.5, className: 'text-foreground' } as con
 
 type CartProps = ComponentProps<typeof Cart>;
 
-export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
+export function CartAddMenu({ side, sale, taxClasses, shippingMethods, coupons, couponsOffered, customers = null, createCustomersBlockedReason, chords,
   canApplyDiscounts = true, canAddCustomLines = true, canEditTaxes = true }: {
+  side: PanelPosition;
   sale: CartProps['sale'];
   taxClasses?: CartProps['taxClasses'];
   shippingMethods?: CartProps['shippingMethods'];
@@ -47,20 +51,23 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
 }): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
-  const [dialog, setDialog] = useState<'customer' | 'misc-product' | 'fee' | 'shipping' | 'discount' | null>(null);
+  const area = useContext(AppRailArea);
+  const [dialog, setDialog] = useState<'customer' | 'misc-product' | 'fee' | 'shipping' | 'discount' | 'discount-chord' | null>(null);
+  const discountOpen = dialog === 'discount' || dialog === 'discount-chord';
   const [kind, setKind] = useState<'quick' | 'coupon'>('quick');
+  // The sale screen stays mounted under a pushed area, so a rail press closes the panel, as Cart Settings does.
+  useEffect(() => { setDialog(open => open === 'customer' ? open : null); }, [area]);
   const couponCollection = couponsOffered && coupons ? coupons : null;
   const discountOffered = canApplyDiscounts || couponCollection !== null;
   // v2's alt+d → pos.cart.discount opens this menu's Add Discount (pos/cart/add-cart-items-menu.tsx:41
   // useRegisterSurface('discount', …)), only on a cart with lines (commands.ts onOrder).
-  useChord('KeyD', () => { setKind('quick'); setDialog('discount'); },
+  useChord('KeyD', () => { setKind('quick'); setDialog('discount-chord'); },
     chords === true && discountOffered && sale.order.lineItems.length > 0 && dialog === null);
   const close = () => setDialog(null);
-  const onOpenChange = (open: boolean) => { if (!open) close(); };
   // The Cart's own rule for its Add charge control (chargesOffered), and the cashier's permission.
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= 5 && canAddCustomLines;
   // A permission that goes while its dialog is open closes it: the menu no longer offers it.
-  if (dialog === 'discount' ? !discountOffered : dialog !== null && dialog !== 'customer' && !chargesOffered) setDialog(null);
+  if (discountOpen ? !discountOffered : dialog !== null && dialog !== 'customer' && !chargesOffered) setDialog(null);
   // The Cart's own rule for a custom item's Virtual and Downloadable rows (ADR-099): each only when the store records it.
   const facts = (sale.capabilities?.orderCreate ?? 1) >= CUSTOM_LINE_FACTS_ORDER_CREATE_VERSION ? sale.capabilities?.customLineFacts : undefined;
   return <>
@@ -100,10 +107,10 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
     </DropdownMenu>
     {dialog === 'customer' && customers && <AddCustomerDialog source={customers} onClose={close} onCreated={assignCustomer}
       defaultCountry={storeCountry} />}
-    {(dialog === 'misc-product' || dialog === 'fee' || dialog === 'shipping') && <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent testID={`add-${dialog}-dialog`} className="w-full max-w-lg">
-        {/* As the library Cart wires its ChargeForm (4.2.0), plus `sku` for v2's custom item SKU; v2 cart/add-fee.tsx, add-shipping.tsx, add-misc-product.tsx. */}
-        <ChargeForm kind={dialog === 'misc-product' ? 'custom' : dialog} currency={sale.order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses}
+    {(dialog === 'misc-product' || dialog === 'fee' || dialog === 'shipping') &&
+      <CartAddPanel testID={`add-${dialog}-dialog`} side={side} onClose={close}
+        title={dialog === 'misc-product' ? 'Add custom item' : dialog === 'fee' ? 'Add Fee' : 'Add Shipping'}>
+        <ChargeForm layout="dialog" kind={dialog === 'misc-product' ? 'custom' : dialog} currency={sale.order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses}
           shippingMethods={shippingMethods} taxReadOnly={!canEditTaxes}
           allowPercent pricesIncludeTax={sale.order.pricesIncludeTax} shippingNoTax={(sale.capabilities?.orderCreate ?? 0) >= 6} sku
           virtual={facts?.virtual === true} downloadable={facts?.downloadable === true}
@@ -116,11 +123,9 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
             if (typeof result !== 'string') cartLogger.info(chargeKind === 'fee' ? `Fee added: ${name}` : chargeKind === 'shipping' ? `Shipping added: ${name}` : `${name} added to cart`);
             return typeof result === 'string' ? result : null;
           }} />
-      </DialogContent>
-    </Dialog>}
-    {dialog === 'discount' && <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent testID="add-discount-dialog" className="w-full max-w-lg">
-        <DialogHeader><DialogTitle>Add Discount</DialogTitle></DialogHeader>
+      </CartAddPanel>}
+    {discountOpen &&
+      <CartAddPanel testID="add-discount-dialog" title="Add Discount" side={side} onClose={close}>
         {/* v2's SegmentedControl under the header (pos/cart/add-discount-sheet.tsx:22-34). */}
         {couponCollection && canApplyDiscounts && <Segmented testID="add-discount-kind" label="Discount kind" value={kind}
           onChange={value => { if (value === 'quick' || value === 'coupon') setKind(value); }}
@@ -128,9 +133,8 @@ export function CartAddMenu({ sale, taxClasses, shippingMethods, coupons, coupon
             { value: 'coupon', label: 'Coupon', testID: 'add-discount-kind-coupon' }]} />}
         {couponCollection && (kind === 'coupon' || !canApplyDiscounts)
           ? <CouponPicker sale={sale} coupons={couponCollection} currency={sale.order.currency} onClose={close} />
-          : canApplyDiscounts && <DiscountForm title="Order discount" currency={sale.order.currency} onClose={close}
+          : canApplyDiscounts && <DiscountForm layout="dialog" {...(dialog === 'discount-chord' ? { autoFocus: true } : {})} currency={sale.order.currency} onClose={close}
             onApply={discount => { const result = sale.applyDiscount(null, discount); if (result === null) cartLogger.info('Quick discount added'); return result; }} />}
-      </DialogContent>
-    </Dialog>}
+      </CartAddPanel>}
   </>;
 }

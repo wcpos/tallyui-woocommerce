@@ -27,7 +27,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
-import { openAddMenuItem, sessionsOff } from './cart-head-helpers';
+import { applyOrderDiscount, openAddMenuItem, sessionsOff } from './cart-head-helpers';
 import { takeCash } from './tender-helpers';
 // Applying a coupon awaits an RxDB lookup, so the 1 s default async timeout flakes on CI.
 configure({ asyncUtilTimeout: 5_000 });
@@ -118,7 +118,7 @@ function addCharge(item: 'misc-product' | 'fee' | 'shipping', name: string, amou
   openAddMenuItem(item);
   const form = within(within(screen.getByTestId(`add-${item}-dialog`)).getByTestId('charge-form'));
   fireEvent.change(form.getByLabelText(item === 'fee' ? 'Fee Name' : item === 'shipping' ? 'Shipping Method Title' : 'Name'), { target: { value: name } });
-  fireEvent.change(form.getByLabelText('Amount'), { target: { value: amount } });
+  fireEvent.change(form.getByLabelText(item === 'misc-product' ? 'Price' : 'Amount'), { target: { value: amount } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
 }
 
@@ -140,23 +140,77 @@ test.each([4, 3])('the charge items are hidden when orderCreate is %s', async or
   for (const item of ['misc-product', 'fee', 'shipping']) expect(screen.queryByTestId(`cart-add-menu-${item}`)).toBeNull();
 }, 20_000);
 
+test.each([
+  ['misc-product', 'Add custom item'], ['fee', 'Add Fee'], ['discount', 'Add Discount'], ['shipping', 'Add Shipping'],
+] as const)('P-1: %s opens over the products and X and Cancel discard the entry', async (item, title) => {
+  await renderTill();
+  await addEspresso();
+  const id = `add-${item}-dialog`;
+  for (const side of ['left', 'right']) {
+    if (side === 'right') {
+      fireEvent.click(screen.getByTestId('cart-settings-button'));
+      fireEvent.click(screen.getByTestId('cart-setting-panel-position-left'));
+      fireEvent.click(screen.getByTestId('cart-settings-x'));
+    }
+    for (const close of ['Close', 'Cancel']) {
+      openAddMenuItem(item);
+      const panel = screen.getByTestId(id);
+      expect(within(panel).getByTestId(`${id}-title`).textContent).toBe(title);
+      expect(panel.getAttribute('data-side')).toBe(side);
+      expect(classesOf(id)).toEqual(expect.arrayContaining(['h-full', 'w-[512px]']));
+      const input = item === 'discount' ? within(panel).getByTestId('discount-amount-input')
+        : within(panel).getByLabelText(item === 'misc-product' ? 'Price' : 'Amount');
+      fireEvent.change(input, { target: { value: '2' } });
+      const button = within(panel).getByRole('button', { name: close });
+      if (close === 'Close') expect(button.getAttribute('data-testid')).toBe(`${id}-x`);
+      fireEvent.click(button);
+      expect(screen.queryByTestId(id)).toBeNull();
+      expect(total().getByText('$3.00')).not.toBeNull();
+    }
+  }
+}, 20_000);
+
+test('P-2: Add Discount starts at Amount and Percent takes a percentage instead', async () => {
+  await renderTill();
+  await addEspresso();
+  openAddMenuItem('discount');
+  fireEvent.change(screen.getByTestId('discount-amount-input'), { target: { value: '2' } });
+  fireEvent.click(screen.getByTestId('add-discount-submit'));
+  const footer = within(screen.getByTestId('cart-footer'));
+  expect(within(footer.getByText('Discount').parentElement!).getByText('−$2.00')).not.toBeNull();
+  expect(total().getByText('$1.00')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^Remove discount Order discount/ }));
+  openAddMenuItem('discount');
+  applyOrderDiscount('10');
+  expect(total().getByText('$2.70')).not.toBeNull();
+}, 20_000);
+
+test('P-3: an amount above the cart value leaves the panel open with a refusal', async () => {
+  await renderTill();
+  await addEspresso();
+  openAddMenuItem('discount');
+  applyOrderDiscount('4', 'Amount');
+  expect(within(screen.getByTestId('add-discount-dialog')).getByRole('alert').textContent).toBe('The discount is more than the order');
+  expect(total().getByText('$3.00')).not.toBeNull();
+}, 20_000);
+
 test('each charge form shows its v2 controls', async () => {
   await renderTill(COUPONS);
   openAddMenuItem('fee');
-  const fee = within(screen.getByRole('group', { name: 'Add fee' }));
+  const fee = within(screen.getByTestId('add-fee-dialog'));
   const unit = within(fee.getByRole('group', { name: 'Amount unit' }));
   expect(unit.getByRole('button', { name: '$' })).not.toBeNull();
   expect(unit.getByRole('button', { name: '%' })).not.toBeNull();
   expect(fee.getByRole('switch', { name: 'Amount Includes Tax' }).getAttribute('aria-checked')).toBe('false');
   fireEvent.click(fee.getByRole('button', { name: 'Cancel' }));
   openAddMenuItem('shipping');
-  const shipping = within(screen.getByRole('group', { name: 'Add shipping' }));
+  const shipping = within(screen.getByTestId('add-shipping-dialog'));
   expect(shipping.queryByTestId('charge-form-method')).toBeNull();
   expect(shipping.getByRole('switch', { name: 'Amount Includes Tax' })).not.toBeNull();
   expect(shipping.getByRole('switch', { name: 'No tax' })).not.toBeNull();
   fireEvent.click(shipping.getByRole('button', { name: 'Cancel' }));
   openAddMenuItem('misc-product');
-  const custom = within(screen.getByRole('group', { name: 'Add custom item' }));
+  const custom = within(screen.getByTestId('add-misc-product-dialog'));
   expect(custom.queryByRole('group', { name: 'Amount unit' })).toBeNull();
   expect(custom.queryByRole('switch', { name: 'Amount Includes Tax' })).toBeNull();
   fireEvent.click(custom.getByRole('button', { name: '+ SKU' }));
@@ -167,7 +221,7 @@ test('a negative fee is refused in % and $ mode', async () => {
   await renderTill(COUPONS);
   await addEspresso();
   openAddMenuItem('fee');
-  const form = within(screen.getByRole('group', { name: 'Add fee' }));
+  const form = within(screen.getByTestId('add-fee-dialog'));
   const unit = within(form.getByRole('group', { name: 'Amount unit' }));
   fireEvent.click(unit.getByRole('button', { name: '%' }));
   fireEvent.change(form.getByLabelText('Fee Name'), { target: { value: 'Bag' } });
@@ -186,8 +240,8 @@ test('a negative fee is refused in % and $ mode', async () => {
 test('Add Shipping has no No tax below orderCreate 6', async () => {
   await renderTill({ ...COUPONS, orderCreate: 5 });
   openAddMenuItem('shipping');
-  expect(within(screen.getByRole('group', { name: 'Add shipping' })).getByRole('switch', { name: 'Amount Includes Tax' })).not.toBeNull();
-  expect(within(screen.getByRole('group', { name: 'Add shipping' })).queryByRole('switch', { name: 'No tax' })).toBeNull();
+  expect(within(screen.getByTestId('add-shipping-dialog')).getByRole('switch', { name: 'Amount Includes Tax' })).not.toBeNull();
+  expect(within(screen.getByTestId('add-shipping-dialog')).queryByRole('switch', { name: 'No tax' })).toBeNull();
 }, 20_000);
 
 test('Add Fee, Add Shipping and Add custom item each open a form fixed to their kind and reach the order', async () => {
@@ -195,7 +249,7 @@ test('Add Fee, Add Shipping and Add custom item each open a form fixed to their 
   await addEspresso();
   openAddMenuItem('misc-product');
   const dialog = within(screen.getByTestId('add-misc-product-dialog'));
-  expect(dialog.getByRole('group', { name: 'Add custom item' }).getAttribute('data-testid')).toBe('charge-form');
+  expect(dialog.getByTestId('charge-form').getAttribute('role')).toBeNull();
   const form = within(dialog.getByTestId('charge-form'));
   expect(form.queryByRole('button', { name: 'Fee' })).toBeNull();
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
@@ -261,7 +315,7 @@ function openGiftCard() {
   openAddMenuItem('misc-product');
   const form = within(screen.getByTestId('charge-form'));
   fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Gift card' } });
-  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  fireEvent.change(form.getByLabelText('Price'), { target: { value: '5.00' } });
   return form;
 }
 const factRows = () => ['virtual', 'downloadable'].filter(fact => screen.queryByTestId(`charge-form-add-${fact}`));
@@ -343,12 +397,10 @@ test('Quick discount applies an order discount and closes the dialog', async () 
   openAddMenuItem('discount');
   const dialog = within(screen.getByTestId('add-discount-dialog'));
   // v2's pos_cart.add_discount, the same words as the menu item.
-  expect(dialog.getByText('Add Discount', { exact: true })).not.toBeNull();
+  expect(dialog.getByRole('heading', { name: 'Add Discount' })).not.toBeNull();
   expect(dialog.getByTestId('add-discount-kind-quick').getAttribute('aria-checked')).toBe('true');
   expect(dialog.getByTestId('add-discount-kind-coupon').getAttribute('aria-checked')).toBe('false');
-  const form = within(dialog.getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   expect(screen.getByRole('button', { name: /^Remove discount Order discount 10%/ })).not.toBeNull();
   expect(total().getByText('$2.70')).not.toBeNull();
@@ -374,7 +426,7 @@ test('Coupon applies a coupon, and a refusal shows inline', async () => {
   openAddMenuItem('discount');
   fireEvent.click(screen.getByTestId('add-discount-kind-coupon'));
   const dialog = within(screen.getByTestId('add-discount-dialog'));
-  expect(dialog.queryByRole('group', { name: 'Order discount' })).toBeNull();
+  expect(dialog.queryByTestId('discount-form')).toBeNull();
   fireEvent.click(await dialog.findByRole('button', { name: 'old' }));
   fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
   const alert = await dialog.findByText('Coupon old has expired');
@@ -395,7 +447,7 @@ test.each([
   await addEspresso();
   openAddMenuItem('discount');
   const dialog = within(screen.getByTestId('add-discount-dialog'));
-  expect(dialog.getByRole('group', { name: 'Order discount' })).not.toBeNull();
+  expect(dialog.getByTestId('discount-form')).not.toBeNull();
   expect(screen.queryByTestId('add-discount-kind-quick')).toBeNull();
   expect(screen.queryByTestId('add-discount-kind-coupon')).toBeNull();
 }, 20_000);
@@ -404,9 +456,7 @@ test('Add Discount opens on an empty cart, and a percent discount applies to the
   await renderTill();
   openAddMenuItem('discount');
   expect(screen.getByTestId('add-discount-dialog')).not.toBeNull();
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   await addEspresso();
   await waitFor(() => expect(total().getByText('$2.70')).not.toBeNull());
@@ -415,10 +465,7 @@ test('Add Discount opens on an empty cart, and a percent discount applies to the
 test('a fixed discount on an empty cart is refused inline', async () => {
   await renderTill();
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  fireEvent.click(dialog.getByRole('button', { name: 'Amount' }));
-  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '5' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('5', 'Amount');
   expect(screen.getByRole('alert').textContent).toBe('The discount is more than the order');
   expect(screen.getByTestId('add-discount-dialog')).not.toBeNull();
 }, 20_000);
@@ -429,8 +476,7 @@ test('the cart column has no Order discount, Add charge or Add coupon buttons; a
   for (const name of ['Order discount', 'Add charge', 'Add coupon']) expect(screen.queryByRole('button', { name })).toBeNull();
   expect(screen.queryByText('Order discount', { exact: true })).toBeNull();
   openAddMenuItem('discount');
-  fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   const chip = await screen.findByRole('button', { name: /^Remove discount Order discount 10%/ });
   expect(screen.getByTestId('cart-footer').compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   for (const name of ['Order discount', 'Add charge', 'Add coupon']) expect(screen.queryByRole('button', { name })).toBeNull();

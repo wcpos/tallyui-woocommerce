@@ -24,7 +24,7 @@ import { periodRefunds } from '../lib/reports/period-refunds';
 import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-scope';
 import type { ReportStatusMode } from '../lib/reports/room-orders';
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
-import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
+import { posRefundsConnector, storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsByDayTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
@@ -123,7 +123,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const storeQuery = useMemo(() => scope === 'store'
     ? { createdVia: 'woocommerce-pos', dateRange: { after: since, before: bounds.endIso } } : null, [scope, since, bounds.endIso]);
   const storeRead = useStoreOrdersInRange(connector ?? null, readContext, storeQuery);
-  const refundRead = useStoreRefundsInRange(connector ?? null, readContext, scope === 'store'
+  const refundConnector = useMemo(() => connector ? posRefundsConnector(connector) : null, [connector]);
+  const refundRead = useStoreRefundsInRange(refundConnector, readContext, scope === 'store'
     ? { range, timezone, currency, scope: { createdVia: 'woocommerce-pos', ...(cashierId !== null && { cashierId }) } } : null);
   const shown = cashierId === null ? sales : sales.filter(order => order.cashierRef === cashierId);
   const { label, dates } = periodLabel(range, preset ?? 'custom', locale);
@@ -217,7 +218,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money, numbers)
     : openTable === 'taxes' ? taxesTable(room.today, money, numbers)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money, numbers)
-    : openTable === 'refunds' && storeOrders && refunds.state === 'day' ? refundsByDayTable(refunds.rows, refunds.notCounted, { money, zone, numbers })
+    : openTable === 'refunds' && storeOrders && refunds.state === 'day' ? refundsByDayTable(refunds.rows, refunds.notCounted, { money, zone, numbers, multiDay })
     : openTable === 'refunds' && storeOrders && refunds.state === 'order-day' ? refundsTable(storeOrders, { range, zone, currency, money, numbers })
     : openTable === 'orders' ? ordersView : null;
   const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${statusNote}`;

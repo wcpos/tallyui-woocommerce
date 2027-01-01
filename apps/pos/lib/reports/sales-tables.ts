@@ -2,6 +2,7 @@ import { orderReference } from '@tallyui/components';
 import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
 import { storeNumbers, type StoreNumbers } from '../money/store-number';
+import { dayName } from '../orders/order-days';
 import type { CategoryFigures, FigureGroup } from './category-figures';
 import type { RefundRow } from './period-refunds';
 import type { ProductFigure } from './product-figures';
@@ -76,9 +77,10 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
   };
 }
 
-function timeOfDay(at: Date, zone?: string) {
-  const { hour, minute } = zoneParts(at, zone);
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+function timeOfDay(at: Date, zone?: string, multiDay?: boolean) {
+  const { key, hour, minute } = zoneParts(at, zone);
+  const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return multiDay ? `${dayName(key)} · ${time}` : time;
 }
 
 export function ordersTable(
@@ -145,7 +147,7 @@ export function refundsNotCountedText(count: number, numbers: StoreNumbers): str
 }
 
 export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number,
-  { money, zone, numbers = storeNumbers() }: { money: (minor: number) => string | undefined; zone?: string; numbers?: StoreNumbers }): SalesTable {
+  { money, zone, numbers = storeNumbers(), multiDay }: { money: (minor: number) => string | undefined; zone?: string; numbers?: StoreNumbers; multiDay?: boolean }): SalesTable {
   const sum = money(rows.reduce((total, row) => total + row.amountMinor, 0)) ?? '';
   return {
     title: 'Refunds',
@@ -153,7 +155,7 @@ export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number
     head: ['Order', 'Time', 'Reason', 'Amount'],
     align: ['left', 'left', 'left', 'right'],
     rows: rows.map(({ id, orderId, reference, at, reason, amountMinor }) => ({
-      key: id, cells: [`#${reference ?? orderId}`, timeOfDay(at, zone), reason || '—', money(amountMinor) ?? ''],
+      key: id, cells: [`#${reference ?? orderId}`, timeOfDay(at, zone, multiDay), reason || '—', money(amountMinor) ?? ''],
     })),
     total: ['Refunded', '', '', sum],
     ...(notCounted > 0 && { note: refundsNotCountedText(notCounted, numbers) }),

@@ -1,9 +1,13 @@
 import type { JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import { Badge, Text } from '@tallyui/components';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { useFormatStoreMoney } from '../lib/money/store-money';
 import type { Payment, useSale } from '@tallyui/pos';
+import { timeLabel } from '../lib/orders/order-days';
 import { cashLegFigures } from '../lib/sale/cash-leg-figures';
+import { useStoreZone } from '../lib/sale/store-settings-context';
+import { paymentTitle } from '../lib/sale/use-split-tender';
 
 // v2 `statusLabel` / `statusVariant` (checkout/tender/labels.ts:6-28): a captured cash leg reads Paid; no status is captured.
 const STATUS_LABEL = { pending: 'Pending', authorized: 'Authorized', captured: 'Captured', failed: 'Failed', voided: 'Voided' };
@@ -19,8 +23,9 @@ function LegStatus({ payment: p }: { payment: Payment }): JSX.Element {
 }
 
 /** WCPOS v2's checkout ledger: the balance, each local leg taken so far, and (closing) Total / Paid / Remaining. */
-export function LedgerPane({ order, onRemove, closing = false, recordedOffline }: {
+export function LedgerPane({ order, methods = [], onRemove, closing = false, recordedOffline }: {
   order: ReturnType<typeof useSale>['order'];
+  methods?: readonly PaymentMethodDescriptor[];
   /** The ids of the legs taken offline: each gets v2's "Recorded offline" help line (ledger-pane.tsx:287-293). */
   recordedOffline?: ReadonlySet<string>;
   /** When given, each leg has a Remove button that calls it with the payment id; when absent, no Remove buttons. */
@@ -29,12 +34,17 @@ export function LedgerPane({ order, onRemove, closing = false, recordedOffline }
   closing?: boolean;
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
+  const zone = useStoreZone();
   const fmt = (amount: number) => formatMoney({ amount, currency: order.currency }) ?? '';
-  const partPaid = order.payments.some(settled) && order.balanceDueMinor > 0;
-  // v2: a zero balance with nothing settled (every leg failed or voided) is not paid.
-  const paidInFull = order.balanceDueMinor === 0 && order.payments.some(settled);
   // v2 (ledger-pane.tsx:196, :259): each leg and Paid read the applied amounts, the change taken out of the cash legs.
   const figures = cashLegFigures(order.payments, order.changeDueMinor);
+  const legs = order.payments.map(leg => ({ ...leg, ...figures.get(leg.id),
+    time: leg.takenAt ? timeLabel(leg.takenAt, zone) : '', strike: leg.status === 'voided' ? ' line-through' : '' }));
+  const lastSettled = legs.findLast(settled);
+  const partPaid = !!lastSettled && order.balanceDueMinor > 0;
+  // v2: a zero balance with nothing settled (every leg failed or voided) is not paid.
+  const paidInFull = order.balanceDueMinor === 0 && !!lastSettled;
+  const paidLabel = lastSettled?.time ? `Paid in full · ${lastSettled.time}` : 'Paid in full';
   const paid = order.paidMinor - order.changeDueMinor;
   const row = (label: string, id: string, amount: number) => <View className="flex-row justify-between">
     <Text className="text-muted-foreground">{label}</Text>
@@ -53,13 +63,14 @@ export function LedgerPane({ order, onRemove, closing = false, recordedOffline }
     </View>
     <View testID="checkout-ledger" className="gap-2">
       {order.payments.length === 0 ? <Text testID="checkout-ledger-empty" className="text-muted-foreground">No payments yet</Text>
-        : order.payments.map(leg => ({ ...leg, ...figures.get(leg.id) })).map(p => <View key={p.id} testID={`checkout-leg-${p.id}`} className="gap-1 border-b border-border py-2">
+        : legs.map(p => <View key={p.id} testID={`checkout-leg-${p.id}`} className="gap-1 border-b border-border py-2">
           {/* v2 (ledger-pane.tsx:286-352): the small texts and the action stand under the name's row, readable in a narrow column. */}
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text className="min-w-16 flex-1 text-foreground">{p.method === 'cash' ? 'Cash' : 'Card'}</Text>
-            <Text className="tabular-nums text-foreground">{fmt(p.amountMinor)}</Text>
+            <Text className={`min-w-16 flex-1 text-foreground${p.strike}`}>{paymentTitle(methods, p)}</Text>
+            <Text className={`tabular-nums text-foreground${p.strike}`}>{fmt(p.amountMinor)}</Text>
             <LegStatus payment={p} />
           </View>
+          {p.time ? <Text testID={`checkout-time-leg-${p.id}`} className="text-sm tabular-nums text-muted-foreground">{p.time}</Text> : null}
           {p.reference ? <Text className="text-sm text-muted-foreground">{p.reference}</Text> : null}
           {p.method === 'cash' && p.tenderedMinor ? <Text testID={`checkout-tendered-leg-${p.id}`} className="text-sm text-muted-foreground">
             {`Tendered ${fmt(p.tenderedMinor)} · change ${fmt(p.changeMinor ?? 0)}`}</Text> : null}
@@ -71,12 +82,12 @@ export function LedgerPane({ order, onRemove, closing = false, recordedOffline }
             </Pressable>
           </View> : null}
         </View>)}
-      {paidInFull && !closing ? <Text testID="checkout-ledger-paid-in-full" className="text-sm text-success">Paid in full</Text> : null}
+      {paidInFull && !closing ? <Text testID="checkout-ledger-paid-in-full" className="text-sm text-success">{paidLabel}</Text> : null}
     </View>
     {closing ? <View testID="checkout-ledger-totals" className="gap-1 border-t border-border pt-2">
       {row('Total', 'checkout-order-total', order.totalMinor)}
       {row('Paid', 'checkout-ledger-paid', paid)}
-      {paidInFull ? <Text testID="checkout-ledger-paid-in-full" className="font-semibold text-success">Paid in full</Text>
+      {paidInFull ? <Text testID="checkout-ledger-paid-in-full" className="font-semibold text-success">{paidLabel}</Text>
         : order.balanceDueMinor > 0 ? row('Remaining', 'checkout-ledger-remaining', order.balanceDueMinor) : null}
       {order.changeDueMinor > 0 ? row('Change', 'checkout-ledger-change', order.changeDueMinor) : null}
     </View> : null}
