@@ -14,15 +14,14 @@ import { InCartAdd, InCartBadge } from './in-cart-badge';
 import { ProductTile, TilePoster } from './product-tile';
 import { StockPill } from './stock-pill';
 
-/** v2's ParentTile: the tapped product's tile, its back badge (v2's CIRCLE) where its cart count was. */
+/** v2's ParentTile: the tapped product's tile, its back badge (v2's CIRCLE) where its cart count was. The whole tile is the way back; the badge is a mark in it. */
 export function ParentTile({ doc, fields, tax, onBack }: { doc: any; fields: CatalogueTileFields; tax?: TileTax; onBack(): void }): JSX.Element {
-  return <View className="relative">
+  return <Pressable testID="drill-back" accessibilityRole="button" accessibilityLabel="Back" onPress={onBack}>
     <ProductTile doc={doc} fields={fields} tax={tax} />
-    <Pressable testID="drill-back" accessibilityRole="button" accessibilityLabel="Back" onPress={onBack}
-      className="absolute right-2 top-2 z-10 h-7 w-7 items-center justify-center rounded-full border border-border bg-card">
+    <View className="absolute right-2 top-2 z-10 h-7 w-7 items-center justify-center rounded-full border border-border bg-card">
       <ChevronLeftIcon size={16} className="text-muted-foreground" />
-    </Pressable>
-  </View>;
+    </View>
+  </Pressable>;
 }
 
 /** What a variation's tile and its row both show: its name, its values as v2's OptionChips, its price or Sold out. */

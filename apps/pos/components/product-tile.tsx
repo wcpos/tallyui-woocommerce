@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import type { ViewStyle } from 'react-native';
@@ -90,14 +91,20 @@ export function ProductTile({ doc, fields, onPress, tax, inCart = 0 }: ProductTi
 }
 
 /**
- * v2's PosterTile card, shared by the product and the variation tiles: `doc`'s picture (or its tint and initial),
+ * v2's PosterTile card, shared by the product and the variation tiles: `doc`'s picture (or its tint and initial,
+ * also when the picture cannot be loaded, as v2's tile-image.tsx),
  * the band, the words on the scrim, then `children` (the corner marks) painted last.
  */
 export function TilePoster({ doc, testKey, soldOut, lines, children }: {
   doc: any; testKey: string; soldOut: boolean; lines: ReactNode[]; children?: ReactNode;
 }): JSX.Element {
   const traits = useProductTraits();
-  const imageUrl = traits.getImageUrl(doc);
+  const url = traits.getImageUrl(doc);
+  // The URL that failed, not a flag: another URL, or another product in this grid cell, is tried again.
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const imageUrl = url === failedUrl ? undefined : url;
+  // Stable per URL: react-native-web loads the picture again whenever onError changes.
+  const onError = useCallback(() => setFailedUrl(url), [url]);
   const tint = imageUrl ? null : tileTint(traits.getCategories?.(doc) ?? [], traits.getName(doc));
   const initial = traits.getName(doc).trim().charAt(0).toUpperCase();
   const words = tileWords(useCompactTiles());
@@ -105,7 +112,7 @@ export function TilePoster({ doc, testKey, soldOut, lines, children }: {
     <View className="aspect-square w-full overflow-hidden">
       <View testID={`tile-picture-${testKey}`} className="h-full w-full" style={soldOut ? SOLD_OUT : undefined}>
         {imageUrl
-          ? <ProductImage testID={`tile-image-${testKey}`} doc={doc} style={FILL} className="rounded-none border-0" />
+          ? <ProductImage testID={`tile-image-${testKey}`} doc={doc} style={FILL} className="rounded-none border-0" onError={onError} />
           : initial !== '' && <View testID={`tile-initial-${testKey}`} pointerEvents="none" className="absolute inset-0 items-center justify-center">
             <Text className="text-3xl font-bold text-foreground">{initial}</Text>
           </View>}

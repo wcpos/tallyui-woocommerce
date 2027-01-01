@@ -104,6 +104,20 @@ test('the back badge returns to the product tiles', () => {
   expect(productTiles()).toEqual(['product-tile-80', 'product-tile-102']);
 });
 
+// v2's variation-tile.tsx:223-230: the parent's tile is one pressable labelled Back, the badge a mark in it.
+test('the whole parent tile goes back, and is the one Back control', () => {
+  renderView();
+  drillIn();
+  const backs = screen.getAllByRole('button', { name: 'Back' });
+  expect(backs).toEqual([screen.getByTestId('drill-back')]);
+  expect(backs[0].contains(screen.getByTestId('product-tile-102'))).toBe(true);
+  expect(backs[0].querySelectorAll('button, [role="button"]')).toHaveLength(0);
+  fireEvent.click(screen.getByTestId('tile-name-102'));
+  expect(screen.queryByTestId('drill-back')).toBeNull();
+  expect(variationTiles()).toEqual([]);
+  expect(productTiles()).toEqual(['product-tile-80', 'product-tile-102']);
+});
+
 test('in a category the crumb ends in the product; the category crumb returns to its products, Categories to the root', () => {
   view({ browseBy: 'categories' });
   renderView();
