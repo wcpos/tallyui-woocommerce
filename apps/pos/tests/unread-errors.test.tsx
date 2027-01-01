@@ -51,6 +51,27 @@ test('opening Logs clears the count and later errors count again', async () => {
   await waitFor(() => expect(result.current).toBe(1));
 });
 
+test('a read error that repeats after the mark becomes unread once while mounted', async () => {
+  markLogsRead(site, 2000);
+  const old = await collection.insert({ id: 'old', timestamp: 1000, level: 'error', scope: 'test', message: 'm' });
+  const { result } = renderHook(() => useUnreadErrorCount(collection, site));
+  expect(result.current).toBe(0);
+  await act(async () => { await old.patch({ lastSeen: 3000, count: 3 }); });
+  await waitFor(() => expect(result.current).toBe(1));
+});
+
+test('errors last seen before or at the mark and a warning repeated after it stay read', async () => {
+  markLogsRead(site, 2000);
+  for (const [id, level, lastSeen] of [
+    ['old', 'error', 1500], ['at', 'error', 2000], ['warn', 'warn', 3000],
+  ] as const) await collection.insert({ id, timestamp: 1000, level, scope: 'test', message: 'm', count: 2, lastSeen });
+  const unread = await collection.insert({ id: 'new', timestamp: 4000, level: 'error', scope: 'test', message: 'm' });
+  const { result } = renderHook(() => useUnreadErrorCount(collection, site));
+  await waitFor(() => expect(result.current).toBe(1));
+  await act(async () => { await unread.remove(); });
+  await waitFor(() => expect(result.current).toBe(0));
+});
+
 test('the mark is kept per site', () => {
   markLogsRead('https://a.test', 100);
   expect(loadLogsLastViewed('https://b.test')).toBeUndefined();
