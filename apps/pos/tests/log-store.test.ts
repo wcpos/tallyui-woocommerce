@@ -122,6 +122,28 @@ test('withoutWriteParameters leaves ordinary text alone', () => {
   expect(withoutWriteParameters('Network request failed')).toBe('Network request failed');
 });
 
+const workerError = 'Save failed: could not requestRemote: ' + JSON.stringify({
+  methodName: 'bulkWrite',
+  params: [[{ document: { message: 'Jane Buyer', detail: '{"type":"register.opened"}', value: '-'.repeat(20) + '\n' } }]],
+  error: { message: 'disk is full\n' + '-'.repeat(20) + '\nParameters:\nJane Buyer' },
+}, null, 4);
+
+test("L-13: a storage worker's error keeps its cause and loses the written rows", () => {
+  expect(withoutWriteParameters(workerError)).toBe('Save failed: could not requestRemote: bulkWrite: disk is full');
+});
+
+test.each([workerError.slice(0, workerError.indexOf('"detail"')), workerError + ' at line 1'])(
+  "L-14: a storage worker's error that is cut off keeps none of its rows", text => {
+    expect(withoutWriteParameters(text)).toBe('Save failed: could not requestRemote');
+  });
+
+test('toLogRecord keeps the storage worker cause without the written rows', () => {
+  const row = toLogRecord({ timestamp: 1, level: 'error', scope: 'outbox', message: 'Failed',
+    data: { error: workerError } }, 'x');
+  expect(row.detail).not.toContain('Jane Buyer');
+  expect(row.detail).toContain('disk is full');
+});
+
 test('toLogRecord keeps an actor that names an id or a name, with only its string fields', () => {
   const entry = { timestamp: 1, level: 'info' as const, scope: 'register-facts', message: 'Drawer opened' };
   const extra = { email: 'jane@example.com' } as object;
@@ -368,16 +390,52 @@ describe('openLogCollection', () => {
 
     test('L-2: a failed upgrade empties the log and only new rows survive reopening', async () => {
       logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
-      const { logs, emptied } = await openLogCollection(database);
-      expect(emptied).toBe('Bad log row');
-      expect(await logs.find().exec()).toEqual([]);
-      await logs.insert(fresh);
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration');
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(start).toHaveBeenCalledTimes(3);
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+        await logs.insert(fresh);
+      } finally { start.mockRestore(); }
       await database.close();
       logRecordMigrationStrategies[2] = upgrade;
       database = await createRxDatabase(options);
       const reopened = await openLogCollection(database);
       expect(reopened.emptied).toBeUndefined();
       expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([fresh]);
+    });
+
+    test('L-11: rows that were all upgraded survive a failed clean-up of the old list', async () => {
+      const create = database.storage.createStorageInstance.bind(database.storage);
+      let remove: ReturnType<typeof vi.spyOn> | undefined;
+      const instances = vi.spyOn(database.storage, 'createStorageInstance').mockImplementation(async params => {
+        const instance = await create(params);
+        if (!remove && params.collectionName === 'logs' && params.schema.version === 1) {
+          remove = vi.spyOn(instance, 'remove').mockRejectedValueOnce(new Error('Drop failed'));
+        }
+        return instance;
+      });
+      let logs: LogCollection;
+      try {
+        const opened = await openLogCollection(database);
+        logs = opened.logs;
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(opened.emptied).toBeUndefined();
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      } finally { instances.mockRestore(); remove?.mockRestore(); }
+      await logs.insert(fresh);
+      await database.close();
+      database = await createRxDatabase(options);
+      const reopened = await openLogCollection(database);
+      expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([...rows, fresh]);
+    });
+
+    test('L-12: a row that fails once is upgraded by the second try', async () => {
+      logRecordMigrationStrategies[2] = vi.fn(upgrade).mockImplementationOnce(() => { throw new Error('Bad log row'); });
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
     });
 
     test('L-3: an earlier ERROR does not empty a working upgrade or block writes', async () => {

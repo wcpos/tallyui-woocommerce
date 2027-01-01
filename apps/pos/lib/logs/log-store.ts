@@ -25,8 +25,22 @@ export const TALLYUI_LOGGERS: Logger[] = [outboxLogger, saleLogger, taxLogger, p
 
 // RxDB appends "--------------------\nParameters:\n" and the full JSON of the write (whole documents, customer
 // details included) to its error messages (rxdb/src/rx-error.ts parametersToString), so logs keep only the text before it.
+// Storage worker errors include the same rows in the params of the requestRemote JSON.
 export const RXDB_PARAMETERS_SEPARATOR = '-'.repeat(20) + '\n';
 export function withoutWriteParameters(text: string): string {
+  const marker = 'could not requestRemote: ';
+  const remote = text.indexOf(marker);
+  if (remote >= 0) {
+    let summary = 'could not requestRemote';
+    try {
+      const { methodName, error } = JSON.parse(text.slice(remote + marker.length));
+      if (typeof methodName === 'string') {
+        summary += ': ' + methodName;
+        if (typeof error?.message === 'string') summary += ': ' + error.message;
+      }
+    } catch { /* An incomplete worker response can still contain whole rows. */ }
+    text = text.slice(0, remote) + summary;
+  }
   const at = text.indexOf(RXDB_PARAMETERS_SEPARATOR);
   return (at >= 0 ? text.slice(0, at) : text).trim();
 }
@@ -70,12 +84,19 @@ export const logRecordMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any
 export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogCollection; emptied?: string }> {
   // Automatic migration can reject on an earlier run's ERROR before this run finishes.
   const config = { logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies, autoMigrate: false } };
-  const { logs } = await db.addCollections<{ logs: LogCollection }>(config);
-  const state = logs.getMigrationState();
-  const needed = await state.mustMigrate;
-  await state.startMigration();
-  if (!needed) return { logs };
-  const data = (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, state.statusDocId))?.data;
+  const attempt = async () => {
+    const { logs } = await db.addCollections<{ logs: LogCollection }>(config);
+    const state = logs.getMigrationState();
+    const needed = await state.mustMigrate;
+    await state.startMigration();
+    const data = needed ? (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, state.statusDocId))?.data : undefined;
+    return { logs, data };
+  };
+  const first = await attempt();
+  if (first.data?.status !== 'ERROR') return { logs: first.logs };
+  // A transient write or a failed clean-up after copying every row can also leave ERROR.
+  await first.logs.close();
+  const { logs, data } = await attempt();
   if (data?.status !== 'ERROR') return { logs };
 
   // Only diagnostic rows can be discarded after a failed upgrade.
