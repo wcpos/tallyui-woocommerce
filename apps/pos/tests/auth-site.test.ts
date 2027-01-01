@@ -22,13 +22,17 @@ const index = {
 test.each([
   [' shop.example ', 'https://shop.example'],
   ['https://shop.example/', 'https://shop.example'],
+  ['http://shop.example', 'https://shop.example'],
+  ['http://shop.example:8080/pos/', 'https://shop.example:8080/pos'],
+  ['https://shop.example/shop/?orderby=price#top', 'https://shop.example/shop'],
+  ['https://shop.example/?page_id=5', 'https://shop.example'],
   ['http://localhost:8480', 'http://localhost:8480'],
   ['http://127.0.0.1:8480/', 'http://127.0.0.1:8480'],
 ])('normalizes %s', (input, expected) => {
   expect(normalizeSiteUrl(input)).toBe(expected);
 });
 
-test.each(['http://shop.example', '', 'https://bad host'])('rejects invalid URL %s', input => {
+test.each(['', 'https://bad host'])('rejects invalid URL %s', input => {
   expect(() => normalizeSiteUrl(input)).toThrow(SiteError);
   expect(() => normalizeSiteUrl(input)).toThrow(expect.objectContaining({ code: 'invalid_url' }));
 });
@@ -148,4 +152,119 @@ test('reports an older WCPOS API as outdated', async () => {
   await expect(discoverSite(home, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({
     code: 'wcpos_outdated', message: 'Please update your WCPOS plugin',
   });
+});
+
+const shop = 'https://shop.example';
+const page = `${shop}/shop`;
+const indexPath = '/wp-json/?wcpos=1&_fields=name,url,home,namespaces,authentication';
+const apiLink = `<${shop}/wp-json/>; rel="https://api.w.org/"`;
+const indexInit = { headers: { 'X-WCPOS': '1' }, signal: expect.any(AbortSignal) };
+const requests = [
+  [page + indexPath, indexInit],
+  [`${page}/?_method=HEAD`, { method: 'HEAD', signal: expect.any(AbortSignal) }],
+  [shop + indexPath, indexInit],
+];
+
+const unreachable = () => { throw new TypeError('Failed to fetch'); };
+const html404 = () => new Response('<html>Not found</html>', { status: 404 });
+const linkedPage = () => new Response(null, { headers: { Link: apiLink } });
+const neverAnswers = (init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+  init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+});
+
+function pageFetch(
+  first: (init?: RequestInit) => Response | Promise<Response>,
+  head: (init?: RequestInit) => Response | Promise<Response> = linkedPage,
+  root = () => Response.json({ ...index, home: shop }),
+) {
+  return vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+    .mockImplementation(async (input, init) => {
+      if (input === page + indexPath && !init?.method) return first(init);
+      if (input === `${page}/?_method=HEAD` && init?.method === 'HEAD') return head(init);
+      if (input === shop + indexPath && !init?.method) return root();
+      throw new Error(`Unexpected request to ${input}`);
+    });
+}
+
+test('finds the store from a page when the browser rejects the first index request', async () => {
+  const fetchImpl = pageFetch(unreachable);
+  const site = await discoverSite(page, fetchImpl as unknown as typeof fetch);
+  expect(site.home).toBe(shop);
+  expect(fetchImpl.mock.calls).toStrictEqual(requests);
+  expect(fetchImpl.mock.calls[1][1]).not.toHaveProperty('headers');
+});
+
+test('finds the store from the Link on a 404 page after a 404 HTML index', async () => {
+  const fetchImpl = pageFetch(html404, () => new Response(null, { status: 404, headers: { Link: apiLink } }));
+  expect((await discoverSite(page, fetchImpl as unknown as typeof fetch)).home).toBe(shop);
+  expect(fetchImpl.mock.calls).toStrictEqual(requests);
+});
+
+test.each([
+  ['the second of three links', `<${shop}/other/wp-json/>; rel="alternate"; title="JSON", ${apiLink}, <${shop}/?p=45>; rel=shortlink`],
+  ['an HTTP link', '<http://shop.example/wp-json/>; rel="https://api.w.org/"'],
+])('uses the HTTPS root index for %s', async (_label, link) => {
+  const fetchImpl = pageFetch(unreachable, () => new Response(null, { headers: { Link: link } }));
+  expect((await discoverSite(page, fetchImpl as unknown as typeof fetch)).home).toBe(shop);
+  expect(fetchImpl.mock.calls).toStrictEqual(requests);
+});
+
+for (const code of ['unreachable', 'not_wordpress']) {
+  test.each([
+    ['no Link header', () => new Response(null)],
+    ['other relations', () => new Response(null, { headers: { Link: `<${shop}/wp-json/>; rel="https://api.w.org/other"` } })],
+    ['plain permalinks', () => new Response(null, { headers: { Link: `<${shop}/?rest_route=/>; rel="https://api.w.org/"` } })],
+    ['the same address', () => new Response(null, { headers: { Link: `<${page}/wp-json/>; rel="https://api.w.org/"` } })],
+    ['a rejected page request', unreachable],
+  ] as const)(`keeps ${code} for %s`, async (_label, head) => {
+    const fetchImpl = pageFetch(code === 'unreachable' ? unreachable : html404, head);
+    await expect(discoverSite(page, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ code });
+    expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 2));
+  });
+}
+
+test('keeps the first error after the page request gets its own 10 seconds', async () => {
+  vi.useFakeTimers();
+  const fetchImpl = pageFetch(() => new Promise<Response>(resolve => setTimeout(() => resolve(html404()), 1_000)), neverAnswers);
+  let failure: unknown;
+  void discoverSite(page, fetchImpl as unknown as typeof fetch).catch((error: unknown) => { failure = error; });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 2));
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(failure).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(failure).toMatchObject({ code: 'not_wordpress' });
+  expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 2));
+});
+
+test.each([
+  ['timeout', neverAnswers],
+  ['bot_challenge', () => new Response(null, { status: 403, headers: { 'cf-mitigated': 'challenge' } })],
+  ['rest_restricted', () => Response.json({ message: 'Forbidden' }, { status: 403 })],
+  ['wcpos_outdated', () => Response.json({ ...index, namespaces: ['wcpos/v1'] })],
+  ['no_wcpos', () => Response.json({ ...index, namespaces: ['wp/v2'] })],
+] as const)('does not ask the page after %s', async (code, first) => {
+  vi.useFakeTimers();
+  const fetchImpl = pageFetch(first);
+  const result = expect(discoverSite(page, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ code });
+  await vi.advanceTimersByTimeAsync(10_000);
+  await result;
+  expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 1));
+});
+
+test.each([
+  ['no_wcpos', () => Response.json({ ...index, namespaces: ['wp/v2'] })],
+  ['unreachable', unreachable],
+] as const)('reports %s from the root index and stops', async (code, root) => {
+  const fetchImpl = pageFetch(html404, linkedPage, root);
+  await expect(discoverSite(page, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ code });
+  expect(fetchImpl.mock.calls).toStrictEqual(requests);
+});
+
+test('reports each stage once when the first index is not WordPress and the root succeeds', async () => {
+  const fetchImpl = pageFetch(html404);
+  const onStage = vi.fn();
+  await discoverSite(page, fetchImpl as unknown as typeof fetch, onStage);
+  expect(onStage.mock.calls).toEqual([['finding-store'], ['checking-wordpress'], ['checking-wcpos']]);
+  expect(fetchImpl.mock.calls).toStrictEqual(requests);
 });

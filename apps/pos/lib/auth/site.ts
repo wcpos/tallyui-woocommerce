@@ -27,14 +27,49 @@ export function normalizeSiteUrl(input: string): string {
     throw new SiteError('invalid_url', 'Enter a valid store URL.');
   }
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
-    throw new SiteError('invalid_url', 'Use an HTTPS store URL.');
+    url.protocol = 'https:';
   }
+  url.search = '';
+  url.hash = '';
   return url.toString().replace(/\/+$/, '');
 }
 
 export async function discoverSite(input: string, fetchImpl: typeof fetch = fetch, onStage?: (stage: DiscoveryStage) => void): Promise<StoreSite> {
   const normalized = normalizeSiteUrl(input);
-  onStage?.('finding-store');
+  const reported = new Set<DiscoveryStage>();
+  const report = (stage: DiscoveryStage) => {
+    if (reported.has(stage)) return;
+    reported.add(stage);
+    onStage?.(stage);
+  };
+  report('finding-store');
+  try {
+    return await lookupIndex(normalized, fetchImpl, report);
+  } catch (firstError) {
+    // Browsers can reject the index request under a page URL as unreachable.
+    if (!(firstError instanceof SiteError) || !['unreachable', 'not_wordpress'].includes(firstError.code)) {
+      throw firstError;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
+    let base: string;
+    try {
+      // WCPOS exposes Link to browsers only with _method=HEAD and no custom headers.
+      const page = await fetchImpl(`${normalized}/?_method=HEAD`, { method: 'HEAD', signal: controller.signal });
+      const link = page.headers.get('Link')?.match(/<([^>]+)>[^,]*?;\s*rel\s*=\s*"https:\/\/api\.w\.org\/"(?=\s*(?:[,;]|$))/)?.[1];
+      if (!link?.endsWith('/wp-json/')) throw firstError;
+      base = normalizeSiteUrl(link.slice(0, -'/wp-json/'.length));
+    } catch {
+      throw firstError;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (base === normalized) throw firstError;
+    return lookupIndex(base, fetchImpl, report);
+  }
+}
+
+async function lookupIndex(normalized: string, fetchImpl: typeof fetch, onStage: (stage: DiscoveryStage) => void): Promise<StoreSite> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
   let response: Response;
