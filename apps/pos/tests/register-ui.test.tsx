@@ -555,6 +555,23 @@ describe('#1062 cart shortcuts while the cart is hidden', () => {
     }
   }, 20_000);
 
+  test('S: shortcut help disables the cart rows during the count', async () => {
+    await parkEspresso();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    fireEvent.click(screen.getByText('Espresso'));
+    await screen.findByLabelText('Edit quantity of Espresso');
+    await act(async () => pressChord('Slash'));
+    expect(screen.getByTestId('hotkeys-help-row-pos.checkout.open').getAttribute('aria-disabled')).not.toBe('true');
+    fireEvent.click(screen.getByTestId('hotkeys-help-close'));
+
+    await startCount();
+    await act(async () => pressChord('Slash'));
+    for (const id of ['pos.checkout.open', 'pos.cart.discount', 'pos.cart.void', 'pos.cart.previous', 'pos.cart.next']) {
+      expect(screen.getByTestId(`hotkeys-help-row-${id}`).getAttribute('aria-disabled')).toBe('true');
+    }
+    expect(screen.getByTestId('hotkeys-help-row-pos.help.open').getAttribute('aria-disabled')).not.toBe('true');
+  }, 20_000);
+
   test.each(['KeyN', 'KeyV'])('U-7: %s leaves the open sale alone during the count', async code => {
     fireEvent.click(screen.getByText('Espresso'));
     await screen.findByLabelText('Edit quantity of Espresso');

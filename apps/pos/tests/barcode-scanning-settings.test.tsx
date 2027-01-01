@@ -604,6 +604,9 @@ test('H-1: a Prefix the device refused shows Not saved beside its key, in the er
   type('prefix', ']C1');
   expect(marks()).toEqual(['failed-prefix']);
   expect(screen.getByTestId('failed-prefix').textContent).toBe('Not saved');
+  const icon = screen.getByTestId('failed-prefix-icon');
+  // AlertCircleIcon draws the circle, stem and dot in a single path.
+  expect(Array.from(icon.querySelectorAll('path'), path => path.getAttribute('d'))).toEqual(['M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0m9-4v4m0 4h.01']);
   expect(screen.getByTestId('settings-barcode-prefix-row-key').contains(screen.getByTestId('failed-prefix'))).toBe(true);
   for (const part of ['icon', 'label']) {
     expect(classesOf(`failed-prefix-${part}`)).toContain('text-destructive');
@@ -625,9 +628,9 @@ test('H-2: the next write that succeeds stores the refused one too, and its Save
   act(() => { vi.advanceTimersByTime(1200); });
   expect(marks()).toEqual([]);
   // Nothing is unsaved now, so a patch merges into the storage again and keeps what was written there since.
-  writeScanSettings({ suffix: '#' });
+  writeScanSettings({ prefix: 'Z', suffix: '#' });
   type('min-chars', '4');
-  expect(readScanSettings()).toEqual({ threshold: 40, minChars: 4, prefix: ']C1', suffix: '#' });
+  expect(readScanSettings()).toEqual({ threshold: 40, minChars: 4, prefix: 'Z', suffix: '#' });
 });
 
 test('H-3: two refused scan fields both keep what was typed', () => {
@@ -677,9 +680,9 @@ test('H-15: a write that stores the whole sound group settles a Not saved on ano
   expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'soft', volume: 0.4, success: true, failure: true });
   expect(marks()).toEqual(['saved-volume']);
   // As H-2: with nothing unsaved a patch merges into the storage again.
-  writeScanSoundSettings({ failure: false });
+  writeScanSoundSettings({ volume: 0.1, failure: false });
   fireEvent.click(screen.getByTestId('settings-barcode-sound-success'));
-  expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'soft', volume: 0.4, success: false, failure: false });
+  expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'soft', volume: 0.1, success: false, failure: false });
 });
 
 test('H-16: an unchanged sound setting leaves a Not saved on a scan field', () => {
@@ -737,4 +740,17 @@ test('J-4: a change over stored text that is not JSON is stored over the default
   type('prefix', 'Y');
   expect(JSON.parse(localStorage.getItem(SCAN_SETTINGS_KEY)!)).toEqual({ threshold: 24, minChars: 8, prefix: 'Y', suffix: '' });
   expect(marks()).toEqual(['saved-prefix']);
+});
+
+test('J-5: unreadable sound settings stay intact and the switch keeps the unsaved choice', () => {
+  writeScanSoundSettings({ enabled: true, failure: false });
+  const before = localStorage.getItem(SCAN_SOUND_KEY);
+  render(<BarcodeScanningSettings />);
+  const refused = refuseReads();
+  fireEvent.click(screen.getByTestId('settings-barcode-sound-success'));
+  refused.mockRestore();
+  expect(localStorage.getItem(SCAN_SOUND_KEY)).toBe(before);
+  expect(marks()).toEqual(['failed-success']);
+  expect(screen.getByTestId('failed-success').textContent).toBe('Not saved');
+  expect(screen.getByTestId('settings-barcode-sound-success').getAttribute('aria-checked')).toBe('false');
 });

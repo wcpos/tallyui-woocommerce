@@ -3,6 +3,7 @@ import type { DayRange, PosOrder } from '@tallyui/pos';
 import { cashierNameFor } from '../auth/cashier-name';
 import { storeNumbers, type StoreNumbers } from '../money/store-number';
 import type { CategoryFigures, FigureGroup } from './category-figures';
+import type { RefundRow } from './period-refunds';
 import type { ProductFigure } from './product-figures';
 import type { RoomOrder } from './room-orders';
 import { zoneParts } from '../time/store-zone';
@@ -14,6 +15,8 @@ export type SalesTable = {
   align: ('left' | 'right')[];
   rows: { key: string; cells: string[] }[];
   total: string[];
+  /** A line under the total in the export: what the figures leave out. */
+  note?: string;
   status: string;
   /** The empty line, from v2: orders-panel.tsx:86, cards/payments.tsx:44, cards/where-sold.tsx:80 (taxes has none, so the generic one). */
   empty: string;
@@ -73,6 +76,11 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
   };
 }
 
+function timeOfDay(at: Date, zone?: string) {
+  const { hour, minute } = zoneParts(at, zone);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 export function ordersTable(
   orders: readonly PosOrder[],
   options: { range: DayRange; currency: string; money: (minor: number) => string | undefined; leftOut?: ReadonlySet<string>;
@@ -95,8 +103,7 @@ export function ordersTable(
     head: ['Order', 'Time', 'Cashier', 'Paid by', 'Total', 'Counted'],
     align: ['left', 'left', 'left', 'left', 'right', 'left'],
     rows: today.map(order => {
-      const { hour, minute } = zoneParts(new Date(order.createdAt), options.zone);
-      const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+      const time = timeOfDay(new Date(order.createdAt), options.zone);
       const paidBy = [...new Set(order.payments.map(payment => payment.method))]
         .map(method => method === 'cash' ? 'Cash' : 'Card terminal').join(' + ');
       return { key: order.id, cells: [orderReference(order), time, cashierLabel(cashiers, order.cashierRef ?? ''), paidBy,
@@ -108,8 +115,10 @@ export function ordersTable(
   };
 }
 
-/** v2 panels/specs.ts:380: a row per refund the Refunds card counts, whatever its order's status. v2's Time is left out:
- *  the store's order read does not say when a refund was made. */
+const refundStatus = (numbers: StoreNumbers, count: number, sum: string) =>
+  `${numbers.count(count)} ${count === 1 ? 'refund' : 'refunds'} · ${sum}`;
+
+/** v2 panels/specs.ts:380 for a store without dated refunds: the order read does not say when a refund was made. */
 export function refundsTable(orders: readonly RoomOrder[],
   { range, currency, money, zone, numbers = storeNumbers() }: { range: DayRange; currency: string; money: (minor: number) => string | undefined; zone?: string;
     numbers?: StoreNumbers }): SalesTable {
@@ -127,7 +136,28 @@ export function refundsTable(orders: readonly RoomOrder[],
     align: ['left', 'left', 'right'],
     rows: refunds.map(({ key, reference, reason, amountMinor }) => ({ key, cells: [`#${reference}`, reason || '—', format(amountMinor)] })),
     total: ['Refunded', '', sum],
-    status: `${numbers.count(refunds.length)} ${refunds.length === 1 ? 'refund' : 'refunds'} · ${sum}`,
+    status: refundStatus(numbers, refunds.length, sum),
+  };
+}
+
+export function refundsNotCountedText(count: number, numbers: StoreNumbers): string {
+  return `Not counted: ${numbers.count(count)} ${count === 1 ? 'refund' : 'refunds'} the till could not read or match to a sale`;
+}
+
+export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number,
+  { money, zone, numbers = storeNumbers() }: { money: (minor: number) => string | undefined; zone?: string; numbers?: StoreNumbers }): SalesTable {
+  const sum = money(rows.reduce((total, row) => total + row.amountMinor, 0)) ?? '';
+  return {
+    title: 'Refunds',
+    empty: 'No refunds in this period',
+    head: ['Order', 'Time', 'Reason', 'Amount'],
+    align: ['left', 'left', 'left', 'right'],
+    rows: rows.map(({ id, orderId, reference, at, reason, amountMinor }) => ({
+      key: id, cells: [`#${reference ?? orderId}`, timeOfDay(at, zone), reason || '—', money(amountMinor) ?? ''],
+    })),
+    total: ['Refunded', '', '', sum],
+    ...(notCounted > 0 && { note: refundsNotCountedText(notCounted, numbers) }),
+    status: refundStatus(numbers, rows.length, sum) + (notCounted > 0 ? ` · ${numbers.count(notCounted)} not counted` : ''),
   };
 }
 

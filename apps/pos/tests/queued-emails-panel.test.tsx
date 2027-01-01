@@ -131,6 +131,22 @@ test('only waiting emails make the callout a warning band', async () => {
   expect(screen.getByTestId('db-queued-emails-description').textContent).toBe('These are waiting for another send attempt. They may be retried automatically while this device can reach your store, but delivery is not guaranteed.');
 });
 
+test('a suffix row shows its order and Send again requeues that row alone', async () => {
+  const id = 'a~1a2b3c4d', queuedAt = '2026-10-07T07:00:00.000Z';
+  await collection.insert({ id, attempts: 1, status: 'failed', email: 'a@example.invalid', queuedAt });
+  render(<QueuedEmailsPanel collection={collection} orders={orders} />);
+  expect(await screen.findByText('a@example.invalid · order a')).not.toBeNull();
+  await orders.insert({ id: 'a', createdAt: queuedAt, updatedAt: queuedAt, currency: 'USD', pricesIncludeTax: false,
+    lines: [], payments: [], customer: null, subtotalMinor: 100, discountMinor: 0, taxMinor: 0, totalMinor: 100,
+    taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, commandId: crypto.randomUUID(),
+    syncStatus: 'applied', serverRefs: { orderId: '1234', totalMinor: 100 } });
+  expect(await screen.findByText('a@example.invalid · #1234')).not.toBeNull();
+  fireEvent.click(screen.getByTestId(`db-queued-email-retry-${id}`));
+  await screen.findByTestId(`db-queued-email-pending-${id}`);
+  expect(await collection.find().exec()).toMatchObject([{ id, status: 'queued' }]);
+  expect(await collection.findOne('a').exec()).toBeNull();
+});
+
 test('Send again requeues a failed email', async () => {
   await collection.insert({ attempts: 0, id: 'a', status: 'failed', email: 'a@example.invalid', queuedAt: '2026-10-07T07:00:00.000Z', error: 'Bad address' });
   render(<QueuedEmailsPanel collection={collection} orders={orders} now={() => new Date('2026-10-07T10:00:00.000Z')} />);

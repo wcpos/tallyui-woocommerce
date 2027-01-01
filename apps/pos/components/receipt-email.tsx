@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input, Switch, Text } from '@tallyui/components';
-import { queueReceiptEmail } from '../lib/receipts/receipt-emails';
+import { emailOrderId, emailsOfOrder, queueReceiptEmail } from '../lib/receipts/receipt-emails';
 import type { ReceiptEmail as EmailRequest, ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { toast } from '../lib/toast/toast';
 
@@ -18,25 +18,27 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   /** The store's order id, when the receipt is a store order's. */
   storeOrderId?: string;
 }) {
-  const [request, setRequest] = useState<EmailRequest | null>(null);
+  const [requests, setRequests] = useState<EmailRequest[]>([]);
+  const request = requests[0];
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState(defaultEmail);
   const [saveToBilling, setSaveToBilling] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  /** `queuedAt` of the request whose answer the dialog waits for. */
-  const [waiting, setWaiting] = useState<string>();
+  const [waiting, setWaiting] = useState<Pick<EmailRequest, 'id' | 'queuedAt'>>();
   const [online, setOnline] = useState(() => navigator.onLine !== false);
   /** How often the cashier closed the dialog: a request belongs to the dialog it was sent from. */
   const closed = useRef(0);
   useEffect(() => {
-    let last: string | null | undefined;
-    const subscription = collection.findOne(orderId).$.subscribe(doc => {
-      const next = doc ? doc.toJSON() as EmailRequest : null;
+    let unsent = new Set<string>();
+    const subscription = emailsOfOrder(collection, orderId).$.subscribe(docs => {
+      const rows = docs.filter(doc => emailOrderId(doc.id) === orderId).map(doc => doc.toJSON());
       // v2 email.tsx:144 toasts Email sent for a send it saw; a request already sent on mount stays quiet.
-      if (last !== undefined && last !== 'sent' && next?.status === 'sent') toast({ type: 'success', title: 'Email sent' });
-      last = next?.status ?? null;
-      setRequest(next);
+      for (const row of rows) {
+        if (row.status === 'sent' && unsent.has(row.id)) toast({ type: 'success', title: 'Email sent' });
+      }
+      unsent = new Set(rows.filter(row => row.status !== 'sent').map(row => row.id));
+      setRequests(rows.sort((a, b) => b.queuedAt.localeCompare(a.queuedAt)));
     });
     return () => subscription.unsubscribe();
   }, [collection, orderId]);
@@ -52,15 +54,14 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   const offline = localOnly || !online;
   useEffect(() => {
     if (!waiting) return;
-    // A row with another `queuedAt` is an earlier or later request for this order, not the answer.
-    const answer = request?.queuedAt === waiting ? request : null;
+    const answer = requests.find(row => row.id === waiting.id && row.queuedAt === waiting.queuedAt);
     const unreachable = answer?.status === 'queued' && answer.attempts > 0;
     if (answer?.status === 'failed') setError(answer.error);
     else if (answer?.status === 'sent') setOpen(false); // The subscription above says Email sent.
     else if (unreachable || offline || !open) { toastQueued(); setOpen(false); }
     else return;
     setWaiting(undefined);
-  }, [waiting, request, offline, open]);
+  }, [waiting, requests, offline, open]);
   useEffect(() => {
     if (!waiting) return;
     // Closing ends the wait above, as Cancel does.
@@ -97,7 +98,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
       else if (offline) {
         toastQueued();
         setOpen(false);
-      } else setWaiting(row.queuedAt);
+      } else setWaiting({ id: row.id, queuedAt: row.queuedAt });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       if (dialog === closed.current) setError(message);

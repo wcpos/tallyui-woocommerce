@@ -6,7 +6,7 @@ import { createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui
 import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { useStoreNumbers } from '../lib/money/store-number';
 import {
-  replacedOrderIds,
+  replacedOrderIds, useStoreRefundsInRange,
   formatClosureDate, presetRange, useStoreOrdersInRange, type Closure, type DatePreset, type DayRange, type PosOrder,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
@@ -20,12 +20,13 @@ import { closuresCsv } from '../lib/reports/closures-csv';
 import { categoryFigures, productCategoryChoices, productsInCategory } from '../lib/reports/category-figures';
 import { productFigures } from '../lib/reports/product-figures';
 import { useLeftOut } from '../lib/reports/left-out';
+import { periodRefunds } from '../lib/reports/period-refunds';
 import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-scope';
 import type { ReportStatusMode } from '../lib/reports/room-orders';
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
 import { storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
-import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
+import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsByDayTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { useReportDay } from '../lib/reports/use-report-day';
 import { wholeMoney } from '../lib/reports/whole-money';
@@ -122,6 +123,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const storeQuery = useMemo(() => scope === 'store'
     ? { createdVia: 'woocommerce-pos', dateRange: { after: since, before: bounds.endIso } } : null, [scope, since, bounds.endIso]);
   const storeRead = useStoreOrdersInRange(connector ?? null, readContext, storeQuery);
+  const refundRead = useStoreRefundsInRange(connector ?? null, readContext, scope === 'store'
+    ? { range, timezone, currency, scope: { createdVia: 'woocommerce-pos', ...(cashierId !== null && { cashierId }) } } : null);
   const shown = cashierId === null ? sales : sales.filter(order => order.cashierRef === cashierId);
   const { label, dates } = periodLabel(range, preset ?? 'custom', locale);
   const periodName = label ?? dates;
@@ -157,10 +160,13 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const replaced = useMemo(() => replacedOrderIds([...sales, ...successors]), [sales, successors]);
   // PARITY 176/177: joined orders use this till's cashier first, then the store's cashierId.
   const store = useMemo(() => scope === 'store' ? storeRoom(storeRead, sales, replaced, statusMode) : { orders: null, line: null }, [scope, storeRead, sales, replaced, statusMode]);
+  const leftOutIds = new Set(store.orders?.flatMap(order =>
+    order.storeId !== undefined && leftOutNow.has(order.key) ? [order.storeId] : []));
+  const refunds = periodRefunds(refundRead, leftOutIds);
   const storeOrders = store.orders?.filter(order =>
     (cashierId === null || order.cashierRef === cashierId) && !leftOutNow.has(order.key));
   const roomOptions = { now, currency, range, preset, comparison, replaced, zone };
-  const room = storeOrders ? salesRoomOf(storeOrders, roomOptions) : salesRoom(counted, roomOptions);
+  const room = storeOrders ? salesRoomOf(storeOrders, { ...roomOptions, refunds }) : salesRoom(counted, roomOptions);
   // Products and categories are this till's lines until the store read carries lines (plan PR 4), so their totals,
   // shares and names are this till's too.
   const tillPeriod = storeOrders ? salesRoom(counted, roomOptions).today : room.today;
@@ -211,7 +217,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     : openTable === 'cashiers' ? cashiersTable(room.today, reportCashierRows, money, numbers)
     : openTable === 'taxes' ? taxesTable(room.today, money, numbers)
     : openTable === 'where-sold' ? whereSoldTable(room.today, money, numbers)
-    : openTable === 'refunds' && storeOrders ? refundsTable(storeOrders, { range, zone, currency, money, numbers })
+    : openTable === 'refunds' && storeOrders && refunds.state === 'day' ? refundsByDayTable(refunds.rows, refunds.notCounted, { money, zone, numbers })
+    : openTable === 'refunds' && storeOrders && refunds.state === 'order-day' ? refundsTable(storeOrders, { range, zone, currency, money, numbers })
     : openTable === 'orders' ? ordersView : null;
   const summaryScope = `${periodName} · ${figuresName} · ${cashierName}${statusNote}`;
   // The sheet and the print both take their document from here, so they cannot differ.
@@ -259,8 +266,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
   // An X-report's and a closure's hold the expected cash, so they close when the right to see it goes.
   useEffect(() => { if (register.blind && sheet && sheet !== 'summary') closeSheet(); }, [register.blind]);
-  // Only the store's orders carry refunds: without them the card goes, and its table with it, never a false zero.
-  const refundsGone = openTable === 'refunds' && !storeOrders;
+  const refundsGone = openTable === 'refunds' && (!storeOrders || refunds.state === 'unknown');
   useEffect(() => { if (refundsGone) closeTable(); }, [refundsGone]);
   useEffect(() => {
     if (!printRequest) return;
@@ -361,9 +367,9 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
           chart={<HourlyBars hours={room.hours} money={minor => money(minor) ?? ''} comparisonName={chartName}
             nowKey={nowKey} live={live} view={chartView} />}>
           {store.line && <Text testID="hero-store-line">{store.line}</Text>}
-          {/* A store refund carries no date (gap G3), so it sits on its order's day. */}
+          {/* Dated refunds count when given. Only stores without dates need the order-day explanation. */}
           {storeOrders && room.today.refundedMinor > 0 && <Text testID="hero-refunded">{
-            `Refunded: ${money(room.today.refundedMinor) ?? ''} · counted on each order's day`}</Text>}
+            `Refunded: ${money(room.today.refundedMinor) ?? ''}${room.today.refundsByDay ? '' : " · counted on each order's day"}`}</Text>}
           {room.today.pending > 0 && <Text>{`Waiting to sync: ${room.today.pending}`}</Text>}
           {room.today.rejected > 0 && <Text testID="hero-not-accepted">{`Not accepted by the store: ${room.today.rejected}${
             room.today.rejectedCashMinor > 0 ? ` · ${money(room.today.rejectedCashMinor) ?? ''} cash taken` : ''}`}</Text>}

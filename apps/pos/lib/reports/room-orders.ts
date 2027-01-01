@@ -10,6 +10,7 @@ export const REPORT_STATUSES: Record<ReportStatusMode, readonly string[]> = {
 export type RoomPayment = { method: string; label: string; amountMinor: number; cash: boolean };
 export type RoomTaxRate = { ratePpm: number; code?: string; label: string; netMinor: number | null; taxMinor: number };
 export type RoomOrder = {
+  storeId?: string;
   key: string; at: Date; currency: string; totalMinor: number; taxMinor: number; discountMinor: number;
   items: number; cashierRef: string | null;
   state: 'store' | 'pending' | 'applied' | 'rejected';
@@ -58,6 +59,7 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
     payments.push({ method: 'unpaid', label: 'Unpaid', amountMinor: order.totalMinor - paidMinor, cash: false });
   }
   return {
+    storeId: order.id,
     key: order.clientOrderId ?? `store:${order.id}`, at: new Date(local ? local.createdAt : order.placedAt),
     currency: order.currency, totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
     items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? order.cashierId ?? null,

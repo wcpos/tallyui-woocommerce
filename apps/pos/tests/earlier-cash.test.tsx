@@ -187,6 +187,8 @@ async function check(paidOut: number, amounts: number[], kept = false, journalFa
   expect(movements.map(m => [m.type, m.amountMinor, m.session_id])).toEqual(paidOut ? [['paid_out', paidOut, register.session!.id]] : []);
   await waitFor(() => expect(register.expected.cash).toBe(register.enabled ? 10000 - paidOut : undefined));
   await draftSaved(kept ? 400 : 0);
+  const savedMovements = await books().cash_movements.find().exec();
+  expect(savedMovements.map(m => [m.type, m.amountMinor, m.session_id])).toEqual(paidOut ? [['paid_out', paidOut, register.session!.id]] : []);
   const [{ payments }] = await drafts();
   expect(payments.map(p => [p.amountMinor, p.status === 'voided'])).toEqual(amounts.map((a, i) => [a, i > 0 || !kept]));
   const journal = await books().tender_voids.find().exec();

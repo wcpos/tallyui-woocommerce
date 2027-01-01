@@ -224,10 +224,12 @@ test('a queued row keeps Email Receipt; sending again queues the new address and
   const field = await openDialog();
   expect(field.value).toBe(email);
   fireEvent.change(field, { target: { value: 'other@example.invalid' } });
-  await pressSend('other@example.invalid');
-  await answer(unreachable);
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  const other = await vi.waitFor(() => collection.findOne({ selector: { email: 'other@example.invalid' } }).exec(true));
+  expect(other.toJSON()).toMatchObject({ status: 'queued', attempts: 0 });
+  await act(async () => { await other.incrementalPatch(unreachable); });
   await waitForQueuedToast();
-  expect((await request())?.toJSON()).toMatchObject({ email: 'other@example.invalid', status: 'queued' });
+  expect(await collection.find().exec()).toMatchObject([{ email, status: 'queued' }, { email: 'other@example.invalid', status: 'queued' }]);
   expect(screen.queryByLabelText('Email Address')).toBeNull();
   screen.getByRole('button', { name: 'Email Receipt' });
 });
@@ -260,6 +262,46 @@ test('switching Save to Billing on stores it on the queued row', async () => {
 });
 
 const refusal = 'The store refused the email: Invalid address';
+
+test('only the second address can answer its dialog, even with matching timestamps', async () => {
+  await insert({ email, status: 'queued', attempts: 0 });
+  show();
+  fireEvent.change(await openDialog(), { target: { value: next } });
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  const other = await vi.waitFor(() => collection.findOne({ selector: { email: next } }).exec(true));
+  await settle();
+  expectWaiting();
+  await answer({ status: 'failed', error: failedRow.error, queuedAt: other.queuedAt });
+  expectWaiting();
+  await act(async () => { await other.incrementalPatch({ status: 'failed', error: refusal }); });
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-email-error').textContent).toBe(refusal));
+});
+
+test('a sent suffix row stays quiet on mount and each subsequent send toasts once', async () => {
+  await insert({ id: 'sale~1234abcd', email: 'past@example.invalid', status: 'sent' });
+  await insert({ email, status: 'queued' });
+  show();
+  await settle();
+  expect(toasts()).toEqual([]);
+  const other = await insert({ id: 'sale~abcd1234', email: next, status: 'queued' });
+  await answer({ status: 'sent' });
+  expect(toasts()).toEqual([sentToast]);
+  await act(async () => { await other.incrementalPatch({ status: 'sent' }); });
+  await vi.waitFor(() => expect(toasts()).toEqual([sentToast, sentToast]));
+});
+
+test('the receipt shows only the newest address’s failure', async () => {
+  await insert(failedRow);
+  show();
+  await vi.waitFor(() => screen.getByText(failedRow.error));
+  const other = await insert({ id: 'sale~1234abcd', email: next, status: 'queued', queuedAt: '2026-11-11T10:00:00.000Z' });
+  await vi.waitFor(() => expect(screen.queryByTestId('receipt-email-failed-address')).toBeNull());
+  expect(screen.queryByText(failedRow.error)).toBeNull();
+  await answer({ status: 'queued', error: '' });
+  await act(async () => { await other.incrementalPatch({ status: 'failed', error: refusal }); });
+  await vi.waitFor(() => screen.getByText(`Not sent to ${next}.`));
+  expect(screen.getByText(refusal)).not.toBeNull();
+});
 
 test('the dialog waits while the request is queued and sending, then sent closes it with Email sent alone', async () => {
   show();

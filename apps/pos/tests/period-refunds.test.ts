@@ -1,0 +1,96 @@
+import { expect, test } from 'vitest';
+import type { StoreOrder } from '@tallyui/core';
+import type { StoreRefundsInRange } from '@tallyui/pos';
+import { periodRefunds } from '../lib/reports/period-refunds';
+import { mergeRoomOrders } from '../lib/reports/room-orders';
+import { salesRoomOf } from '../lib/reports/sales-room';
+
+const at = '2026-10-06T12:00:00Z';
+const before = '2026-10-05T10:00:00Z';
+const options = { now: new Date(at), currency: 'USD', zone: 'UTC',
+  range: { from: '2026-10-06', to: '2026-10-06' }, comparison: { from: '2026-10-05', to: '2026-10-05' } };
+const sale: StoreOrder = {
+  id: '900', reference: '1042', pricesIncludeTax: false, customer: null, lines: [], fees: [], shipping: [],
+  coupons: [], taxLines: [], discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, payments: [], refunds: [],
+  currency: 'USD', placedAt: at, status: 'completed', totalMinor: 10000,
+};
+const embedded = { ...sale, refunds: [{ id: 'r1', amountMinor: 2000 }] };
+const first = { id: 'r1', orderId: sale.id, at, amountMinor: 2000, orderReference: sale.reference, reason: 'Broken' };
+const second = { id: 'r2', orderId: sale.id, at, amountMinor: 8000 };
+const read: StoreRefundsInRange = {
+  refunds: [first, second], orphans: [], unscoped: [], otherCurrency: [], unreadable: 0, progress: null, error: null, complete: true,
+};
+const none = { refundedMinor: 0, refundedOrders: 0, uncountedRefundedTotalMinor: 0, uncountedRefundedOrders: 0 };
+const room = (orders: StoreOrder[], changes: Partial<StoreRefundsInRange> = {}) =>
+  salesRoomOf(mergeRoomOrders(orders, [], 'done'), { ...options, refunds: periodRefunds({ ...read, ...changes }, new Set()) });
+
+test('P-1 a refund of an earlier sale counts beside the period’s sale without adding the earlier total', () => {
+  const { today } = room([sale], { refunds: [{ ...first, orderId: 'earlier' }] });
+  expect(today).toMatchObject({ count: 1, totalMinor: 10000, refundedMinor: 2000, refundedOrders: 1, refundedOutside: 1,
+    uncountedRefundedTotalMinor: 0, uncountedRefundedOrders: 0, refundsByDay: true });
+});
+
+test('P-2 a sale refunded later contributes no refund today', () => {
+  expect(room([embedded], { refunds: [] }).today).toMatchObject(none);
+});
+
+test('P-3 two refunds keep their order and amounts and count one sale', () => {
+  expect(periodRefunds(read, new Set())).toEqual({ state: 'day', notCounted: 0, rows: [
+    { id: 'r1', orderId: '900', at: new Date(at), amountMinor: 2000, reference: '1042', reason: 'Broken' },
+    { id: 'r2', orderId: '900', at: new Date(at), amountMinor: 8000 },
+  ] });
+  expect(room([embedded]).today).toMatchObject({ refundedMinor: 10000, refundedOrders: 1, refundedOutside: 0 });
+});
+
+test.each([
+  ['today', at, 'USD', 10000, 1, 0],
+  ['earlier', before, 'USD', 0, 0, 1],
+  ['in another currency', at, 'EUR', 0, 0, 1],
+] as const)('P-4 a fully refunded order sold %s joins what was sold only once and only in scope',
+  (_, placedAt, currency, uncountedRefundedTotalMinor, uncountedRefundedOrders, refundedOutside) => {
+    const { today } = room([{ ...embedded, status: 'refunded', placedAt, currency }]);
+    expect(today).toMatchObject({ refundedMinor: 10000, refundedOrders: 1, uncountedRefundedTotalMinor, uncountedRefundedOrders, refundedOutside });
+  });
+
+test('P-5 an unticked order is in neither count', () => {
+  expect(periodRefunds(read, new Set([sale.id]))).toEqual({ state: 'day', rows: [], notCounted: 0 });
+});
+
+test('P-6 zero is neither a row nor a missed refund', () => {
+  const zero = { refunds: [{ ...first, amountMinor: 0 }] };
+  expect(periodRefunds({ ...read, ...zero }, new Set())).toEqual({ state: 'day', rows: [], notCounted: 0 });
+  expect(room([sale], zero).today).toMatchObject(none);
+});
+
+test('P-7 only orphaned, unscoped, unreadable and invalid refunds are reported as not counted', () => {
+  const orphan = { id: 'orphan', orderId: 'missing', refundedAt: at };
+  const unscoped = ['a', 'b'].map(id => ({ ...orphan, id, amountMinor: 500, currency: 'USD' }));
+  const bad = { orphans: [orphan], unscoped, unreadable: 3, refunds: [{ ...first, amountMinor: -500 }],
+    otherCurrency: [{ currency: 'EUR', count: 1, amountMinor: 300 }] };
+  expect(periodRefunds({ ...read, ...bad }, new Set())).toEqual({ state: 'day', rows: [], notCounted: 7 });
+  expect(room([sale], bad).today.refundsNotCounted).toBe(7);
+});
+
+test.each([
+  ["The store's refunds could not be read", new Error('offline'), null],
+  ['Reading refunds', null, null],
+  ['Reading refunds 3', null, { downloaded: 3, total: null }],
+  ['Reading refunds 3 of 10', null, { downloaded: 3, total: 10 }],
+] as const)('P-8 %s suppresses both embedded and partial amounts', (line, error, progress) => {
+  const partial = { complete: false, error, progress };
+  expect(periodRefunds({ ...read, ...partial }, new Set())).toEqual({ state: 'unknown', line });
+  expect(room([embedded], partial).today).toMatchObject({ ...none, refundsUnknown: line });
+});
+
+test('P-9 a store without dated refunds keeps the order-day room', () => {
+  const unsupported = { refunds: undefined };
+  expect(periodRefunds({ ...read, ...unsupported }, new Set())).toEqual({ state: 'order-day' });
+  expect(room([embedded], unsupported)).toEqual(salesRoomOf(mergeRoomOrders([embedded], [], 'done'), options));
+});
+
+test('P-10 dated refunds count in the period and the comparison ignores embedded refunds', () => {
+  const { today, yesterday } = room([{ ...embedded, placedAt: before, status: 'refunded' }], { refunds: [first] });
+  expect(today).toMatchObject({ refundedMinor: 2000, refundedOrders: 1, refundedOutside: 1,
+    uncountedRefundedTotalMinor: 0, uncountedRefundedOrders: 0 });
+  expect(yesterday).toMatchObject(none);
+});
