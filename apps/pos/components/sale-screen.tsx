@@ -292,6 +292,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
     registerClosed: !!register?.enabled && !register.loading && !register.saleSession,
+    registerUnbound: !!register?.unbound,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
   const { catalogue } = useCatalogue();
@@ -349,11 +350,14 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     actions: [{ label: 'Order details', onPress: () => setDetailsOpen(true) }],
   };
 
+  // v2 use-add-product.ts:77-85 / use-add-variation.ts: a closed or counting register refuses every add, and says so.
+  const lock = tillLock(register);
   // v2's `onTill` (extensions/commands/commands.ts:13-18): the chords only on the till, never at checkout or on the
   // receipt. v2's `inCart` also needs the cart shown (`hasSurface('cart')`): on a phone, the Cart tab selected.
+  // The cart is not shown behind the register card or the count.
   const chords = props.searchChord !== false && sale.stage.kind === 'cart';
   const phoneLayout = !split;
-  const cartChords = chords && (!phoneLayout || cartOpen);
+  const cartChords = chords && lock === null && (!phoneLayout || cartOpen);
   const hasLines = sale.order.lineItems.length > 0;
   const canStartNew = cartChords && (hasLines || holdsSomething(sale.order));
   const storeCountry = catalogue?.store?.address?.country;
@@ -406,8 +410,6 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     }
   }
 
-  // v2 use-add-product.ts:77-85 / use-add-variation.ts: a closed or counting register refuses every add, and says so.
-  const lock = tillLock(register);
   function addChecked(entry: CatalogueEntry<any>): boolean | 'refused' {
     if (refuseLockedAdd(lock)) return false;
     try {
