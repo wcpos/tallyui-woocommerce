@@ -60,6 +60,8 @@ export interface ParkAndResume {
   discard(id: string): Promise<void>;
   /** The open cart's first parking time, its place in the strip; undefined for a cart never parked. */
   currentOpenedAt: string | undefined;
+  /** A parked sale is taking the open one's place: until its lines are back, or the resume has ended. */
+  resuming: boolean;
 }
 export interface ParkAndResumeContext {
   store: ParkedCartStore;
@@ -74,6 +76,8 @@ export interface ParkAndResumeContext {
   storeWait: 'opening' | 'stuck' | undefined;
   /** props.status === 'ready': the catalogue has synced. */
   catalogueReady: boolean;
+  /** Register sessions are on and none can take a sale, also after an interrupted close: an unpaid sale left in the cart is parked. */
+  registerClosed: boolean;
   say(message: string | undefined): void;
 }
 /** Parking, resuming and holding the open cart. */
@@ -101,6 +105,13 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // The id being resumed, or 'park'.
   const running = useRef<string | undefined>(undefined);
   const [resumingId, setResumingId] = useState<string>();
+  // resumingId stays set after a success, so it does not tell this.
+  const [resuming, setResuming] = useState(false);
+  // The order the closed register tried to park, whatever came of it: every change makes a new one.
+  const triedClosed = useRef<typeof sale.order | undefined>(undefined);
+  // The closed register found other work running: its end renders once more.
+  const closedWaits = useRef(false);
+  const [, renderAgain] = useState(0);
   const heldAtMount = useRef<string | null>(null);
   // Keyed to the order id: every new, completed or voided sale has a new id, which clears it.
   const [opened, setOpened] = useState<{ id: string; at: string }>();
@@ -121,7 +132,13 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   async function alone<T>(work: () => Promise<T>, name = 'park'): Promise<T | string> {
     if (running.current) return BUSY;
     running.current = name;
-    try { return await work(); } finally { running.current = undefined; }
+    try { return await work(); } finally {
+      running.current = undefined;
+      if (closedWaits.current) {
+        closedWaits.current = false;
+        renderAgain(count => count + 1);
+      }
+    }
   }
   // Clears a sale another order finished. No copy of it is stored: its new id would bring it back as an unpaid sale.
   function clearFinished(): boolean {
@@ -170,7 +187,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return alone && open.customer?.taxIdSource === 'sale' ? ADDRESS_AND_TAX_IDS : alone;
   };
 
-  async function park() {
+  /** `quiet`: nobody pressed +, so what the till is saying stays. */
+  async function park(quiet = false) {
     if (paying.current) return PAYING;
     try {
       if (clearFinished()) return null;
@@ -187,7 +205,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         if (!copy) return CHANGED;
         if (!await leave(open, copy, context.store)) return NOT_LEFT;
       }
-      context.say(cleared);
+      if (!quiet) context.say(cleared);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -221,6 +239,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       const held = heldOpen(ADDRESS_ONLY);
       if (held) return held;
       const cleared = finished.current;
+      setResuming(true);
       try {
         const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
         const copy = open && await storeCopy(open, store);
@@ -232,6 +251,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         if (refusal !== null) return refusal;
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
+      } finally {
+        setResuming(false);
       }
       setOpened({ id, at: parkedAt });
       if (!cleared) latest.current.say(undefined);
@@ -269,6 +290,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   async function swapIn(selected: ParkedCart) {
     const { store, cartRestore } = latest.current;
     const notRemoved: string[] = [];
+    setResuming(true);
     try {
       if (!store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
       if (paying.current) return PAYING;
@@ -281,6 +303,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       const dropCopy = async () => { if (copy && latestOrder.current.id === open.id) await store.retire(copy.id); };
       const result = await cartRestore.restore(selected, async () => {
         if (currentOrder.current) setOpened({ id: currentOrder.current.id, at: selected.parkedAt });
+        setResuming(false); // before the coupons, which can take the store seconds
         await store.retire(selected.id).catch(error => {
           const reason = error instanceof Error ? error.message : String(error);
           notRemoved.push(`The parked copy of the resumed sale could not be removed: ${reason.replace(/\.$/, '')}. The till tries again by itself.`);
@@ -298,6 +321,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       return [...result.problems, ...notRemoved].join(' ') || null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
+    } finally {
+      setResuming(false);
     }
   }
 
@@ -334,6 +359,22 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     void resumeCart(cart).then(error => { if (typeof error === 'string') context.say(error); });
   }, [context.store.parked, context.storeWait, context.catalogueReady, sale.stage.kind, sale.order.lineItems.length, context.cartRestore.restoring, sale.switching]);
 
+  // The library keeps an unpaid open sale only while the register has a session (#1057). Not an event: a held or voided sale
+  // can also come back to a register that is closed already.
+  useEffect(() => {
+    // The next close tries the same order again.
+    if (!context.registerClosed) triedClosed.current = undefined;
+    if (!context.registerClosed || sale.stage.kind !== 'cart' || !sale.order.lineItems.length || sale.order.payments.length
+      || hasPaymentInProgress(sale) || sale.finishedElsewhere || sale.switching || context.cartRestore.restoring
+      || triedClosed.current === sale.order) return;
+    if (running.current) {
+      closedWaits.current = true;
+      return;
+    }
+    triedClosed.current = sale.order;
+    void alone(() => park(true)).then(failure => { if (failure !== null && failure !== CHANGED) latest.current.say(failure); });
+  });
+
   async function discard(id: string) {
     try {
       await context.store.discard(id);
@@ -342,5 +383,5 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     }
   }
 
-  return { parked, summaries, park: () => alone(park), resume, resumeCart, hold: () => alone(hold), discard, currentOpenedAt };
+  return { parked, summaries, park: () => alone(park), resume, resumeCart, hold: () => alone(hold), discard, currentOpenedAt, resuming };
 }

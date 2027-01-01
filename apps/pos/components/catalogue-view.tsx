@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { ComponentProps, JSX, ReactNode } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { ConnectorProvider } from '@tallyui/core';
+import { ConnectorProvider, resolvePrice } from '@tallyui/core';
 import type { TallyConnector } from '@tallyui/core';
 import { Button, CameraScanButton, CameraScannerPanel, defaultProductColumns, ProductGrid, ProductTable, SearchInput, Text } from '@tallyui/components';
 import type { ProductTableColumn } from '@tallyui/components';
 import { catalogueEntries, resolveGridColumns, searchProducts, sortProducts } from '@tallyui/pos';
-import type { CatalogueEntry } from '@tallyui/pos';
+import type { CatalogueEntry, ProductSortValue } from '@tallyui/pos';
 import { catalogueQuery, fieldShownByLevel, filtersBeyondShortcut, initialCatalogueQuery } from '../lib/catalogue/catalogue-query';
 import { useCatalogueView } from '../lib/catalogue/catalogue-view-state';
 import type { AppCatalogueViewState } from '../lib/catalogue/catalogue-view-state';
@@ -53,7 +53,7 @@ import { RegisterBarShell } from './register-bar-shell';
 import { StockPill } from './stock-pill';
 import { StorageOutageBanner } from './storage-outage-banner';
 import { SyncButton } from './table-surface';
-import { ParentTile, VariationChips, VariationMoney, VariationRow, VariationTile } from './variation-tile';
+import { ParentTile, VariationMoney, VariationName, VariationTile } from './variation-tile';
 import { ViewModeToggle } from './view-mode-toggle';
 
 // Slot 0 of a level's grid, the opened place's own tile: an id no product carries, for the grid's key.
@@ -61,6 +61,16 @@ const PARENT_SLOT_ID = 'browse-parent';
 
 type VariationRowItem = { id: string; variationOf: string; entry: CatalogueEntry<any> };
 const isVariationRow = (item: any): item is VariationRowItem => typeof item?.variationOf === 'string';
+const variationRowItem = (variationOf: string, entry: CatalogueEntry<any>): VariationRowItem => ({ id: `variation-${entry.variant.id}`, variationOf, entry });
+
+/** What a head of the drill-in's table sorts a variation by, for the columns a variation has a value of its own in. */
+const VARIATION_SORT_VALUES: Record<string, (entry: CatalogueEntry<any>, currency: string) => ProductSortValue> = {
+  name: ({ variant }) => Object.values(variant.options ?? {}).join(' ') || variant.title || undefined,
+  price: ({ variant }, currency) => resolvePrice(variant.prices, currency)?.current.amount,
+  stock: ({ variant }) => variant.stock.quantity,
+  sku: ({ variant }) => variant.sku || undefined,
+  barcode: ({ variant }) => variant.barcode || undefined,
+};
 
 export interface CatalogueViewProps {
   connector: TallyConnector;
@@ -276,7 +286,7 @@ export function CatalogueView({
     const id = traits.getId(doc);
     return expanded.has(id) && expandable(doc) ? [doc, ...foundVariations(catalogueEntries([doc], traits, { currency }), term, entry => entry.variant)
       .filter(entry => variantMatchesStock(entry.variant, filters.stock_status))
-      .map(entry => ({ id: `variation-${entry.variant.id}`, variationOf: id, entry }))] : [doc];
+      .map(entry => variationRowItem(id, entry))] : [doc];
   });
   function optionCount(doc: any): number {
     try { return traits.hasVariants(doc) ? catalogueEntries([doc], traits, { currency }).length : 0; } catch { return 0; }
@@ -286,10 +296,12 @@ export function CatalogueView({
     accessibilityLabel={traits.getName(doc)} className="min-h-11 min-w-11 items-center justify-center" onPress={() => tap(doc)}>
     <ChevronRightIcon size={20} className="text-muted-foreground" />
   </Pressable> : null;
+  // The drill-in's table takes the same columns as v2's pane (variations-pane.tsx): no categories, the name headed
+  // Option, heads that sort by the variation's own values.
   // Not memoised: the cells close over tap, whose drill records this render's search, filters and view.
   const columns = (() => {
     const byId = new Map(defaultProductColumns(connector.traits.product, { currency }).map(column => [column.id, column]));
-    const visible: ProductTableColumn[] = viewState.columns.filter(c => c.visible).flatMap(c => {
+    const visible: ProductTableColumn[] = viewState.columns.filter(c => c.visible && !(drilled && c.id === 'category')).flatMap(c => {
       const column = byId.get(c.id);
       if (column?.id !== 'name') return column ? [column] : [];
       // v2's name cell (cells/name.tsx): a variable product's option count, muted, under its name.
@@ -316,11 +328,15 @@ export function CatalogueView({
     } });
     // Without onAddEntry nothing drills, so the column would stay empty.
     // Reserve 24 px of padding and a 44 px chevron even when a data column widens.
-    else if (onAddEntry) visible.push({ id: 'drill', header: '', width: 68, render: drillChevron });
-    return visible.map(column => ({ ...column, render: (item: any) => {
+    else if (onAddEntry && !drilled) visible.push({ id: 'drill', header: '', width: 68, render: drillChevron });
+    const ownHead = ({ id, header }: ProductTableColumn) => {
+      const valueOf = VARIATION_SORT_VALUES[id];
+      return { header: id === 'name' ? 'Option' : header, sortValue: valueOf && ((item: VariationRowItem) => valueOf(item.entry, currency)) };
+    };
+    return visible.map(column => ({ ...column, ...(drilled && ownHead(column)), render: (item: any) => {
       if (!isVariationRow(item)) return column.render(item);
-      if (column.id === 'name') return <View className="pl-6"><VariationChips entry={item.entry} /></View>;
-      if (column.id === 'price') return <VariationMoney entry={item.entry} />;
+      if (column.id === 'name') return <VariationName entry={item.entry} drilled={drilled !== undefined} />;
+      if (column.id === 'price') return <VariationMoney entry={item.entry} className="justify-end" />;
       // v2's variationRenderCell (index.tsx:494) reuses simple-product cells, including cells/stock-quantity.tsx.
       const id = item.entry.variant.id;
       if (column.id === 'sku') return <Text className="text-xs text-muted-foreground" testID={`variation-row-sku-${id}`}>{item.entry.variant.sku ?? ''}</Text>;
@@ -542,18 +558,22 @@ export function CatalogueView({
         {wide ? windowHead : <View testID="catalogue-phone-head" className="gap-2 px-4 py-2">{searchSlot}{crumb}</View>}
         {/* v2 index.tsx:619-620: the products' own View, dimmed while counting. */}
         <View testID="register-products" className={`flex-1${locked === 'counting' ? ' opacity-40' : ''}`}>
-        {/* v2's drill-in.tsx in the table: the variations as rows under the crumb. */}
-        {levelBack(drilled && viewState.view === 'table' ? <ScrollView testID="catalogue-variations-table" className="flex-1">
-          {drillEntries.map(entry => <VariationRow key={entry.variant.id} entry={entry} parentName={traits.getName(drilled)} onPress={() => onAddEntry?.(entry)}
-            inCart={inCartCounts ? inCartCounts.get(entry.variant.id) ?? 0 : undefined} />)}
-        </ScrollView>
+        {/* v2's drill-in.tsx in the table: the variations as rows under the crumb. Its key keeps its sort its own, forgotten on leaving. */}
+        {levelBack(drilled && viewState.view === 'table' ? <ProductTable
+          key={`variations-${traits.getId(drilled)}`}
+          testID="catalogue-variations-table"
+          items={drillEntries.map(entry => variationRowItem(traits.getId(drilled), entry))}
+          resizableColumns
+          columns={columns}
+          onSelect={item => onAddEntry?.(item.entry)}
+        />
         : drilled ? <ProductGrid
           className={gridGutter}
           items={[drilled, ...drillEntries.map(entry => ({ id: `variation-${entry.variant.id}`, entry }))]}
           numColumns={numColumns}
           renderItem={(item, index) => index === 0
             ? <ParentTile doc={drilled} fields={viewState.tileFields} tax={tax} onBack={() => setDrill(null)} />
-            : <VariationTile entry={item.entry} fields={viewState.tileFields} inCart={inCartCounts?.get(item.entry.variant.id) ?? 0} onPress={() => onAddEntry?.(item.entry)} />}
+            : <VariationTile entry={item.entry} fields={viewState.tileFields} tax={tax} inCart={inCartCounts?.get(item.entry.variant.id) ?? 0} onPress={() => onAddEntry?.(item.entry)} />}
         />
         : atRoot ? viewState.view === 'grid'
           ? <BrowseRootGrid {...rootEntries} numColumns={numColumns} />
