@@ -17,6 +17,7 @@ import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
+import { REGISTER_ID } from '../lib/register/register-id';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { dismissToast } from '../lib/toast/toast';
@@ -223,7 +224,7 @@ test('row 4: reload after payout', async () => {
   await check(400, [400], true);
   await page.close();
   await openPage({ multiplePayments: true });
-  await screen.findByTestId('cart-restored');
+  await screen.findByLabelText('Edit quantity of Espresso');
   click('cart-checkout');
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
@@ -293,4 +294,28 @@ test.each([
   const refusals = screen.queryAllByText(EARLIER_CASH_NOT_RECORDED);
   expect(refusals).toHaveLength(1);
   expect(refusals[0].getAttribute('role')).toBe('alert');
+});
+
+// The cashier turns register sessions on in the middle of the payment and opens the register: the sale stays at the till.
+test.each(['Remove', 'Cancel'])('cash this till took while register sessions were off comes off without a pay-out: %s', async way => {
+  const page = render(till(null));
+  await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
+  act(() => register.setSetting(false));
+  page.rerender(till({ multiplePayments: true }));
+  await ringTen();
+  click('cart-checkout');
+  await takeLeg(400);
+  act(() => register.setSetting(true));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(register.saleSession?.id).toBeTruthy());
+  await screen.findByTestId(/^checkout-remove-leg-/);
+  await draftSaved(400);
+  const [{ payments: [payment] }] = await drafts();
+  expect([payment.sessionId, payment.noSessionRegisterId]).toEqual([undefined, REGISTER_ID]);
+  if (way === 'Cancel') {
+    click('checkout-cancel-payment');
+    confirm();
+  } else remove();
+  await check(0, [400]);
+  expect(screen.queryByText(/taken on another register/)).toBeNull();
 });

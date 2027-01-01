@@ -28,6 +28,7 @@ import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useSearchChord } from '../lib/sale/use-search-chord';
 import { SEARCH_DEBOUNCE_MS } from '../lib/search-term';
+import { entryLowStock } from '../lib/stock/stock-guard';
 import { toast } from '../lib/toast/toast';
 import { type BrowseField, brandsLabel, browseTerms, categoriesLabel, filtersAtBaseline, productsInTerm, productsLabel, tagsLabel } from '../lib/catalogue/browse-terms';
 import type { BrowsePlace } from './browse-terms-view';
@@ -325,7 +326,7 @@ export function CatalogueView({
       if (column.id === 'sku') return <Text className="text-xs text-muted-foreground" testID={`variation-row-sku-${id}`}>{item.entry.variant.sku ?? ''}</Text>;
       if (column.id === 'barcode') return <Text testID={`variation-row-barcode-${id}`}>{item.entry.variant.barcode ?? ''}</Text>;
       if (column.id === 'stock') {
-        const mark = tileStockMark(item.entry.variant.stock, false);
+        const mark = tileStockMark(item.entry.variant.stock, false, entryLowStock(item.entry));
         return mark ? <StockPill mark={mark} testID={`variation-row-stock-${id}`} /> : null;
       }
       if (column.id === 'in_cart') return <InCartAdd count={inCartCounts!.get(item.entry.variant.id) ?? 0}

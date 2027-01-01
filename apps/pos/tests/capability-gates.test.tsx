@@ -720,3 +720,38 @@ test('L-20: an unread permission list locks the amount and the tax of a fee in t
   expect(screen.queryByTestId('charge-form')).toBeNull();
   expect(total().getByText('$8.80')).not.toBeNull();
 }, 20_000);
+
+/** Opens the edit form of the custom item in the cart; its No tax and tax classes are one select. */
+function editCustomItem(): HTMLElement {
+  const row = within(screen.getByLabelText('Edit quantity of Gift wrap').closest<HTMLElement>('[data-testid="cart-line-row"]')!);
+  fireEvent.click(row.getByTestId('cart-line-total'));
+  fireEvent.click(row.getByTestId('cart-line-edit'));
+  return within(screen.getByTestId('line-record-editor')).getByTestId('line-record-tax');
+}
+
+test('without the tax permission the tax of a custom item in the cart is locked', async () => {
+  const till = await renderTill(EVERYTHING, taxStore);
+  addCharge('misc-product');
+  till.as(without('taxes'));
+  const tax = editCustomItem();
+  expect((tax as HTMLButtonElement).disabled || tax.getAttribute('aria-disabled') === 'true').toBe(true);
+  fireEvent.click(tax);
+  await act(async () => {});
+  expect(screen.queryAllByTestId(/^line-record-tax-(not-taxable|no-class|class-)/)).toEqual([]);
+  pressButton(within(screen.getByTestId('line-record-editor')), 'Save');
+  expect(total().getByText('$8.80')).not.toBeNull();
+}, 20_000);
+
+test('with the tax permission No tax and the tax class of a custom item in the cart change', async () => {
+  await renderTill(EVERYTHING, taxStore);
+  addCharge('misc-product');
+  // 3.30 + 5.00 untaxed or at 0 % = 8.30; the store's own rate again = 8.80.
+  for (const [option, shown, sum] of [['not-taxable', 'No tax', '$8.30'], ['no-class', 'No class', '$8.80'], ['class-zero-rate', 'Zero rate', '$8.30']]) {
+    const tax = editCustomItem();
+    fireEvent.click(tax);
+    fireEvent.click(await screen.findByTestId(`line-record-tax-${option}`));
+    await waitFor(() => expect(tax.textContent).toContain(shown));
+    pressButton(within(screen.getByTestId('line-record-editor')), 'Save');
+    await waitFor(() => expect(total().getByText(sum)).not.toBeNull());
+  }
+}, 20_000);

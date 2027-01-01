@@ -2,7 +2,7 @@ import type { CatalogueEntry, LineItem } from '@tallyui/pos';
 import { backordersAllowed } from '../products/resolve-stock';
 
 // v2 pos/hooks/stock-guard.ts:5-11, with the catalogue record's id.
-export type StockDoc = { id?: number | string; manage_stock?: boolean | 'parent'; stock_quantity?: number | null; stock_status?: string; backorders?: string };
+export type StockDoc = { id?: number | string; manage_stock?: boolean | 'parent'; stock_quantity?: number | null; stock_status?: string; backorders?: string; low_stock_amount?: number | null };
 
 // v2 pos/hooks/stock-guard-hook.ts:29-34: read the product and the selected variation.
 export function entryStockDocs(entry: CatalogueEntry<any>): { product: StockDoc; variation?: StockDoc } {
@@ -10,6 +10,12 @@ export function entryStockDocs(entry: CatalogueEntry<any>): { product: StockDoc;
   const variation = product.type === 'variable'
     ? product.variation_docs?.find((doc: StockDoc) => String(doc.id) === entry.variant.id) : undefined;
   return { product, variation };
+}
+
+// WooCommerce's wc_get_low_stock_amount: the variation's own threshold (0 included), else its parent product's.
+export function entryLowStock(entry: CatalogueEntry<any>): number | null | undefined {
+  const { product, variation } = entryStockDocs(entry);
+  return typeof variation?.low_stock_amount === 'number' ? variation.low_stock_amount : product.low_stock_amount;
 }
 
 // v2 pos/hooks/stock-guard-hook.ts:34-36: refuse when the product or required variation is not loaded.

@@ -5,7 +5,7 @@ import type { LineItem, TaxContext } from '@tallyui/pos';
 
 /** What a tile needs from the till's tax settings; SaleScreen passes useTax()'s value. */
 export type TileTax = Pick<TaxContext, 'getTaxRatePpm' | 'pricesIncludeTax'>;
-export type TileStockMark = { kind: 'count'; value: number; label: string } | { kind: 'backorder'; label: string };
+export type TileStockMark = { kind: 'count'; value: number; label: string; low?: true } | { kind: 'backorder'; label: string };
 
 // v2's tile-words.tsx money words in the store's format (store currency only); a currency formatMoney can't format reads as its plain amount.
 export function formatTileMoney(money: Money, store?: StoreMoney): string {
@@ -17,12 +17,14 @@ export function isSoldOut(stock: StockLevel, isVariable: boolean): boolean {
   return !isVariable && stock.status === 'out_of_stock';
 }
 
-// v2's tile-words.tsx shows a remaining count or Backorder for simple products.
-export function tileStockMark(stock: StockLevel, isVariable: boolean): TileStockMark | null {
+// v2's tile-words.tsx shows a remaining count or Backorder for simple products; a count at or below the
+// low stock threshold is `low`. Without a threshold nothing is: the till does not have the store-wide default.
+export function tileStockMark(stock: StockLevel, isVariable: boolean, lowStockAmount?: number | null): TileStockMark | null {
   if (isVariable) return null;
   const { quantity } = stock;
   if (typeof quantity === 'number' && Number.isFinite(quantity) && quantity > 0) {
-    return { kind: 'count', value: quantity, label: `${quantity} left` };
+    const low = typeof lowStockAmount === 'number' && quantity <= lowStockAmount;
+    return { kind: 'count', value: quantity, label: `${quantity} left`, ...(low && { low }) };
   }
   return stock.status === 'backorder' ? { kind: 'backorder', label: 'Backorder' } : null;
 }

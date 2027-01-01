@@ -317,7 +317,7 @@ test.each<[Zone, string, string, string, string]>([
 ])('in zone %s a register that closes at %s, opened at %s, is not overdue at %s and is at %s', async (storeZone, expectedCloseTime, opened, before, after) => {
   setNow(opened);
   const listRegisters = vi.fn(async (): Promise<RegisterInfo[]> => [{ id: 'front', name: 'Front Counter', expectedCloseTime }]);
-  const connector = { ...createWooCommerceConnector(), listRegisters };
+  const connector = { ...createWooCommerceConnector(), listRegisters, storeClock: async () => undefined };
   const till = await start(<SaleScreen storeSettings={noTaxSettings} connector={connector} currency="USD" products={products}
     storeName="Shop" cashierName="Paul" cashierRef="2" status="ready" onSignOut={vi.fn()} onSwitchCashier={async () => null} cashiers={[]} />,
   storeZone, { connector, capabilities: { orderCreate: 1, register: 1 } });
