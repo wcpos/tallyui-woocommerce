@@ -24,6 +24,14 @@ export function hasLiveMark(order: DraftData): boolean {
     (live.registerId === undefined || (typeof live.registerId === 'string' && live.registerId !== ''));
 }
 
+export function showsLiveDraft(order: DraftData, registerId: string): boolean {
+  const { live, enteredPayment } = order;
+  if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
+  const entered = enteredPayment !== null && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
+  // Payments that cannot be read may hold money, so the sale stays listed.
+  return entered || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
+}
+
 // The same checks as the library's own enteredPaymentOf (@tallyui/pos order/order-drafts.ts), which it does not export.
 function isEnteredPayment(note: unknown): note is { paymentId: string } {
   if (!note || typeof note !== 'object') return false;
@@ -31,12 +39,6 @@ function isEnteredPayment(note: unknown): note is { paymentId: string } {
   const optional = [registerId, methodId, reference].every(value => value === undefined || typeof value === 'string');
   return optional && typeof paymentId === 'string' && !!paymentId && (method === 'cash' || method === 'external') &&
     Number.isInteger(amountMinor) && (amountMinor as number) > 0 && typeof at === 'string' && !!at;
-}
-
-export function showsLiveDraft(order: DraftData, registerId: string): boolean {
-  const { live, enteredPayment } = order;
-  if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
-  return isEnteredPayment(enteredPayment) || order.payments.some(leg => leg.reopened !== true);
 }
 
 /** The only rule that hides a sale left open: the stored orders that finished it, read for just these sales, hold all its money.
