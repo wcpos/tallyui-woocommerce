@@ -42,17 +42,19 @@ const d: Session = {
 };
 const dUuid = d.tokens.user.uuid;
 const onOpenPos = vi.fn<SavedSitesProps['onOpenPos']>();
+const signInEnded = vi.fn<SavedSitesProps['signInEnded']>();
 const onSignInAt = vi.fn(), onRemoveUser = vi.fn(), onRemoveSite = vi.fn();
 beforeEach(() => {
   onOpenPos.mockResolvedValue(undefined);
-  render(<><SavedSites sites={[{ site, cashiers: [a, b] }]} onOpenPos={onOpenPos}
+  signInEnded.mockResolvedValue(false);
+  render(<><SavedSites sites={[{ site, cashiers: [a, b] }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 function renderTwo(secondCashiers: Session[] = [c]) {
   cleanup();
-  render(<><SavedSites sites={[{ site, cashiers: [a, b] }, { site: second, cashiers: secondCashiers }]} onOpenPos={onOpenPos}
+  render(<><SavedSites sites={[{ site, cashiers: [a, b] }, { site: second, cashiers: secondCashiers }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
 }
 
@@ -88,7 +90,7 @@ const radio = (uuid: string) => screen.getByTestId(`saved-user-select-${uuid}`);
 
 test('ArrowDown and ArrowRight move to the next user, select it, and wrap at the end', () => {
   cleanup();
-  render(<><SavedSites sites={[{ site, cashiers: [a, b, c] }]} onOpenPos={onOpenPos}
+  render(<><SavedSites sites={[{ site, cashiers: [a, b, c] }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
   radio(aUuid).focus();
   fireEvent.keyDown(radio(aUuid), { key: 'ArrowDown' });
@@ -105,7 +107,7 @@ test('ArrowDown and ArrowRight move to the next user, select it, and wrap at the
 
 test('ArrowUp and ArrowLeft move to the previous user and wrap at the start', () => {
   cleanup();
-  render(<><SavedSites sites={[{ site, cashiers: [a, b, c] }]} onOpenPos={onOpenPos}
+  render(<><SavedSites sites={[{ site, cashiers: [a, b, c] }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
   radio(aUuid).focus();
   fireEvent.keyDown(radio(aUuid), { key: 'ArrowUp' });
@@ -258,7 +260,7 @@ test('a pick in the second site stays with that site', () => {
 
 function renderFolded(sites: SavedSitesProps['sites'], onExpand = vi.fn()) {
   cleanup();
-  const ui = (collapsed: boolean) => <><SavedSites sites={sites} collapsed={collapsed} onExpand={onExpand} onOpenPos={onOpenPos}
+  const ui = (collapsed: boolean) => <><SavedSites sites={sites} collapsed={collapsed} onExpand={onExpand} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>;
   const { rerender } = render(ui(true));
   return { onExpand, unfold: () => rerender(ui(false)) };
@@ -297,4 +299,115 @@ test('with the form open, two sites are both folded and expanding one calls onEx
   unfold();
   expect(triggers()).toEqual(['false', 'true']);
   expect(within(screen.getAllByTestId('saved-site')[1]).getByTestId('open-pos-button')).not.toBeNull();
+});
+
+// Draws the sites afresh, past the render in beforeEach; `redraw` is the same page with other sites.
+async function draw(sites: SavedSitesProps['sites'], answer: SavedSitesProps['signInEnded'], folded = false) {
+  cleanup();
+  signInEnded.mockReset().mockImplementation(answer);
+  const ui = (next: SavedSitesProps['sites'], collapsed = false) => <><SavedSites sites={next} collapsed={collapsed}
+    signInEnded={signInEnded} onOpenPos={onOpenPos} onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>;
+  const { rerender } = render(ui(sites, folded));
+  await act(async () => {});
+  return { redraw: (next: SavedSitesProps['sites']) => act(async () => rerender(ui(next))) };
+}
+const status = (uuid: string) => screen.getByTestId(`saved-user-status-${uuid}`).textContent;
+const openDisabled = () => screen.getByTestId('open-pos-button').getAttribute('aria-disabled') === 'true';
+const toggle = (index: number) => act(async () => { fireEvent.click(screen.getAllByTestId('saved-site-trigger')[index]); });
+const askedAbout = () => signInEnded.mock.calls.map(([cashier]) => cashier);
+function held() {
+  let answer = (_ended: boolean) => {};
+  const promise = new Promise<boolean>(done => { answer = done; });
+  return { promise, answer: (ended: boolean) => act(async () => answer(ended)) };
+}
+
+test('U-1: a saved user the store refuses reads Sign in again without a press, the other stays signed in', async () => {
+  await draw([{ site, cashiers: [a, b] }], async cashier => cashier === b);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Signed in', 'Sign in again']);
+  expect(screen.getByTestId(`saved-user-reauth-${bUuid}`)).not.toBeNull();
+  expect(screen.queryByTestId(`saved-user-reauth-${aUuid}`)).toBeNull();
+  expect(askedAbout()).toEqual([a, b]);
+  fireEvent.click(radio(bUuid));
+  expect(openDisabled()).toBe(true);
+  fireEvent.click(radio(aUuid));
+  expect(openDisabled()).toBe(false);
+  expect(signInEnded).toHaveBeenCalledTimes(2);
+  expect(onOpenPos).not.toHaveBeenCalled();
+});
+
+test('U-2: the chosen user reads Signed in until the refusal comes', async () => {
+  const check = held();
+  await draw([{ site, cashiers: [a, b] }], cashier => cashier === a ? check.promise : Promise.resolve(false));
+  expect(status(aUuid)).toBe('Signed in');
+  expect(openDisabled()).toBe(false);
+  await check.answer(true);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Sign in again', 'Signed in']);
+  expect(openDisabled()).toBe(true);
+});
+
+test('U-3: users the store does not refuse stay signed in, without a message', async () => {
+  await draw([{ site, cashiers: [a, b] }], async () => false);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Signed in', 'Signed in']);
+  expect(openDisabled()).toBe(false);
+  expect(screen.queryByTestId('saved-open-pos-error')).toBeNull();
+});
+
+test('U-4: a folded site asks when it is unfolded, and a refusal outlives the fold', async () => {
+  await draw([{ site, cashiers: [a, b] }, { site: second, cashiers: [c, d] }], async cashier => cashier === b);
+  expect(askedAbout()).toEqual([a, b]);
+  await toggle(0);
+  expect(screen.queryByTestId(`saved-user-${bUuid}`)).toBeNull();
+  await toggle(1);
+  expect(askedAbout()).toEqual([a, b, c, d]);
+  await toggle(0);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Signed in', 'Sign in again']);
+  expect(signInEnded).toHaveBeenCalledTimes(4);
+});
+
+test('U-5: a new sign-in of the refused user is asked about again and clears the refusal', async () => {
+  const { redraw } = await draw([{ site, cashiers: [a, b] }], async cashier => cashier.tokens.refreshToken === 'refresh-b');
+  expect(status(bUuid)).toBe('Sign in again');
+  const again = { ...b, tokens: { ...b.tokens, refreshToken: 'refresh-b2' } };
+  await redraw([{ site, cashiers: [a, again] }]);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Signed in', 'Signed in']);
+  expect(askedAbout()).toEqual([a, b, again]);
+});
+
+test('U-6: a refusal at one store leaves the same user at another store alone', async () => {
+  // The same refresh token too, so that only the store tells them apart.
+  const elsewhere = { ...a, site: second };
+  await draw([{ site, cashiers: [a] }, { site: second, cashiers: [elsewhere] }], async cashier => cashier === a);
+  expect(status(aUuid)).toBe('Sign in again');
+  await toggle(1);
+  expect(askedAbout()).toEqual([a, elsewhere]);
+  expect(status(aUuid)).toBe('Signed in');
+});
+
+test('U-7: a refusal met by Open POS outlives the fold', async () => {
+  onOpenPos.mockRejectedValue(new SessionExpiredError());
+  await draw([{ site, cashiers: [a, b] }, { site: second, cashiers: [c] }], async () => false);
+  await act(async () => { fireEvent.click(screen.getByTestId('open-pos-button')); });
+  expect(status(aUuid)).toBe('Sign in again');
+  await toggle(0);
+  expect(screen.queryByTestId(`saved-user-${aUuid}`)).toBeNull();
+  await toggle(0);
+  expect([status(aUuid), status(bUuid)]).toEqual(['Sign in again', 'Signed in']);
+  expect(openDisabled()).toBe(true);
+});
+
+test('U-8: a late refusal of a removed user changes nothing', async () => {
+  const check = held();
+  const { redraw } = await draw([{ site, cashiers: [a, b] }], cashier => cashier === b ? check.promise : Promise.resolve(false));
+  await redraw([{ site, cashiers: [a] }]);
+  await check.answer(true);
+  expect(screen.queryByTestId(`saved-user-${bUuid}`)).toBeNull();
+  expect(status(aUuid)).toBe('Signed in');
+  expect(openDisabled()).toBe(false);
+});
+
+test('U-9: a folded single site asks about its users once it is unfolded', async () => {
+  const { redraw } = await draw([{ site, cashiers: [a, b] }], async () => false, true);
+  expect(signInEnded).not.toHaveBeenCalled();
+  await redraw([{ site, cashiers: [a, b] }]);
+  expect(askedAbout()).toEqual([a, b]);
 });

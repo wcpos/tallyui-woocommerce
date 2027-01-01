@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { ConnectForm } from '../components/connect-form';
 import { SavedSites } from '../components/saved-sites';
+import { signInEnded } from '../lib/auth/session';
 import { useSession } from '../lib/auth/session-context';
 
 export default function Connect() {
@@ -15,7 +16,7 @@ export default function Connect() {
   if (leave) return null;
   // v2 connect.tsx:57-58: the open form folds the sites; expanding one closes it.
   return <ConnectForm startSignIn={startSignIn} signInError={error}
-    saved={savedSites.length > 0 ? fold => <SavedSites {...fold} sites={savedSites}
+    saved={savedSites.length > 0 ? fold => <SavedSites {...fold} sites={savedSites} signInEnded={cashier => signInEnded(cashier)}
       // Not replace: a till still mounted under the signed-out page would get a second one on top of it (#750).
       onOpenPos={async (home, uuid) => { if (await signInSaved(home, uuid)) router.dismissTo('/catalogue'); }}
       onSignInAt={startSignInAt} onRemoveUser={removeSaved} onRemoveSite={removeSavedSite} /> : undefined} />;
