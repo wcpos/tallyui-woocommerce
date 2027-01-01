@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { addRxPlugin, createRxDatabase, type RxDatabase, type RxJsonSchema } from 'rxdb';
+import { addRxPlugin, createRxDatabase, RxCollectionBase, type RxDatabase, type RxJsonSchema } from 'rxdb';
 import { RxDBMigrationSchemaPlugin, RxMigrationState } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
@@ -429,6 +429,48 @@ describe('openLogCollection', () => {
       database = await createRxDatabase(options);
       const reopened = await openLogCollection(database);
       expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([...rows, fresh]);
+    });
+
+    test('L-15: rows that were all upgraded survive a clean-up that fails twice', async () => {
+      const create = database.storage.createStorageInstance.bind(database.storage);
+      const removals: ReturnType<typeof vi.spyOn>[] = [];
+      let rejections = 0;
+      const instances = vi.spyOn(database.storage, 'createStorageInstance').mockImplementation(async params => {
+        const instance = await create(params);
+        if (params.collectionName === 'logs' && params.schema.version === 1) {
+          const remove = instance.remove.bind(instance);
+          removals.push(vi.spyOn(instance, 'remove').mockImplementationOnce(async () => {
+            if (rejections >= 2) return remove();
+            rejections++;
+            throw new Error('Drop failed');
+          }));
+        }
+        return instance;
+      });
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(rejections).toBe(2);
+        expect(emptied).toBe('Drop failed');
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+        await logs.insert(fresh);
+        expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+      } finally {
+        instances.mockRestore();
+        for (const removal of removals) removal.mockRestore();
+      }
+    });
+
+    test('L-16: a failed upgrade that empties the log never removes a collection', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const remove = vi.spyOn(RxCollectionBase.prototype, 'remove');
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(remove).not.toHaveBeenCalled();
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+        await logs.insert(fresh);
+        expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+      } finally { remove.mockRestore(); }
     });
 
     test('L-12: a row that fails once is upgraded by the second try', async () => {

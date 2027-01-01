@@ -1,6 +1,6 @@
 import { callbackSink, createLogger, hasActor, outboxLogger, saleLogger, taxLogger, posOrdersLogger, registerSessionsLogger,
   registerFactsLogger, registerCommandsLogger, type LogEntry, type LogLevel, type Logger } from '@tallyui/pos';
-import { getSingleDocument, type RxCollection, type RxDatabase, type RxDocument, type RxJsonSchema } from 'rxdb';
+import { getSingleDocument, type MigrationStrategies, type RxCollection, type RxDatabase, type RxDocument, type RxJsonSchema } from 'rxdb';
 import type { RxMigrationStatusDocument } from 'rxdb/plugins/migration-schema';
 import { connectivityLogger } from '../online/connectivity-logger';
 import { cartLogger } from '../sale/cart-log';
@@ -83,28 +83,29 @@ export const logRecordMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any
 
 export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogCollection; emptied?: string }> {
   // Automatic migration can reject on an earlier run's ERROR before this run finishes.
-  const config = { logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies, autoMigrate: false } };
-  const attempt = async () => {
-    const { logs } = await db.addCollections<{ logs: LogCollection }>(config);
+  const attempt = async (migrationStrategies: MigrationStrategies) => {
+    const { logs } = await db.addCollections<{ logs: LogCollection }>({
+      logs: { schema: logRecordSchema, migrationStrategies, autoMigrate: false } });
     const state = logs.getMigrationState();
     const needed = await state.mustMigrate;
     await state.startMigration();
     const data = needed ? (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, state.statusDocId))?.data : undefined;
     return { logs, data };
   };
-  const first = await attempt();
+  const first = await attempt(logRecordMigrationStrategies);
   if (first.data?.status !== 'ERROR') return { logs: first.logs };
   // A write that failed once, or a clean-up that failed after every row was copied, can leave ERROR too. (In the SQLite worker a
   // failed removal of the old list rejects above instead: this start fails and the rows stay.)
   await first.logs.close();
-  const { logs, data } = await attempt();
+  const { logs, data } = await attempt(logRecordMigrationStrategies);
   if (data?.status !== 'ERROR') return { logs };
 
-  // Only diagnostic rows can be discarded after a failed upgrade.
-  await logs.remove();
-  const empty = await db.addCollections<{ logs: LogCollection }>(config);
-  await empty.logs.getMigrationState().startMigration();
-  return { logs: empty.logs, emptied: data.error!.message };
+  // With two stored versions, remove() tries to delete the same local documents store twice.
+  // Drop the remaining rows through migration so rows already copied survive.
+  await logs.close();
+  const dropRows = Object.fromEntries(Object.keys(logRecordMigrationStrategies).map(version => [version, () => null]));
+  const third = await attempt(dropRows);
+  return { logs: third.logs, emptied: data.error!.message };
 }
 
 let sequence = 0;
