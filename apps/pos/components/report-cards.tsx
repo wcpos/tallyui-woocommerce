@@ -6,7 +6,7 @@ import { Progress, Text } from '@tallyui/components';
 import { useStoreNumbers } from '../lib/money/store-number';
 import type { CategoryFigures, FigureGroup } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
-import { cashierLabel } from '../lib/reports/sales-tables';
+import { cashierLabel, refundsNotCountedText } from '../lib/reports/sales-tables';
 import { taxRowKey, type Period } from '../lib/reports/sales-room';
 import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
@@ -330,7 +330,7 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
         {!period.refundsByDay && <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>}
       </>}
       {refundsNotCounted > 0 && <Text testID="card-refunds-not-counted" className="text-sm text-muted-foreground">{
-        `Not counted: ${numbers.count(refundsNotCounted)} ${refundsNotCounted === 1 ? 'refund' : 'refunds'} the till could not read or match to a sale`}</Text>}
+        refundsNotCountedText(refundsNotCounted, numbers)}</Text>}
     </ReportCard>
   );
 }

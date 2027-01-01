@@ -44,6 +44,8 @@ import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { StoreMoneyContext, type StoreMoney } from '../lib/money/store-money';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { StoreSettingsProvider } from '../lib/sale/store-settings-context';
+import * as tillSettings from '../lib/sale/use-till-store-settings';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { salesRoom } from '../lib/reports/sales-room';
 import { dayRange } from '../lib/reports/today-sales';
@@ -112,11 +114,15 @@ async function setup({ multiplePayments, storeSettings = noTaxSettings, rail = f
     setRights = setCashier;
     return cashier ? <CatalogueContext.Provider value={{ catalogue: registerStore as never, cashier, products: [], status: 'ready' }}>{children}</CatalogueContext.Provider> : children;
   }
-  const reports = (
+  let reports = (
     <StoreMoneyContext.Provider value={storeMoney}>
       <ReportsScreen storeName={stores[0].name} currency={stores[0].currency} locale={stores[0].locale} onBack={onBack} />
     </StoreMoneyContext.Provider>
   );
+  if (storeSettings.timezone) {
+    vi.spyOn(tillSettings, 'useTillStoreSettings').mockReturnValue({ state: 'ready', settings: storeSettings, refresh: vi.fn() });
+    reports = <StoreSettingsProvider>{reports}</StoreSettingsProvider>;
+  }
   const view = render(
     <SessionProvider>
       <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
@@ -2052,6 +2058,61 @@ test('V-1 Store counts a refund today of an earlier POS sale and excludes a web 
   for (const heading of ['Order', 'Time', 'Reason', 'Amount']) table.getByText(heading);
   expect(table.getByTestId('sales-table-row-r-900').textContent).toBe('#104209:15Broken$5.00');
   expect(table.queryByTestId('sales-table-row-r-901')).toBeNull();
+}, 20_000);
+
+test('N-3 the Refunds table counts a matched refund and reports an orphan as not counted', async () => {
+  const connector = storeConnector(statusRead(), async () => ({
+    refunds: [refundToday('900')], orphans: [{ id: 'r-999', orderId: '999', refundedAt: new Date().toISOString() }], hasMore: false,
+  }));
+  connector.getOrders = async () => [storeOrder({ createdVia: 'woocommerce-pos' })];
+  await setup({ connector });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  expect((await screen.findByTestId('sales-table-status')).textContent).toBe('1 refund · $5.00 · 1 not counted');
+}, 20_000);
+
+test('N-4 changing cashier closes the Refunds table when the new read is unknown', async () => {
+  const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({ refunds: [], orphans: [], hasMore: false }));
+  await setup({ connector: storeConnector(statusRead(), listRefunds) });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  await screen.findByTestId('sales-table');
+  listRefunds.mockImplementationOnce(() => new Promise(() => {}));
+  await choose('cashier', '2');
+  await screen.findByTestId('card-refunds-unknown');
+  expect(listRefunds).toHaveBeenCalledTimes(2);
+  expect(screen.queryByTestId('sales-table')).toBeNull();
+  // An unknown read also hides an open table. It must stay closed when refunds are known again.
+  await choose('cashier', 'all');
+  await screen.findByTestId('card-refunds-open');
+  expect(screen.queryByTestId('sales-table')).toBeNull();
+}, 20_000);
+
+test('N-5 changing the period on This till makes no refund read', async () => {
+  const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({ refunds: [], orphans: [], hasMore: false }));
+  await setup({ connector: storeConnector(statusRead(), listRefunds) });
+  await choose('scope', 'till');
+  listRefunds.mockClear();
+  await choosePeriod('yesterday');
+  await waitFor(() => expect(text('reports-period')).toContain('Yesterday'));
+  expect(listRefunds).not.toHaveBeenCalled();
+}, 20_000);
+
+test('N-6 the refund query and the Refunds table use the store’s day and clock', async () => {
+  const now = new Date('2026-11-10T16:40:00Z');
+  vi.setSystemTime(now);
+  const tokyo = now.getTimezoneOffset() >= 0;
+  const timezone = tokyo ? 'Asia/Tokyo' : 'Pacific/Gambier';
+  const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({
+    refunds: [refundToday('900')], orphans: [], hasMore: false,
+  }));
+  const connector = storeConnector(statusRead(), listRefunds);
+  connector.getOrders = async () => [storeOrder({ createdVia: 'woocommerce-pos' })];
+  await setup({ connector, storeSettings: { ...noTaxSettings, timezone } });
+  await waitFor(() => expect(listRefunds.mock.calls.at(-1)?.[1]?.dateRange).toEqual(tokyo
+    ? { after: '2026-11-10T15:00:00.000Z', before: '2026-11-11T15:00:00.000Z' }
+    : { after: '2026-11-10T09:00:00.000Z', before: '2026-11-11T09:00:00.000Z' }));
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  const row = await screen.findByTestId('sales-table-row-r-900');
+  within(row).getByText(tokyo ? '01:40' : '07:40');
 }, 20_000);
 
 test('V-2 an unfinished refund read hides even a refund on the order', async () => {

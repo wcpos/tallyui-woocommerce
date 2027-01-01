@@ -345,6 +345,12 @@ test('T-3 the status includes refunds not counted', () => {
   expect(refundsByDayTable([dated], 2, refundOptions).status).toBe('1 refund · $5.00 · 2 not counted');
 });
 
+test('N-1 only a dated refund table with refunds left out has an export note', () => {
+  expect(refundsByDayTable([dated], 2, refundOptions).note).toBe('Not counted: 2 refunds the till could not read or match to a sale');
+  expect(refundsByDayTable([dated], 1, refundOptions).note).toBe('Not counted: 1 refund the till could not read or match to a sale');
+  expect(refundsByDayTable([dated], 0, refundOptions)).not.toHaveProperty('note');
+});
+
 test('refunds table 1: one refund is one row with its reason', () => {
   const table = refundsOf([storeOrder({ refunds: [broken] })]);
   expect(table.title).toBe('Refunds');

@@ -15,6 +15,8 @@ export type SalesTable = {
   align: ('left' | 'right')[];
   rows: { key: string; cells: string[] }[];
   total: string[];
+  /** A line under the total in the export: what the figures leave out. */
+  note?: string;
   status: string;
   /** The empty line, from v2: orders-panel.tsx:86, cards/payments.tsx:44, cards/where-sold.tsx:80 (taxes has none, so the generic one). */
   empty: string;
@@ -138,6 +140,10 @@ export function refundsTable(orders: readonly RoomOrder[],
   };
 }
 
+export function refundsNotCountedText(count: number, numbers: StoreNumbers): string {
+  return `Not counted: ${numbers.count(count)} ${count === 1 ? 'refund' : 'refunds'} the till could not read or match to a sale`;
+}
+
 export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number,
   { money, zone, numbers = storeNumbers() }: { money: (minor: number) => string | undefined; zone?: string; numbers?: StoreNumbers }): SalesTable {
   const sum = money(rows.reduce((total, row) => total + row.amountMinor, 0)) ?? '';
@@ -150,6 +156,7 @@ export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number
       key: id, cells: [`#${reference ?? orderId}`, timeOfDay(at, zone), reason || '—', money(amountMinor) ?? ''],
     })),
     total: ['Refunded', '', '', sum],
+    ...(notCounted > 0 && { note: refundsNotCountedText(notCounted, numbers) }),
     status: refundStatus(numbers, rows.length, sum) + (notCounted > 0 ? ` · ${numbers.count(notCounted)} not counted` : ''),
   };
 }
