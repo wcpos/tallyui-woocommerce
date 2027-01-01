@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { PortalHost } from '@tallyui/primitives';
 import { SessionProvider } from '../lib/auth/session-context';
+import { AreaMemoryProvider } from '../lib/area-memory';
 import { SessionOnlineStatusProvider } from '../lib/online/online-status';
 import { OnlineStatusLogger } from '../lib/online/online-status-logger';
 import { CatalogueProvider } from '../lib/catalogue/catalogue-context';
@@ -55,6 +56,7 @@ export default function RootLayout() {
         <FontSettingProvider>
         <StatusBar style="auto" />
         <SessionProvider>
+          <AreaMemoryProvider>
           <SessionOnlineStatusProvider>
             <OnlineStatusLogger />
             {/* v2 hooks/use-currency-format.tsx:21-60: every money display reads the store's own position, separators,
@@ -78,6 +80,7 @@ export default function RootLayout() {
             </CatalogueProvider>
             </StoreSettingsProvider>
           </SessionOnlineStatusProvider>
+          </AreaMemoryProvider>
         </SessionProvider>
         <Toaster />
         </FontSettingProvider>

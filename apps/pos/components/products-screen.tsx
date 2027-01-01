@@ -32,6 +32,7 @@ import { tileTaxLine } from '../lib/catalogue/tile-words';
 import type { TileTax } from '../lib/catalogue/tile-words';
 import { areaDisplayShown, useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { useAreaState } from '../lib/area-memory';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
@@ -427,21 +428,21 @@ function variationColumns(columns: (ProductTableColumn<ProductDoc> & { id: Produ
 }
 
 export function ProductsScreen({ products, connector, currency, locale: storeLocale, captionStart, tax, stock, onBack }: ProductsScreenProps): JSX.Element {
-  const { term, query, type, set } = useSearchTerm();
+  const { term, query, type, set } = useSearchTerm('products');
   // v2's page gutter (ground.ts:46-72): the crumb and chip rows sit on the bar's 12 in a window, 16 on a phone.
   const gutter = useAreaGutter();
   // v2's Products area lists every product, in stock or not: no chip is on at the start.
-  const [filters, setFilters] = useState<CatalogueFilters>({});
+  const [filters, setFilters] = useAreaState<CatalogueFilters>('products-filters', {});
   const [settings, setSettings] = useAreaColumns('products', PRODUCTS_COLUMNS);
   const [view, setView] = useCatalogueView();
   const inline = view.variationsStyle === 'inline';
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const [expanded, setExpanded] = useAreaState<ReadonlySet<number>>('products-expanded', new Set());
   const [chosenSort, setSort] = useState<ProductSort | null>();
   const changeSort = (next: ProductSort | null) => {
     setSort(next);
     saveAreaSort('products', next && { field: next.field, direction: next.dir });
   };
-  const [drill, setDrill] = useState<Drill | null>(null);
+  const [drill, setDrill] = useAreaState<Drill | null>('products-drill', null);
   const { width } = useWindowDimensions();
   const pointer = usePointer();
   const sync = useCatalogueSync('products');
