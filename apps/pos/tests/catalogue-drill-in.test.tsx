@@ -3,13 +3,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import * as pos from '@tallyui/pos';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { ConnectorProvider } from '@tallyui/core';
-import { catalogueEntries } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
 import type { CatalogueViewProps } from '../components/catalogue-view';
 import { SaleScreen } from '../components/sale-screen';
-import { VariationRow } from '../components/variation-tile';
 import { CATALOGUE_VIEW_DEFAULTS, CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import type { CatalogueTileFields } from '../lib/catalogue/catalogue-view-state';
 import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
@@ -201,16 +198,15 @@ test('in the table each drilled-in variation row shows the parent name, small an
   }
 });
 
-// v2 variation-name.tsx:13-21: only the pane provides the name; a row anywhere else has none.
-test('a variation row outside the drill-in has no parent name', () => {
-  const connector = createWooCommerceConnector();
-  const entry = catalogueEntries([shirt], connector.traits.product, { currency: stores[0].currency })[0];
-  render(<ConnectorProvider connector={connector} traitContext={{ currency: stores[0].currency }}>
-    <VariationRow entry={entry} onPress={() => {}} />
-  </ConnectorProvider>);
-  const row = screen.getByTestId(`variation-row-${entry.variant.id}`);
-  expect(within(row).queryByTestId('variation-parent-name')).toBeNull();
-  expect(within(row).getByTestId(`variation-chip-${entry.variant.id}-Size`).textContent).toBe('S');
+// v2 variation-name.tsx:13-21: only the pane provides the name; a row expanded under its product has none, and is indented.
+test.each([['drill', 1, false], ['inline', 0, true]] as const)('guard: a variation row in the %s style has %i parent names, indented: %s', (variationsStyle, names, indented) => {
+  view({ browseBy: 'all', view: 'table', variationsStyle });
+  renderView();
+  fireEvent.click(screen.getByText('T-Shirt'));
+  expect(screen.queryAllByTestId('variation-parent-name')).toHaveLength(3 * names);
+  const chip = screen.getByTestId('variation-chip-104-Size');
+  expect(chip.textContent).toBe('S');
+  expect(textPropsOf(chip.parentElement!.parentElement!).classes.includes('pl-6')).toBe(indented);
 });
 
 test('in the table a variation row adds that entry, and the drill-in stays', () => {
@@ -581,11 +577,12 @@ test('a sold-out variation on sale shows Sold out and no was-price', () => {
   expect(screen.queryByTestId('variation-tile-stock-104')).toBeNull();
 });
 
-test('the variation row is unchanged by the tile fields', () => {
-  fields({ stock: true, on_sale: true }, { view: 'table' });
+test.each([['off', {}], ['on', { stock: true, on_sale: true, sku: true, barcode: true }]])('the variation row is the same with the tile fields %s', (_, on) => {
+  fields(on, { view: 'table' });
   renderView([sale]);
   fireEvent.click(screen.getByText('T-Shirt'));
-  const row = screen.getByTestId('variation-row-104');
-  expect(row.textContent).toBe('T-ShirtSBlack$20.00');
-  expect(within(row).queryAllByTestId(/^variation-(was|tile-stock)-/)).toEqual([]);
+  expect(screen.getByTestId('variation-row-104').textContent).toBe('T-ShirtSBlack');
+  const row = screen.getByTestId('product-row-variation-104');
+  expect(row.textContent).toBe('T-ShirtSBlack$20.00$22.0010');
+  expect(within(row).queryAllByTestId(/^variation-(tile-stock|facts)-/)).toEqual([]);
 });

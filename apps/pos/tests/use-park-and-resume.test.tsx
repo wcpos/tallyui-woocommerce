@@ -77,6 +77,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
   const parkedRenders: ParkedCart[][] = [];
+  const resumingRenders: boolean[] = [];
   const say = vi.fn(sayAtTill);
   let firstId: string | undefined;
   const { result, rerender, unmount } = renderHook(() => {
@@ -89,6 +90,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
     const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, registerClosed: false, ...ready, say });
     parkedRenders.push(till.parked);
+    resumingRenders.push(till.resuming);
     return { sale, setMarked, store, ...till };
   }, {
     wrapper: ({ children }: { children: ReactNode }) => {
@@ -109,7 +111,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   };
   const lines = () => result.current.sale.order.lineItems.map(line => [line.productId, line.quantity]);
   const finishElsewhere = () => act(() => result.current.setMarked(result.current.sale.order.id));
-  return { result, rerender, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, say, unmount, finishElsewhere };
+  return { result, rerender, openLine, addColdBrew, payCash, lines, lineCounts, parkedRenders, resumingRenders, say, unmount, finishElsewhere };
 }
 /** Takes the till off the screen, as a sign-out does. */
 let leaveTill: () => void;
@@ -639,6 +641,7 @@ test.each([
 async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false, heldCartKey?: string) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
+  const resumingRenders: boolean[] = [];
   const { result } = renderHook(() => {
     const [defaultCustomer, setDefaultCustomer] = useState<CustomerSummary | null>(null);
     const lateDefault = useLateDefault(defaultCustomer);
@@ -649,10 +652,11 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
     const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
+    resumingRenders.push(till.resuming);
     return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
   }, { wrapper: ({ children }: { children: ReactNode }) => createElement(TaxProvider, { ratesPpm: {}, pricesIncludeTax: false, children }) });
   await waitFor(() => expect(result.current.parked).toHaveLength(rows.length));
-  return { result, drafts,
+  return { result, drafts, resumingRenders,
     setDefault: (customer: CustomerSummary) => act(() => result.current.setDefaultCustomer(customer)),
     finishElsewhere: () => act(() => result.current.setMarked(result.current.sale.order.id)),
     draftIds: async () => (await drafts.find().exec()).map(doc => doc.id).sort(),
@@ -972,6 +976,72 @@ test('#964 P-7: a held sale waits while the store opens and while the check is s
   await waitFor(() => expect(page.lines()).toEqual(ESPRESSO_AND_COLD_BREW));
   await waitFor(async () => expect(await stored()).toEqual([]));
   expect(localStorage.getItem('held')).toBeNull();
+});
+
+// #1060: the strip of open orders waits with scrolling while `resuming`.
+/** The values one after another, each run of the same one once. */
+const changes = (values: boolean[]) => values.filter((value, index) => value !== values[index - 1]);
+
+test('#1060 H-1: resuming holds while the open sale is empty, and ends with the last line, before the coupon is answered', async () => {
+  const coupon = byHand<string | null>();
+  const applyCoupon = vi.fn(() => coupon.promise);
+  const { result, openLine, lines, lineCounts, resumingRenders } = await setup([{ ...parkedSale, coupons: ['ten'] }], { applyCoupon });
+  openLine();
+  const from = lineCounts.length;
+  const answer = press(() => result.current.resume('parked'));
+  await waitFor(() => expect(applyCoupon).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(result.current.resuming).toBe(false));
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  const whileEmpty = resumingRenders.slice(from).filter((_, index) => lineCounts[from + index] === 0);
+  expect(whileEmpty.length).toBeGreaterThan(0);
+  expect(whileEmpty).not.toContain(false);
+  coupon.resolve(null);
+  expect(await answer()).toBeNull();
+  expect(changes(resumingRenders.slice(from))).toEqual([true, false]);
+});
+
+test('#1060 H-2: a resume that breaks ends resuming', async () => {
+  const { result, openLine, resumingRenders } = await setup([parkedSale], { productTraits: brokenTraits });
+  openLine();
+  const from = resumingRenders.length;
+  expect(await press(() => result.current.resume('parked'))()).toContain('broken product');
+  await waitFor(() => expect(result.current.resuming).toBe(false));
+  expect(changes(resumingRenders.slice(from))).toEqual([true, false]);
+});
+
+test('#1060 H-3: a second resume is refused and leaves resuming as it is until the first sale is back', async () => {
+  const { result, openLine, lines, resumingRenders } = await setup([parkedSale, otherSale]);
+  openLine();
+  const { resolve } = holdInsert();
+  const from = resumingRenders.length;
+  const first = press(() => result.current.resume('parked'));
+  expect(await press(() => result.current.resume('other'))()).toBe(BUSY_PARKED);
+  expect(result.current.resuming).toBe(true);
+  resolve();
+  expect(await first()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(changes(resumingRenders.slice(from))).toEqual([true, false]);
+});
+
+test('guard: #1060 H-4: parking is not resuming, also not when a resume is refused meanwhile', async () => {
+  const { result, openLine, lines, resumingRenders } = await setup([parkedSale]);
+  openLine();
+  const { resolve } = holdInsert();
+  const parking = press(() => result.current.park());
+  expect(await press(() => result.current.resume('parked'))()).toBe(BUSY_PARKED);
+  resolve();
+  expect(await parking()).toBeNull();
+  expect(lines()).toEqual([]);
+  expect(resumingRenders).not.toContain(true);
+});
+
+test('#1060 H-5: resuming holds while a parked draft takes the place of the open sale', async () => {
+  const { result, addColdBrew, lines, resumingRenders } = await setupDrafts([draftOf('draft')]);
+  addColdBrew();
+  const from = resumingRenders.length;
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect(changes(resumingRenders.slice(from))).toEqual([true, false]);
 });
 
 /** Long enough for a park that should not happen to reach the store. */
