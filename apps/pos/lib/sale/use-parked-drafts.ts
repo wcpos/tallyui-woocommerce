@@ -10,7 +10,9 @@ type DraftRow = { id: string; data: string; parkedAt?: string };
 type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
 type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string };
 
-function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ParkedCart[] {
+export type ListedSale = ParkedCart & { paidMinor?: number; balanceDueMinor?: number };
+
+function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
   try {
     const order: DraftData = JSON.parse(data);
     if (order.discarded) return [];
@@ -22,12 +24,12 @@ function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId
       if (!entered && !order.payments.some(leg => leg.reopened !== true)) return [];
       parkedAt = live.at;
     } else if (!listed) return [];
-    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id }];
+    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor }];
   } catch { return []; }
 }
 
 /** The sales the library parked in the order store's `drafts`, as the strip and the list draw a parked cart. */
-export function useParkedDrafts(drafts: RxCollection | undefined, unfinished?: Unfinished): ParkedCart[] {
+export function useParkedDrafts(drafts: RxCollection | undefined, unfinished?: Unfinished): ListedSale[] {
   const [read, setRead] = useState<{ drafts: RxCollection; rows: DraftRow[]; listed: Set<string> }>();
   useEffect(() => {
     if (!drafts) return;
