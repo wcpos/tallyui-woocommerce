@@ -135,11 +135,12 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
         if (order.refundedMinor > 0) period.refundedOrders++;
       }
       const refunded = orderDay ? order.refundedMinor > 0 : order.storeId !== undefined && unmatched.delete(order.storeId);
-      if (!order.counted && refunded) {
+      const counted = order.counted || (refunds?.state === 'day' && order.refundedStatus);
+      if (!counted && refunded) {
         period.uncountedRefundedTotalMinor += order.totalMinor;
         period.uncountedRefundedOrders++;
       }
-      if (!order.counted) continue;
+      if (!counted) continue;
       const items = order.items;
       period.count++;
       period.totalMinor += order.totalMinor;
