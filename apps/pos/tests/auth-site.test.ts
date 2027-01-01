@@ -275,6 +275,7 @@ for (const code of ['unreachable', 'not_wordpress']) {
     ['R-4: index.php with a query', () => new Response(null, { headers: { Link: `<${shop}/index.php?rest_route=/>; rel="https://api.w.org/"` } })],
     ['R-4: a bare host', () => new Response(null, { headers: { Link: `<${shop}/>; rel="https://api.w.org/"` } })],
     ['R-4: a relative path', () => new Response(null, { headers: { Link: '</api/>; rel="https://api.w.org/"' } })],
+    ['R-4: a relative path with two parts', () => new Response(null, { headers: { Link: '</index.php/wp-json/>; rel="https://api.w.org/"' } })],
     ['R-4: a fragment', () => new Response(null, { headers: { Link: `<${shop}/api/#x>; rel="https://api.w.org/"` } })],
     ['the same address', () => new Response(null, { headers: { Link: `<${page}/wp-json/>; rel="https://api.w.org/"` } })],
     ['a rejected page request', unreachable],
