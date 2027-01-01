@@ -37,8 +37,8 @@ export function useUnreadErrorCount(logs: LogCollection | undefined, site: strin
     setCount(0);
     if (!logs || !site || mark === undefined) return;
     try {
-      const subscription = logs.find({ selector: { level: 'error', timestamp: { $gt: mark } } }).$.subscribe({
-        next: rows => setCount(rows.length), error: () => setCount(0),
+      const subscription = logs.find({ selector: { level: 'error' } }).$.subscribe({
+        next: rows => setCount(rows.filter(row => (row.lastSeen ?? row.timestamp) > mark).length), error: () => setCount(0),
       });
       return () => subscription.unsubscribe();
     } catch { setCount(0); }

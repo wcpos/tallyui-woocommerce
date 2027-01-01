@@ -1,6 +1,6 @@
 import { callbackSink, createLogger, hasActor, outboxLogger, saleLogger, taxLogger, posOrdersLogger, registerSessionsLogger,
   registerFactsLogger, registerCommandsLogger, type LogEntry, type LogLevel, type Logger } from '@tallyui/pos';
-import type { RxCollection, RxJsonSchema } from 'rxdb';
+import type { RxCollection, RxDocument, RxJsonSchema } from 'rxdb';
 import { connectivityLogger } from '../online/connectivity-logger';
 import { cartLogger } from '../sale/cart-log';
 import { scanLogger } from '../scan/scan-log';
@@ -8,6 +8,9 @@ import { isVerboseDiagnostics } from './verbose';
 
 // v2 caps its log store at 25 MB; we cap rows because the Logs page loads them all.
 export const LOG_STORE_CAP = 500;
+// v2's packages/utils/src/logger/index.ts folds repeats within a minute across the last 16 identities.
+const LOG_REPEAT_WINDOW_MS = 60_000;
+const LOG_REPEAT_MEMORY = 16;
 // The levels always stored. v2 persists debug only while verbose diagnostics is on (see ./verbose).
 export const LOG_STORE_LEVELS: LogLevel[] = ['info', 'warn', 'error'];
 // What the sink listens to: debug as well, kept only when isVerboseDiagnostics() holds at write time.
@@ -29,16 +32,19 @@ export function withoutWriteParameters(text: string): string {
 
 export interface LogRecord {
   id: string; timestamp: number; level: LogLevel; scope: string; message: string;
+  count?: number; lastSeen?: number;
   code?: string; outcome?: string; durationMs?: number; detail?: string;
   actor?: { id?: string; name?: string; role?: string };
   syncRecord?: { collection: string; recordId: string; outcome: 'ok' | 'failed' | 'pending'; code?: string; reason?: string };
 }
 export type LogCollection = RxCollection<LogRecord>;
 export const logRecordSchema: RxJsonSchema<LogRecord> = {
-  version: 1, primaryKey: 'id', type: 'object',
+  version: 2, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 32 },
     timestamp: { type: 'integer', minimum: 0 },
+    count: { type: 'integer', minimum: 1 },
+    lastSeen: { type: 'integer', minimum: 0 },
     level: { type: 'string', enum: ['debug', 'info', 'warn', 'error'] },
     scope: { type: 'string' }, message: { type: 'string' },
     code: { type: 'string' }, outcome: { type: 'string' }, detail: { type: 'string' },
@@ -57,7 +63,8 @@ export const logRecordSchema: RxJsonSchema<LogRecord> = {
   required: ['id', 'timestamp', 'level', 'scope', 'message'],
 };
 // Version 1 only adds the optional actor and syncRecord fields, so version 0 rows carry over unchanged.
-export const logRecordMigrationStrategies = { 1: (doc: any) => doc };
+// Version 2 only adds the optional count and lastSeen fields.
+export const logRecordMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc };
 let sequence = 0;
 let attachments = 0;
 
@@ -102,13 +109,39 @@ export function attachLogStore(
 ): { flush(): Promise<void>; detach(): Promise<void> } {
   const { cap = LOG_STORE_CAP, loggers = TALLYUI_LOGGERS } = options;
   const id = `tallywoo-log-store-${++attachments}`;
+  const recent = new Map<string, { doc: RxDocument<LogRecord>; lastSeen: number; record?: { collection: string; recordId: string } }>();
   let chain = Promise.resolve();
   const sink = callbackSink({ id, levels: LOG_SINK_LEVELS, callback: entry => {
     if (!LOG_STORE_LEVELS.includes(entry.level) && !isVerboseDiagnostics()) return;
     // A failed write warns on the console, never through a TallyUI logger (that would loop back into this sink),
     // and the chain carries on to the next entry.
     chain = chain.then(async () => {
-      await collection.insert(toLogRecord(entry, logRecordId(entry.timestamp, ++sequence)));
+      const row = toLogRecord(entry, logRecordId(entry.timestamp, ++sequence));
+      const { id: _id, timestamp, ...fields } = row;
+      const record = row.syncRecord;
+      const key = row.durationMs === undefined ? JSON.stringify(fields) : undefined;
+      if (key !== undefined) {
+        const previous = recent.get(key);
+        if (previous && timestamp >= previous.lastSeen && timestamp - previous.lastSeen <= LOG_REPEAT_WINDOW_MS) {
+          recent.delete(key);
+          try {
+            const doc = await previous.doc.patch({ count: (previous.doc.count ?? 1) + 1, lastSeen: timestamp });
+            recent.set(key, { doc, lastSeen: timestamp, record });
+            return;
+          } catch { /* The row may have been cleared or capped. Insert a fresh one below. */ }
+        }
+      }
+      if (record) {
+        for (const [identity, item] of recent) {
+          if (item.record?.collection === record.collection && item.record.recordId === record.recordId) recent.delete(identity);
+        }
+      }
+      const doc = await collection.insert(row);
+      if (key !== undefined) {
+        recent.delete(key);
+        recent.set(key, { doc, lastSeen: timestamp, record });
+        if (recent.size > LOG_REPEAT_MEMORY) recent.delete(recent.keys().next().value!);
+      }
       const extra = await collection.find({ sort: [{ id: 'desc' }], skip: cap }).exec();
       if (extra.length) await collection.bulkRemove(extra.map(doc => doc.primary));
     }).catch(error => { console.warn('[tallywoo] could not store a log entry', error); });

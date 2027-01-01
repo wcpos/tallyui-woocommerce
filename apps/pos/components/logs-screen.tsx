@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { Platform, Pressable, View } from 'react-native';
-import { Button, Loader, SearchInput, Text } from '@tallyui/components';
+import { Badge, Button, Loader, SearchInput, Text } from '@tallyui/components';
 import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
 import type { SyncCadenceRunner, SyncCadenceTicker } from '@tallyui/database';
 import { watchFresh, type PosOrder } from '@tallyui/pos';
@@ -101,14 +101,19 @@ function StatusCell({ row, expanded, onToggle, className }: {
 }
 
 // v2's RowDetail (logs/row-detail.tsx:225): the row's facts as label and value, inline under the row.
-function RowDetail({ row, phone, copyText }: { row: LogRecord; phone: boolean; copyText: ((text: string) => Promise<void>) | null }): JSX.Element {
+function RowDetail({ row, phone, now, copyText }: {
+  row: LogRecord; phone: boolean; now: number; copyText: ((text: string) => Promise<void>) | null;
+}): JSX.Element {
   const { actor, syncRecord } = row;
   const kind = displayKind(row);
   const facts: [string, string | undefined][] = [
     ['Code', row.code], ['Outcome', row.outcome], ['Duration', formatDurationMs(row.durationMs) ?? undefined],
     ['Actor', actor && [actor.name, actor.role, actor.id && `id ${actor.id}`].filter(Boolean).join(', ')],
     ['Record', syncRecord && `${syncRecord.collection} ${syncRecord.recordId} · ${syncRecord.outcome}`],
-    ['Reason', syncRecord?.reason], ['Details', row.detail], ['Log id', row.id],
+    ['Reason', syncRecord?.reason], ['Details', row.detail],
+    ['Attempts', (row.count ?? 1) > 1
+      ? `${row.count} · ${formatLogTime(row.timestamp, now)} → ${formatLogTime(row.lastSeen ?? row.timestamp, now)}` : undefined],
+    ['Log id', row.id],
   ];
   // v2 logs/row-detail.tsx:100-136: copy the whole entry from the first fact line.
   return <View testID={`logs-detail-${row.id}`} className={`relative ${phone ? 'pl-4' : 'ml-42'} gap-1 py-2`}>
@@ -131,6 +136,12 @@ function RowDetail({ row, phone, copyText }: { row: LogRecord; phone: boolean; c
 
 // Between the parts of a row's subline.
 const DOT = <Text className="text-xs text-muted-foreground/50">·</Text>;
+
+function RepeatBadge({ count, testID }: { count: number; testID: string }): JSX.Element | null {
+  return count > 1 ? <>{DOT}<Badge testID={testID} className="border-transparent bg-muted">
+    <Text className="text-xs font-medium text-muted-foreground">×{count.toLocaleString()}</Text>
+  </Badge></> : null;
+}
 
 // The read of one log collection: no rows before its first answer, and `attempt` counts the reads after a failure.
 type LogRead = { collection: LogCollection; attempt: number; rows?: LogRecord[]; failed?: { error: unknown } };
@@ -259,6 +270,7 @@ export function LogsScreen({ collection, orders, storeName, siteUrl,
               {name && <Text testID={`logs-record-sm-${row.id}`} className="text-xs text-muted-foreground/80">{name}</Text>}
               {took && DOT}
               {took && <Text testID={`logs-took-sm-${row.id}`} className="font-mono text-xs text-muted-foreground/80">{took}</Text>}
+              <RepeatBadge count={row.count ?? 1} testID={`logs-times-sm-${row.id}`} />
             </View>
           </Pressable>
           <StatusCell row={row} expanded={!!expanded[row.id]} onToggle={() => toggle(row.id)}
@@ -281,6 +293,7 @@ export function LogsScreen({ collection, orders, storeName, siteUrl,
               <Text testID={`logs-scope-${row.id}`} className="font-mono text-xs text-muted-foreground/80">{row.scope}</Text>
               {name && DOT}
               {name && <Text testID={`logs-record-${row.id}`} className="text-xs text-muted-foreground/80">{name}</Text>}
+              <RepeatBadge count={row.count ?? 1} testID={`logs-times-${row.id}`} />
             </View>
           </View>
           <Text testID={`logs-took-${row.id}`} className="w-16 text-right font-mono text-sm tabular-nums text-muted-foreground">
@@ -288,7 +301,7 @@ export function LogsScreen({ collection, orders, storeName, siteUrl,
           <StatusCell row={row} expanded={!!expanded[row.id]} onToggle={() => toggle(row.id)}
             className="z-20 w-32 flex-row items-center justify-end gap-1.5" />
         </View>}
-        {expanded[row.id] && <RowDetail row={row} phone={phone} copyText={copyText} />}
+        {expanded[row.id] && <RowDetail row={row} phone={phone} now={now()} copyText={copyText} />}
       </View>;
       })}
       {/* v2 ledger.tsx:448-465: a loader while the log is read, a bar whose dismiss reads again. */}
