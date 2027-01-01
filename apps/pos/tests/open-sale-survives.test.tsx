@@ -1809,6 +1809,7 @@ test('#955 P-1 A: with sessions off the $4 stays on the $10 sale through two rel
   for (const finish of [false, true]) {
     const reopened = await loadWithoutSession();
     await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    expect(within(parkedTabs()[0]).getByTestId(`open-order-chip-${id}`).getAttribute('aria-label')).toContain('$6.00 due');
     expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
     await tapParked();
     await screen.findByLabelText('Edit quantity of Espresso');

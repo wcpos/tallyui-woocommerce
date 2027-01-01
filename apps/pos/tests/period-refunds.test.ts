@@ -71,6 +71,13 @@ test('P-7 only orphaned, unscoped, unreadable and invalid refunds are reported a
   expect(room([sale], bad).today.refundsNotCounted).toBe(7);
 });
 
+test('P-8 an unticked order contributes neither orphaned nor unscoped refunds to not counted', () => {
+  const orphans = ['900', '901'].map(orderId => ({ id: 'o-' + orderId, orderId, refundedAt: at }));
+  const unscoped = orphans.map(row => ({ ...row, id: 'r-' + row.orderId, amountMinor: 500, currency: 'USD' }));
+  expect(periodRefunds({ ...read, refunds: [], orphans, unscoped, unreadable: 1 }, new Set(['900'])))
+    .toEqual({ state: 'day', rows: [], notCounted: 3 });
+});
+
 test.each([
   ["The store's refunds could not be read", new Error('offline'), null],
   ['Reading refunds', null, null],

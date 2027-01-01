@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
-import { IconButton, Text, XIcon } from '@tallyui/components';
+import { IconButton, StatusBadge, Text, XIcon } from '@tallyui/components';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { getInitials } from '../lib/cashier/initials';
 import { cartContentsLine, relativeAge } from '../lib/sale/cart-contents';
+import { paidMark } from '../lib/sale/paid-mark';
 import { UserIcon } from './icons';
 import { AGE_TICK_MS, STALE_AFTER_MS, stripCartIds } from './open-order-tabs';
 
 type Lines = readonly { name: string; quantity?: number | null }[]; type Named = readonly { name: string }[];
 export interface OpenOrdersListProps {
-  parked: readonly { id: string; parkedAt: string; totalMinor: number; currency?: string; lines: Lines; customer?: { name: string } | null; fees?: Named; shipping?: Named }[];
-  current: { id: string; totalMinor: number; lineItems: Lines; customer: { name: string } | null; fees?: Named; shipping?: Named };
+  parked: readonly { id: string; parkedAt: string; totalMinor: number; paidMinor?: number; balanceDueMinor?: number; currency?: string; lines: Lines; customer?: { name: string } | null; fees?: Named; shipping?: Named }[];
+  current: { id: string; totalMinor: number; paidMinor?: number; balanceDueMinor?: number; lineItems: Lines; customer: { name: string } | null; fees?: Named; shipping?: Named };
   /** When the current cart was first parked: its place in the list and the start of its age. */
   currentOpenedAt?: string;
   currency: string; locale?: string;
@@ -23,9 +24,9 @@ export interface OpenOrdersListProps {
 }
 
 // The full list of open orders behind the strip's count cell (v2 cart/open-orders-list.tsx). Not copied, by design: v2's status
-// chips (TabChip: saving, queued, refused, partly paid), since local parked carts have none (AUDIT 647, connector); the virtualized
+// chips for saving, queued and refused, since local parked carts have none (AUDIT 647, connector); the virtualized
 // list, since the carts are local and few (a FlatList); and the "restarts on add" age rule (cartRestartsOnAdd), for server pos-open
-// orders the app does not have (the blank cart has no row). Copied: the current row's focus on open and the `leaving` prop.
+// orders the app does not have (the blank cart has no row). Copied: the partly paid chip, the current row's focus on open and the `leaving` prop.
 export function OpenOrdersList({ parked, current, currentOpenedAt, currency, locale, onSelect, onClose, onError, leaving = false, now = Date.now }: OpenOrdersListProps): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   // The ages tick as the strip's do (open-order-tabs.tsx:85-101).
@@ -65,6 +66,8 @@ export function OpenOrdersList({ parked, current, currentOpenedAt, currency, loc
       <FlatList data={rows} keyExtractor={row => row.id} renderItem={({ item: row }) => {
         const name = row.customer?.name.trim();
         const span = row.startedAt === undefined ? NaN : nowMs - Date.parse(row.startedAt);
+        const money = (amount: number) => formatMoney({ amount, currency: row.currency }, locale) ?? plainMoney({ amount, currency: row.currency });
+        const mark = paidMark(row, money);
         return (
           // v2 ListRow size="sm" with `selected`: the open cart is the filled row with a bar on its left.
           <Pressable testID={`open-orders-row-${row.id}`} role="button" ref={row.open ? focusCurrent : undefined} onPress={() => void press(row.id, row.open)}
@@ -78,10 +81,11 @@ export function OpenOrdersList({ parked, current, currentOpenedAt, currency, loc
               <Text testID={`open-orders-row-${row.id}-items`} numberOfLines={1} className="text-sm text-muted-foreground">{cartContentsLine(row) || 'Empty'}</Text>
             </View>
             <View className="items-end gap-0.5">
-              <Text className="tabular-nums">{formatMoney({ amount: row.totalMinor, currency: row.currency }, locale) ?? plainMoney({ amount: row.totalMinor, currency: row.currency })}</Text>
+              <Text className="tabular-nums">{money(row.totalMinor)}</Text>
               {/* From STALE_AFTER_MS the age turns the warning tone (v2 cart/open-orders-list.tsx). */}
               {Number.isNaN(span) ? null : <Text testID={`open-orders-row-${row.id}-age`}
                 className={span >= STALE_AFTER_MS ? 'text-sm font-semibold text-warning-text' : 'text-sm text-muted-foreground'}>{relativeAge(0, span)}</Text>}
+              {mark ? <StatusBadge testID={`open-orders-row-${row.id}-chip`} label={mark.label} variant={mark.variant} /> : null}
             </View>
           </Pressable>
         );

@@ -105,6 +105,15 @@ const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
 const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
 const held = { live, payments: [paid] };
 
+test('D-1 parked and live drafts list the stored paid and due amounts with sessions off', async () => {
+  const amounts = { paidMinor: 400, balanceDueMinor: 600 };
+  await drafts.bulkInsert([draft('parked', amounts, at, 500), draft('sale', { ...held, ...amounts }, at, 500)]);
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(result.current).toHaveLength(2));
+  expect(result.current.find(row => row.id === 'parked')).toMatchObject(amounts);
+  expect(result.current.find(row => row.id === 'sale')).toMatchObject(amounts);
+});
+
 test.each<[string, object, typeof till, boolean]>([
   ['B in the cart', held, { ...till, cartId: 'sale' }, false],
   ['C sessions on', held, { ...till, sessionsOn: true }, false],

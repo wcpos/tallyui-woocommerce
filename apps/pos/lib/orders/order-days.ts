@@ -67,8 +67,12 @@ export function dayLabel(iso: string, now: Date, zone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const key = dayKey(date, zone);
+  return relative(key, now, zone) ?? dayName(key);
+}
+
+export function dayName(key: string): string {
   const [, m, d] = key.split('-').map(Number);
-  return relative(key, now, zone) ?? `${WEEKDAYS[new Date(key).getUTCDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`;
+  return `${WEEKDAYS[new Date(key).getUTCDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`;
 }
 
 export function timeLabel(iso: string, zone?: string): string {
