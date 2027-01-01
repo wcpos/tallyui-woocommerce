@@ -9,6 +9,7 @@ import type { CatalogueEntry } from '@tallyui/pos';
 import type { CatalogueTileFields } from '../lib/catalogue/catalogue-view-state';
 import { formatTileMoney, tileStockMark } from '../lib/catalogue/tile-words';
 import type { TileTax } from '../lib/catalogue/tile-words';
+import { entryLowStock } from '../lib/stock/stock-guard';
 import { ChevronLeftIcon } from './icons';
 import { InCartAdd, InCartBadge } from './in-cart-badge';
 import { ProductTile, TilePoster } from './product-tile';
@@ -66,7 +67,7 @@ export function VariationMoney({ entry }: { entry: CatalogueEntry<any> }): JSX.E
 export function VariationTile({ entry, fields, inCart = 0, onPress }: { entry: CatalogueEntry<any>; fields?: CatalogueTileFields; inCart?: number; onPress(): void }): JSX.Element {
   const { id, out, name, was, label, chips, money } = useVariationParts(entry);
   const storeMoney = useStoreMoney();
-  const mark = fields?.stock ? tileStockMark(entry.variant.stock, false) : null;
+  const mark = fields?.stock ? tileStockMark(entry.variant.stock, false, entryLowStock(entry)) : null;
   const lines = [
     <Text key="name" className="text-xs text-muted-foreground" numberOfLines={1}>{name}</Text>, chips,
     fields?.on_sale && was ? <View key="money" className="flex-row flex-wrap items-baseline gap-x-1.5">{money}

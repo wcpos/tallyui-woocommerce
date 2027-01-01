@@ -10,7 +10,7 @@ import { FILTER_BAR_PILLS_KEY } from '../lib/catalogue/filter-bar-pills';
 import { QUICK_FILTERS_KEY } from '../lib/catalogue/quick-filters';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
-import { classesOf } from './classes-of';
+import { classesOf, textPropsOf } from './classes-of';
 import { memoryStorage } from './memory-storage';
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
@@ -718,6 +718,29 @@ test('the stock pill shows the count alone with the box glyph and says how many 
   expect(pill.textContent).not.toContain('left');
   expect(within(pill).getByTestId('tile-stock-80-glyph').innerHTML).toContain('m12 3l8 4.5');
   expect(screen.getByLabelText('100 left')).toBe(pill);
+});
+
+// v2's stock-pill.tsx: low is the warning fill with no border, and its glyph and number in the warning's own ink.
+test('the stock pill turns to the warning colour at or below the product\'s low stock threshold', () => {
+  render(<><CatalogueView {...props} products={[{ ...products[0], stock_quantity: 4, low_stock_amount: 5 }]} /><PortalHost /></>);
+  openTileFields('Stock');
+  const pill = screen.getByTestId('tile-stock-80');
+  expect(classesOf('tile-stock-80')).toEqual(['h-5.5', 'flex-row', 'items-center', 'gap-1', 'rounded-full', 'bg-warning', 'px-2']);
+  expect(classesOf('tile-stock-80-glyph')).toContain('text-warning-foreground');
+  expect(classesOf('tile-stock-80-glyph')).not.toContain('text-foreground');
+  const { classes } = textPropsOf(within(pill).getByText('4'));
+  expect(classes).toEqual(expect.arrayContaining(['text-xs', 'font-bold', 'tabular-nums', 'text-warning-foreground']));
+  expect(pill.textContent).toBe('4');
+  expect(screen.getByLabelText('4 left')).toBe(pill);
+});
+
+test.each([3, null])('the stock pill keeps its card colour with 4 left and a low stock threshold of %s', threshold => {
+  render(<><CatalogueView {...props} products={[{ ...products[0], stock_quantity: 4, low_stock_amount: threshold }]} /><PortalHost /></>);
+  openTileFields('Stock');
+  expect(classesOf('tile-stock-80')).toEqual(expect.arrayContaining(['bg-card', 'border', 'border-border']));
+  expect(classesOf('tile-stock-80')).not.toContain('bg-warning');
+  expect(classesOf('tile-stock-80-glyph')).toContain('text-foreground');
+  expect(textPropsOf(within(screen.getByTestId('tile-stock-80')).getByText('4')).classes).toContain('text-foreground');
 });
 
 test('no stock pill while the Stock field is off', () => {
