@@ -66,6 +66,7 @@ beforeEach(() => {
   // jsdom has none; React Navigation measures its container with one.
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   signInSaved.mockResolvedValue(true);
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ access_token: 'renewed', expires_in: 1800 })));
 });
 afterEach(() => { cleanup(); session.session = null; vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
@@ -170,4 +171,14 @@ test('F5: a session that comes after the first render does not navigate', async 
   expect(window.location.search).toBe('?again=1');
   expect(stack()).toEqual(['connect']);
   expect(screen.getByText('Open POS')).not.toBeNull();
+});
+
+test('C-1: a saved user whose sign-in the store has ended reads Sign in again without a press', async () => {
+  const ask = vi.fn<typeof fetch>(async () => Response.json({ error: 'invalid_grant' }));
+  vi.stubGlobal('fetch', ask);
+  open('/connect');
+  await waitFor(() => expect(screen.getByText('Sign in again')).not.toBeNull());
+  expect(ask).toHaveBeenCalledOnce();
+  expect(ask.mock.calls[0][1]?.body).toBe(JSON.stringify({ refresh_token: 'refresh' }));
+  expect(signInSaved).not.toHaveBeenCalled();
 });
