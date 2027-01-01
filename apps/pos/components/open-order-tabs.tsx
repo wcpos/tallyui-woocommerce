@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import { Platform, Pressable, ScrollView, View, type ViewProps } from 'react-native';
 import { Path } from 'react-native-svg';
-import { createSvgIcon, Text } from '@tallyui/components';
+import { createSvgIcon, StatusBadge, Text } from '@tallyui/components';
 import type { Order } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
+import { paidMark } from '../lib/sale/paid-mark';
 import { tabWho } from '../lib/sale/tab-who';
 import { holdsSomething } from '../lib/sale/typed-address';
 import { ChevronDownIcon } from './select-chevron';
@@ -55,6 +56,7 @@ export function stripCartIds(parked: readonly { id: string; parkedAt: string }[]
 
 export interface OpenOrderTabsParked {
   id: string; parkedAt: string; totalMinor: number;
+  paidMinor?: number; balanceDueMinor?: number;
   /** The currency it was parked in; a sale parked by an older version has none and reads in the store's. */
   currency?: string;
   lines: readonly { name: string }[];
@@ -65,6 +67,7 @@ export interface OpenOrderTabsParked {
 
 export interface OpenOrderTabsCurrent extends Pick<Order, 'addresses' | 'addressSource' | 'taxExempt' | 'fees' | 'shipping' | 'discounts' | 'coupons' | 'note'> {
   id: string; totalMinor: number;
+  paidMinor?: number; balanceDueMinor?: number;
   lineItems: readonly { name: string }[];
   customer: { name: string; taxIdSource?: 'customer' | 'sale' } | null;
 }
@@ -208,7 +211,10 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
     event.preventDefault();
     step(event.key === 'ArrowLeft' ? -1 : 1);
   } } : {};
-  function tab(id: string, selected: boolean, who: string, totalMinor: number, onPress?: () => void, parkedAt?: string, saleCurrency = currency) {
+  function tab(sale: OpenOrderTabsParked | OpenOrderTabsCurrent, selected: boolean, onPress?: () => void, parkedAt?: string, saleCurrency = currency) {
+    const { id, totalMinor } = sale;
+    const money = (amount: number) => formatMoney({ amount, currency: saleCurrency }, locale) ?? plainMoney({ amount, currency: saleCurrency });
+    const mark = paidMark(sale, money);
     // The age runs from when the cart was first parked (v2 TabContent: date created); a cart never parked has no start time, so it shows no age.
     const delta = parkedAt === undefined ? NaN : nowMs - Date.parse(parkedAt);
     const stale = delta >= STALE_AFTER_MS;
@@ -224,14 +230,20 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
         <View testID={`open-order-tab-${id}-content`} className={compact ? 'items-center gap-1' : undefined}
           style={{ flexDirection: compact ? 'row' : 'column' }}>
           <Text testID={`open-order-tab-${id}-who`} numberOfLines={1}
-            className={`max-w-52 ${selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}>{who}</Text>
-          <Text testID={`open-order-tab-${id}-amount`} numberOfLines={1} className="text-muted-foreground tabular-nums">
-            {formatMoney({ amount: totalMinor, currency: saleCurrency }, locale) ?? plainMoney({ amount: totalMinor, currency: saleCurrency })}
+            className={`max-w-52 ${selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}>{who(sale.customer?.name)}</Text>
+          {!mark ? <Text testID={`open-order-tab-${id}-amount`} numberOfLines={1} className="text-muted-foreground tabular-nums">
+            {money(totalMinor)}
             {/* Only the age carries the warning tone; the separator stays muted (v2 TabContent). */}
             {stale ? <>{' · '}<Text testID={`open-order-tab-${id}-age`} className="font-semibold text-warning-text">
               {`${Math.round(delta / HOUR_MS)} h`}
             </Text></> : null}
-          </Text>
+          </Text> : selected ? (
+            compact ? null : <Text testID={`open-order-status-${id}`} numberOfLines={1} className="text-muted-foreground tabular-nums">{mark.label}</Text>
+          ) : (
+            <View className="tabular-nums">
+              <StatusBadge testID={`open-order-chip-${id}`} label={compact ? '' : mark.label} accessibilityLabel={mark.label} variant={mark.variant} />
+            </View>
+          )}
         </View>
       </Pressable>
     );
@@ -260,10 +272,8 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
           if (programmatic.current !== undefined) trackProgrammatic();
           else if (Math.abs(contentSize.width - contentWidth) <= 1 && Math.abs(layoutMeasurement.width - viewportWidth) <= 1) dragged.current = true;
         } : undefined}>
-        {sorted.map(cart => cart ? tab(cart.id, false,
-          who(cart.customer?.name),
-          cart.totalMinor, () => void run(() => onSelect(cart.id)), cart.parkedAt, cart.currency)
-          : tab(current.id, true, who(current.customer?.name), current.totalMinor, undefined, currentOpenedAt))}
+        {sorted.map(cart => cart ? tab(cart, false, () => void run(() => onSelect(cart.id)), cart.parkedAt, cart.currency)
+          : tab(current, true, undefined, currentOpenedAt))}
       </ScrollView>
       <Pressable testID="new-order-tab" role="tab" aria-selected={fresh} accessibilityLabel="New order" disabled={busy} ref={focusOpen(fresh)}
         // v2 cart/tabs.tsx:438-445: + always closes the list; on the blank cart there is nothing to park, but what it holds is cleared, or named when it stays.
