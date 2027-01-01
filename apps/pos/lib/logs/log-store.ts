@@ -94,7 +94,8 @@ export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogColl
   };
   const first = await attempt();
   if (first.data?.status !== 'ERROR') return { logs: first.logs };
-  // A transient write or a failed clean-up after copying every row can also leave ERROR.
+  // A write that failed once, or a clean-up that failed after every row was copied, can leave ERROR too. (In the SQLite worker a
+  // failed removal of the old list rejects above instead: this start fails and the rows stay.)
   await first.logs.close();
   const { logs, data } = await attempt();
   if (data?.status !== 'ERROR') return { logs };
