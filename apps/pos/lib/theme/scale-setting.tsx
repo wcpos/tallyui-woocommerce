@@ -20,7 +20,7 @@ export function readScaleChoice(): UiScale {
   }
 }
 
-function setScaleChoice(next: UiScale): void {
+function setScaleChoice(next: UiScale): boolean {
   try {
     localStorage.setItem(SCALE_SETTING_KEY, next);
     unsaved = null;
@@ -28,6 +28,7 @@ function setScaleChoice(next: UiScale): void {
     unsaved = next;
   }
   listeners.forEach(listener => listener());
+  return unsaved === null;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -35,7 +36,7 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useScaleChoice(): [UiScale, (next: UiScale) => void] {
+export function useScaleChoice(): [UiScale, (next: UiScale) => boolean] {
   return [useSyncExternalStore(subscribe, readScaleChoice, readScaleChoice), setScaleChoice];
 }
 

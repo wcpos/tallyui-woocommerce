@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 // Themes, tone tables and limits as in v2's
 // `packages/core/src/screens/main/pos/products/scan-sound-themes.ts` (WCPOS monorepo).
@@ -83,15 +83,23 @@ export function readScanSoundSettings(): ScanSoundSettings {
   } catch { return { ...DEFAULT_SCAN_SOUND_SETTINGS }; }
 }
 
-export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>): ScanSoundSettings {
-  const next = normalizeScanSoundSettings({ ...readScanSoundSettings(), ...patch });
-  try { localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next)); } catch { /* the page keeps the value for this visit */ }
-  return next;
+/** Merges the patch into the stored settings, or into `base`; `stored` is false when the device refused the write. */
+export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>, base = readScanSoundSettings()): { next: ScanSoundSettings; stored: boolean } {
+  const next = normalizeScanSoundSettings({ ...base, ...patch });
+  try { localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next)); } catch { return { next, stored: false }; }
+  return { next, stored: true };
 }
 
-export function useScanSoundSettings(): [ScanSoundSettings, (patch: Partial<ScanSoundSettings>) => void] {
+export function useScanSoundSettings(): [ScanSoundSettings, (patch: Partial<ScanSoundSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSoundSettings);
-  const update = useCallback((patch: Partial<ScanSoundSettings>) => setSettings(writeScanSoundSettings(patch)), []);
+  // What the page shows after a refused write: the next patch goes on top of it, so nothing typed is lost.
+  const unsaved = useRef<ScanSoundSettings | undefined>(undefined);
+  const update = useCallback((patch: Partial<ScanSoundSettings>) => {
+    const { next, stored } = writeScanSoundSettings(patch, unsaved.current);
+    unsaved.current = stored ? undefined : next;
+    setSettings(next);
+    return stored;
+  }, []);
   return [settings, update];
 }
 

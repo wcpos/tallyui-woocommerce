@@ -27,9 +27,9 @@ export function readFontChoice(): FontChoice {
 }
 
 type LoadFonts = (families: ThemeFontFamily[]) => Promise<void>;
-interface FontSetting { choice: FontChoice; autoTypeSet: TypeSetId; setChoice: (choice: FontChoice) => void; loadFonts: LoadFonts }
+interface FontSetting { choice: FontChoice; autoTypeSet: TypeSetId; setChoice: (choice: FontChoice) => boolean; loadFonts: LoadFonts }
 const FontSettingContext = createContext<FontSetting>({
-  choice: TYPE_SETTING_AUTO, autoTypeSet: 'system', setChoice: () => undefined, loadFonts: loadFontFamilies,
+  choice: TYPE_SETTING_AUTO, autoTypeSet: 'system', setChoice: () => false, loadFonts: loadFontFamilies,
 });
 
 /** Holds this device's choice and feeds TallyUI's FontProvider, which loads only the chosen set's faces. */
@@ -37,12 +37,14 @@ export function FontSettingProvider({ loadFonts = loadFontFamilies, children }: 
   const { theme } = useUniwind();
   const [choice, setState] = useState(readFontChoice);
   const setChoice = useCallback((next: FontChoice) => {
+    let stored = true;
     try {
       localStorage.setItem(FONT_SETTING_KEY, next);
     } catch {
-      // The choice then lasts for this session only.
+      stored = false; // The choice then lasts for this session only.
     }
     setState(next);
+    return stored;
   }, []);
   const autoTypeSet = typeSetForTheme(theme);
   const value = useMemo(() => ({ choice, autoTypeSet, setChoice, loadFonts }), [choice, autoTypeSet, setChoice, loadFonts]);

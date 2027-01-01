@@ -9,6 +9,7 @@ import type { ThemeChoice } from '../../lib/theme/theme-setting';
 import { useScaleChoice } from '../../lib/theme/scale-setting';
 import { Segmented } from '../segmented';
 import { FontsSection } from './fonts-section';
+import { SavedFieldProvider, SavedMark, useMarkWrite } from './settings-form';
 
 // v2's glyphs for the theme tiles (theme.tsx:444-498), its tabler set at stroke 1.5
 // (packages/components/src/icon/components/tabler/<name>.tsx).
@@ -59,8 +60,11 @@ export function themeColumns(width: number): number {
   return Math.max(MIN_COLUMNS, Math.min(MAX_COLUMNS, Math.floor((width + TILE_GAP) / (MIN_TILE_WIDTH + TILE_GAP))));
 }
 
-export function ThemeSettings(): JSX.Element {
+export const ThemeSettings = (): JSX.Element => <SavedFieldProvider><ThemePage /></SavedFieldProvider>;
+
+function ThemePage(): JSX.Element {
   const [choice, setChoice] = useThemeChoice();
+  const markWrite = useMarkWrite();
   const windowSize = useWindowDimensions();
   // The grid's own width once laid out; the window width until then.
   const [gridWidth, setGridWidth] = useState<number | null>(null);
@@ -83,9 +87,12 @@ export function ThemeSettings(): JSX.Element {
             its top, then gap-1 and an empty value: 48 tall, the key at its top. Here the row is 44 (`min-h-11 py-1`, the
             line at the top) and the section's gap-1 makes the 48, so the cards start 44 below the line's middle, not 30. */}
         <View testID="settings-theme-status-row" className="min-h-11 py-1">
-          <Text testID="settings-theme-status" className="text-sm text-muted-foreground">
-            {choice === 'system' ? 'Following system theme' : `Current theme: ${label}`}
-          </Text>
+          <View className="flex-row items-center gap-x-2">
+            <Text testID="settings-theme-status" className="text-sm text-muted-foreground">
+              {choice === 'system' ? 'Following system theme' : `Current theme: ${label}`}
+            </Text>
+            <SavedMark name="theme" />
+          </View>
         </View>
         {/* v2's measured grid under the row (theme.tsx:141-142, tile-grid/index.tsx:27). */}
         <View testID="settings-theme-grid" className="pt-2" onLayout={event => setGridWidth(event.nativeEvent.layout.width)}>
@@ -100,7 +107,7 @@ export function ThemeSettings(): JSX.Element {
                       <Pressable testID={`theme-option-${option.name}`} accessibilityRole="button"
                         accessibilityState={{ selected }} aria-selected={selected}
                         className={`min-h-16 grow items-center justify-center gap-1 rounded-lg border px-2 py-2 ${selected ? 'border-primary bg-muted' : 'border-border bg-card'}`}
-                        onPress={() => setChoice(option.name)}>
+                        onPress={() => markWrite({ theme: choice }, { theme: option.name }, setChoice(option.name))}>
                         {/* v2's Tile draws the icon above the title (theme.tsx:95), at Icon's default 18 (icon/index.tsx:27). */}
                         <Glyph testID={`theme-card-${option.name}-icon`} size={18} strokeWidth={1.5} className="text-foreground" />
                         <Text numberOfLines={2} className="text-center text-base font-medium text-foreground">{option.label}</Text>
@@ -130,6 +137,7 @@ const SCALE_OPTIONS = [{ value: 'auto', label: 'Auto' }, { value: 'compact', lab
 /** v2's ScaleSection (theme.tsx:166-221): a later SettingsSection (hairline, -mt-1 pt-4), a stacked status row over the control. */
 function ScaleSection(): JSX.Element {
   const [scale, setScale] = useScaleChoice();
+  const markWrite = useMarkWrite();
   const label = SCALE_OPTIONS.find(option => option.value === scale)?.label;
   return (
     <View testID="settings-theme-scale" className="-mt-1 gap-1 border-t border-border pt-4">
@@ -138,11 +146,16 @@ function ScaleSection(): JSX.Element {
         <Text className="text-xs text-muted-foreground">Auto follows the window size.</Text>
       </View>
       <View className="gap-1 py-1">
-        <View className="min-h-9"><Text testID="settings-scale-status" className="text-sm text-muted-foreground">{`Current scale: ${label}`}</Text></View>
+        <View className="min-h-9">
+          <View className="flex-row items-center gap-x-2">
+            <Text testID="settings-scale-status" className="text-sm text-muted-foreground">{`Current scale: ${label}`}</Text>
+            <SavedMark name="scale" />
+          </View>
+        </View>
         <View className="self-start">
           <Segmented testID="settings-scale-control" label="Scale" value={scale}
             segments={SCALE_OPTIONS.map(option => ({ ...option, testID: `settings-scale-${option.value}` }))}
-            onChange={value => setScale(value as typeof scale)} />
+            onChange={value => markWrite({ scale }, { scale: value }, setScale(value as typeof scale))} />
         </View>
       </View>
     </View>

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { DEFAULT_SCAN_SETTINGS, type ScanSettings } from './wedge';
 
 // Settings > Barcode Scanning, per device. v2 keeps these on the store document; this app has no local
@@ -27,14 +27,22 @@ export function readScanSettings(): ScanSettings {
   } catch { return { ...DEFAULT_SCAN_SETTINGS }; }
 }
 
-export function writeScanSettings(patch: Partial<ScanSettings>): ScanSettings {
-  const next = normalizeScanSettings({ ...readScanSettings(), ...patch });
-  try { localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next)); } catch { /* the page keeps the value for this visit */ }
-  return next;
+/** Merges the patch into the stored settings, or into `base`; `stored` is false when the device refused the write. */
+export function writeScanSettings(patch: Partial<ScanSettings>, base = readScanSettings()): { next: ScanSettings; stored: boolean } {
+  const next = normalizeScanSettings({ ...base, ...patch });
+  try { localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next)); } catch { return { next, stored: false }; }
+  return { next, stored: true };
 }
 
-export function useScanSettings(): [ScanSettings, (patch: Partial<ScanSettings>) => void] {
+export function useScanSettings(): [ScanSettings, (patch: Partial<ScanSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSettings);
-  const update = useCallback((patch: Partial<ScanSettings>) => setSettings(writeScanSettings(patch)), []);
+  // What the page shows after a refused write: the next patch goes on top of it, so nothing typed is lost.
+  const unsaved = useRef<ScanSettings | undefined>(undefined);
+  const update = useCallback((patch: Partial<ScanSettings>) => {
+    const { next, stored } = writeScanSettings(patch, unsaved.current);
+    unsaved.current = stored ? undefined : next;
+    setSettings(next);
+    return stored;
+  }, []);
   return [settings, update];
 }
