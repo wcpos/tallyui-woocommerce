@@ -2004,3 +2004,22 @@ test('C-12 guard: with sessions off, another register’s draft with a voided pa
   await act(async () => { await Promise.all(startPass.runs.values()); });
   expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
 });
+
+// The $10 cash is on the draft as a taken payment. A payment the till only filled in stays on the draft as a note, and such a sale is still listed.
+test('#1085 T-13: a sale paid in full in cash, then completed, its page closed on the receipt, is not listed with sessions off', async () => {
+  const page = await reloadWithFourHeld({}, draft => { Object.assign(draft.payments[0], { amountMinor: 1000, tenderedMinor: 1000 }); });
+  await screen.findByTestId('cart-restored');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  expect((await screen.findByTestId('checkout-commit')).textContent).toBe('Complete sale');
+  fireEvent.click(commit());
+  await receipt();
+  const paid = [{ total: 1000, payments: [['cash', 1000]] }];
+  expect([(await drafts()).length, await storedOrders()]).toEqual([1, paid]);
+  await page.close();
+  sessionsOff();
+  await loadWithoutSession();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(0));
+  // The list is read after the first paint: look again once it has settled.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 500); }));
+  expect([(await drafts()).length, parkedTabs().length, await storedOrders()]).toEqual([1, 0, paid]);
+});

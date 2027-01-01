@@ -1,14 +1,16 @@
 import { createElement, type ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { Observable } from 'rxjs';
-import { createOrderBuilder, orderDraftSchema, TaxProvider, useSale } from '@tallyui/pos';
+import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, TaxProvider, useSale, type PosOrder } from '@tallyui/pos';
 import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
 import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
 import { memoryStorage } from './memory-storage';
 
+addRxPlugin(RxDBMigrationSchemaPlugin);
 let db: RxDatabase;
 let drafts: RxCollection;
 beforeEach(async () => {
@@ -104,6 +106,7 @@ test('a change of a field the library does not summarise reaches the list', asyn
 const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
 const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
 const held = { live, payments: [paid] };
+const note = { paymentId: 'four', method: 'cash', amountMinor: 400, at };
 
 test('D-1 parked and live drafts list the stored paid and due amounts with sessions off', async () => {
   const amounts = { paidMinor: 400, balanceDueMinor: 600 };
@@ -127,6 +130,14 @@ test.each<[string, object, typeof till, boolean]>([
   ['G reopened', { live, payments: [{ ...paid, reopened: true }] }, till, false],
   ['H another register', { ...held, live: { ...live, registerId: 'other' } }, till, false],
   ['I discarded', { ...held, discarded: { at } }, till, false],
+  ['T-9 mark with an empty register id', { ...held, live: { ...live, registerId: '' } }, till, false],
+  ['T-9 mark with a number as register id', { ...held, live: { ...live, registerId: 5 } }, till, false],
+  ['T-9 good note, all fields', { live, enteredPayment: { ...note, method: 'external', registerId: 'web', methodId: 'pos_card', reference: '12' } }, till, true],
+  ...([
+    ['empty', {}], ['a list', [note]], ['no paymentId', { ...note, paymentId: undefined }], ['method', { ...note, method: 'bank' }],
+    ['amount 0', { ...note, amountMinor: 0 }], ['amount 1.5', { ...note, amountMinor: 1.5 }], ['amount as text', { ...note, amountMinor: '400' }],
+    ['no at', { ...note, at: undefined }], ['registerId', { ...note, registerId: 5 }], ['methodId', { ...note, methodId: 5 }], ['reference', { ...note, reference: 5 }],
+  ] as [string, object][]).map(([name, enteredPayment]): [string, object, typeof till, boolean] => [`T-9 damaged note: ${name}`, { live, enteredPayment }, till, false]),
 ])('#955 %s', async (_row, data, options, shown) => {
   await drafts.insert(draft('sale', data, at, 500));
   saveOpenCartCount(db.name, 3);
@@ -199,4 +210,105 @@ test("#955 another store's drafts are never shown or counted under this store's 
   } finally {
     await other.close();
   }
+});
+
+/** A stored order of the sale `saleId` with these payments, as far as the list reads it. */
+const order = (id: string, saleId: string, ...payments: object[]) => ({ id, saleId, payments, createdAt: at, updatedAt: at, currency: 'USD', pricesIncludeTax: false,
+  lines: [], subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 1000, customer: null, syncStatus: 'applied', commandId: id }) as unknown as PosOrder;
+/** The real order collection with these orders, the reads of its storage, and a wait until they have all been answered. */
+async function orderStore(...stored: PosOrder[]) {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert(stored);
+  const reads = vi.spyOn(orders.storageInstance, 'query');
+  const answered = async (times = 1) => {
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(times));
+    await act(async () => {
+      await Promise.allSettled(reads.mock.results.map(({ value }) => value));
+      await new Promise(resolve => { setTimeout(resolve, 0); });
+    });
+  };
+  return { orders, reads, answered };
+}
+const list = (orders?: RxCollection<PosOrder> | null, more: object = {}) => {
+  const { result, rerender, unmount } = renderHook(options => useParkedDrafts(drafts, options), { initialProps: { ...till, orders, ...more } });
+  return { rerender, unmount, ids: () => result.current.map(cart => cart.id).sort() };
+};
+const two = { ...paid, id: 'two' };
+
+test.each<[string, object, PosOrder[], boolean]>([
+  ['T-1 the stored order holds the payment', held, [order('o', 'sale', paid)], false],
+  ['T-2 the stored order holds another payment', held, [order('o', 'sale', two)], true],
+  ['T-3 the payment is voided in the stored order', held, [order('o', 'sale', { ...paid, status: 'voided' })], true],
+  ['T-4 refused and reopened', held, [order('sale', 'sale', paid)], true],
+  ['T-4 refused and reopened, then finished', held, [order('sale', 'sale', paid), order('o', 'sale', paid)], false],
+  ['T-5 a note beside the matched payment', { ...held, enteredPayment: { ...note, paymentId: 'two' } }, [order('o', 'sale', paid)], true],
+  ['T-5 a damaged note beside the matched payment', { ...held, enteredPayment: {} }, [order('o', 'sale', paid)], true],
+  ['T-6 one of two payments', { live, payments: [paid, two] }, [order('o', 'sale', paid)], true],
+  ['T-6 a matched and a voided payment', { live, payments: [paid, { ...two, status: 'voided' }] }, [order('o', 'sale', paid)], false],
+  ['a payment that cannot be read', { live, payments: [paid, null] }, [order('o', 'sale', paid)], true],
+])('#1085 %s', async (_row, data, stored, shown) => {
+  const { orders, answered } = await orderStore(...stored);
+  await drafts.insert(draft('sale', data, at, 500));
+  saveOpenCartCount(db.name, 3);
+  const { ids } = list(orders);
+  await answered();
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual(shown ? [['sale'], 1] : [[], undefined]);
+});
+
+test.each(['rejects', 'throws'])('#1085 T-7 the read of the orders %s: the sale stays, until the next change of the sales asks again', async how => {
+  const { orders, reads, answered } = await orderStore(order('o', 'sale', paid));
+  const failure = new Error('disk');
+  if (how === 'rejects') reads.mockRejectedValueOnce(failure);
+  else reads.mockImplementationOnce(() => { throw failure; });
+  await drafts.insert(draft('sale', held, at, 500));
+  const { ids } = list(orders);
+  await answered();
+  expect(ids()).toEqual(['sale']);
+  await act(async () => { await drafts.insert(draft('other', held, at, 500)); });
+  await answered(2);
+  expect(ids()).toEqual(['other']);
+});
+
+test.each([undefined, null])('#1085 T-7 without an order collection (%s) the sale stays', async orders => {
+  await drafts.insert(draft('sale', held, at, 500));
+  const { ids } = list(orders);
+  await waitFor(() => expect(ids()).toEqual(['sale']));
+});
+
+test('#1085 T-8 only the finished one of two sales goes, and a change of a draft reads nothing again', async () => {
+  const { orders, answered } = await orderStore(order('o', 'sale', paid));
+  await drafts.bulkInsert([draft('sale', held, at, 500), draft('other', held, at, 500)]);
+  const { ids } = list(orders);
+  await answered();
+  expect(ids()).toEqual(['other']);
+  const row = await drafts.findOne('sale').exec();
+  await act(async () => { await row.incrementalPatch({ data: JSON.stringify({ ...JSON.parse(row.data), payments: [paid, two] }) }); });
+  await waitFor(() => expect(ids()).toEqual(['other', 'sale'])); // it now holds a payment the order lacks
+  await answered();
+});
+
+test('#1085 T-8 no read for the sale in the cart alone, nor with sessions on', async () => {
+  const { orders, reads } = await orderStore(order('o', 'sale', paid));
+  await drafts.bulkInsert([draft('sale', held, at, 500), draft('parked')]);
+  for (const more of [{ cartId: 'sale' }, { sessionsOn: true }]) {
+    const { ids, unmount } = list(orders, more);
+    await waitFor(() => expect(ids()).toEqual(['parked']));
+    unmount();
+  }
+  expect(reads).not.toHaveBeenCalled();
+});
+
+test('#1085 a late answer for an earlier set of sales is ignored', async () => {
+  const { orders, reads, answered } = await orderStore(order('o', 'sale', paid));
+  let late!: () => void;
+  reads.mockImplementationOnce(() => new Promise(resolve => { late = () => resolve({ documents: [] }); }));
+  await drafts.insert(draft('sale', held, at, 500));
+  const { ids } = list(orders);
+  await waitFor(() => expect(reads).toHaveBeenCalledOnce());
+  expect(ids()).toEqual(['sale']);
+  await act(async () => { await drafts.insert(draft('other', held, at, 500)); });
+  await waitFor(() => expect(ids()).toEqual(['other']));
+  late();
+  await answered(2);
+  expect(ids()).toEqual(['other']);
 });
