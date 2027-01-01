@@ -417,6 +417,97 @@ test('a row detail has no Copy without a clipboard', async () => {
   expect(screen.queryByTestId(`logs-copy-event-${row.id}`)).toBeNull();
 });
 
+test.each(['wide', 'phone'])('the %s subline ends with a repeat badge only for multiple attempts', async width => {
+  const phone = width === 'phone';
+  if (phone) phoneWidth();
+  const id = await logAbout(10, 'o1', { count: 3, lastSeen: now() + 40_000 });
+  const single = await logAbout(11, undefined, { count: 1 });
+  render(<LogsScreen {...props} collection={collection} />);
+  const prefix = phone ? 'logs-times-sm-' : 'logs-times-';
+  const badge = await screen.findByTestId(prefix + id);
+  const subline = phone ? screen.getByTestId(`logs-subline-sm-${id}`) : screen.getByTestId(`logs-scope-${id}`).parentElement!;
+  expect(subline.lastElementChild).toBe(badge);
+  expect(subline.textContent).toBe('outbox·Order·×3');
+  expect(badge.textContent).toBe('×3');
+  expect(classesOf(prefix + id)).toEqual(expect.arrayContaining(['border-transparent', 'bg-muted']));
+  expect(screen.queryByTestId(prefix + single)).toBeNull();
+  expect(screen.queryByTestId(prefix + rows[0].id)).toBeNull();
+});
+
+test('the repeat badge groups large counts using the locale', async () => {
+  const id = await logAbout(10, undefined, { count: 1234, lastSeen: now() + 40_000 });
+  render(<LogsScreen {...props} collection={collection} />);
+  expect((await screen.findByTestId(`logs-times-${id}`)).textContent).toBe(`×${(1234).toLocaleString()}`);
+});
+
+test('detail puts the attempt count and both local times directly before Log id only for repeats', async () => {
+  const timestamp = now() - 60_000;
+  const id = await logAbout(10, undefined, { timestamp, lastSeen: now(), count: 3, detail: '{}' });
+  const single = await logAbout(11, undefined, { count: 1 });
+  render(<LogsScreen {...props} collection={collection} />);
+  fireEvent.click(await screen.findByTestId(`logs-toggle-${id}`));
+  const attempts = screen.getByTestId(`logs-detail-${id}-attempts`);
+  expect(attempts.previousElementSibling?.textContent).toBe('Attempts');
+  expect(attempts.textContent).toBe(`3 · ${formatLogTime(timestamp, now())} → ${formatLogTime(now(), now())}`);
+  expect(attempts.parentElement!.nextElementSibling).toBe(screen.getByTestId(`logs-detail-${id}-log-id`).parentElement);
+  for (const other of [single, rows[0].id]) {
+    fireEvent.click(screen.getByTestId(`logs-toggle-${other}`));
+    expect(within(screen.getByTestId(`logs-detail-${other}`)).queryByText('Attempts')).toBeNull();
+  }
+});
+
+test('buildLogEntryReport puts repeated attempts in ISO time just before Log id', () => {
+  const row = { ...rows[0], timestamp: Date.parse('2027-01-01T10:00:00.000Z') };
+  const lastSeen = row.timestamp + 40_000;
+  expect(buildLogEntryReport({ ...row, count: 3, lastSeen }).split('\n').slice(-2)).toEqual([
+    'Attempts: 3 (2027-01-01T10:00:00.000Z → 2027-01-01T10:00:40.000Z)', `Log id: ${row.id}`,
+  ]);
+  for (const single of [row, { ...row, count: 1 }]) {
+    expect(buildLogEntryReport(single).split('\n').slice(-2)).toEqual(['Message: Tax failed', `Log id: ${row.id}`]);
+  }
+});
+
+test('debug info ends the error line with the count and last time only for repeats', () => {
+  const line = `  - ${new Date(now()).toISOString()} | - | tax | Tax failed`;
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle,
+    rows: [{ ...rows[0], count: 3, lastSeen: now() + 40_000 }, rows[0], { ...rows[0], count: 1 }] });
+  expect(text.split('\n').filter(item => item.includes('Tax failed'))).toEqual([
+    `${line} (×3, last ${new Date(now() + 40_000).toISOString()})`, line, line,
+  ]);
+});
+
+test('debug info takes the ten latest errors by last occurrence without reordering the input', () => {
+  const start = Date.parse('2026-07-20T10:00:00.000Z');
+  const errors: LogRecord[] = Array.from({ length: 10 }, (_, i) => ({
+    ...rows[0], id: String(10 - i), timestamp: start + (10 - i) * 1000, message: `Error ${10 - i}`,
+  }));
+  errors.push({ ...rows[0], timestamp: start, code: 'tax_failed', count: 3, lastSeen: start + 40_000 });
+  const original = [...errors];
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle, rows: errors });
+  expect(errors).toEqual(original);
+  expect(text.split('Recent errors (10):\n')[1].split('\n\n')[0].split('\n')).toEqual([
+    '  - 2026-07-20T10:00:00.000Z | tax_failed | tax | Tax failed (×3, last 2026-07-20T10:00:40.000Z)',
+    ...[10, 9, 8, 7, 6, 5, 4, 3, 2].map(n => `  - ${new Date(start + n * 1000).toISOString()} | - | tax | Error ${n}`),
+  ]);
+});
+
+test('debug info keeps input order for errors with the same last occurrence', () => {
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle,
+    rows: [{ ...rows[0], id: 'first', timestamp: now() - 1000, count: 2, lastSeen: now(), message: 'First' },
+      { ...rows[0], message: 'Second' }] });
+  expect(text.split('Recent errors (2):\n')[1].split('\n\n')[0].split('\n')).toEqual([
+    `  - ${new Date(now() - 1000).toISOString()} | - | tax | First (×2, last ${new Date(now()).toISOString()})`,
+    `  - ${new Date(now()).toISOString()} | - | tax | Second`,
+  ]);
+});
+
+test('logStats counts a repeat today of an older error as one error and no new events', () => {
+  const old = { ...rows[0], timestamp: yesterday, count: 3 };
+  expect(logStats([{ ...old, lastSeen: now() }], now())).toEqual({ eventsToday: 0, errorsToday: 1 });
+  expect(logStats([{ ...old, lastSeen: yesterday + 1000 }], now())).toEqual({ eventsToday: 0, errorsToday: 0 });
+  expect(logStats([{ ...old, level: 'info', lastSeen: now() }], now())).toEqual({ eventsToday: 0, errorsToday: 0 });
+});
+
 test('buildLogEntryReport keeps the lines a row has', () => {
   expect(buildLogEntryReport(rows[2])).toBe([
     `${SOFTWARE_NAME} log entry — ${new Date(rows[2].timestamp).toISOString()}`, 'Level: info', 'Category: sale',

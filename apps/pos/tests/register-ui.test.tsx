@@ -1,7 +1,9 @@
 import { noTaxSettings } from './fixtures/store-settings';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { addRxPlugin, createRxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
@@ -13,12 +15,15 @@ import { Toaster } from '../components/toaster';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
+import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { pressChord } from '../lib/sale/till-chords';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { takeCash } from './tender-helpers';
 import { openRegisterPanel, sessionsOff, toggleRegisterSessions } from './cart-head-helpers';
+import { parkedTabs } from './open-orders-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { REGISTER_SESSIONS_KEY } from '../lib/register/register-setting';
 import { cartPane, openCartTab, openProductsTab } from './phone-tabs-helpers';
@@ -46,7 +51,7 @@ beforeEach(() => { localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ bro
 
 afterEach(() => { cleanup(); dismissToast(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-async function setup(online?: OnlineStatus) {
+async function setup(online?: OnlineStatus, parkedCarts?: ParkedCartCollection) {
   let register!: ReturnType<typeof useRegister>;
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
@@ -60,7 +65,7 @@ async function setup(online?: OnlineStatus) {
           <Probe />
           <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
-            onSwitchCashier={async () => null} cashiers={[]} />
+            onSwitchCashier={async () => null} cashiers={[]} parkedCarts={parkedCarts} />
           <PortalHost />
         </RegisterProvider>
       </OutboxProvider>
@@ -474,9 +479,9 @@ const ONE_UNSYNCED = '1 record not yet on the server — the closure will carry 
 const ONE_OPEN_CART = '1 cart still open · it waits for its cashier';
 type App = Awaited<ReturnType<typeof setup>>;
 
-async function openRegister() {
+async function openRegister(parkedCarts?: ParkedCartCollection) {
   localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
-  const app = await setup();
+  const app = await setup(undefined, parkedCarts);
   fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('open-register-button'));
   await screen.findByTestId('cart-empty');
@@ -508,6 +513,62 @@ async function startCount() {
 }
 
 const syncStatuses = async (app: App) => (await app.orders.find().exec()).map(order => order.syncStatus);
+
+describe('#1062 cart shortcuts while the cart is hidden', () => {
+  let parkedCarts: ParkedCartCollection;
+  const stored = async () => (await parkedCarts.find().exec()).map(cart => cart.toJSON());
+  beforeEach(async () => {
+    addRxPlugin(RxDBMigrationSchemaPlugin);
+    const db = await createRxDatabase({ name: `parked_${crypto.randomUUID()}`, storage: getRxStorageMemory(), multiInstance: false });
+    await db.addCollections({ parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies } });
+    parkedCarts = db.collections.parked_carts as ParkedCartCollection;
+    await openRegister(parkedCarts);
+  });
+  afterEach(async () => { await parkedCarts.database.close(); });
+
+  test.each([['U-6', 'counting'], ['U-8', 'closed']])('%s: Alt+Right and Alt+Left leave both sales parked while %s', async (_id, state) => {
+    await parkEspresso();
+    await parkEspresso();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(2));
+    const before = await stored();
+    expect(before).toHaveLength(2);
+    await startCount();
+    if (state === 'closed') {
+      fireEvent.change(screen.getByTestId('count-amount'), { target: { value: '100.00' } });
+      fireEvent.click(screen.getByTestId('count-close'));
+      fireEvent.click(await screen.findByTestId('closure-done'));
+      await screen.findByTestId('open-register-card');
+    }
+    for (const code of ['ArrowRight', 'ArrowLeft']) {
+      await act(async () => pressChord(code));
+      await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+      expect(await stored()).toEqual(before);
+    }
+    if (state === 'counting') {
+      fireEvent.click(screen.getByTestId('count-back'));
+      await screen.findByTestId('cart-empty');
+      await act(async () => pressChord('ArrowRight'));
+      await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+      expect(await stored()).toHaveLength(1);
+      expect(parkedTabs()).toHaveLength(1);
+      expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toContain('1');
+    }
+  }, 20_000);
+
+  test.each(['KeyN', 'KeyV'])('U-7: %s leaves the open sale alone during the count', async code => {
+    fireEvent.click(screen.getByText('Espresso'));
+    await screen.findByLabelText('Edit quantity of Espresso');
+    const before = await stored();
+    expect(before).toEqual([]);
+    await startCount();
+    await act(async () => pressChord(code));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+    expect(await stored()).toEqual(before);
+    expect(toastTitles()).not.toContain('Order removed');
+    fireEvent.click(screen.getByTestId('count-back'));
+    expect((await screen.findByLabelText('Edit quantity of Espresso')).textContent).toContain('1');
+  }, 20_000);
+});
 
 test('the count names one parked cart, and the empty open sale is not one', async () => {
   await openRegister();
