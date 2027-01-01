@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { clearSession, loadSession, REFRESH_WINDOW_SECONDS, refreshSession, saveSession, SESSION_KEY, SessionExpiredError, UnusableTokenError } from '../lib/auth/session';
+import { CASHIERS_KEY, clearSession, loadSession, REFRESH_WINDOW_SECONDS, refreshSession, saveCashiers, saveSession, SESSION_KEY, SessionExpiredError, signInEnded, UnusableTokenError } from '../lib/auth/session';
 import type { Session } from '../lib/auth/session';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { memoryStorage } from './memory-storage';
@@ -159,6 +159,45 @@ test('keeps a non-JSON success response distinct from an expired session', async
   const error = await refreshSession(session, fetchImpl as unknown as typeof fetch, now).catch(error => error);
   expect(error.constructor).toBe(Error);
   expect(error.message).toBe('refresh failed: bad body');
+});
+
+const good = { ...session, tokens: { ...session.tokens, expiresAt: Math.floor(Date.now() / 1000) + 3600 } };
+
+test('S-1: asks about a sign-in whose access token is still good, and takes the 200 invalid_grant of 1.10.20 as ended', async () => {
+  const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: 'invalid_grant', error_description: 'Revoked' }));
+  expect(await signInEnded(good, fetchImpl as unknown as typeof fetch)).toBe(true);
+  expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${home}/wp-json/wcpos/v2/auth/refresh`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WCPOS': '1' },
+    body: JSON.stringify({ refresh_token: 'refresh' }),
+  });
+});
+
+test.each([401, 403, 404])('S-2: invalid_grant with HTTP %s means ended', async status => {
+  expect(await signInEnded(good, async () => Response.json({ error: 'invalid_grant' }, { status }))).toBe(true);
+});
+
+test.each<[string, () => Response]>([
+  ['200 with a token', () => Response.json({ access_token: 'new-access', expires_in: 1800 })],
+  ['200 {}', () => Response.json({})], ['200 null', () => Response.json(null)],
+  ['400 invalid_request', () => Response.json({ error: 'invalid_request' }, { status: 400 })],
+  ['403 HTML page', () => new Response('<html>Blocked</html>', { status: 403 })],
+  ['404 rest_no_route', () => Response.json({ code: 'rest_no_route' }, { status: 404 })],
+  ['429', () => new Response('', { status: 429 })],
+  ['500 invalid_grant', () => Response.json({ error: 'invalid_grant' }, { status: 500 })],
+  ['503 invalid_grant', () => Response.json({ error: 'invalid_grant' }, { status: 503 })],
+  ['no connection', () => { throw new TypeError('offline'); }],
+])('S-3: %s does not mean ended', async (_name, answer) => {
+  expect(await signInEnded(good, async () => answer())).toBe(false);
+});
+
+test.each([{ error: 'invalid_grant' }, { access_token: 'new-access', expires_in: 1800 }])('S-4: the answer %j changes nothing stored', async body => {
+  saveSession(session);
+  saveCashiers({ [home]: [good] });
+  const stored = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).map(key => [key, localStorage.getItem(key)]);
+  const before = stored();
+  expect(before.map(([key]) => key)).toEqual([SESSION_KEY, CASHIERS_KEY]);
+  await signInEnded(good, async () => Response.json(body));
+  expect(stored()).toEqual(before);
 });
 
 test('restores the session, refreshes every five minutes, and signs out', async () => {

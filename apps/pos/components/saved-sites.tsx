@@ -1,11 +1,11 @@
-import { useState, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import { Platform, Pressable, View, type ViewProps } from 'react-native';
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent, ChevronDownIcon,
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Avatar, Badge, Button, Card, DropdownMenu,
   DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Text, XIcon } from '@tallyui/components';
 import type { SavedSite } from '../lib/auth/roster';
-import { SessionExpiredError } from '../lib/auth/session';
+import { SessionExpiredError, type Session } from '../lib/auth/session';
 import { getNextExpansion } from '../lib/auth/sites-expansion';
 import type { StoreSite } from '../lib/auth/site';
 import { getInitials } from '../lib/cashier/initials';
@@ -29,8 +29,13 @@ const onUsersKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 const usersKeys: ViewProps & { onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void } = Platform.OS === 'web'
   ? { onKeyDown: onUsersKeyDown } : {};
 
+// A new sign-in brings a new refresh token, so what is remembered about the old one no longer applies.
+const signInKey = (home: string, { tokens }: Session) => JSON.stringify([home, tokens.user.uuid, tokens.refreshToken]);
+
 export interface SavedSitesProps {
   sites: SavedSite[];
+  /** Asks the store whether it has ended this saved sign-in; never rejects. */
+  signInEnded(cashier: Session): Promise<boolean>;
   /** Signs the chosen saved cashier in; rejects with SessionExpiredError when the store refused them. */
   onOpenPos(home: string, uuid: string): Promise<void>;
   /** Starts a sign-in at the store: Add another user and Re-authenticate. */
@@ -44,6 +49,19 @@ export interface SavedSitesProps {
 
 export function SavedSites(props: SavedSitesProps): JSX.Element {
   const [picked, setPicked] = useState<Record<string, string>>({});
+  // Both by signInKey, and kept here because a fold unmounts SiteBody.
+  const [refused, setRefused] = useState<Set<string>>(new Set());
+  const asked = useRef(new Set<string>()), mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const refuse = (key: string) => { if (mounted.current) setRefused(previous => new Set([...previous, key])); };
+  const body = (saved: SavedSite, home = saved.site.home) => <SiteBody {...props} {...saved} picked={picked[home] ?? null}
+    onPick={uuid => setPicked(previous => ({ ...previous, [home]: uuid }))}
+    isRefused={cashier => refused.has(signInKey(home, cashier))} onRefused={cashier => refuse(signInKey(home, cashier))}
+    onShown={cashier => {
+      const key = signInKey(home, cashier);
+      if (!asked.current.has(key)) void props.signInEnded(cashier).then(ended => { if (ended) refuse(key); });
+      asked.current.add(key);
+    }} />;
   const homes = props.sites.map(saved => saved.site.home);
   const [expansion, setExpansion] = useState(() => getNextExpansion({ homes: [], expanded: undefined }, homes));
   const next = getNextExpansion(expansion, homes);
@@ -55,8 +73,7 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
       <View className="flex-row items-center gap-3">
         <SiteHeader site={saved.site} /><SiteMenu site={saved.site} onRemoveSite={props.onRemoveSite} />
       </View>
-      <SiteBody {...props} {...saved} picked={picked[saved.site.home] ?? null}
-        onPick={uuid => setPicked(previous => ({ ...previous, [saved.site.home]: uuid }))} />
+      {body(saved)}
     </Card>)}
   </View>;
   return <View className="w-full gap-2">
@@ -81,8 +98,7 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
               <SiteMenu site={saved.site} onRemoveSite={props.onRemoveSite} />
             </View>
             <AccordionContent><View className="gap-3 pt-2">
-              <SiteBody {...props} {...saved} picked={picked[home] ?? null}
-                onPick={uuid => setPicked(previous => ({ ...previous, [home]: uuid }))} />
+              {body(saved)}
             </View></AccordionContent>
           </AccordionItem>
         </Card>;
@@ -91,20 +107,21 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
   </View>;
 }
 
-function SiteBody({ site, cashiers, picked, onPick, onOpenPos, onSignInAt, onRemoveUser }:
-  SavedSite & Omit<SavedSitesProps, 'sites' | 'onRemoveSite'> & { picked: string | null; onPick(uuid: string): void }) {
-  const [refused, setRefused] = useState<Set<string>>(new Set());
+function SiteBody({ site, cashiers, picked, onPick, isRefused, onRefused, onShown, onOpenPos, onSignInAt, onRemoveUser }:
+  SavedSite & Omit<SavedSitesProps, 'sites' | 'onRemoveSite' | 'signInEnded'> & { picked: string | null; onPick(uuid: string): void;
+    isRefused(cashier: Session): boolean; onRefused(cashier: Session): void; onShown(cashier: Session): void }) {
+  useEffect(() => { cashiers.forEach(onShown); }); // every render: onShown passes over the sign-ins it has seen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ uuid: string; name: string } | null>(null);
-  const selectedUuid = (cashiers.find(cashier => cashier.tokens.user.uuid === picked) ?? cashiers[0]).tokens.user.uuid;
+  const chosen = cashiers.find(cashier => cashier.tokens.user.uuid === picked) ?? cashiers[0], selectedUuid = chosen.tokens.user.uuid;
   async function openPos() {
     setBusy(true);
     setError(null);
     try {
       await onOpenPos(site.home, selectedUuid);
     } catch (err) {
-      if (err instanceof SessionExpiredError) setRefused(previous => new Set([...previous, selectedUuid]));
+      if (err instanceof SessionExpiredError) onRefused(chosen);
       else setError('Could not sign in. Try again.');
     } finally {
       setBusy(false);
@@ -117,7 +134,7 @@ function SiteBody({ site, cashiers, picked, onPick, onOpenPos, onSignInAt, onRem
       {...usersKeys as ViewProps}>
       {cashiers.map(cashier => {
         const { uuid: u, displayName } = cashier.tokens.user;
-        const name = displayName || 'Unknown user', selected = u === selectedUuid, expired = refused.has(u);
+        const name = displayName || 'Unknown user', selected = u === selectedUuid, expired = isRefused(cashier);
         return <View key={u} testID={`saved-user-${u}`} className={'flex-row items-center gap-2 rounded-lg border bg-card pr-2 ' +
           (selected ? 'border-primary bg-muted' : expired ? 'border-warning/40 bg-warning/10' : 'border-border')}>
           <Pressable testID={`saved-user-select-${u}`} role="radio" aria-checked={selected} onPress={() => onPick(u)}
@@ -143,7 +160,7 @@ function SiteBody({ site, cashiers, picked, onPick, onOpenPos, onSignInAt, onRem
       <PlusIcon size={16} strokeWidth={1.5} className="text-muted-foreground" />
       <Text className="text-sm font-medium text-muted-foreground">Add another user</Text>
     </Pressable>
-    <Button testID="open-pos-button" size="lg" className="w-full" disabled={busy || refused.has(selectedUuid)}
+    <Button testID="open-pos-button" size="lg" className="w-full" disabled={busy || isRefused(chosen)}
       onPress={() => void openPos()}><Text>Open POS</Text></Button>
     {error && <Text testID="saved-open-pos-error" className="text-sm text-destructive">{error}</Text>}
     {removing && <AlertDialog open onOpenChange={next => { if (!next) setRemoving(null); }}>
