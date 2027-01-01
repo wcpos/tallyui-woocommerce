@@ -20,9 +20,9 @@ afterEach(async () => { cleanup(); vi.restoreAllMocks(); await db.close(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const at = '2026-12-20T10:00:00.000Z';
-function draft(id: string, more: object = {}, parkedAt: string | undefined = at) {
+function draft(id: string, more: object = {}, parkedAt: string | undefined = at, amount = 300) {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
-  builder.addLine({ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 300, currency: 'USD' } });
+  builder.addLine({ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount, currency: 'USD' } });
   return { id, data: JSON.stringify({ ...builder.getSnapshot(), id, ...more }), ...(parkedAt ? { parkedAt } : {}) };
 }
 
@@ -74,9 +74,10 @@ test('the number stays after an unmount', async () => {
   expect(loadOpenCartCounts()[db.name]).toBe(1);
 });
 
+const paid = { id: 'four', method: 'cash', amountMinor: 400, tenderedMinor: 400, changeMinor: 0, currency: 'USD', takenAt: at };
+
 test('a resumed draft that a mounted sale holds open is neither listed nor counted, until that sale goes away', async () => {
   // Only a sale with a payment of its own keeps its stored copy on a till without a session.
-  const paid = { id: 'four', method: 'cash', amountMinor: 400, tenderedMinor: 400, changeMinor: 0, currency: 'USD', takenAt: at };
   await drafts.bulkInsert([draft('resumed', { payments: [paid] }), draft('waiting')]);
   const list = renderHook(() => useParkedDrafts(drafts));
   const listed = () => [list.result.current.map(cart => cart.id).sort(), loadOpenCartCounts()[db.name]];
@@ -98,4 +99,70 @@ test('a change of a field the library does not summarise reaches the list', asyn
   const row = await drafts.findOne('parked').exec();
   await act(async () => { await row.incrementalPatch({ data: JSON.stringify({ ...JSON.parse(row.data), note: 'Collect Friday' }) }); });
   await waitFor(() => expect(result.current.map(cart => [cart.id, cart.note]).sort()).toEqual([['other', undefined], ['parked', 'Collect Friday']]));
+});
+
+const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
+const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
+const held = { live, payments: [paid] };
+
+test.each<[string, object, typeof till, boolean]>([
+  ['B in the cart', held, { ...till, cartId: 'sale' }, false],
+  ['C sessions on', held, { ...till, sessionsOn: true }, false],
+  ['D cancelled', { live, payments: [{ ...paid, status: 'voided' }] }, till, true],
+  ['D failed', { live, payments: [{ ...paid, status: 'failed' }] }, till, true],
+  ['E entered', { live: { sessionId: 's', at }, enteredPayment: { paymentId: 'four', method: 'cash', amountMinor: 400, at } }, till, true],
+  ['F unpaid', { live }, till, false],
+  ['G reopened', { live, payments: [{ ...paid, reopened: true }] }, till, false],
+  ['H another register', { ...held, live: { ...live, registerId: 'other' } }, till, false],
+  ['I discarded', { ...held, discarded: { at } }, till, false],
+])('#955 %s', async (_row, data, options, shown) => {
+  await drafts.insert(draft('sale', data, at, 500));
+  saveOpenCartCount(db.name, 3);
+  const { result } = renderHook(() => useParkedDrafts(drafts, options));
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(shown ? 1 : undefined));
+  expect(result.current.map(cart => cart.id)).toEqual(shown ? ['sale'] : []);
+});
+
+test('#955 J malformed live records leave the other rows visible', async () => {
+  const broken = [{}, { sessionId: 's' }, { at }, { ...live, at: '' }, { ...live, sessionId: '' },
+    { ...live, at: 1 }, { ...live, sessionId: 1 }];
+  await drafts.bulkInsert([draft('parked'), ...broken.map((live, i) => draft(String(i), { ...held, live }))]);
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(1));
+  expect(result.current.map(cart => cart.id)).toEqual(['parked']);
+});
+
+test('#955 K parked and paid live drafts appear once each, with their own times', async () => {
+  await drafts.bulkInsert([draft('parked'), draft('sale', held, at, 500)]);
+  saveOpenCartCount(db.name, 3);
+  const writes = vi.spyOn(localStorage, 'setItem');
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  expect(loadOpenCartCounts()[db.name]).toBe(3);
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(2));
+  expect(writes).toHaveBeenCalledOnce();
+  expect(result.current.map(cart => [cart.id, cart.parkedAt, cart.totalMinor]).sort()).toEqual([
+    ['parked', at, 600], ['sale', live.at, 1000],
+  ]);
+});
+
+test('#955 changing cart, session setting or register keeps other rows on every render without another read', async () => {
+  await drafts.bulkInsert([draft('parked'), draft('sale', held, at, 500)]);
+  const find = vi.spyOn(drafts, 'find');
+  const renders: string[][] = [];
+  const { rerender, result } = renderHook(options => {
+    const ids = useParkedDrafts(drafts, options).map(cart => cart.id).sort();
+    renders.push(ids);
+    return ids;
+  }, { initialProps: { ...till, sessionsOn: true } });
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(1));
+  const reads = find.mock.calls.length;
+  renders.length = 0;
+  for (const options of [till, { ...till, cartId: 'sale' }, till, { ...till, registerId: 'other' }, till]) {
+    rerender(options);
+    const expected = options === till ? ['parked', 'sale'] : ['parked'];
+    expect(result.current).toEqual(expected);
+    expect(loadOpenCartCounts()[db.name]).toBe(expected.length);
+  }
+  for (const ids of renders) expect(ids).toContain('parked');
+  expect(find).toHaveBeenCalledTimes(reads);
 });

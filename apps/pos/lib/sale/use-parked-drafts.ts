@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import { combineLatest } from 'rxjs';
 import { parkedOrderSummaries$, type Order } from '@tallyui/pos';
@@ -7,30 +7,45 @@ import { parkCart, type ParkedCart } from './parked-carts';
 
 type DraftRow = { id: string; data: string; parkedAt?: string };
 /** What the library keeps beside the order in a draft's `data`. */
-type DraftData = Order & { live?: unknown; discarded?: unknown; unfinished?: { at?: string } };
+type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
+type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string };
 
-// The open sale's own draft and a discarded one are no parked sales; one draft that cannot be read must not hide the others.
-function parkedRow({ id, data, parkedAt }: DraftRow): ParkedCart[] {
+function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ParkedCart[] {
   try {
     const order: DraftData = JSON.parse(data);
-    if (order.live || order.discarded) return [];
+    if (order.discarded) return [];
+    const { live, enteredPayment } = order;
+    if (live) {
+      if (registerId === undefined || typeof live !== 'object' || typeof live.sessionId !== 'string' || !live.sessionId ||
+        typeof live.at !== 'string' || !live.at || (live.registerId !== undefined && live.registerId !== registerId)) return [];
+      const entered = enteredPayment && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
+      if (!entered && !order.payments.some(leg => leg.reopened !== true)) return [];
+      parkedAt = live.at;
+    } else if (!listed) return [];
     return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id }];
   } catch { return []; }
 }
 
 /** The sales the library parked in the order store's `drafts`, as the strip and the list draw a parked cart. */
-export function useParkedDrafts(drafts: RxCollection | undefined): ParkedCart[] {
-  const [parked, setParked] = useState<ParkedCart[]>([]);
+export function useParkedDrafts(drafts: RxCollection | undefined, unfinished?: Unfinished): ParkedCart[] {
+  const [read, setRead] = useState<{ drafts: RxCollection; rows: DraftRow[]; listed: Set<string> }>();
   useEffect(() => {
     if (!drafts) return;
     // The library knows which copy a mounted sale holds open, but says nothing when only a field it does not summarise changes.
     const subscription = combineLatest([drafts.find().$, parkedOrderSummaries$(drafts)]).subscribe(([docs, summaries]) => {
       const listed = new Set(summaries.map(({ id }) => id));
-      const carts = docs.flatMap(doc => listed.has(doc.id) ? parkedRow(doc.toJSON() as DraftRow) : []);
-      saveOpenCartCount(drafts.database.name, carts.length);
-      setParked(carts);
+      setRead({ drafts, rows: docs.map(doc => doc.toJSON() as DraftRow), listed });
     });
-    return () => { subscription.unsubscribe(); setParked([]); };
+    return () => { subscription.unsubscribe(); setRead(undefined); };
   }, [drafts]);
+  const registerId = unfinished?.sessionsOn === false ? unfinished.registerId : undefined;
+  const cartId = unfinished?.cartId;
+  const parked = useMemo(() => {
+    if (!read || read.drafts !== drafts) return [];
+    return read.rows.flatMap(row => row.id === cartId ? [] : parkedRow(row, read.listed.has(row.id), registerId));
+  }, [read, drafts, registerId, cartId]);
+  useEffect(() => {
+    if (read && read.drafts === drafts) saveOpenCartCount(drafts.database.name, parked.length);
+  }, [read, drafts, parked]);
   return parked;
 }

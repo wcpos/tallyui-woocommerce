@@ -1755,10 +1755,84 @@ async function reloadWhileParking(change?: (draft: any) => void) {
 async function loadWithoutSession() {
   startPass.runs.clear();
   startPass.storedHere.clear();
-  render(till({}));
+  const page = render(till({}));
   await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId && !register.loading).toBe(true));
   expect(register.saleSession).toBeUndefined();
+  return page;
 }
+
+test('#955 P-1 A: with sessions off the $4 stays on the $10 sale through two reloads and is paid only once', async () => {
+  const page = await leaveWithFourHeld();
+  page.show({ multiplePayments: true });
+  await screen.findByTestId('cart-restored');
+  await toggleRegisterSessions();
+  await waitFor(() => expect(register.enabled).toBe(false));
+  const id = await saleId();
+  await page.close();
+
+  for (const finish of [false, true]) {
+    const reopened = await loadWithoutSession();
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+    await tapParked();
+    await screen.findByLabelText('Edit quantity of Espresso');
+    expect(parkedTabs()).toHaveLength(0);
+    await draftSaved(400);
+    expect(await saleId()).toBe(id);
+    await checkout('pos_cash');
+    expect(legs()).toEqual([expect.stringContaining('$4.00')]);
+    expect(commit().textContent).toBe('Take $6.00 in Cash');
+    if (finish) {
+      fireEvent.click(commit());
+      await receipt();
+      await waitFor(async () => expect(await drafts()).toEqual([]));
+    } else expect(await storedOrders()).toEqual([]);
+    const { database } = orders();
+    reopened.unmount();
+    await waitFor(() => expect(database.closed).toBe(true));
+  }
+  await loadWithoutSession();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
+  expect([parkedTabs().length, await drafts()]).toEqual([0, []]);
+});
+
+test('#955 P-2 C: sessions switched back on before reload leave exactly one copy in the cart or list', async () => {
+  const page = await leaveWithFourHeld();
+  page.show({ multiplePayments: true });
+  await screen.findByTestId('cart-restored');
+  await toggleRegisterSessions();
+  await waitFor(() => expect(register.enabled).toBe(false));
+  await toggleRegisterSessions();
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await page.close();
+  await openPage();
+  await waitFor(() => expect(screen.queryAllByLabelText('Edit quantity of Espresso').length + parkedTabs().length).toBe(1));
+  expect((await drafts()).map(draft => draft.payments.map(p => p.amountMinor))).toEqual([[400]]);
+});
+
+test('#955 P-3 L: taking up a leftover draft of a completed sale cannot take another payment', async () => {
+  const page = await reloadWithFourHeld();
+  await screen.findByTestId('cart-restored');
+  const collection = orders().database.collections.drafts;
+  const copy = (await collection.findOne().exec())!.toJSON();
+  await checkout('pos_cash');
+  fireEvent.click(commit());
+  await receipt();
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  page.show(null);
+  await collection.insert(copy);
+  await page.close();
+  sessionsOff();
+  await loadWithoutSession();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await tapParked();
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(screen.queryByTestId('cart-checkout')).toBeNull();
+  expect(screen.queryByTestId('checkout-commit')).toBeNull();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 400], ['cash', 600]] }]);
+});
+
 async function openOnce() {
   expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
   await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([0, 0, 1]));
