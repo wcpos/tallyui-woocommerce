@@ -95,6 +95,27 @@ test('rows follow the strip order and show who, what and how much', () => {
   expect(within(screen.getByTestId('open-orders-row-current')).getByText(money(300))).toBeTruthy();
 });
 
+test('L-1 parked and current rows show balances in their own currencies alongside totals and ages', () => {
+  const lines = [{ name: 'Latte', quantity: 1 }];
+  const part = { ...parkedCart('part', ago(10 * MINUTE), lines, 1400), paidMinor: 100, balanceDueMinor: 1300 };
+  show({ locale: 'en-US', current: { ...currentCart(lines, 1000), paidMinor: 400, balanceDueMinor: 600 },
+    parked: [part, parkedCart('other', ago(MINUTE), lines, 500), { ...part, id: 'eur', currency: 'EUR' }] });
+  const row = within(screen.getByTestId('open-orders-row-part'));
+  expect(row.getByText('$14.00')).toBeTruthy();
+  expect(row.getByTestId('open-orders-row-part-age').textContent).toBe('10 min');
+  expect(row.getByTestId('open-orders-row-part-chip').textContent).toBe('Partly paid · $13.00 due');
+  expect(screen.queryByTestId('open-orders-row-other-chip')).toBeNull();
+  expect(screen.getByTestId('open-orders-row-current-chip').textContent).toBe('Partly paid · $6.00 due');
+  expect(screen.getByTestId('open-orders-row-eur-chip').textContent).toBe('Partly paid · €13.00 due');
+});
+
+test('L-2 a sale with no balance left reads Paid in full', () => {
+  show({ current: currentCart([]), parked: [
+    { ...parkedCart('full', ago(MINUTE), [{ name: 'Latte', quantity: 1 }], 1400), paidMinor: 1400, balanceDueMinor: 0 },
+  ] });
+  expect(screen.getByTestId('open-orders-row-full-chip').textContent).toBe('Paid in full');
+});
+
 test('L1: a parked sale shows its amount in the currency it was parked in (#704)', () => {
   const lines = [{ name: 'Latte', quantity: 1 }];
   show({ currency: 'EUR', locale: 'en-US', current: currentCart(lines, 500),

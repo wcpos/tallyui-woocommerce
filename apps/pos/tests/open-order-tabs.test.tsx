@@ -112,6 +112,51 @@ test('S1: a parked sale shows its amount in the currency it was parked in (#704)
   expect(screen.getByTestId('open-order-tab-current-amount').textContent).toBe('€5.00');
 });
 
+const partlyPaid = { ...cart('part', new Date(NOW).toISOString(), ['Latte'], 1400), paidMinor: 100, balanceDueMinor: 1300 };
+const paidOrder = { ...order(['Espresso'], 1000), paidMinor: 400, balanceDueMinor: 600 };
+
+test('T-1 wide parked tabs replace only a paid sale’s amount with its chip', () => {
+  render(<OpenOrderTabs {...handlers()} currency={currency} locale="en-US" now={() => NOW} current={order([], 0)}
+    parked={[partlyPaid, cart('other', partlyPaid.parkedAt, ['Tea'], 500)]} />);
+  expect(screen.getByTestId('open-order-chip-part').textContent).toBe('Partly paid · $13.00 due');
+  expect(screen.queryByTestId('open-order-tab-part-amount')).toBeNull();
+  expect(screen.getByTestId('open-order-tab-other-amount').textContent).toBe('$5.00');
+  expect(screen.queryByTestId('open-order-chip-other')).toBeNull();
+});
+
+test('T-2 the wide current tab shows the balance as plain text', () => {
+  render(<OpenOrderTabs {...handlers()} currency={currency} locale="en-US" current={paidOrder} parked={[]} />);
+  expect(screen.getByTestId('open-order-status-current').textContent).toBe('Partly paid · $6.00 due');
+  expect(screen.queryByTestId('open-order-chip-current')).toBeNull();
+  expect(screen.queryByTestId('open-order-tab-current-amount')).toBeNull();
+});
+
+test('T-3 compact tabs show an accessible dot only for the parked sale', () => {
+  render(<OpenOrderTabs {...handlers()} compact currency={currency} locale="en-US" current={paidOrder} parked={[partlyPaid]} />);
+  const chip = screen.getByTestId('open-order-chip-part');
+  expect(chip.textContent).toBe('');
+  expect(chip.getAttribute('aria-label')).toBe('Partly paid · $13.00 due');
+  expect(screen.queryByTestId('open-order-tab-part-amount')).toBeNull();
+  expect(screen.queryByTestId('open-order-status-current')).toBeNull();
+  expect(screen.queryByTestId('open-order-chip-current')).toBeNull();
+  expect(screen.queryByTestId('open-order-tab-current-amount')).toBeNull();
+});
+
+test('T-4 a euro sale shows its balance in euros on a USD till', () => {
+  render(<OpenOrderTabs {...handlers()} currency={currency} locale="en-US" current={order([], 0)} parked={[{ ...partlyPaid, currency: 'EUR' }]} />);
+  expect(screen.getByTestId('open-order-chip-part').textContent).toBe('Partly paid · €13.00 due');
+});
+
+test('T-5 a parked chip replaces the age warning', () => {
+  const old = cart('old', new Date(NOW - 2 * HOUR).toISOString(), ['Latte'], 1400);
+  const props = { ...handlers(), currency, now: () => NOW, current: order([], 0) };
+  const { rerender } = render(<OpenOrderTabs {...props} parked={[{ ...old, paidMinor: 100, balanceDueMinor: 1300 }]} />);
+  expect(screen.getByTestId('open-order-chip-old')).toBeTruthy();
+  expect(screen.queryByTestId('open-order-tab-old-age')).toBeNull();
+  rerender(<OpenOrderTabs {...props} parked={[old]} />);
+  expect(screen.getByTestId('open-order-tab-old-age').textContent).toBe('2 h');
+});
+
 test('on a blank cart + is the selected New tab and pressing it does nothing', () => {
   const { onSelect, onNew, onError } = handlers();
   render(<OpenOrderTabs currency={currency} onSelect={onSelect} onNew={onNew} onError={onError}
