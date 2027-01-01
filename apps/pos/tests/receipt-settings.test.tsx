@@ -20,7 +20,7 @@ afterEach(() => {
 
 const AUTO_PRINT = 'Automatically print receipt after checkout';
 
-function sheet(props: { orderId: string | null; autoPrint?: boolean; onAttempted?: (orderId: string) => void; onAutoPrinted?: () => void }) {
+function sheet(props: { orderId: string | null; autoPrint?: boolean; ready?: boolean; onAttempted?: (orderId: string) => void; onAutoPrinted?: () => void }) {
   return <ReceiptPrintSheet {...props}><Text>Receipt body</Text></ReceiptPrintSheet>;
 }
 
@@ -115,6 +115,75 @@ test('the auto print waits until no report document is mounted, then prints once
   expect(print).toHaveBeenCalledTimes(1);
   unmount();
   render(sheet({ orderId, autoPrint: true }));
+  expect(print).toHaveBeenCalledTimes(1);
+});
+
+test('the auto print waits for its own receipt style before attempting to print', async () => {
+  const orderId = crypto.randomUUID(), onAttempted = vi.fn();
+  let cssAtPrint: string | null | undefined;
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {
+    cssAtPrint = document.head.querySelector('style[data-receipt-print][media="all"]')?.textContent;
+  });
+  const first = render(sheet({ orderId, autoPrint: true, ready: false, onAttempted }));
+  const area = screen.getByTestId('receipt-print-area').getAttribute('data-receipt');
+  // Keep the second sheet outside the body so only its style removal wakes the observer.
+  const second = render(sheet({ orderId: null }), { container: document.createElement('div') });
+  first.rerender(sheet({ orderId, autoPrint: true, ready: true, onAttempted }));
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(print).not.toHaveBeenCalled();
+  expect(onAttempted).not.toHaveBeenCalled();
+  second.unmount();
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  expect(cssAtPrint).toContain(`[data-receipt="${area}"]`);
+  expect(onAttempted.mock.calls).toEqual([[orderId]]);
+});
+
+test('closing a report first leaves the auto print waiting for the newer receipt', async () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const first = render(sheet({ orderId, autoPrint: true, ready: false }));
+  const second = render(sheet({ orderId: null }));
+  const closeReport = mountReport();
+  first.rerender(sheet({ orderId, autoPrint: true, ready: true }));
+  await closeReport();
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(print).not.toHaveBeenCalled();
+  second.unmount();
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+});
+
+test('closing the newer receipt first leaves the auto print waiting for a report opened during the wait', async () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const first = render(sheet({ orderId, autoPrint: true, ready: false }));
+  const second = render(sheet({ orderId: null }));
+  first.rerender(sheet({ orderId, autoPrint: true, ready: true }));
+  const closeReport = mountReport();
+  second.unmount();
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(print).not.toHaveBeenCalled();
+  await closeReport();
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+});
+
+test('a receipt closed while waiting for a newer receipt keeps its auto print attempt', async () => {
+  const orderId = crypto.randomUUID();
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  const first = render(sheet({ orderId, autoPrint: true, ready: false }));
+  const second = render(sheet({ orderId: null }));
+  first.rerender(sheet({ orderId, autoPrint: true, ready: true }));
+  first.unmount();
+  second.unmount();
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  expect(print).not.toHaveBeenCalled();
+  render(sheet({ orderId, autoPrint: true }));
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+});
+
+test('the newer receipt auto prints immediately with an older receipt still mounted', () => {
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  render(sheet({ orderId: null }));
+  render(sheet({ orderId: crypto.randomUUID(), autoPrint: true }));
   expect(print).toHaveBeenCalledTimes(1);
 });
 
