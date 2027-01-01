@@ -76,6 +76,23 @@ test('onScan searches for an unknown code and warns it is not in this store', ()
   expect(toast).toHaveBeenCalledWith(alert('warning', 'Barcode not found', '999 — not in this store'));
 });
 
+test('matchesNothing is true only for a code nothing carries, and reports nothing itself', () => {
+  const handlers = saleScanHandlers(deps());
+  expect(handlers.matchesNothing('coffee')).toBe(true);
+  // Espresso's barcode, a variation's barcode, the parent's SKU.
+  for (const code of ['2000000000015', '2000000000138', 'MER-TEE']) expect(handlers.matchesNothing(code)).toBe(false);
+  expect(saleScanHandlers(deps({ products: [products[0], { ...products[0], id: 980 }] })).matchesNothing('2000000000015')).toBe(false);
+  expect(toast).not.toHaveBeenCalled();
+  expect(scanFeedback).not.toHaveBeenCalled();
+});
+
+test('a look-up that fails is not "matches nothing", so onScan reports it', () => {
+  const handlers = saleScanHandlers(deps({ traits: { ...traits, getName: () => { throw new Error('boom'); }, getVariants: () => { throw new Error('boom'); } } }));
+  expect(handlers.matchesNothing('coffee')).toBe(false);
+  expect(handlers.onScan('coffee')).toBe('keep');
+  expect(toast).toHaveBeenCalledWith(alert('error', 'Couldn’t add to cart', 'boom'));
+});
+
 test('onScan searches for a code with several matches and warns with the count', () => {
   const d = deps({ products: [products[0], { ...products[0], id: 980, name: 'Espresso Twin' }] });
   expect(saleScanHandlers(d).onScan('2000000000015')).toBe('search');

@@ -99,7 +99,7 @@ test('a scanned code that becomes a search inside a level looks in every product
   fireEvent.click(screen.getByTestId('browse-term-27'));
   search('COF-ESP');
   fireEvent.keyDown(screen.getByPlaceholderText('Search products'), { key: 'Enter' });
-  expect(onScan).toHaveBeenCalledWith('COF-ESP');
+  expect(onScan).toHaveBeenCalledWith('COF-ESP', true);
   expect(productTiles()).toEqual(['product-tile-80']);
   expect(screen.queryByTestId('products-breadcrumb')).toBeNull();
 });

@@ -70,8 +70,22 @@ test('Enter immediately scans the code in the box', () => {
   const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
   fireEvent.change(input, { target: { value: '2000000000015' } });
   fireEvent.keyDown(input, { key: 'Enter' });
-  expect(onScan).toHaveBeenCalledWith('2000000000015');
+  expect(onScan).toHaveBeenCalledWith('2000000000015', true);
   expect(input.value).toBe('');
   act(() => { vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS); });
   expect(input.value).toBe('');
+});
+
+test('a wedge scan does not say it was typed', () => {
+  const onScan = vi.fn((_code: string, _typed?: boolean) => 'clear' as const);
+  render(<CatalogueView {...props} onScan={onScan} />);
+  act(() => {
+    for (const key of [...'2000000000015', 'Enter']) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      vi.advanceTimersByTime(5);
+    }
+  });
+  expect(onScan).toHaveBeenCalledTimes(1);
+  expect(onScan.mock.calls[0][0]).toBe('2000000000015');
+  expect(onScan.mock.calls[0][1]).toBeFalsy();
 });

@@ -34,7 +34,9 @@ import variations from './fixtures/variations.json';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { openParkedList, parkedRow, parkedTabs, resumeFromList, rowContents } from './open-orders-helpers';
 import { cartPane, cartTabCount, openCartTab, openProductsTab, paneShown, productsPane } from './phone-tabs-helpers';
+import * as ScanSoundModule from '../lib/scan/scan-sound';
 import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
+import { scanLogger } from '../lib/scan/scan-log';
 import { installFakeAudio, tones } from './fake-audio-context';
 import { openAddMenuItem } from './cart-head-helpers';
 import { takeCash } from './tender-helpers';
@@ -135,6 +137,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A scanner's burst with no input focused. */
+function wedge(code: string) {
+  vi.useFakeTimers();
+  try {
+    act(() => {
+      for (const key of [...code, 'Enter']) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        vi.advanceTimersByTime(5);
+      }
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 test('barcode Enter adds Espresso, shows feedback and clears search', () => {
   render(<SaleScreen {...props} products={[products[0], products[1], shirt]} />);
   const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
@@ -177,15 +194,133 @@ test('a variable parent barcode warns and searches without opening the chooser',
   expect(cartTabCount()).toBe('New');
 });
 
-test('an unknown barcode stays in search and reports no match', () => {
+test('an unknown scanned barcode goes to search and reports no match', () => {
   render(<SaleScreen {...props} products={[products[0], products[1], shirt]} />);
   const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
-  fireEvent.change(input, { target: { value: '999999999' } });
-  fireEvent.keyDown(input, { key: 'Enter' });
+  wedge('999999999');
   expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', type: 'warning', title: 'Barcode not found', description: '999999999 — not in this store' })]);
   expect(productsPane().queryByText('Barcode not found — 999999999')).toBeNull();
   expect(input.value).toBe('999999999');
   expect(cartTabCount()).toBe('New');
+});
+
+// v2 products/index.tsx:418,578: Enter on a typed word does nothing beyond the search.
+test('a typed word plus Enter filters at once, with no toast, tone or log', () => {
+  const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');
+  const logs = [vi.spyOn(scanLogger, 'info'), vi.spyOn(scanLogger, 'warn')];
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  fireEvent.change(input, { target: { value: 'cold' } });
+  expect(productsPane().getByText('Espresso')).not.toBeNull();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([]);
+  expect(feedback).not.toHaveBeenCalled();
+  expect(logs.flatMap(log => log.mock.calls)).toEqual([]);
+  expect(input.value).toBe('cold');
+  expect(productsPane().getByText('Cold Brew')).not.toBeNull();
+  expect(productsPane().queryByText('Espresso')).toBeNull();
+  expect(cartTabCount()).toBe('New');
+});
+
+/** Keys sent to the search box as a browser does, `gap` ms apart, without the Enter. Only Date is faked. */
+function burstInto(input: HTMLInputElement, code: string, gap = 5) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    for (const key of code) {
+      fireEvent.keyDown(input, { key });
+      fireEvent.change(input, { target: { value: input.value + key } });
+      vi.setSystemTime(Date.now() + gap);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+test('an unknown code scanned into the search box is reported and stays in it', () => {
+  const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', type: 'warning', title: 'Barcode not found', description: '999999999 — not in this store' })]);
+  expect(feedback.mock.calls).toEqual([['failure']]);
+  expect(input.value).toBe('999999999');
+});
+
+test('a scan into the search box whose Enter comes late is still reported', async () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  await act(() => new Promise(resolve => setTimeout(resolve, 250)));
+  expect(getToasts()).toEqual([]);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found' })]);
+});
+
+test('the same code typed by hand into the search box is a silent search', () => {
+  const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999', 100);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([]);
+  expect(feedback).not.toHaveBeenCalled();
+  expect(input.value).toBe('999999999');
+});
+
+test('a scan in the search box that the cashier then edits is a silent search', () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Backspace' });
+  fireEvent.change(input, { target: { value: '99999999' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([]);
+});
+
+test('a known barcode scanned into the search box adds its product once', () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '2000000000015');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input.value).toBe('');
+  openCartTab();
+  expect(cartLine('Espresso').quantity).toBe('1');
+});
+
+test('a scan in the search box counts for one Enter', async () => {
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  burstInto(input, '999999999');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found' })]);
+  act(() => dismissToast());
+  fireEvent.change(input, { target: { value: '' } });
+  await productsPane().findByText('Espresso');
+  fireEvent.change(input, { target: { value: '999999999' } });
+  expect(productsPane().getByText('Espresso')).not.toBeNull();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(productsPane().queryByText('Espresso')).toBeNull();
+  expect(getToasts()).toEqual([]);
+  expect(input.value).toBe('999999999');
+});
+
+test('a keydown without a key in the search box does nothing', () => {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => { event.preventDefault(); errors.push(event.error); };
+  render(<SaleScreen {...props} />);
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  window.addEventListener('error', onError);
+  try {
+    act(() => { input.dispatchEvent(new Event('keydown', { bubbles: true })); });
+  } finally {
+    window.removeEventListener('error', onError);
+  }
+  expect(errors).toEqual([]);
+  burstInto(input, '2000000000015');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  openCartTab();
+  expect(cartLine('Espresso').quantity).toBe('1');
 });
 
 test('an out-of-stock barcode reports stock and adds nothing', () => {
@@ -224,7 +359,7 @@ test('with scan sound on, an added product plays success and a parent or unknown
   expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-added-to-cart', type: 'success', title: 'Espresso added to cart' })]);
   expect(tones()).toEqual(['sine 880', 'sine 1320']);
   installFakeAudio();
-  scanInto(input, '999999999');
+  wedge('999999999');
   expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-scan-alert', description: '999999999 — not in this store' }));
   expect(productsPane().queryByText('Barcode not found — 999999999')).toBeNull();
   expect(tones()).toEqual(['square 330', 'square 220']);
@@ -255,7 +390,7 @@ test('with scan sound off, a scan plays nothing', () => {
   render(<SaleScreen {...props} products={[products[0], products[1], shirt]} />);
   const input = screen.getByPlaceholderText('Search products');
   scanInto(input, '2000000000015');
-  scanInto(input, '999999999');
+  wedge('999999999');
   expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-scan-alert', description: '999999999 — not in this store' }));
   expect(productsPane().queryByText('Barcode not found — 999999999')).toBeNull();
   expect(tones()).toEqual([]);
@@ -1161,6 +1296,38 @@ test('Checkout waits for the order store, then starts in the open session on the
   await screen.findByTestId('receipt-order');
   expect(warning()).toBeUndefined();
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
+}, 20_000);
+
+test('on a closed till a typed word is a search; a typed barcode and a scanned unknown code are refused', async () => {
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  const transport = { send: async () => ({ kind: 'retry' as const, reason: 'network' as const }) };
+  let register!: ReturnType<typeof useRegister>;
+  function Probe() { register = useRegister(); return null; }
+  render(<SessionProvider><OutboxProvider transportFor={() => transport} storage={getRxStorageMemory()}>
+    <RegisterProvider><Probe /><SaleScreenWithoutHost {...props} /></RegisterProvider>
+  </OutboxProvider></SessionProvider>);
+  await waitFor(() => expect(register.enabled).toBe(true));
+  await screen.findByTestId('products-locked-notice');
+  act(() => dismissToast());
+  const input = screen.getByPlaceholderText('Search products') as HTMLInputElement;
+  scanInto(input, 'cold');
+  expect(getToasts()).toEqual([]);
+  expect(input.value).toBe('cold');
+  expect(productsPane().queryByText('Espresso')).toBeNull();
+  scanInto(input, '2000000000015');
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-price-check-refused', type: 'info' })]);
+  expect(input.value).toBe('2000000000015');
+  expect(cartTabCount()).toBe('New');
+  act(() => dismissToast());
+  fireEvent.change(input, { target: { value: '' } });
+  burstInto(input, '999999999');
+  expect(getToasts()).toEqual([]);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-price-check-refused', type: 'info' })]);
 }, 20_000);
 
 test('Checkout says to reload when the order store has been opening for 20 seconds, and starts once it opens (#799)', async () => {
