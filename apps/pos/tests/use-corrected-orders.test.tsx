@@ -2,11 +2,17 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { oneCopyAtStart, startPass } from '../lib/sale/one-copy-at-start';
 import { ORDER_STORE_OPEN_LIMIT_MS } from '../lib/sale/outbox-context';
+import type { ParkedCartCollection } from '../lib/sale/parked-carts';
 import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { applyTenderVoids } from '../lib/sale/voided-drafts';
 
 vi.mock('../lib/sale/voided-drafts', () => ({ applyTenderVoids: vi.fn() }));
+vi.mock('../lib/sale/one-copy-at-start', async original => {
+  const real = await original<typeof import('../lib/sale/one-copy-at-start')>();
+  return { ...real, oneCopyAtStart: vi.fn(real.oneCopyAtStart) };
+});
 
 const correct = vi.mocked(applyTenderVoids);
 let warn: ReturnType<typeof vi.spyOn>;
@@ -14,6 +20,8 @@ let warn: ReturnType<typeof vi.spyOn>;
 let runs: Array<{ orders: unknown; wanted?: () => boolean; end(): void; fail(error: Error): void }>;
 beforeEach(() => {
   runs = [];
+  startPass.runs.clear();
+  vi.mocked(oneCopyAtStart).mockClear();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   correct.mockReset().mockImplementation((_drafts, _voids, orders, _books, wanted) => new Promise<void>((end, fail) => { runs.push({ orders, wanted, end, fail }); }));
 });
@@ -21,14 +29,14 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const store = () => ({ database: { collections: { drafts: {}, tender_voids: {} } } }) as unknown as RxCollection<PosOrder>;
 /** Mounts the hook; `drawn` holds the store every render gave, `failed` what it said beside it. */
-function mount(first: RxCollection<PosOrder> | null) {
+function mount(first: RxCollection<PosOrder> | null, parkedCarts?: ParkedCartCollection, sessionsOn?: boolean) {
   const drawn: unknown[] = [];
   const failed: boolean[] = [];
-  return { drawn, failed, ...renderHook(({ orders }) => {
-    const given = useCorrectedOrders(orders);
+  return { drawn, failed, ...renderHook(props => {
+    const given = useCorrectedOrders(props.orders, props.parkedCarts, props.sessionsOn);
     drawn.push(given.orders);
     failed.push(given.failed);
-  }, { initialProps: { orders: first } }) };
+  }, { initialProps: { orders: first, parkedCarts, sessionsOn } as { orders: typeof first; parkedCarts?: ParkedCartCollection; sessionsOn?: boolean } }) };
 }
 /** Ends or fails a run and lets everything that waits for it go on. */
 const settle = (step: () => void) => act(async () => { step(); await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise(resolve => setTimeout(resolve, 0))); });
@@ -201,4 +209,56 @@ test('H-15 the limit of a store that was left does not take the next store away'
   await pass(ORDER_STORE_OPEN_LIMIT_MS);
   expect(drawn.at(-1)).toBe(second);
   expect(failed).not.toContain(true);
+});
+
+/** An empty parked-carts collection whose reads wait for `open`. */
+function heldCarts() {
+  let open!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  const query = vi.fn(() => gate.then(() => ({ documents: [] })));
+  const carts = { database: { name: 'parked' }, find: () => ({ getPreparedQuery: () => ({}) }), storageInstance: { query } };
+  return { carts: carts as unknown as ParkedCartCollection, query, open };
+}
+
+test.each([false, true])('#1052 H-10 the store is there only after the copies were checked (both corrections failed: %s)', async fails => {
+  const [orders, { carts, query, open }] = [store(), heldCarts()];
+  const { drawn } = mount(orders, carts, true);
+  await settle(() => {});
+  expect(query).not.toHaveBeenCalled();
+  if (fails) await settle(() => runs[0].fail(new Error('first')));
+  await settle(() => fails ? runs[1].fail(new Error('second')) : runs[0].end());
+  expect([query.mock.calls.length, drawn.at(-1)]).toEqual([1, undefined]);
+  await settle(open);
+  expect(drawn.at(-1)).toBe(orders);
+});
+
+test('#1052 H-11 a screen left during the correction starts no check; the next one waits for the check of a screen that was left', async () => {
+  const [orders, { carts, query, open }] = [store(), heldCarts()];
+  const first = mount(orders, carts);
+  first.unmount();
+  await settle(() => runs[0].end());
+  expect(oneCopyAtStart).not.toHaveBeenCalled();
+  const second = mount(orders, carts);
+  await settle(() => runs[1].end());
+  second.unmount();
+  const third = mount(orders, carts);
+  await settle(() => runs[2].end());
+  expect([query.mock.calls.length, second.drawn.at(-1), third.drawn.at(-1)]).toEqual([1, undefined, undefined]);
+  await settle(open);
+  expect([query.mock.calls.length, second.drawn.at(-1), third.drawn.at(-1)]).toEqual([1, undefined, orders]);
+});
+
+test('#1052 H-12 the carts and sessions at the start of the check count; a later change neither checks again nor takes the store away', async () => {
+  const [orders, early, late] = [store(), heldCarts(), heldCarts()];
+  const { drawn, rerender } = mount(orders, early.carts, false);
+  rerender({ orders, parkedCarts: late.carts, sessionsOn: true });
+  late.open();
+  await settle(() => runs[0].end());
+  expect(vi.mocked(oneCopyAtStart).mock.calls).toEqual([[orders, late.carts, true]]);
+  expect(drawn.at(-1)).toBe(orders);
+  const before = drawn.length;
+  rerender({ orders, parkedCarts: early.carts, sessionsOn: false });
+  await settle(() => {});
+  expect(drawn.slice(before).every(given => given === orders)).toBe(true);
+  expect([runs.length, vi.mocked(oneCopyAtStart).mock.calls.length, early.query.mock.calls.length]).toEqual([1, 1, 0]);
 });

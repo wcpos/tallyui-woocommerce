@@ -142,11 +142,23 @@ function parkedCustomer({ id, name, email, billing, shipping, taxIds, taxIdSourc
   };
 }
 
+// The id of a stored copy carries the order it was made of, so that naming it needs no new field and no schema change.
+export const copyId = (orderId: string) => `${orderId}~${crypto.randomUUID().slice(0, 8)}`;
+/** The order the copy was made of; undefined for a cart whose id names none. */
+export const copiedOrderId = (id: string) => id.includes('~') ? id.slice(0, id.indexOf('~')) : undefined;
+
+/** Both hold the same sale, apart from the id, the parking time and the figures that follow from the rest. */
+export function sameSale(a: ParkedCart, b: ParkedCart): boolean {
+  const [one, other] = [a, b].map(({ id: _id, parkedAt: _at, totalMinor: _total, itemCount: _count, ...content }) =>
+    JSON.parse(JSON.stringify(content))); // drops the undefined fields
+  return deepEqual(one, other);
+}
+
 // A cart keeps its first parking time as its place in the strip (v2 sorts open orders by date_created).
 export function parkCart(order: Order, now = new Date(), openedAt?: string): ParkedCart {
   const { fees, shipping } = order.exemptedFrom ?? order; // An exempt order's charges have lost their tax: the cart keeps them as entered.
   return {
-    id: crypto.randomUUID(), parkedAt: openedAt ?? now.toISOString(),
+    id: copyId(order.id), parkedAt: openedAt ?? now.toISOString(),
     ...(order.customer ? { customer: parkedCustomer(order.customer) } : {}),
     ...(order.addresses && order.addressSource === 'entered' ? { addresses: parkedAddresses(order.addresses) } : {}),
     ...(order.taxExempt ? { taxExempt: true as const } : {}),
