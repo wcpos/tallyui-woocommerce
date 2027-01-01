@@ -214,7 +214,81 @@ test.each(['nobody', 'gee@example', 'gee@exa mple.com', 'gee@example.c'])('queue
   expect(await request()).toBeNull();
 });
 
-test('upserts one trimmed request per order and clears error and sentAt', async () => {
+const second = 'new@example.invalid';
+
+test('two addresses queued offline both receive the receipt when online', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  await queueReceiptEmail(collection, 'sale', second);
+  start();
+  await settle();
+  expect(send).not.toHaveBeenCalled();
+  expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale', email, status: 'queued' }, { id: expect.stringMatching(/^sale~[0-9a-f]{8}$/), email: second, status: 'queued' },
+  ]);
+  online.mockReturnValue(true);
+  act(() => window.dispatchEvent(new Event('online')));
+  await vi.waitFor(async () => expect(await collection.find().exec()).toMatchObject([{ status: 'sent' }, { status: 'sent' }]));
+  expect(send.mock.calls).toEqual([['115', email, undefined], ['115', second, undefined]]);
+});
+
+test('a second address queued during a send leaves the first result on the sending row', async () => {
+  let finish!: () => void;
+  send.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  send.mockRejectedValueOnce(new CustomerServiceError('invalid', 'Invalid address'));
+  await order('sale', true);
+  await queueReceiptEmail(collection, 'sale', email);
+  start();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect((await request())?.status).toBe('sending');
+  await queueReceiptEmail(collection, 'sale', second);
+  const waiting = await collection.find().exec();
+  finish();
+  expect(waiting).toMatchObject([{ email, status: 'sending' }, { email: second, status: 'queued' }]);
+  await vi.waitFor(async () => expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale', email, status: 'sent' }, { email: second, status: 'failed' },
+  ]));
+});
+
+// Guard: the plain row was already reused after a send or failure.
+test.each(['sent', 'failed'] as const)('a %s plain row is reused for a different address', async status => {
+  await (await queueReceiptEmail(collection, 'sale', email)).incrementalPatch({ status });
+  await queueReceiptEmail(collection, 'sale', second);
+  expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email: second, status: 'queued' }]);
+});
+
+test('requeueing either waiting address updates its own row and billing switch', async () => {
+  const a = await queueReceiptEmail(collection, 'sale', email, new Date(0));
+  const b = await queueReceiptEmail(collection, 'sale', second, new Date(0));
+  for (const [row, time] of [[a, 1], [b, 2]] as const) {
+    const when = new Date(time);
+    await queueReceiptEmail(collection, 'sale', ` ${row.email} `, when, { saveToBilling: true });
+    expect(await collection.find().exec()).toHaveLength(2);
+    expect(row.getLatest()).toMatchObject({ email: row.email, queuedAt: when.toISOString(), saveToBilling: true });
+  }
+});
+
+test('concurrent requests survive a failed write and preserve both addresses on an empty order', async () => {
+  await Promise.all([queueReceiptEmail(collection, 'sale', email), queueReceiptEmail(collection, 'sale', second)]);
+  expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email }, { email: second }]);
+  vi.spyOn(collection, 'upsert').mockRejectedValueOnce(new Error('disk'));
+  await Promise.all([expect(queueReceiptEmail(collection, 'other', email)).rejects.toThrow('disk'),
+    expect(queueReceiptEmail(collection, 'other', second)).resolves.toMatchObject({ email: second })]);
+  expect(await collection.find().exec()).toMatchObject([{ id: 'other', email: second }, { id: 'sale', email }, { email: second }]);
+});
+
+test('order 90 never takes an address from order 901', async () => {
+  const longer = await queueReceiptEmail(collection, '901', email);
+  // Guard: the previous plain-id lookup also left 901 alone.
+  expect((await queueReceiptEmail(collection, '90', second)).id).toBe('90');
+  expect((await collection.findOne('901').exec())?.toJSON()).toEqual(longer.toJSON());
+  expect((await queueReceiptEmail(collection, '90', email)).id).toMatch(/^90~[0-9a-f]{8}$/);
+  expect((await collection.findOne('901').exec())?.toJSON()).toEqual(longer.toJSON());
+  expect((await collection.findOne('90').exec())?.email).toBe(second);
+});
+
+test('upserts a trimmed request on a failed row and clears error and sentAt', async () => {
   await collection.insert({ id: 'sale', email, status: 'failed', queuedAt: '2026-01-01T00:00:00.000Z',
     attempts: 3, nextAttemptAt: '2026-01-01T00:02:00.000Z', lastAttemptAt: '2026-01-01T00:01:00.000Z',
     sentAt: '2026-01-01T00:01:00.000Z', error: 'Previous error' });
@@ -412,11 +486,11 @@ test('an email queued again during its send keeps the new request, which goes ou
   await queueReceiptEmail(collection, 'sale', email);
   start();
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-  await queueReceiptEmail(collection, 'sale', 'new@example.invalid');
+  await queueReceiptEmail(collection, 'sale', email, undefined, { saveToBilling: true });
   await act(async () => { finish(); });
-  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid', attempts: 1 }));
+  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email, saveToBilling: true, attempts: 1 }));
   expect(send).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenNthCalledWith(2, '115', 'new@example.invalid', undefined);
+  expect(send).toHaveBeenNthCalledWith(2, '115', email, { saveToBilling: true });
 });
 
 /** Runs `change` between the sender's read of the row and the write that claims it. */
@@ -426,16 +500,16 @@ async function beforeClaim(change: () => Promise<unknown>) {
   return vi.spyOn(row, 'incrementalModify').mockImplementation(modify).mockImplementationOnce(async claim => { await change(); return modify(claim); });
 }
 
-test('an address changed just before the claim is the one the email goes to', async () => {
+test('a second address queued just before the claim and the first each receive one email', async () => {
   await order('sale', true);
   await queueReceiptEmail(collection, 'sale', email);
   const claim = await beforeClaim(() => queueReceiptEmail(collection, 'sale', 'new@example.invalid'));
   start();
-  await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
+  await vi.waitFor(async () => expect(await collection.find().exec()).toMatchObject([{ status: 'sent' }, { status: 'sent' }]));
   await tick();
   expect(claim).toHaveBeenCalled();
-  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'new@example.invalid', undefined);
-  expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid', attempts: 1 });
+  expect(send.mock.calls).toEqual([['115', email, undefined], ['115', second, undefined]]);
+  expect(await collection.find().exec()).toMatchObject([{ email, attempts: 1 }, { email: second, attempts: 1 }]);
 });
 
 test.each([[false, true], [true, false]])('Save to Billing changed from %s to %s just before the claim is the one sent', async (before, after) => {
@@ -456,13 +530,13 @@ test('a new request written together with the claim goes out once', async () => 
     // RxDB is busy with one write of the row, so the claim and the new request share the next one.
     void modify(latest => latest);
     const claimed = modify(claim);
-    void modify(latest => ({ ...latest, email: 'new@example.invalid', status: 'queued' }));
+    void modify(latest => ({ ...latest, saveToBilling: true, status: 'queued' }));
     return claimed;
   });
   start();
   await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
   await tick();
-  expect(send).toHaveBeenCalledExactlyOnceWith('115', 'new@example.invalid', undefined);
+  expect(send).toHaveBeenCalledExactlyOnceWith('115', email, { saveToBilling: true });
 });
 
 test.each(['deleted', 'failed', 'sending'] as const)('a row that is %s by the time of the claim is not posted, and the next one goes out', async state => {
@@ -497,12 +571,12 @@ test.each(['after', 'before'] as const)('a result whose write failed once is wri
     await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', attempts: 1 }));
     expect(send).toHaveBeenCalledTimes(1);
   }
-  await queueReceiptEmail(collection, 'sale', 'new@example.invalid');
+  await queueReceiptEmail(collection, 'sale', email, undefined, { saveToBilling: true });
   if (when === 'before') await tick();
-  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email: 'new@example.invalid' }));
+  await vi.waitFor(async () => expect((await request())?.toJSON()).toMatchObject({ status: 'sent', email, saveToBilling: true }));
   await tick();
   expect(send).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenNthCalledWith(2, '115', 'new@example.invalid', undefined);
+  expect(send).toHaveBeenNthCalledWith(2, '115', email, { saveToBilling: true });
   expect(warn).toHaveBeenCalledTimes(1);
 });
 
