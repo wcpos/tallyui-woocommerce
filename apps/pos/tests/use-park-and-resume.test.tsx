@@ -70,7 +70,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
   /** Read by every render: change it, then `rerender`. */
-  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean };
+  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean; registerClosed?: boolean };
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
@@ -85,7 +85,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, ...ready, say });
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, registerClosed: false, ...ready, say });
     parkedRenders.push(till.parked);
     return { sale, setMarked, store, ...till };
   }, {
@@ -634,7 +634,7 @@ test.each([
 });
 
 /** The till with the library's drafts beside the stored carts. The default customer is Guest until `setDefault`. */
-async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true) {
+async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const { result } = renderHook(() => {
@@ -644,7 +644,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeWait: undefined, catalogueReady, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeWait: undefined, catalogueReady, registerClosed, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
@@ -968,4 +968,101 @@ test('#964 P-7: a held sale waits while the store opens and while the check is s
   await waitFor(() => expect(page.lines()).toEqual(ESPRESSO_AND_COLD_BREW));
   await waitFor(async () => expect(await stored()).toEqual([]));
   expect(localStorage.getItem('held')).toBeNull();
+});
+
+/** Long enough for a park that should not happen to reach the store. */
+const settle = () => act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+
+test('#1057: a register that closes parks the unpaid sale, and nothing is said', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, openLine, addColdBrew, lines } = await setup([], { till });
+  openLine(); openLine(); addColdBrew();
+  till.registerClosed = true;
+  rerender();
+  await waitFor(() => expect(result.current.parked).toHaveLength(1));
+  await settle();
+  expect(await stored()).toMatchObject([{ totalMinor: 1000, lines: [{ productId: '80', quantity: 2 }, { productId: '84', quantity: 1 }] }]);
+  expect([lines(), said()]).toEqual([[], []]);
+});
+
+test('#1057 C-4: counting, loading or an open register park nothing', async () => {
+  const { rerender, openLine, lines, say } = await setup([], { till: { registerClosed: false } });
+  openLine();
+  rerender();
+  await settle();
+  expect([await stored(), lines(), say.mock.calls]).toEqual([[], [['80', 1]], []]);
+});
+
+test('#1057 C-5: a closed register parks the sale once the running park or resume has ended', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, addColdBrew, lines } = await setup([parkedSale], { till });
+  addColdBrew();
+  const { asked, resolve } = holdInsert();
+  const answer = press(() => result.current.resume('parked'));
+  expect(asked).toHaveBeenCalledTimes(1);
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect([asked.mock.calls.length, lines()]).toEqual([1, [['84', 1]]]);
+  resolve();
+  expect(await answer()).toBeNull();
+  await waitFor(() => expect(result.current.parked.map(cart => cart.totalMinor).sort()).toEqual([1000, 400]));
+  await settle();
+  expect((await stored()).map(cart => cart.lines.map(line => [line.productId, line.quantity])))
+    .toEqual(expect.arrayContaining([[['84', 1]], ESPRESSO_AND_COLD_BREW]));
+  expect([(await stored()).length, asked.mock.calls.length, lines(), said()]).toEqual([2, 2, [], []]);
+});
+
+test('#1057 C-6: a store that refuses the copy says so once and keeps the sale', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, openLine, addColdBrew, lines, say } = await setup([], { till });
+  openLine();
+  const { id } = result.current.sale.order;
+  const insert = vi.spyOn(collection, 'insert').mockRejectedValue(new Error('disk full'));
+  till.registerClosed = true;
+  rerender();
+  await waitFor(() => expect(say).toHaveBeenCalled());
+  for (let i = 0; i < 3; i++) { rerender(); await settle(); }
+  expect([say.mock.calls, insert.mock.calls.length]).toEqual([[['disk full']], 1]);
+  expect([result.current.sale.order.id, lines(), await stored()]).toEqual([id, [['80', 1]], []]);
+  insert.mockRestore();
+  addColdBrew();
+  await waitFor(async () => expect(await stored()).toMatchObject([{ totalMinor: 700 }]));
+  await waitFor(() => expect(lines()).toEqual([]));
+});
+
+test.each([['standing', HELD], ['entered', ENTERED]])('#1057 C-7: a sale with a payment stays in the till (%s)', async (_kind, more) => {
+  const { result, lines } = await setupDrafts([draftOf('draft', more)], true, undefined, true);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await settle();
+  expect([result.current.sale.order.id, lines(), await stored(), said()]).toEqual(['draft', ESPRESSO_AND_COLD_BREW, [], []]);
+});
+
+test('#1057 C-7: a sale with a payment stays in the till (voided)', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, openLine, payCash, lines, say } = await setup([], { till });
+  openLine();
+  payCash(100);
+  act(() => { result.current.sale.voidTender(result.current.sale.order.payments[0].id); });
+  act(() => result.current.sale.cancelTender());
+  expect(result.current.sale.order.payments).toMatchObject([{ status: 'voided' }]);
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect([result.current.sale.stage.kind, lines(), await stored(), say.mock.calls]).toEqual(['cart', [['80', 1]], [], []]);
+});
+
+test.each(['note', 'fee'])('#1057 C-8: a cart without products stays in the till (%s)', async kind => {
+  const till = { registerClosed: false };
+  const { result, rerender, say } = await setup([], { till });
+  act(() => {
+    if (kind === 'note') result.current.sale.setNote('Call first');
+    else result.current.sale.addFee({ name: 'Service', amountMinor: 500 });
+  });
+  const { order } = result.current.sale;
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect(result.current.sale.order).toBe(order);
+  expect([await stored(), say.mock.calls]).toEqual([[], []]);
 });

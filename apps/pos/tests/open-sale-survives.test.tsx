@@ -482,6 +482,71 @@ test('row 16: a sale held for a cashier change comes back once', async () => {
   expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
 });
 
+/** Counts the drawer and closes the register, as its panel does. */
+async function closeRegister() {
+  await act(async () => { await register.actions.startCounting(); });
+  await waitFor(() => expect(register.session?.status).toBe('counting'));
+  await act(async () => { await register.actions.closeSession({ counted: { cash: 10000 } }); });
+  await waitFor(() => expect(register.session).toBeNull());
+}
+const parkedLines = async () => (await parkedCarts.find().exec()).map(cart => [cart.totalMinor, cart.lines.map(line => [line.name, line.quantity])]);
+const TEN_PARKED = [[1000, [['Espresso', 2], ['Cold Brew', 1]]]];
+
+test('#1057 C-1: a sale left open when the register closes waits in the strip after a reload', async () => {
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  await closeRegister();
+  await waitFor(async () => expect(await parkedLines()).toEqual(TEN_PARKED));
+  await page.close();
+  await openPage();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  fireEvent.click(parkedTabs()[0]);
+  expect(await screen.findByLabelText('Edit quantity of Cold Brew')).not.toBeNull();
+  expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toContain('2');
+  expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+  await draftSaved();
+  await waitFor(async () => expect(await copies()).toBe(0));
+  expect(parkedTabs()).toHaveLength(0);
+});
+
+test('#1057 C-2: without a reload the sale is in the strip once the register opens again', async () => {
+  await openPage();
+  await ringTen();
+  await draftSaved();
+  await closeRegister();
+  await waitFor(async () => expect(await parkedLines()).toEqual(TEN_PARKED));
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(register.saleSession?.id).toBeTruthy());
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  expect(await parkedLines()).toEqual(TEN_PARKED);
+});
+
+test('#1057 C-3: a held sale that comes back to a closed register is parked again, once', async () => {
+  const page = await openPage({ cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: () => runBeforeLeave() });
+  await ringTen();
+  await draftSaved();
+  ways['a cashier change']();
+  await waitFor(() => expect(localStorage.getItem('held-test')).not.toBeNull());
+  const held = localStorage.getItem('held-test');
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  await closeRegister();
+  await page.close();
+  render(till({}));
+  await waitFor(() => expect(register?.enabled && !register.loading).toBe(true));
+  expect(register.session).toBeNull();
+  // The held copy goes with the resume; the one stored after it has an id of its own.
+  const ids = async () => (await parkedCarts.find().exec()).map(cart => cart.id);
+  await waitFor(async () => { const now = await ids(); expect(now).toHaveLength(1); expect(now).not.toContain(held); });
+  const parkedAgain = await ids();
+  expect(localStorage.getItem('held-test')).toBeNull();
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect([await ids(), await parkedLines()]).toEqual([parkedAgain, TEN_PARKED]);
+});
+
 test('row 17: a completed sale does not come back', async () => {
   const page = await openPage();
   await ringTen();
