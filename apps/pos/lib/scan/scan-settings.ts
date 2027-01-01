@@ -27,21 +27,26 @@ export function readScanSettings(): ScanSettings {
   } catch { return { ...DEFAULT_SCAN_SETTINGS }; }
 }
 
-/** Merges the patch into the stored settings, or into `base`; `stored` is false when the device refused the write. */
-export function writeScanSettings(patch: Partial<ScanSettings>, base = readScanSettings()): { next: ScanSettings; stored: boolean } {
-  const next = normalizeScanSettings({ ...base, ...patch });
-  try { localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next)); } catch { return { next, stored: false }; }
-  return { next, stored: true };
+/** Merges the patch into the stored settings and returns what it stored; undefined when the device refused the read or the write. */
+export function writeScanSettings(patch: Partial<ScanSettings>): ScanSettings | undefined {
+  try {
+    const text = localStorage.getItem(SCAN_SETTINGS_KEY);
+    let base = {};
+    try { base = JSON.parse(text ?? '{}'); } catch {}
+    const next = normalizeScanSettings({ ...base, ...patch });
+    localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next));
+    return next;
+  } catch { return undefined; }
 }
 
 export function useScanSettings(): [ScanSettings, (patch: Partial<ScanSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSettings);
-  // What the page shows after a refused write: the next patch goes on top of it, so nothing typed is lost.
-  const unsaved = useRef<ScanSettings | undefined>(undefined);
+  const unsaved = useRef<Partial<ScanSettings>>({}); // Only the refused changes: the next patch takes them along.
   const update = useCallback((patch: Partial<ScanSettings>) => {
-    const { next, stored } = writeScanSettings(patch, unsaved.current);
-    unsaved.current = stored ? undefined : next;
-    setSettings(next);
+    const changes = { ...unsaved.current, ...patch };
+    const next = writeScanSettings(changes), stored = next !== undefined;
+    unsaved.current = stored ? {} : changes;
+    setSettings(shown => next ?? normalizeScanSettings({ ...shown, ...patch }));
     return stored;
   }, []);
   return [settings, update];

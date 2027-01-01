@@ -83,21 +83,26 @@ export function readScanSoundSettings(): ScanSoundSettings {
   } catch { return { ...DEFAULT_SCAN_SOUND_SETTINGS }; }
 }
 
-/** Merges the patch into the stored settings, or into `base`; `stored` is false when the device refused the write. */
-export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>, base = readScanSoundSettings()): { next: ScanSoundSettings; stored: boolean } {
-  const next = normalizeScanSoundSettings({ ...base, ...patch });
-  try { localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next)); } catch { return { next, stored: false }; }
-  return { next, stored: true };
+/** Merges the patch into the stored settings and returns what it stored; undefined when the device refused the read or the write. */
+export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>): ScanSoundSettings | undefined {
+  try {
+    const text = localStorage.getItem(SCAN_SOUND_KEY);
+    let base = {};
+    try { base = JSON.parse(text ?? '{}'); } catch {}
+    const next = normalizeScanSoundSettings({ ...base, ...patch });
+    localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next));
+    return next;
+  } catch { return undefined; }
 }
 
 export function useScanSoundSettings(): [ScanSoundSettings, (patch: Partial<ScanSoundSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSoundSettings);
-  // What the page shows after a refused write: the next patch goes on top of it, so nothing typed is lost.
-  const unsaved = useRef<ScanSoundSettings | undefined>(undefined);
+  const unsaved = useRef<Partial<ScanSoundSettings>>({}); // Only the refused changes: the next patch takes them along.
   const update = useCallback((patch: Partial<ScanSoundSettings>) => {
-    const { next, stored } = writeScanSoundSettings(patch, unsaved.current);
-    unsaved.current = stored ? undefined : next;
-    setSettings(next);
+    const changes = { ...unsaved.current, ...patch };
+    const next = writeScanSoundSettings(changes), stored = next !== undefined;
+    unsaved.current = stored ? {} : changes;
+    setSettings(shown => next ?? normalizeScanSoundSettings({ ...shown, ...patch }));
     return stored;
   }, []);
   return [settings, update];

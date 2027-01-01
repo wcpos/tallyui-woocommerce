@@ -693,3 +693,48 @@ test('H-16: an unchanged sound setting leaves a Not saved on a scan field', () =
   expect(written).toHaveBeenCalledExactlyOnceWith(SCAN_SOUND_KEY, expect.any(String));
   expect(marks()).toEqual(['failed-prefix']);
 });
+
+const refuseReads = () => vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+
+test('J-1: a change refused with the read goes over the stored settings later, never over the defaults', () => {
+  writeScanSettings({ threshold: 50, prefix: 'X', suffix: '#' });
+  render(<BarcodeScanningSettings />);
+  const refused = [refuseReads(), refuseWrites()];
+  type('prefix', 'Y');
+  refused.forEach(spy => spy.mockRestore());
+  type('suffix', '!');
+  expect(readScanSettings()).toEqual({ threshold: 50, minChars: 8, prefix: 'Y', suffix: '!' });
+  expect(marks()).toEqual(['saved-suffix']);
+});
+
+test('J-2: settings that cannot be read are not written over, and the page keeps what it shows', () => {
+  writeScanSettings({ threshold: 50, prefix: 'X', suffix: '#' });
+  const before = localStorage.getItem(SCAN_SETTINGS_KEY);
+  render(<BarcodeScanningSettings />);
+  const refused = refuseReads();
+  type('prefix', 'Y');
+  refused.mockRestore();
+  expect(localStorage.getItem(SCAN_SETTINGS_KEY)).toBe(before);
+  expect(marks()).toEqual(['failed-prefix']);
+  expect(value('settings-barcode-prefix')).toBe('Y');
+  expect(value('settings-barcode-threshold')).toBe('50');
+});
+
+test('J-3: a sound change refused with the read goes over the stored sound settings later', () => {
+  writeScanSoundSettings({ enabled: true, theme: 'classic', failure: false });
+  render(<BarcodeScanningSettings />);
+  const refused = [refuseReads(), refuseWrites()];
+  fireEvent.click(screen.getByTestId('settings-barcode-sound-success'));
+  refused.forEach(spy => spy.mockRestore());
+  expect(screen.getByTestId('settings-barcode-sound').getAttribute('aria-checked')).toBe('true');
+  fireEvent.keyDown(volumeThumb(), { key: 'End' });
+  expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'classic', volume: 0.4, success: false, failure: false });
+});
+
+test('J-4: a change over stored text that is not JSON is stored over the defaults', () => {
+  localStorage.setItem(SCAN_SETTINGS_KEY, 'not json');
+  render(<BarcodeScanningSettings />);
+  type('prefix', 'Y');
+  expect(JSON.parse(localStorage.getItem(SCAN_SETTINGS_KEY)!)).toEqual({ threshold: 24, minChars: 8, prefix: 'Y', suffix: '' });
+  expect(marks()).toEqual(['saved-prefix']);
+});
