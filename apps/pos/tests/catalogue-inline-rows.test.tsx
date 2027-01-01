@@ -5,6 +5,7 @@ import { PortalHost } from '@tallyui/primitives';
 import { CatalogueView } from '../components/catalogue-view';
 import type { CatalogueViewProps } from '../components/catalogue-view';
 import { CATALOGUE_COLUMNS, CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import { classesOf } from './classes-of';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -111,6 +112,16 @@ test('expanded variation rows show a stock count pill with the default columns',
   renderView();
   fireEvent.click(screen.getByTestId('product-row-102'));
   expect(screen.getByTestId('variation-row-stock-104').getAttribute('aria-label')).toBe('10 left');
+});
+
+test('an expanded variation row at its low stock threshold draws its count pill in the warning colour', () => {
+  renderView([{ ...shirt, variation_docs: [{ ...docs[0], low_stock_amount: 10 }, docs[1], docs[2]] }]);
+  fireEvent.click(screen.getByTestId('product-row-102'));
+  expect(classesOf('variation-row-stock-104')).toContain('bg-warning');
+  expect(classesOf('variation-row-stock-104')).not.toContain('bg-card');
+  expect(screen.getByTestId('variation-row-stock-104').getAttribute('aria-label')).toBe('10 left');
+  expect(classesOf('variation-row-stock-105')).toContain('bg-card');
+  expect(classesOf('variation-row-stock-105')).not.toContain('bg-warning');
 });
 
 test('expanded variation rows show Backorder or no stock pill when stock is unmanaged', () => {

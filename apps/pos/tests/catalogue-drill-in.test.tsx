@@ -533,6 +533,24 @@ test('with Stock on a managed variation tile shows its "N left" pill; with it of
   expect(screen.queryAllByTestId(/^variation-tile-stock-/)).toEqual([]);
 });
 
+// WooCommerce's wc_get_low_stock_amount: the variation's own threshold, else the parent product's.
+const lowStock = (parent: number | null, own: number | null) => ({ ...sale, low_stock_amount: parent,
+  variation_docs: sale.variation_docs.map(doc => doc.id === 105 ? { ...doc, low_stock_amount: own } : doc) });
+
+test.each([
+  { parent: 5, own: 8, low: true }, { parent: 8, own: null, low: true }, { parent: 8, own: 0, low: false },
+])('a variation tile with 7 left, its own threshold $own and its parent\'s $parent: low is $low', ({ parent, own, low }) => {
+  fields({ stock: true });
+  renderView([lowStock(parent, own)]);
+  drillIn();
+  expect(classesOf('variation-tile-stock-105').includes('bg-warning')).toBe(low);
+  expect(classesOf('variation-tile-stock-105').includes('bg-card')).toBe(!low);
+  expect(screen.getByTestId('variation-tile-stock-105').getAttribute('aria-label')).toBe('7 left');
+  // 104 has 10 left and no threshold of its own: above its parent's in every row.
+  expect(classesOf('variation-tile-stock-104')).toContain('bg-card');
+  expect(classesOf('variation-tile-stock-104')).not.toContain('bg-warning');
+});
+
 test('with On Sale on a variation on sale strikes its regular price after the bold price; with it off there is none', () => {
   fields({ on_sale: true });
   renderView([sale]);
