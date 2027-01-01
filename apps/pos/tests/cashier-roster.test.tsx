@@ -144,6 +144,7 @@ test.each([
   { answer: 'the token "t2 "', stored: padded, response: () => Response.json({ access_token: 't2 ', expires_in: 3600 }), error: UnusableTokenError, saved: [padded] },
   { answer: 'an empty token', stored: dueB, response: () => Response.json({ access_token: '', expires_in: 3600 }), error: UnusableTokenError, saved: [dueB] },
   { answer: 'a 401', stored: padded, response: () => new Response(null, { status: 401 }), error: SessionExpiredError, saved: [] },
+  { answer: 'a 429', stored: dueB, response: () => new Response('', { status: 429 }), error: Error, saved: [dueB] },
 ])('a switch whose renewal answers $answer leaves $saved.length saved and the active cashier signed in', async ({ stored, response, error, saved }) => {
   saveSession(a);
   saveCashiers({ [home]: [stored] });
@@ -151,7 +152,9 @@ test.each([
   const { result } = renderHook(useSession, { wrapper });
   await act(async () => {});
   await act(async () => {
-    await expect(result.current.switchCashier(b.tokens.user.uuid)).rejects.toBeInstanceOf(error);
+    const failure = await result.current.switchCashier(b.tokens.user.uuid).catch(failure => failure);
+    expect(failure).toBeInstanceOf(error);
+    expect(failure instanceof SessionExpiredError).toBe(error === SessionExpiredError);
   });
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(loadCashiers()[home]).toEqual(saved);
@@ -588,6 +591,22 @@ test('signInSaved keeps a cashier the store refused', async () => {
   await act(async () => {});
   await act(async () => {
     await expect(result.current.signInSaved(home, a.tokens.user.uuid)).rejects.toBeInstanceOf(SessionExpiredError);
+  });
+  expect(result.current.session).toBeNull();
+  expect(loadSession()).toBeNull();
+  expect(loadCashiers()[home]).toEqual([due]);
+});
+
+test('signInSaved says a firewall page is no refusal, and keeps the cashier', async () => {
+  const due = { ...a, tokens: { ...a.tokens, expiresAt: now + 300 } };
+  saveCashiers({ [home]: [due] });
+  vi.mocked(fetch).mockResolvedValue(new Response('<html>Blocked</html>', { status: 403 }));
+  const { result } = renderHook(useSession, { wrapper });
+  await act(async () => {});
+  await act(async () => {
+    const failure = await result.current.signInSaved(home, a.tokens.user.uuid).catch(failure => failure);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(SessionExpiredError);
   });
   expect(result.current.session).toBeNull();
   expect(loadSession()).toBeNull();

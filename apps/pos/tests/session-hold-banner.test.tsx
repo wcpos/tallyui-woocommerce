@@ -124,6 +124,23 @@ test('shows Session expired when no sale is waiting', async () => {
   expect(loadSession()).toEqual(session);
 }, 20_000);
 
+test('a background renewal answered 429 holds nothing, and a later 401 still does', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  renderTill();
+  await screen.findByText('Order store ready');
+  await act(async () => { answer(new Response('', { status: 429 })); });
+  // The first renewal has been handled once the session is ready.
+  await waitFor(() => expect(sessionApi.ready).toBe(true));
+  expect(sessionApi.held).toBe(false);
+  expect(screen.queryByTestId('session-hold-banner')).toBeNull();
+  expect(loadSession()).toEqual(session);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => { answer(new Response(null, { status: 401 })); });
+  await screen.findByTestId('session-hold-banner');
+  expect(sessionApi.held).toBe(true);
+}, 20_000);
+
 test('Log in signs in again for the held site and the new session ends the hold, keeping the sale', async () => {
   renderTill();
   await screen.findByText('Order store ready');
