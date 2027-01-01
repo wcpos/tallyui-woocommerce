@@ -9,6 +9,7 @@ import { inStoreRange, salesRoom, salesRoomOf, type Period } from '../lib/report
 import { productFigures } from '../lib/reports/product-figures';
 import { cashierLabel, cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
 import { storeNumbers } from '../lib/money/store-number';
+import { refundsByDayTable } from '../lib/reports/sales-tables';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 
 afterAll(() => {
@@ -316,6 +317,39 @@ const refundsOf = (store: StoreOrder[], local: PosOrder[] = [], zone?: string) =
   return table;
 };
 const cells = (table: ReturnType<typeof refundsTable>) => table.rows.map(row => row.cells);
+
+const dated = { id: 'r1', orderId: '900', at: new Date('2026-10-06T02:05:00Z'), amountMinor: 500 };
+const refundOptions = { money, zone: 'Europe/Madrid', numbers: storeNumbers() };
+
+test('T-1 dated refunds keep their order and show store time and the order reference', () => {
+  const table = refundsByDayTable([
+    { ...dated, reference: '1042' },
+    { ...dated, id: 'r2', reference: '1042', at: new Date('2026-10-06T17:28:00Z'), reason: 'Broken', amountMinor: 250 },
+  ], 0, refundOptions);
+  expect(table).toEqual({
+    title: 'Refunds', empty: 'No refunds in this period',
+    head: ['Order', 'Time', 'Reason', 'Amount'], align: ['left', 'left', 'left', 'right'],
+    rows: [
+      { key: 'r1', cells: ['#1042', '04:05', '—', '$5.00'] },
+      { key: 'r2', cells: ['#1042', '19:28', 'Broken', '$2.50'] },
+    ],
+    total: ['Refunded', '', '', '$7.50'], status: '2 refunds · $7.50',
+  });
+});
+
+test('T-2 a dated refund without a reference shows its order id', () => {
+  expect(refundsByDayTable([dated], 0, refundOptions).rows[0].cells[0]).toBe('#900');
+});
+
+test('T-3 the status includes refunds not counted', () => {
+  expect(refundsByDayTable([dated], 2, refundOptions).status).toBe('1 refund · $5.00 · 2 not counted');
+});
+
+test('N-1 only a dated refund table with refunds left out has an export note', () => {
+  expect(refundsByDayTable([dated], 2, refundOptions).note).toBe('Not counted: 2 refunds the till could not read or match to a sale');
+  expect(refundsByDayTable([dated], 1, refundOptions).note).toBe('Not counted: 1 refund the till could not read or match to a sale');
+  expect(refundsByDayTable([dated], 0, refundOptions)).not.toHaveProperty('note');
+});
 
 test('refunds table 1: one refund is one row with its reason', () => {
   const table = refundsOf([storeOrder({ refunds: [broken] })]);

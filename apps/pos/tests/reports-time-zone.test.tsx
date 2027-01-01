@@ -224,7 +224,7 @@ async function openReports() {
     tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
   });
   const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [], hasMore: false, total: 0 }));
-  const connector = Object.assign(createWooCommerceConnector(), { listOrders });
+  const connector = Object.assign(createWooCommerceConnector(), { listOrders, listRefunds: undefined });
   let local: { insert(order: PosOrder): Promise<unknown> } | undefined;
   function Probe() {
     const outbox = useOutbox();
