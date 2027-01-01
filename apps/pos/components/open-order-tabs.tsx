@@ -89,10 +89,12 @@ export interface OpenOrderTabsProps {
   now?: () => number;
   /** A phone: each tab is one line, the name then the amount (v2 TabContent's `phone`); otherwise the amount sits under the name. */
   compact?: boolean;
+  /** A picked order is taking the open one's place: the strip waits with scrolling until it is open. */
+  switching?: boolean;
 }
 
 /** The open-order strip under the cart: parked carts, the current sale, then + (WCPOS v2 cart/tabs.tsx). */
-export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, locale, onSelect, onNew, onError, onOpenList, listOpen = false, now = Date.now, compact = false }: OpenOrderTabsProps): JSX.Element {
+export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, locale, onSelect, onNew, onError, onOpenList, listOpen = false, now = Date.now, compact = false, switching = false }: OpenOrderTabsProps): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -154,6 +156,9 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
   const previousSelected = useRef(selectedId);
   // v2 cart/tabs.tsx: the selection and the layout together drive the scroll, on first layout and on every change of selection.
   useEffect(() => {
+    // The till holds an empty sale for a moment between two orders. Scrolling to its place and then, within 150 ms, to the picked
+    // order leaves Chrome's strip part of the way, so it scrolls once, at the end.
+    if (switching) return;
     if (previousSelected.current !== selectedId) dragged.current = false;
     previousSelected.current = selectedId;
     if (dragged.current) return;
@@ -162,7 +167,7 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
     if (!overflow || viewportWidth <= 0 || offset === undefined) return;
     scrollRef.current?.scrollTo({ x: offset, animated: settled.current && !reducedMotion });
     settled.current = true;
-  }, [selectedId, offset, contentWidth, viewportWidth, overflow, reducedMotion]);
+  }, [selectedId, offset, contentWidth, viewportWidth, overflow, reducedMotion, switching]);
 
   async function run(action: () => Promise<string | null>) {
     // The ref stops a second tap in the same frame; busy disables the cells until the action settles.

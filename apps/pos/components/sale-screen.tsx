@@ -288,7 +288,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
   const parkedDrafts = useParkedDrafts(draftCollection);
   const parkedStore = useParkedCarts(parkedCarts);
-  const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
+  const { parked, park, resume, resumeCart, hold, currentOpenedAt, resuming } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
   });
@@ -577,7 +577,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             // v2 cart/tabs.tsx: the count toggles the list (:352); a tab press (:280-284) and + (:438-445) close it.
             openOrders={<OpenOrderTabs parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
               onSelect={id => { setListOpen(false); return resume(id); }} onNew={() => { setListOpen(false); return park(); }} onError={sayAtTill}
-              onOpenList={() => setListOpen(open => !open)} listOpen={listOpen} compact={phoneLayout} />}
+              onOpenList={() => setListOpen(open => !open)} listOpen={listOpen} compact={phoneLayout} switching={resuming} />}
             openOrdersList={<OpenOrdersList parked={parked} current={sale.order} currentOpenedAt={currentOpenedAt} currency={currency} locale={props.locale}
               onSelect={resume} onClose={() => setListOpen(false)} onError={sayAtTill} leaving={!listOpen} />} listOpen={listOpen} />
           <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} side={viewState.position}

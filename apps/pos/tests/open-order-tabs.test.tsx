@@ -1137,8 +1137,8 @@ const wasOpen = cart('was-open', '2026-11-10T10:10:00.000Z', ['Espresso'], 300);
 /** A wide strip, its first layout done: a, b and the open sale, 315 of tabs in a 286 row, so at its end, 29. */
 function laidOutStrip() {
   const calls = handlers();
-  const strip = (parked: OpenOrderTabsParked[], current: OpenOrderTabsCurrent, currentOpenedAt?: string) =>
-    <OpenOrderTabs currency={currency} {...calls} now={() => NOW} parked={parked} current={current} currentOpenedAt={currentOpenedAt} />;
+  const strip = (parked: OpenOrderTabsParked[], current: OpenOrderTabsCurrent, currentOpenedAt?: string, switching?: boolean) =>
+    <OpenOrderTabs currency={currency} {...calls} now={() => NOW} parked={parked} current={current} currentOpenedAt={currentOpenedAt} switching={switching} />;
   const { rerender, unmount } = render(strip(twoParked, order(['Espresso'], 300)));
   const scrollTo = spyScrollTo();
   rowLayout(390, 286, { a: 105, b: 105, current: 105 });
@@ -1154,6 +1154,18 @@ function laidOutStrip() {
     },
     /** A cart not measured yet becomes the open sale, last. */
     openUnmeasured: () => rerender(strip([...twoParked, wasOpen], { ...order(['Espresso'], 300), id: 'next' })),
+    /** The same sale stays open while the till starts, or ends, a switch. */
+    stay: (switching: boolean) => rerender(strip(twoParked, order(['Espresso'], 300), undefined, switching)),
+    /** The open sale is parked and an empty one takes its place, where + unfolds to 112. */
+    empty: (switching?: boolean) => {
+      rerender(strip([...twoParked, wasOpen], order([], 0), undefined, switching));
+      rowLayout(390, 222, { a: 105, b: 105, 'was-open': 105 });
+    },
+    /** The first tab's order is open in its own place, while the till still switches or after it. */
+    first: (switching: boolean) => {
+      rerender(strip([twoParked[1], wasOpen], { ...order(['Espresso'], 300), id: 'a' }, twoParked[0].parkedAt, switching));
+      rowLayout(390, 286, { a: 105, b: 105, 'was-open': 105 });
+    },
   };
 }
 
@@ -1260,6 +1272,45 @@ test('0101g T-12: a strip that gets wider moves the row without the cashier, and
   // The row's end, 315 - 300.
   expect(scrollTo).toHaveBeenCalledTimes(2);
   expect(scrollTo).toHaveBeenLastCalledWith({ x: 15, animated: true });
+});
+
+test('#1060 S-1: while an order is switched the strip waits, then scrolls once to the picked order', () => {
+  const { scrollTo, stay, empty, first } = laidOutStrip();
+  stay(true);
+  empty(true);
+  first(true);
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  first(false);
+  expect(scrollTo.mock.calls.slice(1)).toEqual([[{ x: 0, animated: true }]]);
+});
+
+test('guard: #1060 S-2: a switch that was refused leaves a strip the cashier had scrolled', () => {
+  fakeClock();
+  const { scrollTo, stay } = laidOutStrip();
+  pass(200);
+  scrollStrip();
+  stay(true);
+  stay(false);
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+});
+
+test('#1060 S-3: a strip the cashier had scrolled goes once to the order picked next', () => {
+  fakeClock();
+  const { scrollTo, stay, empty, first } = laidOutStrip();
+  pass(200);
+  scrollStrip();
+  stay(true);
+  empty(true);
+  first(true);
+  first(false);
+  expect(scrollTo.mock.calls.slice(1)).toEqual([[{ x: 0, animated: true }]]);
+});
+
+test('guard: #1060 S-4: with no switch the empty sale after + scrolls the strip to its end', () => {
+  const { scrollTo, empty } = laidOutStrip();
+  empty();
+  // 315 of tabs less the 222 row.
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 93, animated: true });
 });
 
 // kb-nav-tabs: v2 cart/tabs.tsx steps the open cart with ←/→ struck on a tab (web only), + last.
