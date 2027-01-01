@@ -270,11 +270,12 @@ test('requeueing either waiting address updates its own row and billing switch',
 });
 
 test('concurrent requests survive a failed write and preserve both addresses on an empty order', async () => {
-  await Promise.all([queueReceiptEmail(collection, 'sale', email), queueReceiptEmail(collection, 'sale', second)]);
+  const now = new Date('2027-01-01T12:00:00.000Z');
+  await Promise.all([queueReceiptEmail(collection, 'sale', email, now), queueReceiptEmail(collection, 'sale', second, now)]);
   expect(await collection.find().exec()).toMatchObject([{ id: 'sale', email }, { email: second }]);
   vi.spyOn(collection, 'upsert').mockRejectedValueOnce(new Error('disk'));
-  await Promise.all([expect(queueReceiptEmail(collection, 'other', email)).rejects.toThrow('disk'),
-    expect(queueReceiptEmail(collection, 'other', second)).resolves.toMatchObject({ email: second })]);
+  await Promise.all([expect(queueReceiptEmail(collection, 'other', email, now)).rejects.toThrow('disk'),
+    expect(queueReceiptEmail(collection, 'other', second, now)).resolves.toMatchObject({ email: second })]);
   expect(await collection.find().exec()).toMatchObject([{ id: 'other', email: second }, { id: 'sale', email }, { email: second }]);
 });
 
