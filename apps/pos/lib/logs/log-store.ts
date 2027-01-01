@@ -1,6 +1,7 @@
 import { callbackSink, createLogger, hasActor, outboxLogger, saleLogger, taxLogger, posOrdersLogger, registerSessionsLogger,
   registerFactsLogger, registerCommandsLogger, type LogEntry, type LogLevel, type Logger } from '@tallyui/pos';
-import type { RxCollection, RxDocument, RxJsonSchema } from 'rxdb';
+import { getSingleDocument, type MigrationStrategies, type RxCollection, type RxDatabase, type RxDocument, type RxJsonSchema } from 'rxdb';
+import type { RxMigrationStatusDocument } from 'rxdb/plugins/migration-schema';
 import { connectivityLogger } from '../online/connectivity-logger';
 import { cartLogger } from '../sale/cart-log';
 import { scanLogger } from '../scan/scan-log';
@@ -24,8 +25,22 @@ export const TALLYUI_LOGGERS: Logger[] = [outboxLogger, saleLogger, taxLogger, p
 
 // RxDB appends "--------------------\nParameters:\n" and the full JSON of the write (whole documents, customer
 // details included) to its error messages (rxdb/src/rx-error.ts parametersToString), so logs keep only the text before it.
+// Storage worker errors include the same rows in the params of the requestRemote JSON.
 export const RXDB_PARAMETERS_SEPARATOR = '-'.repeat(20) + '\n';
 export function withoutWriteParameters(text: string): string {
+  const marker = 'could not requestRemote: ';
+  const remote = text.indexOf(marker);
+  if (remote >= 0) {
+    let summary = 'could not requestRemote';
+    try {
+      const { methodName, error } = JSON.parse(text.slice(remote + marker.length));
+      if (typeof methodName === 'string') {
+        summary += ': ' + methodName;
+        if (typeof error?.message === 'string') summary += ': ' + error.message;
+      }
+    } catch { /* An incomplete worker response can still contain whole rows. */ }
+    text = text.slice(0, remote) + summary;
+  }
   const at = text.indexOf(RXDB_PARAMETERS_SEPARATOR);
   return (at >= 0 ? text.slice(0, at) : text).trim();
 }
@@ -65,6 +80,34 @@ export const logRecordSchema: RxJsonSchema<LogRecord> = {
 // Version 1 only adds the optional actor and syncRecord fields, so version 0 rows carry over unchanged.
 // Version 2 only adds the optional count and lastSeen fields.
 export const logRecordMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc };
+
+export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogCollection; emptied?: string }> {
+  // Automatic migration can reject on an earlier run's ERROR before this run finishes.
+  const attempt = async (migrationStrategies: MigrationStrategies) => {
+    const { logs } = await db.addCollections<{ logs: LogCollection }>({
+      logs: { schema: logRecordSchema, migrationStrategies, autoMigrate: false } });
+    const state = logs.getMigrationState();
+    const needed = await state.mustMigrate;
+    await state.startMigration();
+    const data = needed ? (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, state.statusDocId))?.data : undefined;
+    return { logs, data };
+  };
+  const first = await attempt(logRecordMigrationStrategies);
+  if (first.data?.status !== 'ERROR') return { logs: first.logs };
+  // A write that failed once, or a clean-up that failed after every row was copied, can leave ERROR too. (In the SQLite worker a
+  // failed removal of the old list rejects above instead: this start fails and the rows stay.)
+  await first.logs.close();
+  const { logs, data } = await attempt(logRecordMigrationStrategies);
+  if (data?.status !== 'ERROR') return { logs };
+
+  // With two stored versions, remove() tries to delete the same local documents store twice.
+  // Drop the remaining rows through migration so rows already copied survive.
+  await logs.close();
+  const dropRows = Object.fromEntries(Object.keys(logRecordMigrationStrategies).map(version => [version, () => null]));
+  const third = await attempt(dropRows);
+  return { logs: third.logs, emptied: data.error!.message };
+}
+
 let sequence = 0;
 let attachments = 0;
 
