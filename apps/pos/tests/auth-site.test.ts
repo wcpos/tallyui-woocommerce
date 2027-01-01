@@ -176,15 +176,57 @@ function pageFetch(
   first: (init?: RequestInit) => Response | Promise<Response>,
   head: (init?: RequestInit) => Response | Promise<Response> = linkedPage,
   root = () => Response.json({ ...index, home: shop }),
+  rootUrl = shop + indexPath,
 ) {
   return vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
     .mockImplementation(async (input, init) => {
       if (input === page + indexPath && !init?.method) return first(init);
       if (input === `${page}/?_method=HEAD` && init?.method === 'HEAD') return head(init);
-      if (input === shop + indexPath && !init?.method) return root();
+      if (input === rootUrl && !init?.method) return root();
       throw new Error(`Unexpected request to ${input}`);
     });
 }
+
+test('R-1: uses the advertised index.php path for both APIs', async () => {
+  const rootUrl = `${shop}/index.php${indexPath}`;
+  const Link = `<${shop}/index.php/wp-json/>; rel="https://api.w.org/"`;
+  const fetchImpl = pageFetch(html404, () => new Response(null, { headers: { Link } }), undefined, rootUrl);
+  const site = await discoverSite(page, fetchImpl as unknown as typeof fetch);
+  expect(fetchImpl.mock.calls).toStrictEqual([...requests.slice(0, 2), [rootUrl, indexInit]]);
+  expect(site).toMatchObject({
+    home: shop, wpApiUrl: `${shop}/index.php/wp-json`, wcposApiUrl: `${shop}/index.php/wp-json/wcpos/v2`,
+  });
+});
+
+test('R-2: finds a renamed API at the typed store address after a 404 HTML index', async () => {
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === shop + indexPath && !init?.method) return html404();
+    if (input === `${shop}/?_method=HEAD` && init?.method === 'HEAD') {
+      return new Response(null, { headers: { Link: `<${shop}/api/>; rel="https://api.w.org/"` } });
+    }
+    if (input === shop + indexPath.replace('/wp-json/', '/api/') && !init?.method) return Response.json({ ...index, home: shop });
+    throw new Error(`Unexpected request to ${input}`);
+  });
+  expect((await discoverSite(shop, fetchImpl as unknown as typeof fetch)).wpApiUrl).toBe(`${shop}/api`);
+});
+
+test('R-3: upgrades an uppercase HTTP API link without a trailing slash', async () => {
+  const Link = '<HTTP://shop.example/api>; rel="https://api.w.org/"';
+  const rootUrl = shop + indexPath.replace('/wp-json/', '/api/');
+  const fetchImpl = pageFetch(unreachable, () => new Response(null, { headers: { Link } }), undefined, rootUrl);
+  expect((await discoverSite(page, fetchImpl as unknown as typeof fetch)).wpApiUrl).toBe(`${shop}/api`);
+});
+
+test('R-5: keeps the advertised wp-json root (passes on the old code)', async () => {
+  const fetchImpl = pageFetch(html404);
+  expect((await discoverSite(page, fetchImpl as unknown as typeof fetch)).wpApiUrl).toBe(`${shop}/wp-json`);
+});
+
+test('R-6: uses index home when the typed www address answers directly (passes on the old code)', async () => {
+  const fetchImpl = vi.fn(async () => Response.json({ ...index, home: shop }));
+  const site = await discoverSite('https://www.shop.example', fetchImpl as unknown as typeof fetch);
+  expect(site.wpApiUrl).toBe(`${shop}/wp-json`);
+});
 
 test('finds the store from a page when the browser rejects the first index request', async () => {
   const fetchImpl = pageFetch(unreachable);
@@ -230,6 +272,10 @@ for (const code of ['unreachable', 'not_wordpress']) {
     ['no Link header', () => new Response(null)],
     ['other relations', () => new Response(null, { headers: { Link: `<${shop}/wp-json/>; rel="https://api.w.org/other"` } })],
     ['plain permalinks', () => new Response(null, { headers: { Link: `<${shop}/?rest_route=/>; rel="https://api.w.org/"` } })],
+    ['R-4: index.php with a query', () => new Response(null, { headers: { Link: `<${shop}/index.php?rest_route=/>; rel="https://api.w.org/"` } })],
+    ['R-4: a bare host', () => new Response(null, { headers: { Link: `<${shop}/>; rel="https://api.w.org/"` } })],
+    ['R-4: a relative path', () => new Response(null, { headers: { Link: '</api/>; rel="https://api.w.org/"' } })],
+    ['R-4: a fragment', () => new Response(null, { headers: { Link: `<${shop}/api/#x>; rel="https://api.w.org/"` } })],
     ['the same address', () => new Response(null, { headers: { Link: `<${page}/wp-json/>; rel="https://api.w.org/"` } })],
     ['a rejected page request', unreachable],
   ] as const)(`keeps ${code} for %s`, async (_label, head) => {
