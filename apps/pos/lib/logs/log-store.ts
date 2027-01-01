@@ -1,6 +1,7 @@
 import { callbackSink, createLogger, hasActor, outboxLogger, saleLogger, taxLogger, posOrdersLogger, registerSessionsLogger,
   registerFactsLogger, registerCommandsLogger, type LogEntry, type LogLevel, type Logger } from '@tallyui/pos';
-import type { RxCollection, RxDocument, RxJsonSchema } from 'rxdb';
+import type { RxCollection, RxDatabase, RxDocument, RxJsonSchema } from 'rxdb';
+import type { RxMigrationStatus } from 'rxdb/plugins/migration-schema';
 import { connectivityLogger } from '../online/connectivity-logger';
 import { cartLogger } from '../sale/cart-log';
 import { scanLogger } from '../scan/scan-log';
@@ -65,6 +66,26 @@ export const logRecordSchema: RxJsonSchema<LogRecord> = {
 // Version 1 only adds the optional actor and syncRecord fields, so version 0 rows carry over unchanged.
 // Version 2 only adds the optional count and lastSeen fields.
 export const logRecordMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc };
+
+export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogCollection; emptied?: string }> {
+  // Automatic migration can reject on an earlier run's ERROR before this run finishes.
+  const config = { logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies, autoMigrate: false } };
+  const { logs } = await db.addCollections<{ logs: LogCollection }>(config);
+  const state = logs.getMigrationState();
+  const needed = await state.mustMigrate;
+  let status: RxMigrationStatus | undefined;
+  const subscription = state.$.subscribe(value => { status = value; });
+  try { await state.startMigration(); }
+  finally { subscription.unsubscribe(); }
+  if (!needed || status?.status !== 'ERROR') return { logs };
+
+  // Only diagnostic rows can be discarded after a failed upgrade.
+  await logs.remove();
+  const empty = await db.addCollections<{ logs: LogCollection }>(config);
+  await empty.logs.getMigrationState().startMigration();
+  return { logs: empty.logs, emptied: status.error!.message };
+}
+
 let sequence = 0;
 let attachments = 0;
 

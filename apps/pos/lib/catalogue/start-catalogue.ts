@@ -22,7 +22,7 @@ import { fetchCashierCapabilities, fetchPluginRights, type CashierCapabilities }
 import { watchPermissions, type PermissionsRefresh } from '../auth/permissions-refresh';
 import { parkedCartSchema, parkedCartMigrationStrategies, type ParkedCartCollection } from '../sale/parked-carts';
 import { receiptEmailSchema, receiptEmailMigrationStrategies, type ReceiptEmailCollection } from '../receipts/receipt-emails';
-import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, type LogCollection } from '../logs/log-store';
+import { attachLogStore, openLogCollection, syncLogger, type LogCollection } from '../logs/log-store';
 import { logPulledBatches } from '../logs/pull-log';
 import { watchClock } from '../online/clock-skew';
 import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
@@ -156,17 +156,17 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   options.onProgress?.(75);
   // House rule: local-only collections, never replicated.
   const {
-    parked_carts: parkedCarts, receipt_emails: receiptEmails, logs, sync_cadence: syncCadence, request_metrics,
+    parked_carts: parkedCarts, receipt_emails: receiptEmails, sync_cadence: syncCadence, request_metrics,
   } = await db.addCollections<{
-    parked_carts: ParkedCartCollection; receipt_emails: ReceiptEmailCollection; logs: LogCollection;
+    parked_carts: ParkedCartCollection; receipt_emails: ReceiptEmailCollection;
     sync_cadence: SyncCadenceCollection; request_metrics: RequestMetricsCollection;
   }>({
     parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     receipt_emails: { schema: receiptEmailSchema, migrationStrategies: receiptEmailMigrationStrategies },
-    logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies },
     [SYNC_CADENCE_COLLECTION]: syncCadenceCollection(),
     [REQUEST_METRICS_COLLECTION]: requestMetricsCollection(),
   });
+  const { logs, emptied } = await openLogCollection(db);
   // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
   const noProducts = !await db.products.findOne().exec();
   const metricsStore = persistRequestMetrics(requestMetrics, request_metrics);
@@ -176,6 +176,7 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   const scannerProfiles = await addScannerProfileCollection(db);
   options.onProgress?.(90);
   const logStore = attachLogStore(logs);
+  if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded and was emptied', { error: emptied });
   // RxDB fixes the page size at start, so a change on the Performance page applies from the next start.
   const { pullBatchSize } = cadenceProfile;
   const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };

@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { addRxPlugin, createRxDatabase, type RxDatabase, type RxJsonSchema } from 'rxdb';
-import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
+import { RxDBMigrationSchemaPlugin, RxMigrationState } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { outboxLogger, taxLogger } from '@tallyui/pos';
-import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, toLogRecord, withoutWriteParameters,
+import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, openLogCollection, toLogRecord, withoutWriteParameters,
   type LogCollection, type LogRecord } from '../lib/logs/log-store';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
 import { memoryStorage } from './memory-storage';
@@ -320,6 +320,91 @@ test('a repeat keeps its original place under the cap, then starts fresh after e
   await store.flush();
   expect((await collection.find({ sort: [{ id: 'asc' }] }).exec()).map(row => [row.message, row.count]))
     .toEqual([['C', undefined], ['A', undefined]]);
+});
+
+describe('openLogCollection', () => {
+  const rows: LogRecord[] = [
+    { id: 'a', timestamp: 1, level: 'info', scope: 'sync', message: 'First' },
+    { id: 'b', timestamp: 2, level: 'warn', scope: 'tax', message: 'Second' },
+  ];
+  const fresh: LogRecord = { id: 'new', timestamp: 3, level: 'info', scope: 'sync', message: 'New' };
+  const upgrade = logRecordMigrationStrategies[2];
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: '', multiInstance: false, storage };
+  let database: RxDatabase;
+
+  beforeEach(async () => {
+    options.name = `logs_open_${crypto.randomUUID()}`;
+    database = await createRxDatabase(options);
+  });
+  afterEach(async () => {
+    logRecordMigrationStrategies[2] = upgrade;
+    await database.close();
+  });
+
+  test('L-4: a new log accepts writes', async () => {
+    const { logs, emptied } = await openLogCollection(database);
+    expect(emptied).toBeUndefined();
+    await logs.insert(fresh);
+    expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+  });
+
+  describe('with version 1 logs', () => {
+    beforeEach(async () => {
+      const { count, lastSeen, ...properties } = logRecordSchema.properties;
+      const { logs } = await database.addCollections({ logs: { schema: { ...logRecordSchema, version: 1, properties },
+        migrationStrategies: { 1: (doc: any) => doc } } });
+      for (const row of rows) await logs.insert(row);
+      await database.close();
+      database = await createRxDatabase(options);
+    });
+
+    test('L-1: upgrades both rows', async () => {
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+
+    test('L-2: a failed upgrade empties the log and only new rows survive reopening', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBe('Bad log row');
+      expect(await logs.find().exec()).toEqual([]);
+      await logs.insert(fresh);
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const reopened = await openLogCollection(database);
+      expect(reopened.emptied).toBeUndefined();
+      expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([fresh]);
+    });
+
+    test('L-3: an earlier ERROR does not empty a working upgrade or block writes', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      await expect(database.addCollections({
+        logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies },
+      })).rejects.toMatchObject({ code: 'DM4' });
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      await logs.insert(fresh);
+      expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+    });
+
+    test('L-5: a rejected startMigration leaves the stored rows intact', async () => {
+      const error = new Error('Cannot start');
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration').mockRejectedValueOnce(error);
+      try { await expect(openLogCollection(database)).rejects.toBe(error); }
+      finally { start.mockRestore(); }
+      await database.close();
+      database = await createRxDatabase(options);
+      const { logs } = await openLogCollection(database);
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+  });
 });
 
 test('a version 1 row opens unchanged in version 2', async () => {
