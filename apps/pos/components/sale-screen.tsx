@@ -291,7 +291,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const { parked, park, resume, resumeCart, hold, currentOpenedAt } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
-    registerClosed: !!register?.enabled && !register.loading && register.session === null,
+    registerClosed: !!register?.enabled && !register.loading && !register.saleSession,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
   const { catalogue } = useCatalogue();

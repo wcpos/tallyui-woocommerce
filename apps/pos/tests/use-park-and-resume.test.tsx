@@ -985,6 +985,41 @@ test('#1057: a register that closes parks the unpaid sale, and nothing is said',
   expect([lines(), said()]).toEqual([[], []]);
 });
 
+test('#1057 D-1: the automatic park leaves the till\'s message alone', async () => {
+  const till = { registerClosed: false };
+  const { rerender, openLine, lines, say } = await setup([], { till });
+  openLine();
+  act(() => { sayAtTill('Open the register to take payment.'); });
+  till.registerClosed = true;
+  rerender();
+  await waitFor(async () => expect(await stored()).toHaveLength(1));
+  await waitFor(() => expect(lines()).toEqual([]));
+  await settle();
+  expect([say.mock.calls, said()]).toEqual([[], ['Open the register to take payment.']]);
+});
+
+test('#1057 D-3: a sale refused at one close is tried again at the next', async () => {
+  const till = { registerClosed: true };
+  const { result, rerender, openLine, lines, say } = await setup([], { till });
+  const insert = vi.spyOn(collection, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  openLine();
+  const { order } = result.current.sale;
+  await waitFor(() => expect(say.mock.calls).toEqual([['disk full']]));
+  rerender();
+  await settle();
+  expect([insert.mock.calls.length, await stored()]).toEqual([1, []]);
+  till.registerClosed = false;
+  rerender();
+  await settle();
+  expect(result.current.sale.order).toBe(order);
+  till.registerClosed = true;
+  rerender();
+  await waitFor(() => expect(lines()).toEqual([]));
+  await settle();
+  expect(await stored()).toMatchObject([{ totalMinor: 300 }]);
+  expect([insert.mock.calls.length, say.mock.calls]).toEqual([2, [['disk full']]]);
+});
+
 test('#1057 C-4: counting, loading or an open register park nothing', async () => {
   const { rerender, openLine, lines, say } = await setup([], { till: { registerClosed: false } });
   openLine();

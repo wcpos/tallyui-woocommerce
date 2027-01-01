@@ -74,7 +74,7 @@ export interface ParkAndResumeContext {
   storeWait: 'opening' | 'stuck' | undefined;
   /** props.status === 'ready': the catalogue has synced. */
   catalogueReady: boolean;
-  /** Register sessions are on and the register has none: an unpaid sale left in the cart is parked. */
+  /** Register sessions are on and none can take a sale, also after an interrupted close: an unpaid sale left in the cart is parked. */
   registerClosed: boolean;
   say(message: string | undefined): void;
 }
@@ -183,7 +183,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     return alone && open.customer?.taxIdSource === 'sale' ? ADDRESS_AND_TAX_IDS : alone;
   };
 
-  async function park() {
+  /** `quiet`: nobody pressed +, so what the till is saying stays. */
+  async function park(quiet = false) {
     if (paying.current) return PAYING;
     try {
       if (clearFinished()) return null;
@@ -200,7 +201,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         if (!copy) return CHANGED;
         if (!await leave(open, copy, context.store)) return NOT_LEFT;
       }
-      context.say(cleared);
+      if (!quiet) context.say(cleared);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -350,6 +351,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // The library keeps an unpaid open sale only while the register has a session (#1057). Not an event: a held or voided sale
   // can also come back to a register that is closed already.
   useEffect(() => {
+    // The next close tries the same order again.
+    if (!context.registerClosed) triedClosed.current = undefined;
     if (!context.registerClosed || sale.stage.kind !== 'cart' || !sale.order.lineItems.length || sale.order.payments.length
       || hasPaymentInProgress(sale) || sale.finishedElsewhere || sale.switching || context.cartRestore.restoring
       || triedClosed.current === sale.order) return;
@@ -358,7 +361,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       return;
     }
     triedClosed.current = sale.order;
-    void alone(park).then(failure => { if (failure !== null && failure !== CHANGED) latest.current.say(failure); });
+    void alone(() => park(true)).then(failure => { if (failure !== null && failure !== CHANGED) latest.current.say(failure); });
   });
 
   async function discard(id: string) {

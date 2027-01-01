@@ -509,6 +509,33 @@ test('#1057 C-1: a sale left open when the register closes waits in the strip af
   await draftSaved();
   await waitFor(async () => expect(await copies()).toBe(0));
   expect(parkedTabs()).toHaveLength(0);
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect([await copies(), (await drafts()).map(draft => !!draft.live), parkedTabs().length]).toEqual([0, [true], 0]);
+});
+
+test('#1057 D-4: a close that was interrupted keeps the sale too', async () => {
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  const { id } = register.session!;
+  await act(async () => { await register.actions.startCounting(); });
+  await waitFor(() => expect(register.session?.status).toBe('counting'));
+  vi.spyOn(orders().database.collections.closures, 'insert').mockRejectedValue(new Error('disk full'));
+  await act(async () => { await expect(register.actions.closeSession({ counted: { cash: 10000 } })).rejects.toThrow('disk full'); });
+  await waitFor(() => expect([register.session?.id, register.session?.status, register.saleSession]).toEqual([id, 'closed', undefined]));
+  await waitFor(async () => expect(await parkedLines()).toEqual(TEN_PARKED));
+  // The copy of a sale the till could not leave is taken back: the one that stands says the cart is empty.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect(await parkedLines()).toEqual(TEN_PARKED);
+  await page.close();
+  render(till({}));
+  // The card to finish the close stands over the strip.
+  fireEvent.click(await screen.findByTestId('register-column-finish-close-button'));
+  await waitFor(() => expect(register.session).toBeNull());
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect(await parkedLines()).toEqual(TEN_PARKED);
 });
 
 test('#1057 C-2: without a reload the sale is in the strip once the register opens again', async () => {
