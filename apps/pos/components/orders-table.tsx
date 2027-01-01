@@ -110,6 +110,9 @@ function TipIcon({ icon: Icon, label, tip = label }: { icon: typeof HelpIcon; la
   </Tooltip>;
 }
 
+/** Whether a customer note shows something: spaces and invisible characters alone are none. */
+const noteShows = (note: string | undefined): note is string => !!note && /[^\s\p{Cc}\p{Cf}]/u.test(note);
+
 /** The wide table's cell taps: the filters (v2 setFilter through the table's actions) and the order's receipt. */
 type CellTaps = { onReceipt?(row: OrderTableRow): void; onFilterStatus?(status: string): void; onFilterCustomer?(id: string, name: string): void; onFilterCashier?(id: string, name: string): void };
 
@@ -142,9 +145,9 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
     case 'shipping': return <TableCell key={id} style={style} testID={`${rowId}-${id}`} className={`${CELL} ${FLEX[id]}`}>
       {cells[id]?.map((line, i) => <Text key={i}>{line}</Text>)}
     </TableCell>;
-    // v2's cells/note.tsx, only for a note that shows something: spaces and invisible characters alone are none.
+    // v2's cells/note.tsx, only for a note that shows something.
     case 'customer_note': return <TableCell key={id} testID={`${rowId}-note`} className={`${CELL} ${FLEX[id]} ${ALIGN[id]}`}>
-      {cells.note && /[^\s\p{Cc}\p{Cf}]/u.test(cells.note) ? <TipIcon icon={NoteIcon} label={`Customer note: ${cells.note}`} tip={cells.note} /> : null}
+      {noteShows(cells.note) ? <TipIcon icon={NoteIcon} label={`Customer note: ${cells.note}`} tip={cells.note} /> : null}
     </TableCell>;
     case 'date_created_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date`} className={`${CELL} ${FLEX[id]}`}><Text>{cells.date}</Text></TableCell>;
     case 'date_modified_gmt': return <TableCell key={id} style={style} testID={`${rowId}-date-modified`} className={CELL}><Text>{cells.dateModified}</Text></TableCell>;
@@ -186,20 +189,26 @@ function orderCell(id: OrdersColumnId, cells: ReturnType<typeof orderRowCells>, 
 // v2 orders/row.tsx:15-65 and index.tsx:241-242: the phone row ignores `visible` (the column choice)
 // because v2's phone row is fixed. TallyUI has no ListRow, so this row carries v2 ListRow's classes
 // (list-row/index.tsx:52-63).
-function OrderPhoneRow({ item, cells, prefix, onOpen }: {
-  item: OrderTableRow; cells: OrderRowCells; prefix: 'history' | 'order'; onOpen(row: OrderTableRow): void;
+function OrderPhoneRow({ item, cells, prefix, phone, onOpen }: {
+  item: OrderTableRow; cells: OrderRowCells; prefix: 'history' | 'order'; phone: boolean; onOpen(row: OrderTableRow): void;
 }) {
   const rowId = `${prefix}-${item.order.id}`;
+  // v2 orders/row.tsx:56: a phone shows the day alone, a touch tablet the day and the time.
+  const date = phone ? cells.day : cells.date;
   return <Pressable accessibilityRole="button" testID={`${prefix}-row-${item.order.id}`} onPress={() => onOpen(item)}
     className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2 active:bg-accent web:hover:bg-accent">
     <View className="min-w-0 flex-1 gap-1">
       <View className="flex-row items-center gap-1">
         <Text testID={`${rowId}-number`}>#{cells.number}</Text>
         <Text testID={`${rowId}-customer`} numberOfLines={1} className="min-w-0 shrink">· {cells.customer}</Text>
+        {/* v2 orders/row.tsx:49. No TipIcon: its tooltip trigger would take the row's press. */}
+        {noteShows(cells.note) ? <View testID={`${rowId}-note`} role="img" accessibilityLabel={`Customer note: ${cells.note}`} className="shrink-0">
+          <NoteIcon size={16} className="text-muted-foreground" />
+        </View> : null}
       </View>
       <View className="flex-row items-center gap-1">
         <View testID={`${rowId}-status`}><OrderStatus cells={cells} /></View>
-        {cells.day ? <Text testID={`${rowId}-date`} numberOfLines={1} className="min-w-0 shrink text-sm text-muted-foreground">· {cells.day}</Text> : null}
+        {date ? <Text testID={`${rowId}-date`} numberOfLines={1} className="min-w-0 shrink text-sm text-muted-foreground">· {date}</Text> : null}
         {cells.payment ? <Text testID={`${rowId}-payment`} numberOfLines={1} className="min-w-0 shrink text-sm text-muted-foreground">· {cells.payment}</Text> : null}
       </View>
     </View>
@@ -326,7 +335,7 @@ export function OrdersTable({ local, store, last = [], sort = DEFAULT_ORDERS_SOR
             {items.map(item => item.type === 'day' ? dayHeadingView(item) : (
               <KeyboardRow key={item.id} index={ids.indexOf(item.id)} keyboard={keyboard} testID={`${item.kind === 'store' ? 'history' : 'order'}-keyrow-${item.order.id}`}>
               <OrderPhoneRow item={item} cells={orderRowCells(item, today, storeMoney, zone)}
-                prefix={item.kind === 'store' ? 'history' : 'order'} onOpen={onOpen} />
+                prefix={item.kind === 'store' ? 'history' : 'order'} phone={width < NARROW_WIDTH} onOpen={onOpen} />
               </KeyboardRow>
             ))}
           </View> : (

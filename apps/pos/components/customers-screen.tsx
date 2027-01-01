@@ -259,18 +259,21 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   ) : (
       // A phone row is v2's ListRow (list-row/index.tsx:31,54-65): min-h-14 px-3 py-2, a min-w-0 body, a one-line regular-weight name over a text-sm email.
       <CustomersList list={list} onEndReached={loadMore}>
-        {touchRows ? shown.map(c => (
-          <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
+        {touchRows ? shown.map(c => {
+          // v2 customers/row.tsx:48: the city and the country code, without a part that is empty.
+          const place = [c.billing?.city, c.billing?.country].map(part => part?.trim()).filter(Boolean).join(', ');
+          return <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
             disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
             <Avatar size="lg" fallback={customerInitials(c)} />
             <View className="min-w-0 flex-1">
               <Text numberOfLines={1} className="text-foreground">{c.name}</Text>
               {c.email ? <Text testID={`customer-email-${c.email}`} numberOfLines={1} className="text-sm text-muted-foreground">{c.email}</Text> : null}
             </View>
+            {place ? <Text testID={`customers-row-place-${c.id}`} numberOfLines={1} className="max-w-[33%] text-sm text-muted-foreground">{place}</Text> : null}
             {/* v2 customers/row.tsx:27-35,50: the row opens the customer and ends in chevronRight. */}
             <ChevronRightIcon testID={`customers-row-chevron-${c.id}`} size={16} className="text-muted-foreground" />
-          </Pressable>
-        )) : <Table className={resize.className}>
+          </Pressable>;
+        }) : <Table className={resize.className}>
           {header}
           <TableBody>
             {shown.map(c => <TableRow key={c.id} testID={`customers-row-${c.id}`}>
