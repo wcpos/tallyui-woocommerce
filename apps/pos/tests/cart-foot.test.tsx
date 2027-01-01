@@ -159,7 +159,7 @@ test('(b) Checkout opens the tender on Cash, and picking Card there takes a card
   expect(await sentPayments(send)).toEqual([expect.objectContaining({ method: 'external', amountMinor: 300 })]);
 }, 20_000);
 
-test('(c) with the register on and no session open, Checkout asks to open the register and stays on the cart', async () => {
+test('(c) with the register on and no session open, Checkout asks to open the register and the sale waits in the strip (#1057)', async () => {
   const app = await renderTill(false);
   // The gate refuses an add to a closed till, so the line goes in while sessions are off.
   fireEvent.click(screen.getByText('Espresso'));
@@ -167,8 +167,8 @@ test('(c) with the register on and no session open, Checkout asks to open the re
   expect(app.register.enabled).toBe(true);
   fireEvent.click(checkoutButton());
   expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
-  expect(checkoutButton()).not.toBeNull();
-  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(() => expect(parkedTabs().map(tab => tab.textContent)).toEqual([expect.stringContaining('$3.00')]));
+  expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
   expect(app.send).not.toHaveBeenCalled();
 }, 20_000);

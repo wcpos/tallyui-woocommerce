@@ -18,6 +18,7 @@ import { dismissToast } from '../lib/toast/toast';
 import { sessionsOff } from './cart-head-helpers';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import { parkedTabs } from './open-orders-helpers';
 import { takeCash, takeLeg } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 
@@ -94,7 +95,7 @@ test('sessions saved off: cash completes, stores and sends without a sessionId',
   expect(app.send.mock.calls[0][0][0].payload).not.toHaveProperty('sessionId');
 }, 20_000);
 
-test('sessions on: Cash refuses without an open session and stays in the cart', async () => {
+test('sessions on: Cash refuses without an open session and the sale waits in the strip (#1057)', async () => {
   const app = await setup();
   expect(app.register.setting).toBe(true);
   expect(app.register.enabled).toBe(true);
@@ -105,8 +106,8 @@ test('sessions on: Cash refuses without an open session and stays in the cart', 
   expect(app.register.enabled).toBe(true);
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(within(await screen.findByTestId('warning-toast')).getByText('Open the register to take payment.')).not.toBeNull();
-  expect(screen.getByTestId('cart-checkout')).not.toBeNull();
-  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(() => expect(parkedTabs().map(tab => tab.textContent)).toEqual([expect.stringContaining('$3.00')]));
+  expect(screen.queryByLabelText('Edit quantity of Espresso')).toBeNull();
   expect(screen.queryByTestId('checkout-keypad')).toBeNull();
   expect(await app.orders.find().exec()).toEqual([]);
   expect(app.send).not.toHaveBeenCalled();

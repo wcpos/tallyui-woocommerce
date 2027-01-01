@@ -8,11 +8,13 @@ export const LOCKED_COPY = { closed: 'Price check only until the register is ope
   unbound: 'This device has no register yet. Choose a register to sell.' } as const;
 
 /** v2 use-action-context.ts:86-98, from the rendered session: sessions on with no register bound (`unbound`) locks, as checkout could never complete the
- *  sale; sessions off never lock, nor any status but counting. */
+ *  sale; sessions off never lock. v2 locks on no session and on counting alone; here every status but open locks, as this till parks an unpaid cart
+ *  when no session can take it. */
 export function tillLock(register: { enabled: boolean; unbound?: boolean; session: { status: string } | null } | null | undefined): TillLock {
   if (register?.unbound) return 'unbound';
   if (!register?.enabled) return null;
-  return register.session === null ? 'closed' : register.session.status === 'counting' ? 'counting' : null;
+  const status = register.session?.status;
+  return status === 'open' ? null : status === 'counting' ? 'counting' : 'closed';
 }
 
 /** v2 use-add-product.ts:28-45: one info toast per refusal, its id shared so repeated taps update it in place. */

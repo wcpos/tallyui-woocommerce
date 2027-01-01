@@ -26,6 +26,7 @@ import { openAddMenuItem, openRegisterPanel, sessionsOff } from './cart-head-hel
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { memoryStorage } from './memory-storage';
+import { parkedTabs } from './open-orders-helpers';
 import { takeCash } from './tender-helpers';
 
 // The library's own binding writes and reads, wrapped so N7, R5, R8, S5, U1, U2 and N-8 can make one fail, and S8 and S9 can hold one.
@@ -1310,7 +1311,7 @@ test('134 table 2 and 3: an open session holds the till at its register, and so 
   expect(await runningBinding(app)).toEqual(FRONT);
 }, 20_000);
 
-test('134 table 4: a sale in the cart with no session holds the till', async () => {
+test('134 table 4: a sale in the cart with no session waits in the strip, so it does not hold the till (#1057)', async () => {
   await bindTo(FRONT);
   sessionsOff();
   const app = start(lists(...THREE));
@@ -1319,7 +1320,15 @@ test('134 table 4: a sale in the cart with no session holds the till', async () 
   act(() => app.register.setSetting(true));
   await screen.findByTestId('open-register-card');
   expect(app.register.session).toBeNull();
-  await expectHeld('Finish or park the current sale before switching registers.');
+  await openSheet();
+  await waitFor(() => expect(switchState()).toEqual({ off: false, text: undefined }));
+  fireEvent.click(screen.getByTestId('user-sheet-close'));
+  // The opening card stands over the strip: with sessions off it is seen again.
+  act(() => app.register.setSetting(false));
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  expect(espressoInCart()).toBeNull();
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await waitFor(() => expect(espressoInCart()).toBe('1'));
 });
 
 test('134 table 5 and 6: with a session open its register comes before the sale; while paying the sheet gives its own reason only', async () => {
