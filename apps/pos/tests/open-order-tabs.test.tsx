@@ -23,7 +23,7 @@ import { dismissToast } from '../lib/toast/toast';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, openWithoutProducts } from '../lib/sale/typed-address';
-import { openAddMenuItem } from './cart-head-helpers';
+import { applyOrderDiscount, openAddMenuItem } from './cart-head-helpers';
 import { classesOf } from './classes-of';
 
 addRxPlugin(RxDBMigrationSchemaPlugin);
@@ -647,9 +647,7 @@ async function parkedTill() {
 function leaveDiscount() {
   addTile(80);
   openAddMenuItem('discount');
-  const form = within(screen.getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   expect(checkout()).toBe('Checkout $9.90');
   removeLine('Espresso');
   expectBlankCart();

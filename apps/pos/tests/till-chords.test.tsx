@@ -11,6 +11,7 @@ import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import { noTaxSettings } from './fixtures/store-settings';
 import { memoryStorage } from './memory-storage';
+import { openAddMenuItem } from './cart-head-helpers';
 
 // WCPOS v2's till chords (hotkeys/bindings.ts:9-16, hotkeys.web.tsx:12-29, commands/commands.ts:12-37,
 // commands/provider.tsx:57-75, pos/cart/add-cart-items-menu.tsx:41). By desk ruling (19 Nov 2026) they fire in text
@@ -200,10 +201,29 @@ test('alt+d opens Add Discount on the quick side; a second alt+d while it is ope
   const dialog = within(screen.getByTestId('add-discount-dialog'));
   // No coupons offered in this fixture, so the dialog is the quick discount form alone.
   expect(dialog.queryByTestId('add-discount-kind')).toBeNull();
-  expect(dialog.getByRole('group', { name: 'Order discount' })).not.toBeNull();
+  expect(dialog.getByTestId('discount-form')).not.toBeNull();
   expect(await press('d')).toBe(false);
   expect(screen.getAllByTestId('add-discount-dialog')).toHaveLength(1);
 }, 20_000);
+
+test('P-4: only Alt+D focuses the discount amount', async () => {
+  till();
+  add('Espresso');
+  await press('d');
+  expect(document.activeElement).toBe(screen.getByTestId('discount-amount-input'));
+  fireEvent.click(screen.getByTestId('add-discount-dialog-x'));
+  openAddMenuItem('discount');
+  expect(document.activeElement).not.toBe(screen.getByTestId('discount-amount-input'));
+});
+
+test('P-5: Alt+D does nothing in Add Fee', async () => {
+  till({ capabilities: { orderCreate: 5 } });
+  add('Espresso');
+  openAddMenuItem('fee');
+  expect(await press('d')).toBe(false);
+  expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
+  expect(screen.getByTestId('add-fee-dialog')).not.toBeNull();
+});
 
 test('alt+d on a blank cart does nothing', async () => {
   till();
