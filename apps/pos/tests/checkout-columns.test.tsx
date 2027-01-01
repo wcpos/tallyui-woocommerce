@@ -9,7 +9,7 @@ import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
-import { SaleScreen } from '../components/sale-screen';
+import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
@@ -56,7 +56,11 @@ function OrderStoreReady() {
 }
 
 /** Two Espresso ($6.00) and a Cold Brew ($4.00), then Checkout. */
-async function checkout({ multi = true, width = 1024, position = 'left', offline = false, problem = false, loading = false } = {}) {
+async function checkout({ multi = true, width = 1024, position = 'left', offline = false, problem = false, loading = false,
+  storeSettings = noTaxSettings, storeTax }: {
+  multi?: boolean; width?: number; position?: string; offline?: boolean; problem?: boolean; loading?: boolean;
+  storeSettings?: SaleScreenProps['storeSettings']; storeTax?: SaleScreenProps['storeTax'];
+} = {}) {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
   localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ browseBy: 'all', position }));
   const send = vi.fn<CommandTransport<OrderCreateEnvelope>['send']>(async batch => ({ kind: 'results',
@@ -66,7 +70,7 @@ async function checkout({ multi = true, width = 1024, position = 'left', offline
       <SessionProvider>
         <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
           <OrderStoreReady />
-          <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+          <SaleScreen storeSettings={storeSettings} storeTax={storeTax} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
             storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} multiplePayments={multi} />
           <PortalHost />
         </OutboxProvider>
@@ -245,10 +249,25 @@ test('9. a leg taken offline shows the offline line under the tender', async () 
   expect(follows(screen.getByTestId('tender-pane'), line)).toBe(true);
 }, 20_000);
 
+test.each([
+  { storeTax: undefined, label: 'CA Tax' },
+  { storeTax: { taxTotalDisplay: 'single' as const }, label: 'Total Tax' },
+])('D-1 checkout shows $label on top of the subtotal', async ({ storeTax, label }) => {
+  await checkout({ storeTax, storeSettings: {
+    ...noTaxSettings, taxRatesPpm: { default: 100000 },
+    taxRates: { standard: [{ id: 1, code: 'US-CA-CA TAX-1', label: 'CA Tax', rate: '10.0000',
+      priority: 1, compound: false, shipping: true }] },
+  } });
+  const block = within(cart().getByTestId('checkout-order-totals'));
+  expect(block.getAllByTestId(/^cart-total-tax-/).map(row => row.textContent)).toEqual([`${label}Excluding tax$1.00`]);
+  expect(cart().getByTestId('checkout-order-total').textContent).toBe('$11.00');
+}, 20_000);
+
 test('10. at 390 the tender has the app ledger under it, as before', async () => {
   await checkout({ width: 390 });
   const scroll = within(screen.getByTestId('checkout-scroll'));
   expect(follows(scroll.getByTestId('tender-pane'), scroll.getByTestId('checkout-ledger-pane'))).toBe(true);
   expect(screen.queryByTestId('checkout-order-lines')).toBeNull();
+  expect(screen.queryByTestId('checkout-order-totals')).toBeNull(); // D-2
   expect(screen.queryByTestId('checkout-offline-legs')).toBeNull();
 }, 20_000);
