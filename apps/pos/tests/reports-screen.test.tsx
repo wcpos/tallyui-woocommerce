@@ -2034,6 +2034,28 @@ const refundToday = (orderId: string, amountMinor = 500) => ({
   id: `r-${orderId}`, orderId, amountMinor, currency: stores[0].currency, refundedAt: new Date().toISOString(), reason: 'Broken',
 });
 
+test('S-1 a dated refund counts its same-day sale once in both status modes', async () => {
+  const orders = [
+    storeOrder({ id: '900', createdVia: 'woocommerce-pos', totalMinor: 1000, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 1000 }] }),
+    storeOrder({ id: '901', createdVia: 'woocommerce-pos', status: 'refunded', totalMinor: 500,
+      payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 500 }] }),
+  ];
+  const connector = storeConnector(async () => ({ orders, hasMore: false, total: 2 }),
+    async () => ({ refunds: [refundToday('901', 500)], orphans: [], hasMore: false }));
+  connector.getOrders = async () => [orders[1]];
+  await setup({ connector });
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$5.00'));
+  expect(text('hero-total')).toBe('$15.00');
+  expect(text('hero-orders')).toBe('2');
+  expect(text('card-refunds-orders')).toBe('1 of 2');
+  await choose('status', 'all');
+  expect(text('hero-chip-status')).toBe('Every status');
+  expect(text('hero-total')).toBe('$15.00');
+  expect(text('hero-orders')).toBe('2');
+  expect(text('card-refunds-figure')).toBe('$5.00');
+  expect(text('card-refunds-orders')).toBe('1 of 2');
+}, 20_000);
+
 test('V-1 Store counts a refund today of an earlier POS sale and excludes a web refund', async () => {
   const at = new Date();
   const [y, m, d] = [at.getFullYear(), at.getMonth(), at.getDate()];
