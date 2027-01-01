@@ -81,7 +81,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
-  const customers = useCustomerOptions(customerPages);
+  const customers = useCustomerOptions(customerPages, value.customerId);
   // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
   const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
   // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
@@ -125,6 +125,11 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [failed, setFailed] = useState(false);
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; config: ReceiptConfig; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
+  const barShown = outbox.enabled && !!history && fields.length > 0 && !opened && !viewing;
+  useEffect(() => {
+    // The bar comes back with an empty search box, so the options go back to the default list.
+    if (!barShown) customers.reset();
+  }, [barShown]);
   const listed = viewing && orders.find(order => order.id === viewing.id);
   if (viewing && listed && viewing !== listed) {
     const latest = laterCopy(viewing, listed);
@@ -304,7 +309,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
         <AreaDisplayOptions area="orders" columns={ORDERS_COLUMNS} settings={columns} onChange={setColumns} />
       </AreaToolbar>
       {outbox.enabled && !opened && !viewing && <RefusedOrdersNotice className={`pb-3 ${gutter}`} orders={outbox.orders} onOpen={open} onReview={onReview} />}
-      {outbox.enabled && history && fields.length > 0 && !opened && !viewing && <View className={`pb-3 ${gutter}`}>
+      {barShown && <View className={`pb-3 ${gutter}`}>
         <ListErrorBoundary><ScrollView testID="orders-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
           <OrderFilterBar value={value} fields={fields} initial={initial} timezone={timezone} onChange={next => {

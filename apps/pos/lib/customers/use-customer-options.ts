@@ -16,7 +16,7 @@ export function customerOptionPages(source: CustomerSource) {
   };
 }
 
-export function useCustomerOptions(load?: ReturnType<typeof customerOptionPages>) {
+export function useCustomerOptions(load?: ReturnType<typeof customerOptionPages>, chosen?: string) {
   const [rows, setRows] = useState<CustomerOption[]>([]);
   const [kept, keep] = useState<CustomerOption>();
   const pages = useRef<Pages | null>(null);
@@ -57,6 +57,11 @@ export function useCustomerOptions(load?: ReturnType<typeof customerOptionPages>
     const mine = pages.current;
     if (mine?.next === 'ready' || (mine?.next === 'failed' && !mine.read)) void read(mine);
   }
-  const options = kept && !rows.some(o => o.value === kept.value) ? [kept, ...rows] : rows;
-  return { options, search, more, keep };
+  function reset() {
+    if (!pages.current || pages.current.query === '') return;
+    pages.current = { query: '', read: 0, next: 'ready' };
+    setRows([]);
+  }
+  const options = kept && kept.value === chosen && !rows.some(o => o.value === kept.value) ? [kept, ...rows] : rows;
+  return { options, search, more, keep, reset };
 }

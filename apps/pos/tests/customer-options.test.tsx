@@ -87,7 +87,7 @@ test('O-5: a failed second page keeps rows and only Try again requests that page
 
 test('O-6: the kept customer leads until present in the pages, then appears once in page order', async () => {
   const load = vi.fn<Load>().mockResolvedValueOnce(first).mockResolvedValueOnce(last);
-  const { result } = renderHook(() => useCustomerOptions(load));
+  const { result } = renderHook(() => useCustomerOptions(load, grace.value));
   act(() => result.current.keep(grace));
   await act(async () => result.current.more());
   expect(result.current.options).toEqual([grace, ada]);
@@ -140,4 +140,62 @@ test('O-9: one letter returns to the default list and repeating a trimmed query 
   await act(async () => result.current.search(' a '));
   await act(async () => result.current.search(''));
   expect(load.mock.calls).toEqual([['ada', 1], ['', 1]]);
+});
+
+test('O-10: the kept customer is offered only while it is the chosen one', async () => {
+  const load = vi.fn<Load>().mockResolvedValue(first);
+  const { result, rerender } = renderHook(({ chosen }) => useCustomerOptions(load, chosen), {
+    initialProps: { chosen: grace.value as string | undefined },
+  });
+  act(() => result.current.keep(grace));
+  await act(async () => result.current.more());
+  expect(result.current.options).toEqual([grace, ada]);
+  rerender({ chosen: undefined });
+  expect(result.current.options).toEqual([ada]);
+  rerender({ chosen: '0' });
+  expect(result.current.options).toEqual([ada]);
+});
+
+test('O-11: a new search replaces the rows of the search before it', async () => {
+  const load = vi.fn<Load>().mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const { result } = renderHook(() => useCustomerOptions(load));
+  await act(async () => result.current.search('ada'));
+  expect(result.current.options).toEqual([ada]);
+  await act(async () => result.current.search('grace'));
+  expect(result.current.options).toEqual([grace]);
+});
+
+test('O-12: reset forgets a search without asking, and the next read is the default list', async () => {
+  const load = vi.fn<Load>().mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const { result } = renderHook(() => useCustomerOptions(load));
+  await act(async () => result.current.search('ada'));
+  expect(result.current.options).toEqual([ada]);
+  act(() => result.current.reset());
+  expect(result.current.options).toEqual([]);
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(async () => result.current.more());
+  expect(load).toHaveBeenLastCalledWith('', 1);
+  expect(result.current.options).toEqual([grace]);
+});
+
+test('O-13: reset keeps a default list that was read', async () => {
+  const load = vi.fn<Load>().mockResolvedValue(last);
+  const { result } = renderHook(() => useCustomerOptions(load));
+  await act(async () => result.current.more());
+  expect(result.current.options).toEqual([grace]);
+  act(() => result.current.reset());
+  expect(result.current.options).toEqual([grace]);
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(async () => result.current.more());
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('O-14: an answer to a forgotten search is dropped', async () => {
+  let finish!: (page: typeof first) => void;
+  const load = vi.fn<Load>().mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const { result } = renderHook(() => useCustomerOptions(load));
+  act(() => result.current.search('ada'));
+  act(() => result.current.reset());
+  await act(async () => finish(first));
+  expect(result.current.options).toEqual([]);
 });

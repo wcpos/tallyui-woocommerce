@@ -205,6 +205,34 @@ test("F-4: a row's customer chip filters to that customer and names them in the 
   expect(screen.getByTestId('order-filter-customer').textContent).toContain('Ada Lovelace');
 });
 
+test('F-5: after an order was opened and closed the Customer pill lists the default customers again', async () => {
+  await setup();
+  fireEvent.click(screen.getByTestId('order-filter-customer'));
+  fireEvent.change(await screen.findByTestId('order-filter-customer-search'), { target: { value: 'ada' } });
+  await screen.findByTestId('order-filter-customer-7');
+  fireEvent.click(screen.getByTestId('order-filter-customer'));
+  await vi.waitFor(() => expect(screen.queryByTestId('order-filter-customer-search')).toBeNull());
+  fireEvent.click(screen.getByTestId('history-open-901'));
+  await vi.waitFor(() => expect(screen.queryByTestId('order-filter-customer')).toBeNull());
+  fireEvent.click(await screen.findByTestId('order-modal-close'));
+  await openCustomers();
+  expect(await screen.findByTestId('order-filter-customer-8')).not.toBeNull();
+  expect(screen.queryByTestId('order-filter-customer-7')).toBeNull();
+});
+
+test('F-6: Clear all takes the picked customer out of the options', async () => {
+  const { list } = await setup();
+  fireEvent.click(screen.getByTestId('order-filter-customer'));
+  fireEvent.change(await screen.findByTestId('order-filter-customer-search'), { target: { value: 'ada' } });
+  fireEvent.click(await screen.findByTestId('order-filter-customer-7'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, customerId: '7' }));
+  fireEvent.click(screen.getByTestId('orders-filter-clear-all'));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, scope));
+  await openCustomers();
+  expect(await screen.findByTestId('order-filter-customer-8')).not.toBeNull();
+  expect(screen.queryByTestId('order-filter-customer-7')).toBeNull();
+});
+
 test("a guest's customer chip filters to Guest", async () => {
   const { list } = await setup();
   fireEvent.click(screen.getByTestId('history-901-customer-chip'));
