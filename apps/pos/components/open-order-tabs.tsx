@@ -7,6 +7,7 @@ import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { tabWho } from '../lib/sale/tab-who';
 import { holdsSomething } from '../lib/sale/typed-address';
 import { ChevronDownIcon } from './select-chevron';
+import { useReducedMotion } from './slide-over';
 
 // lucide `chevron-up` / `chevron-down`: v2's count cell points the way the list will travel (cart/tabs.tsx).
 const ChevronUpIcon = createSvgIcon('ChevronUpIcon', () => <Path d="m18 15-6-6-6 6" />);
@@ -21,10 +22,19 @@ const HOUR_MS = 3_600_000;
 const NEW_TAB_WIDTH = 112;
 // Every tab stays a touch target however short its label (v2 cart/tab-window.ts TAB_MIN, set on each tab in cart/tabs.tsx).
 export const TAB_MIN = 96;
+// Scroll events closer together than this are one movement of the strip (v2 cart/tabs.tsx SCROLL_IDLE_MS).
+const SCROLL_IDLE_MS = 150;
 
 // v2 cart/tab-window.ts centredOffset: the open tab's centre sits at the row's centre, clamped to the row's two ends.
 function centredOffset(rowWidth: number, contentWidth: number, tabX: number, tabWidth: number): number {
   return Math.max(0, Math.min(tabX + tabWidth / 2 - rowWidth / 2, contentWidth - rowWidth));
+}
+
+// v2 cart/tab-window.ts, a phone: the row starts at the start of the tab before the open one when both fit, else at the
+// open tab's own start; never through a tab, except when the row's end stops it.
+function leadingOffset(rowWidth: number, contentWidth: number, tabX: number, tabWidth: number, previousX: number | undefined): number {
+  const start = previousX !== undefined && tabX + tabWidth - previousX <= rowWidth ? previousX : tabX;
+  return Math.max(0, Math.min(start, contentWidth - rowWidth));
 }
 
 /**
@@ -93,8 +103,15 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
   const [viewportWidth, setViewportWidth] = useState(0);
   const [widths, setWidths] = useState<ReadonlyMap<string, number>>(() => new Map());
   const scrollRef = useRef<ScrollView>(null);
-  // The cashier swiped the strip: leave it where they put it until the selection changes (v2 `dragged`).
+  // The cashier scrolled the strip: leave it where they put it until the selection changes (v2 `dragged`).
   const dragged = useRef(false);
+  // The browser does not say who scrolled: while this timer runs, a scroll event is the strip's own (v2 `programmatic`).
+  // A scroll the cashier starts before it runs out counts as the strip's own to its end (v2 is the same).
+  const programmatic = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const endProgrammatic = () => { clearTimeout(programmatic.current); programmatic.current = undefined; };
+  const trackProgrammatic = () => { clearTimeout(programmatic.current); programmatic.current = setTimeout(endProgrammatic, SCROLL_IDLE_MS); };
+  useEffect(() => () => clearTimeout(programmatic.current), []);
+  const reducedMotion = useReducedMotion();
   // The first scroll is the strip finding its place on mount: it lands; every later one slides (v2 `settled`).
   const settled = useRef(false);
   const clock = useRef(now);
@@ -120,25 +137,31 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
   const openCount = ids.length;
   const selectedId = fresh ? 'new' : current.id;
   // v2 cart/tab-window.ts tabOffsets: a tab's x is the sum of the measured widths before it; an unmeasured one stops the sum.
-  let selected: { x: number; width: number } | undefined;
-  for (let index = 0, x = 0; index < ids.length; index++) {
+  let selected: { x: number; width: number; previousX: number | undefined } | undefined;
+  for (let index = 0, x = 0, previousX: number | undefined; index < ids.length; index++) {
     const width = widths.get(ids[index]);
     if (width === undefined) break;
-    if (ids[index] === selectedId) selected = { x, width };
+    if (ids[index] === selectedId) selected = { x, width, previousX };
+    previousX = x;
     x += width;
   }
-  // v2 cart/tabs.tsx: on the blank cart + sits past the last tab, so the row scrolls to its end; otherwise the open tab is centred.
+  // v2 cart/tabs.tsx: on the blank cart + sits past the last tab, so the row scrolls to its end; otherwise the open tab
+  // is centred, and on a phone the row starts at a tab's start.
   const offset = fresh ? Math.max(0, contentWidth - viewportWidth)
-    : selected && centredOffset(viewportWidth, contentWidth, selected.x, selected.width);
+    : selected && (compact ? leadingOffset(viewportWidth, contentWidth, selected.x, selected.width, selected.previousX)
+      : centredOffset(viewportWidth, contentWidth, selected.x, selected.width));
   const previousSelected = useRef(selectedId);
   // v2 cart/tabs.tsx: the selection and the layout together drive the scroll, on first layout and on every change of selection.
   useEffect(() => {
     if (previousSelected.current !== selectedId) dragged.current = false;
     previousSelected.current = selectedId;
-    if (dragged.current || !overflow || viewportWidth <= 0 || offset === undefined) return;
-    scrollRef.current?.scrollTo({ x: offset, animated: settled.current });
+    if (dragged.current) return;
+    // Before the return below, where v2 arms it only to scroll: a changed layout can make the browser move the row itself.
+    trackProgrammatic();
+    if (!overflow || viewportWidth <= 0 || offset === undefined) return;
+    scrollRef.current?.scrollTo({ x: offset, animated: settled.current && !reducedMotion });
     settled.current = true;
-  }, [selectedId, offset, contentWidth, viewportWidth, overflow]);
+  }, [selectedId, offset, contentWidth, viewportWidth, overflow, reducedMotion]);
 
   async function run(action: () => Promise<string | null>) {
     // The ref stops a second tap in the same frame; busy disables the cells until the action settles.
@@ -224,7 +247,9 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
       <ScrollView ref={scrollRef} testID="open-order-scroll" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" className="min-w-0 flex-1"
         onLayout={({ nativeEvent: { layout } }) => setViewportWidth(layout.width)}
         onContentSizeChange={width => setContentWidth(width)}
-        onScrollBeginDrag={() => { dragged.current = true; }}>
+        onScrollBeginDrag={() => { dragged.current = true; }} onMomentumScrollEnd={endProgrammatic} scrollEventThrottle={16}
+        // The browser sends no onScrollBeginDrag: there a scroll event that is not the strip's own is the cashier's.
+        onScroll={Platform.OS === 'web' ? () => { if (programmatic.current !== undefined) trackProgrammatic(); else dragged.current = true; } : undefined}>
         {sorted.map(cart => cart ? tab(cart.id, false,
           who(cart.customer?.name),
           cart.totalMinor, () => void run(() => onSelect(cart.id)), cart.parkedAt, cart.currency)

@@ -1029,8 +1029,8 @@ test('the count cell\'s chevron points up while the list is closed and down whil
   expect(screen.getByRole('button', { name: '3 open' })).toBe(count);
 });
 
-// A1/B12: v2 cart/tabs.tsx scrolls its strip so the open tab sits in view: centred (tab-window.ts centredOffset), clamped
-// to the row's ends; landing on first layout, sliding after. jsdom measures nothing, so the test reports each size.
+// A1/B12: v2 cart/tabs.tsx scrolls its strip so the open tab sits in view: centred (tab-window.ts centredOffset), or on a
+// phone led by a tab's start, clamped to the row's ends; landing on first layout, sliding after. jsdom measures nothing, so the test reports each size.
 type Measured = Element & { __reactLayoutHandler: (event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void };
 const measure = (node: Element | null, width: number) =>
   (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width, height: 52 } } });
@@ -1058,21 +1058,24 @@ test('phone, three open orders: the strip scrolls to the open last tab on first 
   const scrollTo = spyScrollTo();
   // 390 less the count cell (56) and + (48): a 286 row; three 105 tabs make 315.
   rowLayout(390, 286, { a: 105, b: 105, current: 105 });
-  // centredOffset: 210 + 52.5 - 143 = 119.5, clamped to the row's end, 315 - 286 = 29.
+  // The leading offset: the tab before the open one starts at 105, clamped to the row's end, 315 - 286 = 29.
   expect(scrollTo).toHaveBeenCalledTimes(1);
   expect(scrollTo).toHaveBeenLastCalledWith({ x: 29, animated: false });
 });
 
-test('an open tab wider than the row is centred, not left-aligned and not clamped to the row\'s end', () => {
+test.each([
+  ['an open tab wider than the row is centred, not left-aligned and not clamped to the row\'s end', false, 222],
+  ['an open tab wider than a phone\'s row starts at its own start', true, 210],
+])('%s', (_, compact, x) => {
   const { onSelect, onNew, onError } = handlers();
-  render(<OpenOrderTabs compact currency={currency} onSelect={onSelect} onNew={onNew} onError={onError} now={() => NOW}
+  render(<OpenOrderTabs compact={compact} currency={currency} onSelect={onSelect} onNew={onNew} onError={onError} now={() => NOW}
     parked={twoParked} current={{ ...order(['Espresso'], 300), customer: { name: 'Bartholomew Featherstonehaugh-Smythe' } }} />);
   const scrollTo = spyScrollTo();
   // A 320 phone less the count cell (56) and + (48): a 216 row; the open sale's long name makes its tab 240, past the row.
   rowLayout(320, 216, { a: 105, b: 105, current: 240 });
-  // centredOffset: 210 + 120 - 108 = 222, under the row's end 450 - 216 = 234; a left-aligned tab would sit at 210.
+  // centredOffset: 210 + 120 - 108 = 222, under the row's end 450 - 216 = 234. The phone's row starts at the tab, 210.
   expect(scrollTo).toHaveBeenCalledTimes(1);
-  expect(scrollTo).toHaveBeenLastCalledWith({ x: 222, animated: false });
+  expect(scrollTo).toHaveBeenLastCalledWith({ x, animated: false });
 });
 
 test('selecting the first tab scrolls the strip to it once it is the open sale, sliding', async () => {
@@ -1090,7 +1093,7 @@ test('selecting the first tab scrolls the strip to it once it is the open sale, 
     { id: 'a', lineItems: [{ name: 'Espresso' }], customer: null, totalMinor: 300, discounts: [], note: '' }));
   expect(screen.getByTestId('open-order-tab-a').getAttribute('aria-selected')).toBe('true');
   rowLayout(390, 286, { b: 105, 'was-open': 105, a: 140 });
-  // 210 + 70 - 143 = 137, clamped to 350 - 286 = 64.
+  // The leading offset: the tab before the open one starts at 105, clamped to 350 - 286 = 64.
   expect(scrollTo).toHaveBeenLastCalledWith({ x: 64, animated: true });
 });
 
@@ -1112,6 +1115,116 @@ test('tabs that fit the strip are never scrolled', () => {
   rowLayout(1280, 1232, { a: 100, b: 100, current: 100 });
   expect(screen.queryByTestId('open-orders-count')).toBeNull();
   expect(scrollTo).not.toHaveBeenCalled();
+});
+
+// 0101g: the strip stays where the cashier scrolled it (v2 cart/tabs.tsx `dragged` and `programmatic`). On the web a
+// scroll event is the strip's own until 150 ms after its last scroll or layout; any other is the cashier's.
+const scrollStrip = () => fireEvent.scroll(screen.getByTestId('open-order-scroll'));
+// Date too: react-native-web throttles scroll events by it.
+const fakeClock = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); };
+const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+const wasOpen = cart('was-open', '2026-11-10T10:10:00.000Z', ['Espresso'], 300);
+
+/** A wide strip, its first layout done: a, b and the open sale, 315 of tabs in a 286 row, so at its end, 29. */
+function laidOutStrip() {
+  const calls = handlers();
+  const strip = (parked: OpenOrderTabsParked[], current: OpenOrderTabsCurrent, currentOpenedAt?: string) =>
+    <OpenOrderTabs currency={currency} {...calls} now={() => NOW} parked={parked} current={current} currentOpenedAt={currentOpenedAt} />;
+  const { rerender, unmount } = render(strip(twoParked, order(['Espresso'], 300)));
+  const scrollTo = spyScrollTo();
+  rowLayout(390, 286, { a: 105, b: 105, current: 105 });
+  expect(scrollTo.mock.calls).toEqual([[{ x: 29, animated: false }]]);
+  return {
+    scrollTo, unmount,
+    /** The open sale's amount grows: 350 of tabs, so the row's end is at 64. */
+    grow: () => rowLayout(390, 286, { a: 105, b: 105, current: 140 }),
+    /** The first tab, already measured, becomes the open sale in its own place. */
+    openFirst: () => {
+      rerender(strip([twoParked[1], wasOpen], { ...order(['Espresso'], 300), id: 'a' }, twoParked[0].parkedAt));
+      rowLayout(390, 286, { a: 105, b: 105, 'was-open': 105 });
+    },
+    /** A cart not measured yet becomes the open sale, last. */
+    openUnmeasured: () => rerender(strip([...twoParked, wasOpen], { ...order(['Espresso'], 300), id: 'next' })),
+  };
+}
+
+test('0101g T-1: once the cashier scrolled the strip, a tab that grows does not scroll it', () => {
+  fakeClock();
+  const { scrollTo, grow } = laidOutStrip();
+  pass(200);
+  scrollStrip();
+  grow();
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+});
+
+test('0101g T-2: another open sale scrolls a strip the cashier had scrolled, sliding', () => {
+  fakeClock();
+  const { scrollTo, grow, openFirst } = laidOutStrip();
+  pass(200);
+  scrollStrip();
+  grow();
+  openFirst();
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: true });
+});
+
+test('0101g T-3: the strip\'s own scrolling is not taken for the cashier\'s, however long it slides', () => {
+  fakeClock();
+  const { scrollTo, grow } = laidOutStrip();
+  pass(100);
+  scrollStrip();
+  // 200 ms after the layout, 100 ms after the event before it.
+  pass(100);
+  scrollStrip();
+  pass(200);
+  grow();
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 64, animated: true });
+});
+
+test('0101g T-4: a scroll event before the newly open tab is measured does not keep the strip from it', () => {
+  fakeClock();
+  const { scrollTo, openUnmeasured } = laidOutStrip();
+  pass(200);
+  openUnmeasured();
+  pass(20);
+  scrollStrip();
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  rowLayout(390, 286, { a: 105, b: 105, 'was-open': 105, next: 105 });
+  // The row's end, 420 - 286.
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 134, animated: true });
+});
+
+test.each<[string, boolean, number[], number, number]>([
+  ['T-5: a phone\'s row starts at the tab before the open one when both fit', true, [105, 105, 105, 105], 1, 0],
+  ['T-6: a phone\'s row starts at the second tab when the third is open', true, [105, 105, 105, 105, 105], 2, 105],
+  ['T-7: a phone\'s row starts at the open tab when the one before it does not fit', true, [105, 200, 105, 105, 105], 1, 105],
+  ['T-8: a wide row still centres the open tab', false, [105, 105, 105, 105, 105], 2, 137.5],
+])('0101g %s', (_, compact, tabWidths, open, x) => {
+  const openedAt = (index: number) => `2026-11-10T10:0${index}:00.000Z`;
+  const ids = tabWidths.map((_width, index) => index === open ? 'current' : `t${index}`);
+  render(<OpenOrderTabs compact={compact} currency={currency} {...handlers()} now={() => NOW} currentOpenedAt={openedAt(open)}
+    parked={ids.map((id, index) => cart(id, openedAt(index), ['Espresso'], 300)).filter(({ id }) => id !== 'current')} current={order(['Espresso'], 300)} />);
+  expect(tabIds().slice(0, -1)).toEqual(ids.map(id => `open-order-tab-${id}`));
+  const scrollTo = spyScrollTo();
+  rowLayout(354, 250, Object.fromEntries(ids.map((id, index) => [id, tabWidths[index]])));
+  expect(scrollTo.mock.calls).toEqual([[{ x, animated: false }]]);
+});
+
+test('0101g T-9: with reduced motion the strip lands on another open sale, without a slide', () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
+  const { scrollTo, openFirst } = laidOutStrip();
+  openFirst();
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: false });
+});
+
+test('0101g T-10: the strip leaves no timer behind', () => {
+  fakeClock();
+  const before = vi.getTimerCount();
+  const { unmount } = laidOutStrip();
+  pass(50);
+  unmount();
+  expect(vi.getTimerCount()).toBe(before);
 });
 
 // kb-nav-tabs: v2 cart/tabs.tsx steps the open cart with ←/→ struck on a tab (web only), + last.
