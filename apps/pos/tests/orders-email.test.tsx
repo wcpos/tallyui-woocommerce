@@ -103,12 +103,16 @@ function closeReceipt() {
   fireEvent.click(screen.getAllByRole('button', { name: 'Back' }).find(button => button.getAttribute('data-testid') !== 'orders-back')!);
 }
 
-/** Opens the dialog, checks its address and send label, and sends. */
+/** Opens the dialog, checks its address and send label, and sends. Online the dialog waits for an answer: no sender is mounted, so this says the store was out of reach. */
 async function sendEmail(email: string, label = 'Send') {
   fireEvent.click(await screen.findByTestId('receipt-email-button'));
   expect((await screen.findByTestId('receipt-email-address') as HTMLInputElement).value).toBe(email);
   expect(screen.getByTestId('receipt-email-send').textContent).toBe(label);
   fireEvent.click(screen.getByTestId('receipt-email-send'));
+  if (label === 'Send') {
+    const row = await vi.waitFor(async () => (await collection.findOne({ selector: { email, status: 'queued', attempts: 0 } }).exec(true)));
+    await act(async () => { await row.incrementalPatch({ attempts: 1 }); });
+  }
   await vi.waitFor(() => expect(screen.queryByTestId('receipt-email-send')).toBeNull());
 }
 const rows = async () => (await collection.find().exec()).map(doc => {
