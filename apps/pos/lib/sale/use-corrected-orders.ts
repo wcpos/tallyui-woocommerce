@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { oneCopyAtStart } from './one-copy-at-start';
 import { ORDER_STORE_OPEN_LIMIT_MS } from './outbox-context';
+import type { ParkedCartCollection } from './parked-carts';
 import { applyTenderVoids } from './voided-drafts';
 
 /**
@@ -17,9 +19,14 @@ import { applyTenderVoids } from './voided-drafts';
  * A run whose screen was left writes nothing more. A patch sent before the screen was left can still be on its way when the next
  * check reads; that check's own patch is then refused as a conflict, and its second try reads the corrected draft.
  */
-export function useCorrectedOrders(opened: RxCollection<PosOrder> | null | undefined): { orders: RxCollection<PosOrder> | undefined; failed: boolean } {
+export function useCorrectedOrders(
+  opened: RxCollection<PosOrder> | null | undefined, parkedCarts?: ParkedCartCollection, sessionsOn = false,
+): { orders: RxCollection<PosOrder> | undefined; failed: boolean } {
   // With its store, not a flag: the first render with another store must not get what nobody corrected.
   const [run, setRun] = useState<{ of: RxCollection<PosOrder>; ended: boolean }>();
+  // Not inputs of the effect: a change of them must not withhold the store again.
+  const atStart = useRef({ parkedCarts, sessionsOn });
+  atStart.current = { parkedCarts, sessionsOn };
   useEffect(() => {
     if (!opened) return;
     let current = true;
@@ -39,7 +46,8 @@ export function useCorrectedOrders(opened: RxCollection<PosOrder> | null | undef
       }
       if (!current) return;
       clearTimeout(limit);
-      setRun({ of: opened, ended: true });
+      await oneCopyAtStart(opened, atStart.current.parkedCarts, atStart.current.sessionsOn);
+      if (current) setRun({ of: opened, ended: true });
     })();
     // Forgotten when left: the same store waits for a new run when it comes back.
     return () => { current = false; clearTimeout(limit); setRun(undefined); };
