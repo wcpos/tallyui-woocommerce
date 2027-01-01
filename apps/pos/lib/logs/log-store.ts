@@ -1,7 +1,7 @@
 import { callbackSink, createLogger, hasActor, outboxLogger, saleLogger, taxLogger, posOrdersLogger, registerSessionsLogger,
   registerFactsLogger, registerCommandsLogger, type LogEntry, type LogLevel, type Logger } from '@tallyui/pos';
-import type { RxCollection, RxDatabase, RxDocument, RxJsonSchema } from 'rxdb';
-import type { RxMigrationStatus } from 'rxdb/plugins/migration-schema';
+import { getSingleDocument, type RxCollection, type RxDatabase, type RxDocument, type RxJsonSchema } from 'rxdb';
+import type { RxMigrationStatusDocument } from 'rxdb/plugins/migration-schema';
 import { connectivityLogger } from '../online/connectivity-logger';
 import { cartLogger } from '../sale/cart-log';
 import { scanLogger } from '../scan/scan-log';
@@ -73,17 +73,16 @@ export async function openLogCollection(db: RxDatabase): Promise<{ logs: LogColl
   const { logs } = await db.addCollections<{ logs: LogCollection }>(config);
   const state = logs.getMigrationState();
   const needed = await state.mustMigrate;
-  let status: RxMigrationStatus | undefined;
-  const subscription = state.$.subscribe(value => { status = value; });
-  try { await state.startMigration(); }
-  finally { subscription.unsubscribe(); }
-  if (!needed || status?.status !== 'ERROR') return { logs };
+  await state.startMigration();
+  if (!needed) return { logs };
+  const data = (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, state.statusDocId))?.data;
+  if (data?.status !== 'ERROR') return { logs };
 
   // Only diagnostic rows can be discarded after a failed upgrade.
   await logs.remove();
   const empty = await db.addCollections<{ logs: LogCollection }>(config);
   await empty.logs.getMigrationState().startMigration();
-  return { logs: empty.logs, emptied: status.error!.message };
+  return { logs: empty.logs, emptied: data.error!.message };
 }
 
 let sequence = 0;

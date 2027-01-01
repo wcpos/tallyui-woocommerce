@@ -3,6 +3,7 @@ import { addRxPlugin, createRxDatabase, type RxDatabase, type RxJsonSchema } fro
 import { RxDBMigrationSchemaPlugin, RxMigrationState } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
+import { NEVER } from 'rxjs';
 import { outboxLogger, taxLogger } from '@tallyui/pos';
 import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, openLogCollection, toLogRecord, withoutWriteParameters,
   type LogCollection, type LogRecord } from '../lib/logs/log-store';
@@ -399,6 +400,57 @@ describe('openLogCollection', () => {
       const start = vi.spyOn(RxMigrationState.prototype, 'startMigration').mockRejectedValueOnce(error);
       try { await expect(openLogCollection(database)).rejects.toBe(error); }
       finally { start.mockRestore(); }
+      await database.close();
+      database = await createRxDatabase(options);
+      const { logs } = await openLogCollection(database);
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+
+    test('L-8: an upgrade that worked keeps its rows when the change events are late', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      await expect(database.addCollections({
+        logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies },
+      })).rejects.toMatchObject({ code: 'DM4' });
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const changes = vi.spyOn(database.internalStore, 'changeStream').mockReturnValue(NEVER);
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(emptied).toBeUndefined();
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      } finally { changes.mockRestore(); }
+    });
+
+    test('L-9: a failed upgrade is noticed when the change events are late', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const changes = vi.spyOn(database.internalStore, 'changeStream').mockReturnValue(NEVER);
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+      } finally { changes.mockRestore(); }
+    });
+
+    test('L-10: a status that cannot be read empties nothing', async () => {
+      const error = new Error('Cannot read migration status');
+      let finishedId: string | undefined;
+      const migrate = RxMigrationState.prototype.startMigration;
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration').mockImplementationOnce(
+        async function (this: RxMigrationState, batchSize) {
+          await migrate.call(this, batchSize);
+          finishedId = this.statusDocId;
+        });
+      const find = database.internalStore.findDocumentsById.bind(database.internalStore);
+      const read = vi.spyOn(database.internalStore, 'findDocumentsById').mockImplementation(async (ids, deleted) => {
+        if (finishedId && ids.includes(finishedId)) {
+          finishedId = undefined;
+          throw error;
+        }
+        return find(ids, deleted);
+      });
+      try { await expect(openLogCollection(database)).rejects.toBe(error); }
+      finally { read.mockRestore(); start.mockRestore(); }
       await database.close();
       database = await createRxDatabase(options);
       const { logs } = await openLogCollection(database);
