@@ -139,6 +139,33 @@ test("alt+arrows walk the strip's order and wrap at both ends", async () => {
   await waitFor(() => expect(openLine()).toBe('Espresso + Cold Brew'));
 }, 30_000);
 
+// jsdom measures nothing, so the test reports the sizes: tabs of 105 in a 286 row.
+type Measured = Element & { __reactLayoutHandler: (event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void };
+function measureStrip() {
+  const report = (node: Element | null, width: number) =>
+    (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width, height: 52 } } });
+  const scroll = screen.getByTestId('open-order-scroll');
+  const carts = strip().getAllByRole('tab').filter(tab => tab.getAttribute('data-testid') !== 'new-order-tab');
+  act(() => {
+    for (const tab of carts) report(tab, 105);
+    report(scroll.firstElementChild, carts.length * 105);
+    report(screen.getByTestId('open-order-strip'), 390);
+    report(scroll, 286);
+  });
+}
+
+test('#1060 C-1: alt+right scrolls the strip once, to the order that opened', async () => {
+  await threeCarts();
+  measureStrip();
+  const scrollTo = vi.spyOn(screen.getByTestId('open-order-scroll') as unknown as { scrollTo: (to: { x: number; animated: boolean }) => void }, 'scrollTo');
+  await press('right');
+  await waitFor(() => expect(openLine()).toBe('Espresso'));
+  measureStrip();
+  await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+  expect(tabs()).toEqual([true, false, false]);
+  expect(scrollTo.mock.calls).toEqual([[{ x: 0, animated: true }]]);
+}, 30_000);
+
 test('from the blank cart alt+right opens the oldest and alt+left the newest', async () => {
   till();
   add('Espresso');
