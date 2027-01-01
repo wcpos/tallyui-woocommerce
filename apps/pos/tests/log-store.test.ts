@@ -174,20 +174,33 @@ test.each([[0, 1], [60_000, 1], [60_001, 2], [-1000, 2]])('a gap of %i ms gives 
   if (size === 1) expect(rows[0].toJSON()).toMatchObject({ count: 2, lastSeen: 100_000 + gap });
 });
 
-test.each(['level', 'scope', 'message', 'code', 'outcome', 'actor id', 'other data', 'record id'])(
+test.each(['level', 'scope', 'message', 'code', 'outcome', 'actor id', 'actor name', 'actor role', 'other data', 'record id'])(
   'a change to %s makes a separate row', async field => {
     const data = { code: 'refused', outcome: 'failed', other: 1 };
     const syncRecord = { collection: 'pos_orders', recordId: 'o1', outcome: 'failed' as const };
-    outboxLogger.error('A', data, { actor: { id: '7' }, syncRecord });
+    const actor = { id: '7', name: 'Jane', role: 'cashier' };
+    outboxLogger.error('A', data, { actor, syncRecord });
     const logger = field === 'scope' ? taxLogger : outboxLogger;
     logger[field === 'level' ? 'warn' : 'error'](field === 'message' ? 'B' : 'A', {
       code: field === 'code' ? 'invalid' : data.code, outcome: field === 'outcome' ? 'pending' : data.outcome,
       other: field === 'other data' ? 2 : data.other,
-    }, { actor: { id: field === 'actor id' ? '8' : '7' },
+    }, { actor: { id: field === 'actor id' ? '8' : actor.id, name: field === 'actor name' ? 'Alex' : actor.name,
+      role: field === 'actor role' ? 'manager' : actor.role },
       syncRecord: { ...syncRecord, recordId: field === 'record id' ? 'o2' : 'o1' } });
     await store.flush();
     expect(await collection.find().exec()).toHaveLength(2);
   });
+
+test.each([
+  ['outcome', { outcome: 'pending' }], ['reason', { reason: 'Retrying' }],
+  ['code', { code: 'invalid' }], ['collection', { collection: 'customers' }],
+] as const)('a change to syncRecord.%s makes a separate row', async (_, change) => {
+  const syncRecord = { collection: 'pos_orders', recordId: 'o1', outcome: 'failed' as const, reason: 'Refused', code: 'refused' };
+  outboxLogger.error('A', undefined, { syncRecord });
+  outboxLogger.error('A', undefined, { syncRecord: { ...syncRecord, ...change } });
+  await store.flush();
+  expect((await collection.find().exec()).map(row => row.count)).toEqual([undefined, undefined]);
+});
 
 test.each([[1, 2], [15, 2], [16, 1]])('%i other identities between equal lines leave %i attempts on the first', async (n, count) => {
   taxLogger.warn('A');
@@ -266,6 +279,35 @@ test('a failed insert leaves the next equal line fresh', async () => {
     expect(insert).toHaveBeenCalledTimes(2);
     expect((await collection.find().exec()).map(row => [row.message, row.count])).toEqual([['A', undefined]]);
   } finally { insert.mockRestore(); warn.mockRestore(); }
+});
+
+test('only the first line checks for rows over the cap', async () => {
+  const find = vi.spyOn(collection, 'find');
+  try {
+    taxLogger.warn('A');
+    await store.flush();
+    expect(find).toHaveBeenCalledTimes(1);
+    taxLogger.warn('A');
+    await store.flush();
+    expect(find).toHaveBeenCalledTimes(1);
+  } finally { find.mockRestore(); }
+});
+
+test('a repeat raises the first row’s count even when its cap cleanup failed', async () => {
+  await store.detach();
+  store = attachLogStore(collection, { cap: 0, loggers: [taxLogger] });
+  const remove = vi.spyOn(collection, 'bulkRemove').mockRejectedValueOnce(new Error('cleanup failed'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    taxLogger.warn('A');
+    await store.flush();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [first] = await collection.find().exec();
+    taxLogger.warn('A');
+    await store.flush();
+    expect((await collection.find().exec()).map(row => [row.id, row.count])).toEqual([[first.id, 2]]);
+  } finally { remove.mockRestore(); warn.mockRestore(); }
 });
 
 test('a repeat keeps its original place under the cap, then starts fresh after eviction', async () => {

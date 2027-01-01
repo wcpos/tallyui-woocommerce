@@ -467,11 +467,38 @@ test('buildLogEntryReport puts repeated attempts in ISO time just before Log id'
   }
 });
 
-test('debug info ends the error line with the count only for repeats', () => {
+test('debug info ends the error line with the count and last time only for repeats', () => {
   const line = `  - ${new Date(now()).toISOString()} | - | tax | Tax failed`;
   const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle,
     rows: [{ ...rows[0], count: 3, lastSeen: now() + 40_000 }, rows[0], { ...rows[0], count: 1 }] });
-  expect(text.split('\n').filter(item => item.includes('Tax failed'))).toEqual([`${line} (×3)`, line, line]);
+  expect(text.split('\n').filter(item => item.includes('Tax failed'))).toEqual([
+    `${line} (×3, last ${new Date(now() + 40_000).toISOString()})`, line, line,
+  ]);
+});
+
+test('debug info takes the ten latest errors by last occurrence without reordering the input', () => {
+  const start = Date.parse('2026-07-20T10:00:00.000Z');
+  const errors: LogRecord[] = Array.from({ length: 10 }, (_, i) => ({
+    ...rows[0], id: String(10 - i), timestamp: start + (10 - i) * 1000, message: `Error ${10 - i}`,
+  }));
+  errors.push({ ...rows[0], timestamp: start, code: 'tax_failed', count: 3, lastSeen: start + 40_000 });
+  const original = [...errors];
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle, rows: errors });
+  expect(errors).toEqual(original);
+  expect(text.split('Recent errors (10):\n')[1].split('\n\n')[0].split('\n')).toEqual([
+    '  - 2026-07-20T10:00:00.000Z | tax_failed | tax | Tax failed (×3, last 2026-07-20T10:00:40.000Z)',
+    ...[10, 9, 8, 7, 6, 5, 4, 3, 2].map(n => `  - ${new Date(start + n * 1000).toISOString()} | - | tax | Error ${n}`),
+  ]);
+});
+
+test('debug info keeps input order for errors with the same last occurrence', () => {
+  const text = buildDebugInfo({ now: now(), platform, storeName, siteUrl, connectivity, verbose: false, sync: idle,
+    rows: [{ ...rows[0], id: 'first', timestamp: now() - 1000, count: 2, lastSeen: now(), message: 'First' },
+      { ...rows[0], message: 'Second' }] });
+  expect(text.split('Recent errors (2):\n')[1].split('\n\n')[0].split('\n')).toEqual([
+    `  - ${new Date(now() - 1000).toISOString()} | - | tax | First (×2, last ${new Date(now()).toISOString()})`,
+    `  - ${new Date(now()).toISOString()} | - | tax | Second`,
+  ]);
 });
 
 test('logStats counts a repeat today of an older error as one error and no new events', () => {

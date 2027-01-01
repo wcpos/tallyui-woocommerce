@@ -130,7 +130,9 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
   siteInfo?: WooSiteInfo; lastCheck?: { atMs: number } | null;
 }): string {
   const { eventsToday, errorsToday } = logStats(rows, now);
-  const errors = rows.filter(row => row.level === 'error').slice(0, RECENT_ERRORS_LIMIT);
+  const errors = rows.filter(row => row.level === 'error')
+    .sort((a, b) => (b.lastSeen ?? b.timestamp) - (a.lastSeen ?? a.timestamp))
+    .slice(0, RECENT_ERRORS_LIMIT);
   const stuckLines = [
     ...(sync.storeWaits ? [`  - ${sync.waiting} waiting: the store's settings could not be read`] : []),
     ...sync.failing.slice(0, DEBUG_STUCK_RECORDS_LIMIT).map(order => `  - ${new Date(order.since).toISOString()} | failing`
@@ -150,7 +152,7 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,
     ...(errors.length ? errors.map(row => `  - ${new Date(row.timestamp).toISOString()} | ${row.code ?? '-'} | ${row.scope} | ${row.message}`
-      + ((row.count ?? 1) > 1 ? ` (×${row.count})` : '')) : ['  none']),
+      + ((row.count ?? 1) > 1 ? ` (×${row.count}, last ${new Date(row.lastSeen ?? row.timestamp).toISOString()})` : '')) : ['  none']),
     '', `Stuck records (${sync.stuck}):`, ...(stuckLines.length ? stuckLines : ['  none']),
   ].join('\n');
 }
