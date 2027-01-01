@@ -1105,3 +1105,67 @@ test.each(['note', 'fee'])('#1057 C-8: a cart without products stays in the till
   expect(result.current.sale.order).toBe(order);
   expect([await stored(), say.mock.calls]).toEqual([[], []]);
 });
+
+test('#1057 G-1: a sale at the payment step is parked only once it is back in the cart', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, openLine, lines, say } = await setup([], { till });
+  openLine();
+  const { id } = result.current.sale.order;
+  act(() => result.current.sale.startTender('cash'));
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect([result.current.sale.stage.kind, result.current.sale.order.id, lines()]).toEqual(['tender', id, [['80', 1]]]);
+  expect([await stored(), say.mock.calls]).toEqual([[], []]);
+  act(() => result.current.sale.cancelTender());
+  await waitFor(() => expect(lines()).toEqual([]));
+  await settle();
+  expect(await stored()).toMatchObject([{ totalMinor: 300 }]);
+});
+
+test('#1057 G-2: a sale that was finished as another order stays in the till', async () => {
+  const till = { registerClosed: false };
+  const { rerender, openLine, finishElsewhere, lines, say } = await setup([], { till });
+  openLine();
+  finishElsewhere();
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect([lines(), await stored(), say.mock.calls, said()]).toEqual([[['80', 1]], [], [], []]);
+});
+
+test('#1057 G-3: a register that closes during a park the store refuses parks the sale by itself', async () => {
+  const till = { registerClosed: false };
+  const { result, rerender, openLine, lines } = await setup([], { till });
+  openLine();
+  const gate = byHand<never>();
+  const insert = vi.spyOn(collection, 'insert').mockImplementationOnce(() => gate.promise);
+  const answer = press(() => result.current.park());
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect([insert.mock.calls.length, lines()]).toEqual([1, [['80', 1]]]);
+  // From here the test renders nothing itself.
+  gate.reject(new Error('disk full'));
+  expect(await answer()).toBe('disk full');
+  await waitFor(() => expect(lines()).toEqual([]));
+  await settle();
+  expect(await stored()).toMatchObject([{ totalMinor: 300, lines: [{ productId: '80', quantity: 1 }] }]);
+  expect(insert).toHaveBeenCalledTimes(2);
+});
+
+test('#1057 G-4: a product added during the automatic park is parked with the sale, and nothing is said', async () => {
+  const till = { registerClosed: false };
+  const { rerender, openLine, addColdBrew, lines, say } = await setup([], { till });
+  openLine();
+  const { asked, resolve } = holdInsert();
+  till.registerClosed = true;
+  rerender();
+  await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+  addColdBrew();
+  resolve();
+  await waitFor(() => expect(lines()).toEqual([]));
+  await settle();
+  expect((await stored()).map(cart => cart.lines.map(line => [line.productId, line.quantity]))).toEqual([[['80', 1], ['84', 1]]]);
+  expect([say.mock.calls, said()]).toEqual([[], []]);
+});

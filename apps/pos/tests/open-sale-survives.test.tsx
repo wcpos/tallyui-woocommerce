@@ -532,6 +532,8 @@ test('#1057 D-4: a close that was interrupted keeps the sale too', async () => {
   expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-price-check-refused' }));
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
   expect(await parkedLines()).toEqual(TEN_PARKED);
+  // The tiles count the cart's lines: the till on screen holds none any more.
+  expect([screen.queryByTestId('in-cart-tile-80'), screen.queryByTestId('in-cart-tile-84')]).toEqual([null, null]);
   await page.close();
   render(till({}));
   // The card to finish the close stands over the strip.
@@ -541,6 +543,37 @@ test('#1057 D-4: a close that was interrupted keeps the sale too', async () => {
   await waitFor(() => expect(parkedTabs()).toHaveLength(1));
   expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
   expect(await parkedLines()).toEqual(TEN_PARKED);
+});
+
+test('#1057 G-5: a start that is still reading its open session keeps the product in the cart', async () => {
+  const page = await openPage();
+  const { id } = register.saleSession!;
+  await page.close();
+  let openStore!: () => void;
+  const store = new Promise<void>(resolve => { openStore = resolve; });
+  let readSessions!: () => void;
+  const sessions = new Promise<void>(resolve => { readSessions = resolve; });
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => {
+    await store;
+    const instance = await create(params);
+    if (params.collectionName !== 'register_sessions') return instance;
+    const query = instance.query.bind(instance);
+    instance.query = async prepared => { await sessions; return query(prepared); };
+    return instance;
+  };
+  render(till({}));
+  fireEvent.click(await screen.findByText('Espresso'));
+  const inCart = () => screen.queryByTestId('in-cart-tile-80')?.textContent;
+  openStore();
+  await waitFor(() => expect([register.enabled, register.loading]).toEqual([true, true]));
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect([register.loading, inCart(), await copies()]).toEqual([true, '1', 0]);
+  readSessions();
+  await waitFor(() => expect(register.saleSession?.id).toBe(id));
+  expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect([inCart(), await copies(), parkedTabs().length]).toEqual(['1', 0, 0]);
 });
 
 test('#1057 C-2: without a reload the sale is in the strip once the register opens again', async () => {

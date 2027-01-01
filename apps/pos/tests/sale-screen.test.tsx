@@ -1260,6 +1260,20 @@ test('wide: a tile counts its quantity in the cart and loses the badge when the 
   expect(screen.queryByTestId('in-cart-tile-80')).toBeNull();
 });
 
+/** #1057: the register turns out to be closed, so the sale is parked. The card to open it stands over the cart and its strip. */
+async function saleLeftTheCart() {
+  await screen.findByTestId('open-register-amount');
+  await waitFor(() => expect(screen.queryByTestId('in-cart-tile-80')).toBeNull());
+  expect(screen.queryByTestId('cart-checkout')).toBeNull();
+}
+/** The parked sale is in the strip once; its tab brings it back. */
+async function resumeTheEspresso() {
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(0));
+}
+
 test('Checkout waits for the order store, then starts in the open session on the next press', async () => {
   vi.mocked(ReactNative.useWindowDimensions).mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
   const home = `https://shop.example/${crypto.randomUUID()}`;
@@ -1287,8 +1301,10 @@ test('Checkout waits for the order store, then starts in the open session on the
   expect(screen.queryByTestId('checkout-tender')).toBeNull();
   release();
   await waitFor(() => expect(register.enabled).toBe(true));
+  await saleLeftTheCart();
   await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
   await waitFor(() => expect(register.session?.status).toBe('open'));
+  await resumeTheEspresso();
   const sessionId = register.session!.id;
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
@@ -1296,6 +1312,9 @@ test('Checkout waits for the order store, then starts in the open session on the
   await screen.findByTestId('receipt-order');
   expect(warning()).toBeUndefined();
   expect(outbox.enabled && (await outbox.orders!.findOne().exec())?.sessionId).toBe(sessionId);
+  fireEvent.click(screen.getByRole('button', { name: 'New sale' }));
+  await waitFor(() => expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull());
+  expect(parkedTabs()).toHaveLength(0);
 }, 20_000);
 
 test('on a closed till a typed word is a search; a typed barcode and a scanned unknown code are refused', async () => {
@@ -1366,8 +1385,10 @@ test('Checkout says to reload when the order store has been opening for 20 secon
   release();
   await waitFor(() => expect(warning()).toBeUndefined());
   await waitFor(() => expect(register.enabled).toBe(true));
+  await saleLeftTheCart();
   await act(async () => { await register.actions.openSession({ expectedFloatMinor: 0, countedFloatMinor: 0 }); });
   await waitFor(() => expect(register.session?.status).toBe('open'));
+  await resumeTheEspresso();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   expect(await screen.findByTestId('checkout-tender')).not.toBeNull();
   expect(warning()).toBeUndefined();
