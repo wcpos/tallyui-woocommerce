@@ -700,8 +700,11 @@ async function waitingLookup() {
   }));
   let answerLookup!: (response: Response) => void;
   const renew = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation((input, init) => String(input).startsWith(`${newHome}/`)
-    ? new Promise(resolve => { answerLookup = resolve; }) : renew(input, init));
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    if (!String(input).startsWith(`${newHome}/`)) return renew(input, init);
+    if (init?.method === 'HEAD') return Promise.resolve(new Response(null, { status: 200 }));
+    return new Promise(resolve => { answerLookup = resolve; });
+  });
   const onStage = vi.fn();
   return {
     ...till, assign, onStage,
@@ -776,6 +779,7 @@ test('S-5: an overtaken address lookup that fails still says so', async () => {
   const lookup = signIn();
   void ask(b);
   await act(async () => { broken(); await expect(lookup).rejects.toBeInstanceOf(SiteError); });
+  expect(fetch).toHaveBeenCalledWith(`${newHome}/?_method=HEAD`, expect.objectContaining({ method: 'HEAD' }));
   expect(assign).not.toHaveBeenCalled();
   expect(pending()).toBeNull();
 });

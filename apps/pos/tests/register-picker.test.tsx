@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
+import { addRxPlugin, createRxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope, RegisterInfo, ServerCapabilities, StoreClock } from '@tallyui/core';
@@ -18,6 +20,7 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
+import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { REGISTER_LIST_WAIT_MS, RegisterProvider, useRegister } from '../lib/register/register-context';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { pressChord } from '../lib/sale/till-chords';
@@ -477,12 +480,50 @@ test('N3: Alt+P on a sale with lines opens no checkout while the till has no reg
   await waitFor(() => expect(espressoInCart()).toBe('1'));
   act(() => app.register.setSetting(true));
   await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  act(() => dismissToast());
   await act(async () => pressChord('KeyP'));
   expect(screen.queryByTestId('checkout-method-pos_cash')).toBeNull();
   expect(screen.queryByTestId('checkout-tender')).toBeNull();
-  expect(getToasts()).toContainEqual(expect.objectContaining({ id: 'pos-till-message', title: NO_REGISTER }));
+  expect(getToasts()).toEqual([]);
   expect(espressoInCart()).toBe('1');
+  fireEvent.click(screen.getByTestId(`register-picker-row-${FRONT.id}`));
+  await waitFor(() => expect(espressoInCart()).toBeNull());
+  await openWithFloat(app);
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await act(async () => { fireEvent.click(parkedTabs()[0]); });
+  await waitFor(() => expect(espressoInCart()).toBe('1'));
+  await act(async () => pressChord('KeyP'));
+  expect(await screen.findByTestId('checkout-keypad')).not.toBeNull();
 });
+
+test('#1062 U-9: Alt+Right and Alt+Left leave both parked sales alone without a register', async () => {
+  addRxPlugin(RxDBMigrationSchemaPlugin);
+  const db = await createRxDatabase({ name: `parked_${crypto.randomUUID()}`, storage, multiInstance: false });
+  onTestFinished(async () => { await db.close(); });
+  const { parked_carts: parkedCarts } = await db.addCollections<{ parked_carts: ParkedCartCollection }>({
+    parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+  });
+  const stored = async () => (await parkedCarts.find().exec()).map(cart => cart.toJSON());
+  sessionsOff();
+  const app = start(lists(FRONT, BACK), { props: { parkedCarts } });
+  await waitFor(() => expect(app.register.registerList).toBe('ready'));
+  for (const count of [1, 2]) {
+    await ringEspresso();
+    await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+    await screen.findByTestId('cart-empty');
+    await waitFor(() => expect(parkedTabs()).toHaveLength(count));
+  }
+  const before = await stored();
+  expect(before).toHaveLength(2);
+  act(() => app.register.setSetting(true));
+  await screen.findByTestId(`register-picker-row-${FRONT.id}`);
+  expect(app.register.unbound).toBe(true);
+  for (const code of ['ArrowRight', 'ArrowLeft']) {
+    await act(async () => pressChord(code));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+    expect(await stored()).toEqual(before);
+  }
+}, 20_000);
 
 /** A till bound to GONE whose first list request fails; `reconnect` has it asked for again, answering FRONT. */
 async function listFailsAtGone() {

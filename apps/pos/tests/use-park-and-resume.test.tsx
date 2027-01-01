@@ -72,7 +72,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
   /** Read by every render: change it, then `rerender`. */
-  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean; registerClosed?: boolean };
+  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean; registerClosed?: boolean; registerUnbound?: boolean };
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
@@ -88,7 +88,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     lineCounts.push(sale.order.lineItems.length);
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, registerClosed: false, ...ready, say });
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, registerClosed: false, registerUnbound: false, ...ready, say });
     parkedRenders.push(till.parked);
     resumingRenders.push(till.resuming);
     return { sale, setMarked, store, ...till };
@@ -649,7 +649,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, registerUnbound: false, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     resumingRenders.push(till.resuming);
@@ -912,6 +912,38 @@ test('817b row 10: a finished sale the till cannot leave stays open, and no copy
 
 const STARTING = 'The till is still starting. Try again in a moment.';
 const STARTING_PARKED = 'The till is still starting. The sale is in Parked sales: resume it in a moment.';
+const UNBOUND_PARKED = 'This device has no register yet. The sale is in Parked sales: choose a register, then resume it.';
+
+test('#1062 U-1: a held sale waits for a register, then comes back by itself', async () => {
+  localStorage.setItem('held', 'parked');
+  const till = { registerUnbound: true };
+  const { lines, rerender, say } = await setup([parkedSale], { heldCartKey: 'held', till });
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+  expect([lines(), await stored(), localStorage.getItem('held'), say.mock.calls]).toEqual([[], [parkedSale], 'parked', []]);
+  till.registerUnbound = false;
+  rerender();
+  await waitFor(() => expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW));
+  await waitFor(async () => expect(await stored()).toEqual([]));
+  expect(localStorage.getItem('held')).toBeNull();
+});
+
+test.each(['an empty cart', 'a line in the cart'])('#1062 U-2: without a register Undo parks the sale with %s', async cart => {
+  const { result, lines, openLine } = await setup([], { till: { registerUnbound: true } });
+  if (cart === 'a line in the cart') openLine();
+  const before = lines();
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(UNBOUND_PARKED);
+  expect([lines(), await stored()]).toEqual([before, [parkedSale]]);
+});
+
+test('#1062 U-3 guard: the opening store takes precedence over the missing register', async () => {
+  const { result } = await setup([], { till: { registerUnbound: true, storeWait: 'opening' } });
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(STARTING_PARKED);
+});
+
+test('#1062 U-4: the missing register takes precedence over the syncing catalogue', async () => {
+  const { result } = await setup([], { till: { registerUnbound: true, catalogueReady: false } });
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBe(UNBOUND_PARKED);
+});
 
 test('#964 P-1: while the order store is not there a parked sale is not taken up', async () => {
   const { result, lines } = await setup([parkedSale], { till: { storeWait: 'opening' } });
