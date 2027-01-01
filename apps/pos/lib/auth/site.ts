@@ -36,6 +36,7 @@ export function normalizeSiteUrl(input: string): string {
 
 export async function discoverSite(input: string, fetchImpl: typeof fetch = fetch, onStage?: (stage: DiscoveryStage) => void): Promise<StoreSite> {
   const normalized = normalizeSiteUrl(input);
+  const typedRoot = `${normalized}/wp-json`;
   const reported = new Set<DiscoveryStage>();
   const report = (stage: DiscoveryStage) => {
     if (reported.has(stage)) return;
@@ -44,7 +45,7 @@ export async function discoverSite(input: string, fetchImpl: typeof fetch = fetc
   };
   report('finding-store');
   try {
-    return await lookupIndex(normalized, fetchImpl, report);
+    return await lookupIndex(typedRoot, fetchImpl, report);
   } catch (firstError) {
     // Browsers can reject the index request under a page URL as unreachable.
     if (!(firstError instanceof SiteError) || !['unreachable', 'not_wordpress'].includes(firstError.code)) {
@@ -52,29 +53,40 @@ export async function discoverSite(input: string, fetchImpl: typeof fetch = fetc
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
-    let base: string;
+    let page: Response;
+    let advertisedRoot: string;
     try {
       // WCPOS exposes Link to browsers only with _method=HEAD and no custom headers.
-      const page = await fetchImpl(`${normalized}/?_method=HEAD`, { method: 'HEAD', signal: controller.signal });
+      page = await fetchImpl(`${normalized}/?_method=HEAD`, { method: 'HEAD', signal: controller.signal });
+    } catch { throw firstError; }
+    finally { clearTimeout(timer); }
+    throwIfBotChallenge(page);
+    try {
       const link = page.headers.get('Link')?.match(/<([^>]+)>[^,]*?;\s*rel\s*=\s*"https:\/\/api\.w\.org\/"(?=\s*(?:[,;]|$))/)?.[1];
-      if (!link?.endsWith('/wp-json/')) throw firstError;
-      base = normalizeSiteUrl(link.slice(0, -'/wp-json/'.length));
+      if (!link || !/^https?:\/\//i.test(link) || /[?#]/.test(link)) throw firstError;
+      advertisedRoot = normalizeSiteUrl(link);
+      if (new URL(advertisedRoot).pathname === '/') throw firstError;
     } catch {
       throw firstError;
-    } finally {
-      clearTimeout(timer);
     }
-    if (base === normalized) throw firstError;
-    return lookupIndex(base, fetchImpl, report);
+    if (advertisedRoot === typedRoot) throw firstError;
+    return lookupIndex(advertisedRoot, fetchImpl, report, true);
   }
 }
 
-async function lookupIndex(normalized: string, fetchImpl: typeof fetch, onStage: (stage: DiscoveryStage) => void): Promise<StoreSite> {
+// v2: screens/auth/hooks/bot-challenge.ts.
+function throwIfBotChallenge(response: Response) {
+  if (response.headers.get('cf-mitigated')?.trim().toLowerCase() === 'challenge') {
+    throw new SiteError('bot_challenge', "This store's hosting setup is blocking the app — the details page names the exact cause and fix.");
+  }
+}
+
+async function lookupIndex(root: string, fetchImpl: typeof fetch, onStage: (stage: DiscoveryStage) => void, fromLink = false): Promise<StoreSite> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetchImpl(`${normalized}/wp-json/?wcpos=1&_fields=name,url,home,namespaces,authentication`, {
+    response = await fetchImpl(`${root}/?wcpos=1&_fields=name,url,home,namespaces,authentication`, {
       headers: { 'X-WCPOS': '1' }, signal: controller.signal,
     });
   } catch {
@@ -85,10 +97,7 @@ async function lookupIndex(normalized: string, fetchImpl: typeof fetch, onStage:
   } finally {
     clearTimeout(timer);
   }
-  // v2: screens/auth/hooks/bot-challenge.ts.
-  if (response.headers.get('cf-mitigated')?.trim().toLowerCase() === 'challenge') {
-    throw new SiteError('bot_challenge', "This store's hosting setup is blocking the app — the details page names the exact cause and fix.");
-  }
+  throwIfBotChallenge(response);
   onStage?.('checking-wordpress');
   let index;
   try {
@@ -114,6 +123,6 @@ async function lookupIndex(normalized: string, fetchImpl: typeof fetch, onStage:
     throw new SiteError('no_wcpos', 'The store needs the WCPOS Free plugin 1.10 or later.');
   }
   const home = index.home.replace(/\/+$/, '');
-  const wpApiUrl = `${home}/wp-json`;
+  const wpApiUrl = fromLink ? root : `${home}/wp-json`;
   return { name: index.name, home, wpApiUrl, wcposApiUrl: `${wpApiUrl}/wcpos/v2`, authUrl };
 }

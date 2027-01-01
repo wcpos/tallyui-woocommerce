@@ -3,7 +3,7 @@ import { Platform, Pressable, View, type ViewProps } from 'react-native';
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent, ChevronDownIcon,
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Avatar, Badge, Button, Card, DropdownMenu,
-  DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Text, XIcon } from '@tallyui/components';
+  DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Loader, Text, XIcon } from '@tallyui/components';
 import type { SavedSite } from '../lib/auth/roster';
 import { SessionExpiredError, type Session } from '../lib/auth/session';
 import { getNextExpansion } from '../lib/auth/sites-expansion';
@@ -51,15 +51,20 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
   const [picked, setPicked] = useState<Record<string, string>>({});
   // Both by signInKey, and kept here because a fold unmounts SiteBody.
   const [refused, setRefused] = useState<Set<string>>(new Set());
+  const [answered, setAnswered] = useState<Set<string>>(new Set());
   const asked = useRef(new Set<string>()), mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refuse = (key: string) => { if (mounted.current) setRefused(previous => new Set([...previous, key])); };
   const body = (saved: SavedSite, home = saved.site.home) => <SiteBody {...props} {...saved} picked={picked[home] ?? null}
     onPick={uuid => setPicked(previous => ({ ...previous, [home]: uuid }))}
     isRefused={cashier => refused.has(signInKey(home, cashier))} onRefused={cashier => refuse(signInKey(home, cashier))}
+    isAnswered={cashier => answered.has(signInKey(home, cashier))}
     onShown={cashier => {
       const key = signInKey(home, cashier);
-      if (!asked.current.has(key)) void props.signInEnded(cashier).then(ended => { if (ended) refuse(key); });
+      if (!asked.current.has(key)) void props.signInEnded(cashier).then(ended => {
+        if (ended) refuse(key);
+        if (mounted.current) setAnswered(previous => new Set([...previous, key]));
+      });
       asked.current.add(key);
     }} />;
   const homes = props.sites.map(saved => saved.site.home);
@@ -107,8 +112,9 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
   </View>;
 }
 
-function SiteBody({ site, cashiers, picked, onPick, isRefused, onRefused, onShown, onOpenPos, onSignInAt, onRemoveUser }:
+function SiteBody({ site, cashiers, picked, onPick, isRefused, isAnswered, onRefused, onShown, onOpenPos, onSignInAt, onRemoveUser }:
   SavedSite & Omit<SavedSitesProps, 'sites' | 'onRemoveSite' | 'signInEnded'> & { picked: string | null; onPick(uuid: string): void;
+    isAnswered(cashier: Session): boolean;
     isRefused(cashier: Session): boolean; onRefused(cashier: Session): void; onShown(cashier: Session): void }) {
   useEffect(() => { cashiers.forEach(onShown); }); // every render: onShown passes over the sign-ins it has seen
   const [busy, setBusy] = useState(false);
@@ -144,8 +150,9 @@ function SiteBody({ site, cashiers, picked, onPick, isRefused, onRefused, onShow
             <Avatar size="md" tone="muted" fallback={getInitials(name)} />
             <View className="min-w-0 flex-1 gap-1">
               <Text className="text-base">{name}</Text>
-              <Badge testID={`saved-user-status-${u}`} className="self-start"
-                label={expired ? 'Sign in again' : 'Signed in'} variant={expired ? 'warning' : 'success'} />
+              {!expired && !isAnswered(cashier) ? <Loader size="sm" testID={`saved-user-checking-${u}`} className="self-start" /> :
+                <Badge testID={`saved-user-status-${u}`} className="self-start"
+                  label={expired ? 'Sign in again' : 'Signed in'} variant={expired ? 'warning' : 'success'} />}
             </View>
           </Pressable>
           {expired && <Button testID={`saved-user-reauth-${u}`} size="sm" variant="outline"

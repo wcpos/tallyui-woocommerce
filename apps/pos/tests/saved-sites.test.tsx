@@ -44,18 +44,20 @@ const dUuid = d.tokens.user.uuid;
 const onOpenPos = vi.fn<SavedSitesProps['onOpenPos']>();
 const signInEnded = vi.fn<SavedSitesProps['signInEnded']>();
 const onSignInAt = vi.fn(), onRemoveUser = vi.fn(), onRemoveSite = vi.fn();
-beforeEach(() => {
+beforeEach(async () => {
   onOpenPos.mockResolvedValue(undefined);
   signInEnded.mockResolvedValue(false);
   render(<><SavedSites sites={[{ site, cashiers: [a, b] }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
+  await act(async () => {});
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-function renderTwo(secondCashiers: Session[] = [c]) {
+async function renderTwo(secondCashiers: Session[] = [c]) {
   cleanup();
   render(<><SavedSites sites={[{ site, cashiers: [a, b] }, { site: second, cashiers: secondCashiers }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
     onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>);
+  await act(async () => {});
 }
 
 test("shows the saved store and its users in v2's words", () => {
@@ -207,8 +209,8 @@ test('one site shows no heading, fold or users badge', () => {
   expect(screen.queryByTestId('saved-site-users')).toBeNull();
 });
 
-test('several sites fold under Your sites with the first open', () => {
-  renderTwo();
+test('several sites fold under Your sites with the first open', async () => {
+  await renderTwo();
   expect(screen.getByTestId('saved-sites-heading').textContent).toBe('Your sites');
   const cards = screen.getAllByTestId('saved-site');
   expect(cards).toHaveLength(2);
@@ -224,7 +226,7 @@ test('several sites fold under Your sites with the first open', () => {
 });
 
 test('opening the second site folds the first', async () => {
-  renderTwo();
+  await renderTwo();
   const triggers = screen.getAllByTestId('saved-site-trigger');
   fireEvent.click(triggers[1]);
   const cards = screen.getAllByTestId('saved-site');
@@ -235,8 +237,8 @@ test('opening the second site folds the first', async () => {
   expect(onOpenPos).toHaveBeenCalledWith('https://second.example', cUuid);
 });
 
-test('a fold keeps the picked cashier', () => {
-  renderTwo();
+test('a fold keeps the picked cashier', async () => {
+  await renderTwo();
   fireEvent.click(screen.getByTestId(`saved-user-select-${bUuid}`));
   fireEvent.click(screen.getAllByTestId('saved-site-trigger')[0]);
   expect(screen.queryByTestId('open-pos-button')).toBeNull();
@@ -246,8 +248,8 @@ test('a fold keeps the picked cashier', () => {
   expect(screen.getByTestId(`saved-user-select-${aUuid}`).getAttribute('aria-checked')).toBe('false');
 });
 
-test('a pick in the second site stays with that site', () => {
-  renderTwo([c, d]);
+test('a pick in the second site stays with that site', async () => {
+  await renderTwo([c, d]);
   const checked = (uuid: string) => screen.getByTestId(`saved-user-select-${uuid}`).getAttribute('aria-checked');
   fireEvent.click(screen.getAllByTestId('saved-site-trigger')[1]);
   fireEvent.click(screen.getByTestId(`saved-user-select-${dUuid}`));
@@ -335,14 +337,72 @@ test('U-1: a saved user the store refuses reads Sign in again without a press, t
   expect(onOpenPos).not.toHaveBeenCalled();
 });
 
-test('U-2: the chosen user reads Signed in until the refusal comes', async () => {
+test('K-1: only the pending user shows a spinner and Open POS stays enabled until refusal', async () => {
   const check = held();
   await draw([{ site, cashiers: [a, b] }], cashier => cashier === a ? check.promise : Promise.resolve(false));
-  expect(status(aUuid)).toBe('Signed in');
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  expect(screen.queryByTestId(`saved-user-status-${aUuid}`)).toBeNull();
+  expect(status(bUuid)).toBe('Signed in');
+  expect(screen.queryByTestId(`saved-user-checking-${bUuid}`)).toBeNull();
   expect(openDisabled()).toBe(false);
   await check.answer(true);
   expect([status(aUuid), status(bUuid)]).toEqual(['Sign in again', 'Signed in']);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).toBeNull();
   expect(openDisabled()).toBe(true);
+});
+
+test('K-2: a false answer replaces the spinner with Signed in', async () => {
+  const check = held();
+  await draw([{ site, cashiers: [a] }], () => check.promise);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  await check.answer(false);
+  expect(status(aUuid)).toBe('Signed in');
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).toBeNull();
+});
+
+test('K-3: the first render shows a spinner without a badge', () => {
+  cleanup();
+  signInEnded.mockReturnValue(held().promise);
+  render(<SavedSites sites={[{ site, cashiers: [a] }]} signInEnded={signInEnded} onOpenPos={onOpenPos}
+    onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} />);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  expect(screen.queryByTestId(`saved-user-status-${aUuid}`)).toBeNull();
+});
+
+test('K-4: Open POS refusal replaces the spinner while the check is pending', async () => {
+  onOpenPos.mockRejectedValue(new SessionExpiredError());
+  await draw([{ site, cashiers: [a] }], () => held().promise);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId('open-pos-button')); });
+  expect(status(aUuid)).toBe('Sign in again');
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).toBeNull();
+});
+
+test('K-5: an answer while folded is shown on unfolding without another check', async () => {
+  const check = held();
+  await draw([{ site, cashiers: [a] }, { site: second, cashiers: [c] }], () => check.promise);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  await toggle(0);
+  expect(screen.queryByTestId(`saved-user-${aUuid}`)).toBeNull();
+  await check.answer(false);
+  await toggle(0);
+  expect(status(aUuid)).toBe('Signed in');
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).toBeNull();
+  expect(askedAbout()).toEqual([a]);
+});
+
+test('K-6: a new sign-in shows a spinner until its own answer', async () => {
+  const check = held();
+  const { redraw } = await draw([{ site, cashiers: [a] }], cashier => cashier === a ? Promise.resolve(false) : check.promise);
+  expect(status(aUuid)).toBe('Signed in');
+  const again = { ...a, tokens: { ...a.tokens, refreshToken: 'refresh-a2' } };
+  await redraw([{ site, cashiers: [again] }]);
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).not.toBeNull();
+  expect(screen.queryByTestId(`saved-user-status-${aUuid}`)).toBeNull();
+  await check.answer(false);
+  expect(status(aUuid)).toBe('Signed in');
+  expect(screen.queryByTestId(`saved-user-checking-${aUuid}`)).toBeNull();
+  expect(askedAbout()).toEqual([a, again]);
 });
 
 test('U-3 guard: users the store does not refuse stay signed in, without a message', async () => {

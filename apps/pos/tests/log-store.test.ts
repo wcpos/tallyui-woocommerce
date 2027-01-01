@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { addRxPlugin, createRxDatabase, type RxDatabase, type RxJsonSchema } from 'rxdb';
-import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { addRxPlugin, createRxDatabase, RxCollectionBase, type RxDatabase, type RxJsonSchema } from 'rxdb';
+import { RxDBMigrationSchemaPlugin, RxMigrationState } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
+import { NEVER } from 'rxjs';
 import { outboxLogger, taxLogger } from '@tallyui/pos';
-import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, toLogRecord, withoutWriteParameters,
+import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, openLogCollection, toLogRecord, withoutWriteParameters,
   type LogCollection, type LogRecord } from '../lib/logs/log-store';
 import { setVerboseDiagnostics } from '../lib/logs/verbose';
 import { memoryStorage } from './memory-storage';
@@ -119,6 +120,28 @@ test('keeps RxDB write parameters out of the detail', () => {
 
 test('withoutWriteParameters leaves ordinary text alone', () => {
   expect(withoutWriteParameters('Network request failed')).toBe('Network request failed');
+});
+
+const workerError = 'Save failed: could not requestRemote: ' + JSON.stringify({
+  methodName: 'bulkWrite',
+  params: [[{ document: { message: 'Jane Buyer', detail: '{"type":"register.opened"}', value: '-'.repeat(20) + '\n' } }]],
+  error: { message: 'disk is full\n' + '-'.repeat(20) + '\nParameters:\nJane Buyer' },
+}, null, 4);
+
+test("L-13: a storage worker's error keeps its cause and loses the written rows", () => {
+  expect(withoutWriteParameters(workerError)).toBe('Save failed: could not requestRemote: bulkWrite: disk is full');
+});
+
+test.each([workerError.slice(0, workerError.indexOf('"detail"')), workerError + ' at line 1'])(
+  "L-14: a storage worker's error that is cut off keeps none of its rows", text => {
+    expect(withoutWriteParameters(text)).toBe('Save failed: could not requestRemote');
+  });
+
+test('toLogRecord keeps the storage worker cause without the written rows', () => {
+  const row = toLogRecord({ timestamp: 1, level: 'error', scope: 'outbox', message: 'Failed',
+    data: { error: workerError } }, 'x');
+  expect(row.detail).not.toContain('Jane Buyer');
+  expect(row.detail).toContain('disk is full');
 });
 
 test('toLogRecord keeps an actor that names an id or a name, with only its string fields', () => {
@@ -320,6 +343,220 @@ test('a repeat keeps its original place under the cap, then starts fresh after e
   await store.flush();
   expect((await collection.find({ sort: [{ id: 'asc' }] }).exec()).map(row => [row.message, row.count]))
     .toEqual([['C', undefined], ['A', undefined]]);
+});
+
+describe('openLogCollection', () => {
+  const rows: LogRecord[] = [
+    { id: 'a', timestamp: 1, level: 'info', scope: 'sync', message: 'First' },
+    { id: 'b', timestamp: 2, level: 'warn', scope: 'tax', message: 'Second' },
+  ];
+  const fresh: LogRecord = { id: 'new', timestamp: 3, level: 'info', scope: 'sync', message: 'New' };
+  const upgrade = logRecordMigrationStrategies[2];
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: '', multiInstance: false, storage };
+  let database: RxDatabase;
+
+  beforeEach(async () => {
+    options.name = `logs_open_${crypto.randomUUID()}`;
+    database = await createRxDatabase(options);
+  });
+  afterEach(async () => {
+    logRecordMigrationStrategies[2] = upgrade;
+    await database.close();
+  });
+
+  test('L-4: a new log accepts writes', async () => {
+    const { logs, emptied } = await openLogCollection(database);
+    expect(emptied).toBeUndefined();
+    await logs.insert(fresh);
+    expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+  });
+
+  describe('with version 1 logs', () => {
+    beforeEach(async () => {
+      const { count, lastSeen, ...properties } = logRecordSchema.properties;
+      const { logs } = await database.addCollections({ logs: { schema: { ...logRecordSchema, version: 1, properties },
+        migrationStrategies: { 1: (doc: any) => doc } } });
+      for (const row of rows) await logs.insert(row);
+      await database.close();
+      database = await createRxDatabase(options);
+    });
+
+    test('L-1: upgrades both rows', async () => {
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+
+    test('L-2: a failed upgrade empties the log and only new rows survive reopening', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration');
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(start).toHaveBeenCalledTimes(3);
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+        await logs.insert(fresh);
+      } finally { start.mockRestore(); }
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const reopened = await openLogCollection(database);
+      expect(reopened.emptied).toBeUndefined();
+      expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([fresh]);
+    });
+
+    test('L-11: rows that were all upgraded survive a failed clean-up of the old list', async () => {
+      const create = database.storage.createStorageInstance.bind(database.storage);
+      let remove: ReturnType<typeof vi.spyOn> | undefined;
+      const instances = vi.spyOn(database.storage, 'createStorageInstance').mockImplementation(async params => {
+        const instance = await create(params);
+        if (!remove && params.collectionName === 'logs' && params.schema.version === 1) {
+          remove = vi.spyOn(instance, 'remove').mockRejectedValueOnce(new Error('Drop failed'));
+        }
+        return instance;
+      });
+      let logs: LogCollection;
+      try {
+        const opened = await openLogCollection(database);
+        logs = opened.logs;
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(opened.emptied).toBeUndefined();
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      } finally { instances.mockRestore(); remove?.mockRestore(); }
+      await logs.insert(fresh);
+      await database.close();
+      database = await createRxDatabase(options);
+      const reopened = await openLogCollection(database);
+      expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([...rows, fresh]);
+    });
+
+    test('L-15: rows that were all upgraded survive a clean-up that fails twice', async () => {
+      const create = database.storage.createStorageInstance.bind(database.storage);
+      const removals: ReturnType<typeof vi.spyOn>[] = [];
+      let rejections = 0;
+      const instances = vi.spyOn(database.storage, 'createStorageInstance').mockImplementation(async params => {
+        const instance = await create(params);
+        if (params.collectionName === 'logs' && params.schema.version === 1) {
+          const remove = instance.remove.bind(instance);
+          removals.push(vi.spyOn(instance, 'remove').mockImplementationOnce(async () => {
+            if (rejections >= 2) return remove();
+            rejections++;
+            throw new Error('Drop failed');
+          }));
+        }
+        return instance;
+      });
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(rejections).toBe(2);
+        expect(emptied).toBe('Drop failed');
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+        await logs.insert(fresh);
+        expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+      } finally {
+        instances.mockRestore();
+        for (const removal of removals) removal.mockRestore();
+      }
+    });
+
+    test('L-16: a failed upgrade that empties the log never removes a collection', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const remove = vi.spyOn(RxCollectionBase.prototype, 'remove');
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(remove).not.toHaveBeenCalled();
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+        await logs.insert(fresh);
+        expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+      } finally { remove.mockRestore(); }
+    });
+
+    test('L-12: a row that fails once is upgraded by the second try', async () => {
+      logRecordMigrationStrategies[2] = vi.fn(upgrade).mockImplementationOnce(() => { throw new Error('Bad log row'); });
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+
+    test('L-3: an earlier ERROR does not empty a working upgrade or block writes', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      await expect(database.addCollections({
+        logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies },
+      })).rejects.toMatchObject({ code: 'DM4' });
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const { logs, emptied } = await openLogCollection(database);
+      expect(emptied).toBeUndefined();
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      await logs.insert(fresh);
+      expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+    });
+
+    test('L-5: a rejected startMigration leaves the stored rows intact', async () => {
+      const error = new Error('Cannot start');
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration').mockRejectedValueOnce(error);
+      try { await expect(openLogCollection(database)).rejects.toBe(error); }
+      finally { start.mockRestore(); }
+      await database.close();
+      database = await createRxDatabase(options);
+      const { logs } = await openLogCollection(database);
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+
+    test('L-8: an upgrade that worked keeps its rows when the change events are late', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      await expect(database.addCollections({
+        logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies },
+      })).rejects.toMatchObject({ code: 'DM4' });
+      await database.close();
+      logRecordMigrationStrategies[2] = upgrade;
+      database = await createRxDatabase(options);
+      const changes = vi.spyOn(database.internalStore, 'changeStream').mockReturnValue(NEVER);
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(emptied).toBeUndefined();
+        expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+      } finally { changes.mockRestore(); }
+    });
+
+    test('L-9: a failed upgrade is noticed when the change events are late', async () => {
+      logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+      const changes = vi.spyOn(database.internalStore, 'changeStream').mockReturnValue(NEVER);
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(emptied).toBe('Bad log row');
+        expect(await logs.find().exec()).toEqual([]);
+      } finally { changes.mockRestore(); }
+    });
+
+    test('L-10: a status that cannot be read empties nothing', async () => {
+      const error = new Error('Cannot read migration status');
+      let finishedId: string | undefined;
+      const migrate = RxMigrationState.prototype.startMigration;
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration').mockImplementationOnce(
+        async function (this: RxMigrationState, batchSize) {
+          await migrate.call(this, batchSize);
+          finishedId = this.statusDocId;
+        });
+      const find = database.internalStore.findDocumentsById.bind(database.internalStore);
+      const read = vi.spyOn(database.internalStore, 'findDocumentsById').mockImplementation(async (ids, deleted) => {
+        if (finishedId && ids.includes(finishedId)) {
+          finishedId = undefined;
+          throw error;
+        }
+        return find(ids, deleted);
+      });
+      try { await expect(openLogCollection(database)).rejects.toBe(error); }
+      finally { read.mockRestore(); start.mockRestore(); }
+      await database.close();
+      database = await createRxDatabase(options);
+      const { logs } = await openLogCollection(database);
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    });
+  });
 });
 
 test('a version 1 row opens unchanged in version 2', async () => {

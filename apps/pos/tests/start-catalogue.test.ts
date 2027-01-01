@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
+import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { createTallyDatabase, resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
+import { logRecordMigrationStrategies, logRecordSchema, type LogRecord } from '../lib/logs/log-store';
+import { parkedCartMigrationStrategies, parkedCartSchema } from '../lib/sale/parked-carts';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -267,6 +270,46 @@ test('the coupons collection stays empty when the store lists no coupons', async
   } finally {
     await catalogue.stop();
   }
+});
+
+test.each([
+  { title: 'L-6: a failed log upgrade leaves the parked sale and writes one warning', fails: true },
+  { title: 'L-7: a working log upgrade keeps the old row without a warning', fails: false },
+])('$title', async ({ fails }) => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const db = await createTallyDatabase({ name: databaseName(session), connector: createWooCommerceConnector(), storage });
+  const old: LogRecord = { id: 'old', timestamp: 1, level: 'info', scope: 'sync', message: 'Stored' };
+  const sale = { id: 'sale', parkedAt: '2026-01-01T00:00:00Z', orderDiscounts: [], itemCount: 1, totalMinor: 125,
+    lines: [{ productId: '1', name: 'Tea', quantity: 1, discounts: [] }] };
+  try {
+    const { count, lastSeen, ...properties } = logRecordSchema.properties;
+    const { logs, parked_carts } = await db.addCollections({
+      logs: { schema: { ...logRecordSchema, version: 1, properties }, migrationStrategies: { 1: (doc: any) => doc } },
+      parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+    });
+    await logs.insert(old);
+    await parked_carts.insert(sale);
+  } finally { await db.close(); }
+
+  const upgrade = logRecordMigrationStrategies[2];
+  if (fails) logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+  const catalogue = await startCatalogue(session, { storage }).finally(() => { logRecordMigrationStrategies[2] = upgrade; });
+  try {
+    expect((await catalogue.parkedCarts.findOne(sale.id).exec())?.toJSON()).toEqual(sale);
+    taxLogger.warn('After opening');
+    await vi.waitFor(async () => {
+      expect(await catalogue.logs.findOne({ selector: { message: 'After opening' } }).exec()).toBeTruthy();
+    });
+    const message = 'The event log could not be upgraded and was emptied';
+    const warnings = await catalogue.logs.find({ selector: { message } }).exec();
+    expect((await catalogue.logs.findOne(old.id).exec())?.toJSON()).toEqual(fails ? undefined : old);
+    expect(warnings).toHaveLength(fails ? 1 : 0);
+    if (fails) {
+      expect(warnings[0].toJSON()).toMatchObject({ level: 'warn', scope: 'sync', detail: '{"error":"Bad log row"}' });
+      expect(warnings[0].count ?? 1).toBe(1);
+    }
+  } finally { await catalogue.stop(); }
 });
 
 test('keeps a local logs collection that the TallyUI loggers write to until stop', async () => {

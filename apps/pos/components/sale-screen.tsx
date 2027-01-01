@@ -286,7 +286,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     { enabled: sale.stage.kind === 'tender' && !cancelling });
   useNoHeldEnter(sale.stage.kind === 'tender');
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
-  const parkedDrafts = useParkedDrafts(draftCollection);
+  const parkedDrafts = useParkedDrafts(draftCollection, { sessionsOn: !!register?.setting, registerId: REGISTER_ID, cartId: sale.order.id });
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt, resuming } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
@@ -595,7 +595,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker} />
         {/* As tall as its content, scrolling when a short window has less room (v2 tender-checkout.tsx); only `style` beats the web ScrollView's own grow. */}
         <ScrollView testID="checkout-ledger-scroll" style={{ flexGrow: 0, flexShrink: 1 }}>
-          <LedgerPane closing order={sale.order} recordedOffline={offlineLegs.ids}
+          <LedgerPane closing order={sale.order} methods={splitTender.methods} recordedOffline={offlineLegs.ids}
             onRemove={!outbox.enabled || cancelling || sale.saving ? undefined : id => { void removeLeg(id); }} />
         </ScrollView>
       </> : null : sale.stage.kind === 'receipt' ? (() => {

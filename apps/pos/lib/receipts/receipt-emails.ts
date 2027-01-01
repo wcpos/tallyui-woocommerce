@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { PosOrder } from '@tallyui/pos';
+import { readFresh, type PosOrder } from '@tallyui/pos';
 import type { RxCollection, RxJsonSchema } from 'rxdb';
 import { copiedOrderId, copyId } from '../sale/parked-carts';
 import type { ReceiptMailer } from './receipt-mailer';
@@ -87,19 +87,21 @@ export function isValidEmail(value: string): boolean {
 }
 
 export const emailOrderId = (id: string): string => copiedOrderId(id) ?? id;
+const orderQuery = (orderId: string) => ({ selector: { id: { $gte: orderId, $lt: `${orderId}~~` } } });
 export const emailsOfOrder = (collection: ReceiptEmailCollection, orderId: string) =>
-  collection.find({ selector: { id: { $gte: orderId, $lt: `${orderId}~~` } } });
+  collection.find(orderQuery(orderId));
 const lastWrite = new WeakMap<ReceiptEmailCollection, Promise<unknown>>();
 
 export async function queueReceiptEmail(collection: ReceiptEmailCollection, orderId: string, email: string, now = new Date(),
-  options: { saveToBilling?: boolean; storeOrderId?: string } = {}) {
+  options: { saveToBilling?: boolean; storeOrderId?: string; replaces?: string } = {}) {
   const trimmed = email.trim();
   if (!isValidEmail(trimmed)) throw new Error(INVALID_EMAIL_MESSAGE);
   const write = (lastWrite.get(collection) ?? Promise.resolve()).then(async () => {
-    const rows = (await emailsOfOrder(collection, orderId).exec()).filter(row => emailOrderId(row.id) === orderId);
+    const rows = (await readFresh(collection, orderQuery(orderId))).filter(row => emailOrderId(row.id) === orderId);
     const plain = rows.find(row => row.id === orderId);
     const id = rows.find(row => row.email === trimmed)?.id ??
-      (plain?.status === 'queued' || plain?.status === 'sending' ? copyId(orderId) : orderId);
+      rows.find(row => row.id === options.replaces && row.status === 'failed')?.id ??
+      (!plain || plain.status === 'sent' ? orderId : copyId(orderId));
     return collection.upsert({ id, email: trimmed, status: 'queued', queuedAt: now.toISOString(), attempts: 0,
       saveToBilling: options.saveToBilling === true, ...(options.storeOrderId ? { storeOrderId: options.storeOrderId } : {}) });
   });

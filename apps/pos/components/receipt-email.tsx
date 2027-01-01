@@ -24,6 +24,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   const [email, setEmail] = useState(defaultEmail);
   const [saveToBilling, setSaveToBilling] = useState(false);
   const [error, setError] = useState<string>();
+  const [replaces, setReplaces] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState<Pick<EmailRequest, 'id' | 'queuedAt'>>();
   const [online, setOnline] = useState(() => navigator.onLine !== false);
@@ -56,7 +57,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
     if (!waiting) return;
     const answer = requests.find(row => row.id === waiting.id && row.queuedAt === waiting.queuedAt);
     const unreachable = answer?.status === 'queued' && answer.attempts > 0;
-    if (answer?.status === 'failed') setError(answer.error);
+    if (answer?.status === 'failed') { setError(answer.error); setReplaces(answer.id); }
     else if (answer?.status === 'sent') setOpen(false); // The subscription above says Email sent.
     else if (unreachable || offline || !open) { toastQueued(); setOpen(false); }
     else return;
@@ -79,6 +80,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
     setEmail(defaultEmail);
     setSaveToBilling(false);
     setError(undefined);
+    setReplaces(undefined);
     setOpen(true);
   }
 
@@ -93,7 +95,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
     setBusy(true);
     try {
       // The switch rides on the queue row; the sender passes it to the store (v2 email.tsx saveToBilling).
-      const row = await queueReceiptEmail(collection, orderId, email, undefined, { saveToBilling, storeOrderId });
+      const row = await queueReceiptEmail(collection, orderId, email, undefined, { saveToBilling, storeOrderId, replaces });
       if (dialog !== closed.current) toastQueued();
       else if (offline) {
         toastQueued();
