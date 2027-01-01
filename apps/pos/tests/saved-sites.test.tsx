@@ -405,7 +405,7 @@ test('K-6: a new sign-in shows a spinner until its own answer', async () => {
   expect(askedAbout()).toEqual([a, again]);
 });
 
-test('U-3: users the store does not refuse stay signed in, without a message', async () => {
+test('U-3 guard: users the store does not refuse stay signed in, without a message', async () => {
   await draw([{ site, cashiers: [a, b] }], async () => false);
   expect([status(aUuid), status(bUuid)]).toEqual(['Signed in', 'Signed in']);
   expect(openDisabled()).toBe(false);
@@ -455,14 +455,16 @@ test('U-7: a refusal met by Open POS outlives the fold', async () => {
   expect(openDisabled()).toBe(true);
 });
 
-test('U-8: a late refusal of a removed user changes nothing', async () => {
+test('U-8 guard: a late refusal of a removed user changes nothing', async () => {
   const check = held();
   const { redraw } = await draw([{ site, cashiers: [a, b] }], cashier => cashier === b ? check.promise : Promise.resolve(false));
+  expect(askedAbout()).toEqual([a, b]);
   await redraw([{ site, cashiers: [a] }]);
   await check.answer(true);
   expect(screen.queryByTestId(`saved-user-${bUuid}`)).toBeNull();
   expect(status(aUuid)).toBe('Signed in');
   expect(openDisabled()).toBe(false);
+  expect(screen.queryByTestId('saved-open-pos-error')).toBeNull();
 });
 
 test('U-9: a folded single site asks about its users once it is unfolded', async () => {

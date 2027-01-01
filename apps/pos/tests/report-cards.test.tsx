@@ -545,6 +545,33 @@ test('the Refunds card reads a period with nothing refunded', () => {
   for (const id of ['refunded', 'orders', 'kept', 'bar', 'legend-kept', 'legend-refunded', 'basis']) expect(screen.queryByTestId(`card-refunds-${id}`)).toBeNull();
 });
 
+test.each([
+  ['C-1', 'Reading refunds 3 of 10'],
+  ['C-2', "The store's refunds could not be read"],
+])('%s an unknown refund figure cannot open the table', (_, refundsUnknown) => {
+  refunds({ refundsUnknown });
+  expect(text('card-refunds-figure')).toBe('—');
+  expect(text('card-refunds-unknown')).toBe(refundsUnknown);
+  expect(screen.queryByTestId('card-refunds-open')).toBeNull();
+  expect(screen.queryByTestId('card-refunds-none')).toBeNull();
+});
+
+test.each([
+  [1, '1 refund', 500],
+  [2, '2 refunds', 500],
+  [2, '2 refunds', 0],
+] as const)('C-3 reports %i not counted as "%s" with %i minor units refunded', (refundsNotCounted, label, refundedMinor) => {
+  refunds({ refundsByDay: true, refundsNotCounted, refundedMinor, refundedOrders: refundedMinor ? 1 : 0 });
+  expect(text('card-refunds-not-counted')).toBe(`Not counted: ${label} the till could not read or match to a sale`);
+  if (!refundedMinor) expect(text('card-refunds-none')).toBe('No refunds in this period');
+});
+
+test.each([[0, '1 of 2'], [1, '1']] as const)('C-4 dated refunds with %i orders outside the period', (refundedOutside, orders) => {
+  refunds({ refundsByDay: true, refundedOutside, refundedMinor: 500, refundedOrders: 1, count: 2, totalMinor: 2000 });
+  expect(screen.queryByTestId('card-refunds-basis')).toBeNull();
+  expect(text('card-refunds-orders')).toBe(orders);
+});
+
 test("a till's own figures show no Refunds card", () => {
   cards({ period: { ...period, refundedMinor: 2500, refundedOrders: 1 } });
   expect(screen.queryByTestId('card-refunds')).toBeNull();

@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-const store = () => ({ database: { collections: { drafts: {}, tender_voids: {} } } }) as unknown as RxCollection<PosOrder>;
+const store = (name = 'orders') => ({ database: { name, collections: { drafts: {}, tender_voids: {} } } }) as unknown as RxCollection<PosOrder>;
 /** Mounts the hook; `drawn` holds the store every render gave, `failed` what it said beside it. */
 function mount(first: RxCollection<PosOrder> | null, parkedCarts?: ParkedCartCollection, sessionsOn?: boolean) {
   const drawn: unknown[] = [];
@@ -246,6 +246,21 @@ test('#1052 H-11 a screen left during the correction starts no check; the next o
   expect([query.mock.calls.length, second.drawn.at(-1), third.drawn.at(-1)]).toEqual([1, undefined, undefined]);
   await settle(open);
   expect([query.mock.calls.length, second.drawn.at(-1), third.drawn.at(-1)]).toEqual([1, undefined, orders]);
+});
+
+test('#1052 a late copy check for the store that was left does not take the next store away', async () => {
+  const [first, second] = [store('A'), store('B')];
+  const [a, b] = [heldCarts(), heldCarts()];
+  const { drawn, rerender } = mount(first, a.carts);
+  await settle(() => runs[0].end());
+  expect(a.query).toHaveBeenCalledTimes(1);
+  rerender({ orders: second, parkedCarts: b.carts });
+  await settle(() => runs[1].end());
+  expect(b.query).toHaveBeenCalledTimes(1);
+  await settle(b.open);
+  expect(drawn.at(-1)).toBe(second);
+  await settle(a.open);
+  expect(drawn.at(-1)).toBe(second);
 });
 
 test('#1052 H-12 the carts and sessions at the start of the check count; a later change neither checks again nor takes the store away', async () => {

@@ -194,7 +194,7 @@ test.each<[string, CashierCapabilities, CashierCapabilities]>([
 });
 
 // A 403 is not among them: it starts a read whatever the list (permissions-refresh.ts, watch).
-test('P-1b: with a list that failed, a 500 and a 404 read nothing; the next good answer does', async () => {
+test('P-1b: after a failed list, an active, idle watcher past the 60 s wait ignores 500 and 404 and reads on the next good answer', async () => {
   const { answer, read, seen } = watched(now(FAILED), B);
   await answer(500);
   await answer(404);
