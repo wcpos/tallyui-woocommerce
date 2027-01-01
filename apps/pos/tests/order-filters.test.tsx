@@ -222,10 +222,13 @@ test('F-5: after an order was opened and closed the Customer pill lists the defa
 
 test('F-6: Clear all takes the picked customer out of the options', async () => {
   const { list } = await setup();
+  // The bar offers Clear all from two changed filters on.
+  fireEvent.click(screen.getByTestId('order-filter-status'));
+  fireEvent.click(await screen.findByTestId('order-filter-status-processing'));
   fireEvent.click(screen.getByTestId('order-filter-customer'));
   fireEvent.change(await screen.findByTestId('order-filter-customer-search'), { target: { value: 'ada' } });
   fireEvent.click(await screen.findByTestId('order-filter-customer-7'));
-  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, customerId: '7' }));
+  await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, status: 'processing', customerId: '7' }));
   fireEvent.click(screen.getByTestId('orders-filter-clear-all'));
   await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, scope));
   await openCustomers();
