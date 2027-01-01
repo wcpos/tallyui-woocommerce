@@ -1964,3 +1964,43 @@ test('#1052 C-9 guard: with register sessions off the copy stays, in one tab: th
   await act(async () => { await Promise.all(startPass.runs.values()); });
   expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
 });
+
+function voidedCash(draft: any) {
+  draft.payments = [{ id: 'p-cash', method: 'cash', amountMinor: 400, tenderedMinor: 500, changeMinor: 100,
+    status: 'voided', takenAt: draft.live.at, sessionId: draft.live.sessionId }];
+}
+
+test('C-10: with sessions on, a sale with a voided payment opens once after a stop while parking', async () => {
+  await reloadWhileParking(voidedCash);
+  await openOnce();
+});
+
+test('C-11: with sessions off, a sale with a voided payment is listed once and paid once', async () => {
+  await stopWhileParking(voidedCash, sessionsOff);
+  const page = await loadWithoutSession();
+  await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([0, 1, 1]));
+  await tapParked();
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await checkout('pos_cash');
+  expect(commit().textContent).toBe('Take $10.00 in Cash');
+  fireEvent.click(commit());
+  await receipt();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+  fireEvent.click(screen.getByText('New sale'));
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  const { database } = orders();
+  page.unmount();
+  await waitFor(() => expect(database.closed).toBe(true));
+  await loadWithoutSession();
+  expect(await storedOrders()).toEqual([{ total: 1000, payments: [['cash', 1000]] }]);
+  expect([parkedTabs().length, await drafts(), await copies()]).toEqual([0, [], 0]);
+});
+
+test('C-12 guard: with sessions off, another register’s draft with a voided payment keeps its copy in one tab', async () => {
+  await stopWhileParking(draft => { voidedCash(draft); draft.live.registerId = 'other'; }, sessionsOff);
+  await loadWithoutSession();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+  await waitFor(() => expect(startPass.runs.size).toBe(1));
+  await act(async () => { await Promise.all(startPass.runs.values()); });
+  expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
+});
