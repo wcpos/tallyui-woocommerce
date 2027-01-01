@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection, RxJsonSchema } from 'rxdb';
+import { copiedOrderId, copyId } from '../sale/parked-carts';
 import type { ReceiptMailer } from './receipt-mailer';
 import { classifyEmailSendError, type EmailSendFailure } from './classify-email-error';
 
@@ -85,12 +86,25 @@ export function isValidEmail(value: string): boolean {
   return EMAIL_PATTERN.test(value.trim());
 }
 
+export const emailOrderId = (id: string): string => copiedOrderId(id) ?? id;
+export const emailsOfOrder = (collection: ReceiptEmailCollection, orderId: string) =>
+  collection.find({ selector: { id: { $gte: orderId, $lt: `${orderId}~~` } } });
+const lastWrite = new WeakMap<ReceiptEmailCollection, Promise<unknown>>();
+
 export async function queueReceiptEmail(collection: ReceiptEmailCollection, orderId: string, email: string, now = new Date(),
   options: { saveToBilling?: boolean; storeOrderId?: string } = {}) {
   const trimmed = email.trim();
   if (!isValidEmail(trimmed)) throw new Error(INVALID_EMAIL_MESSAGE);
-  return collection.upsert({ id: orderId, email: trimmed, status: 'queued', queuedAt: now.toISOString(), attempts: 0,
-    saveToBilling: options.saveToBilling === true, ...(options.storeOrderId ? { storeOrderId: options.storeOrderId } : {}) });
+  const write = (lastWrite.get(collection) ?? Promise.resolve()).then(async () => {
+    const rows = (await emailsOfOrder(collection, orderId).exec()).filter(row => emailOrderId(row.id) === orderId);
+    const plain = rows.find(row => row.id === orderId);
+    const id = rows.find(row => row.email === trimmed)?.id ??
+      (plain?.status === 'queued' || plain?.status === 'sending' ? copyId(orderId) : orderId);
+    return collection.upsert({ id, email: trimmed, status: 'queued', queuedAt: now.toISOString(), attempts: 0,
+      saveToBilling: options.saveToBilling === true, ...(options.storeOrderId ? { storeOrderId: options.storeOrderId } : {}) });
+  });
+  lastWrite.set(collection, write.catch(() => undefined));
+  return write;
 }
 
 export function useReceiptEmailSender({ collection, mailer, orders, now = defaultNow, sleep = defaultSleep }: {
@@ -114,7 +128,7 @@ export function useReceiptEmailSender({ collection, mailer, orders, now = defaul
         for (const doc of docs) {
           if (stopped) return;
           source = orders!;
-          const order = await orders!.findOne(doc.id).exec();
+          const order = await orders!.findOne(emailOrderId(doc.id)).exec();
           source = collection!;
           const orderId = doc.storeOrderId ?? order?.serverRefs?.orderId;
           if (!orderId || stopped || navigator.onLine === false) continue;
