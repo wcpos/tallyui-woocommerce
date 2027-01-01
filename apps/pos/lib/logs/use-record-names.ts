@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { watchFresh, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { retry } from 'rxjs';
 import { plainMoney, useFormatStoreMoney } from '../money/store-money';
 import type { LogRecord } from './log-store';
 
@@ -15,22 +16,24 @@ const orderIdOf = ({ syncRecord }: LogRecord) => syncRecord?.collection === 'pos
 export function useRecordNames(orders: Orders, rows: LogRecord[]): (row: LogRecord) => string | undefined {
   const format = useFormatStoreMoney();
   const ids = [...new Set(rows.map(orderIdOf).filter(id => id !== undefined))];
-  // The ids being watched change only when one joins or none is left, so other log rows do not read the orders again.
+  // The ids being watched change only when one joins or leaves, so other log rows do not read the orders again.
   const [watched, setWatched] = useState<{ orders: Orders; ids: string[] }>({ orders, ids });
-  if (watched.orders !== orders || ids.some(id => !watched.ids.includes(id)) || (!ids.length && watched.ids.length)) {
-    setWatched({ orders, ids });
-  }
   // An id that was read and is not in the store is kept as undefined.
   const [answer, setAnswer] = useState<{ orders: Orders; found: Map<string, PosOrder | undefined> } | null>(null);
+  if (watched.orders !== orders || ids.length !== watched.ids.length || ids.some(id => !watched.ids.includes(id))) {
+    setWatched({ orders, ids });
+    // Names stay only while an order stays watched: one that comes back later may have changed unseen.
+    if (watched.orders !== orders || !ids.some(id => watched.ids.includes(id))) setAnswer(null);
+  }
   useEffect(() => {
     const { orders, ids } = watched;
     if (!orders || !ids.length) return;
-    const subscription = watchFresh(orders, { selector: { id: { $in: ids } } }).subscribe({
-      next: read => {
-        const byId = new Map(read.map(order => [order.id, order]));
-        setAnswer({ orders, found: new Map(ids.map(id => [id, byId.get(id)])) });
-      },
-      error: () => setAnswer(null),
+    // A failed read ends watchFresh: the names are gone, and the next write to the orders reads them again.
+    const subscription = watchFresh(orders, { selector: { id: { $in: ids } } }).pipe(
+      retry({ delay: () => { setAnswer(null); return orders.eventBulks$; } }),
+    ).subscribe(read => {
+      const byId = new Map(read.map(order => [order.id, order]));
+      setAnswer({ orders, found: new Map(ids.map(id => [id, byId.get(id)])) });
     });
     return () => subscription.unsubscribe();
   }, [watched]);
