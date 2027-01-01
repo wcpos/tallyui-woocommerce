@@ -582,7 +582,8 @@ test('C-5 dated refunds with none missed show no not counted line', () => {
 test.each<[string, Partial<Period>, string | undefined, string | undefined]>([
   ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS, BASIS],
   ['not by day', { refundedMinor: 500 }, "Counted on each order's day", undefined],
-  ['by day with nothing refunded', { refundsByDay: true, refundedMinor: 0 }, undefined, undefined],
+  ['by day, sales but nothing refunded', { refundsByDay: true, refundedMinor: 0 }, BASIS, BASIS],
+  ['by day, no sales and nothing refunded', { refundsByDay: true, count: 0, refundedMinor: 0 }, undefined, undefined],
   ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined, undefined],
 ])('W-1 and W-2 what the Refunds and Taxes cards say of refunds, %s', (_, figures, onRefunds, onTaxes) => {
   refunds({ count: 2, totalMinor: 2000, refundedOrders: 1, ...figures });

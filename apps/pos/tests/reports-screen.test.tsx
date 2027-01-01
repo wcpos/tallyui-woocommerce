@@ -2148,6 +2148,15 @@ test.each([['taxes', BASIS], ['payments', undefined]])('W-6 the %s table on scre
   expect(within(screen.getByTestId('sales-table-print')).queryByTestId('sales-table-print-basis')?.textContent).toBe(basis);
 }, 20_000);
 
+test('X-4 the Taxes card says it for a day with a sale and no refunds: the sale may be refunded on a later day', async () => {
+  const sale = storeOrder({ createdVia: 'woocommerce-pos', totalMinor: 1000, payments: [{ method: 'pos_cash', kind: 'cash', amountMinor: 1000 }] });
+  await setup({ connector: storeConnector(async () => ({ orders: [sale], hasMore: false, total: 1 }),
+    async () => ({ refunds: [], orphans: [], hasMore: false })) });
+  await waitFor(() => expect(text('card-refunds-none')).toBe('No refunds in this period'));
+  await waitFor(() => expect(text('hero-orders')).toBe('1'));
+  expect(screen.queryByTestId('card-taxes-basis')?.textContent).toBe(BASIS);
+}, 20_000);
+
 test('N-4 changing cashier closes the Refunds table when the new read is unknown', async () => {
   const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({ refunds: [], orphans: [], hasMore: false }));
   await setup({ connector: storeConnector(statusRead(), listRefunds) });

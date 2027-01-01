@@ -123,7 +123,8 @@ const BASIS = 'Refunds count on the day they were given. Tax, items, payment met
 test.each<[string, Partial<Period>, string | undefined]>([
   ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS],
   ['not by day', { refundedMinor: 500 }, undefined],
-  ['by day with nothing refunded', { refundsByDay: true, refundedMinor: 0 }, undefined],
+  ['by day, sales but nothing refunded', { refundsByDay: true, refundedMinor: 0 }, BASIS],
+  ['by day, no sales and nothing refunded', { refundsByDay: true, count: 0, refundedMinor: 0 }, undefined],
   ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined],
 ])('W-5 the summary note, %s', (_, figures, note) => {
   expect(salesSummary({ ...period, ...figures }, fmt).note).toBe(note);

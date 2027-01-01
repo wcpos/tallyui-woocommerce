@@ -26,8 +26,10 @@ export type SalesTable = {
 };
 
 export const REFUND_BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
-/** The sentence for a period with refunds counted on their own day, else nothing. */
-export const refundBasis = (period: Period) => period.refundsByDay && period.refundedMinor > 0 ? REFUND_BASIS : undefined;
+/** The sentence for a period with refunds counted on their own day, else nothing. A day with sales and no refunds
+ *  needs it too: its sales may be refunded later, on another day, and its tax stays in full. */
+export const refundBasis = (period: Period) => period.refundsByDay && (period.count > 0 || period.refundedMinor > 0)
+  ? REFUND_BASIS : undefined;
 
 /** A share of the total to one decimal, a dash when the total is nothing. */
 const percentOf = (numbers: StoreNumbers, minor: number, totalMinor: number) =>

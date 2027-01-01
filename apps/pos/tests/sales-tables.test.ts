@@ -360,7 +360,9 @@ test('N-1 only a dated refund table with refunds left out has an export note', (
 test.each<[string, Partial<Period>, string | undefined]>([
   ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS],
   ['not by day', { refundedMinor: 500 }, undefined],
-  ['by day with nothing refunded', { refundsByDay: true, refundedMinor: 0 }, undefined],
+  ['by day, sales but nothing refunded', { refundsByDay: true, refundedMinor: 0 }, BASIS],
+  ['by day, no sales and nothing refunded', { refundsByDay: true, count: 0, refundedMinor: 0 }, undefined],
+  ['by day, no sales but a refund', { refundsByDay: true, count: 0, refundedMinor: 500 }, BASIS],
   ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined],
 ])('W-3 the Taxes table and the last line of its CSV, %s', (_, figures, basis) => {
   const table = taxesTable({ ...today, ...figures }, money);
