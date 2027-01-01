@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input, Switch, Text } from '@tallyui/components';
 import { queueReceiptEmail } from '../lib/receipts/receipt-emails';
@@ -27,6 +27,8 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
   /** `queuedAt` of the request whose answer the dialog waits for. */
   const [waiting, setWaiting] = useState<string>();
   const [online, setOnline] = useState(() => navigator.onLine !== false);
+  /** How often the cashier closed the dialog: a request belongs to the dialog it was sent from. */
+  const closed = useRef(0);
   useEffect(() => {
     let last: string | null | undefined;
     const subscription = collection.findOne(orderId).$.subscribe(doc => {
@@ -79,18 +81,27 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
     setOpen(true);
   }
 
+  function close() {
+    closed.current += 1;
+    setOpen(false);
+  }
+
   async function send() {
+    const dialog = closed.current;
     setError(undefined);
     setBusy(true);
     try {
       // The switch rides on the queue row; the sender passes it to the store (v2 email.tsx saveToBilling).
       const row = await queueReceiptEmail(collection, orderId, email, undefined, { saveToBilling, storeOrderId });
-      if (offline) {
+      if (dialog !== closed.current) toastQueued();
+      else if (offline) {
         toastQueued();
         setOpen(false);
       } else setWaiting(row.queuedAt);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (dialog === closed.current) setError(message);
+      else toast({ type: 'error', title: 'Receipt email not saved', description: message });
     } finally {
       setBusy(false);
     }
@@ -104,7 +115,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
       </Text> : null}
       {request?.error && !reasonInDialog ? <Text accessibilityRole="alert">{request.error}</Text> : null}
       <Button testID="receipt-email-button" variant="outline" onPress={show}><Text>Email Receipt</Text></Button>
-      {open && <Dialog open onOpenChange={next => { if (!next) setOpen(false); }}>
+      {open && <Dialog open onOpenChange={next => { if (!next) close(); }}>
         <DialogContent className="w-full max-w-lg">
           <DialogHeader><DialogTitle>Email Receipt</DialogTitle></DialogHeader>
           <View className="gap-2">
@@ -125,7 +136,7 @@ export function ReceiptEmail({ collection, orderId, defaultEmail, localOnly = fa
           </Text> : null}
           {error ? <Text testID="receipt-email-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null}
           <DialogFooter>
-            <Button testID="dialog-footer-close" variant="outline" onPress={() => setOpen(false)}><Text>Cancel</Text></Button>
+            <Button testID="dialog-footer-close" variant="outline" onPress={close}><Text>Cancel</Text></Button>
             <Button testID="receipt-email-send" disabled={busy || !!waiting} aria-busy={sending} onPress={() => { void send(); }}>
               <Text>{offline ? 'Send when online' : sending ? 'Sending…' : 'Send'}</Text>
             </Button>

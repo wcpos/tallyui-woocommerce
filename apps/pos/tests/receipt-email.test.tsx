@@ -33,8 +33,9 @@ afterEach(async () => {
   act(() => dismissToast());
   cleanup();
   await db.close();
-  vi.useRealTimers();
+  // First the mocks: a spied fake setTimeout would otherwise come back after the real one.
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const request = () => collection.findOne('sale').exec();
@@ -340,12 +341,22 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 test('with no answer for 15 seconds the dialog closes with the queued toast; a later send still says Email sent', async () => {
   fakeTimeouts();
+  const clock = () => vi.getMockedSystemTime()!.getTime();
+  const start = globalThis.setTimeout;
+  let armedAt = NaN;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+    if (ms === 15_000) armedAt = clock();
+    return start(run, ms);
+  }) as typeof setTimeout);
   show();
   await openDialog();
   await pressSend();
-  await pass(14_000);
+  // The clock stands still here, so the limit is met to the millisecond.
+  vi.setTimerTickMode('manual');
+  await pass(armedAt + 14_999 - clock());
   expectWaiting();
-  await pass(1_000);
+  await pass(1);
+  vi.setTimerTickMode('interval', 20);
   expect(toasts()).toEqual([queuedToast]);
   expectClosed();
   await answer({ status: 'sent', attempts: 1, error: '' });
@@ -385,6 +396,101 @@ test('Cancel before the request is stored says queued only once it is', async ()
   await act(async () => { store(); });
   await waitForQueuedToast();
   expect((await request())?.status).toBe('queued');
+});
+
+const next = 'next@example.invalid';
+const cancel = () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+const escape = () => fireEvent.keyDown(document, { key: 'Escape' });
+/** Presses Send with the write held; the returned functions let it land, or fail. */
+function sendHeld() {
+  let store!: () => void, fail!: (cause: Error) => void;
+  const held = new Promise<void>((resolve, reject) => { store = resolve; fail = reject; });
+  const upsert = collection.upsert.bind(collection);
+  vi.spyOn(collection, 'upsert').mockImplementationOnce((async (row: ReceiptEmailRow) => { await held; return upsert(row); }) as never);
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  const end = async (run: () => void) => { await act(async () => { run(); }); await settle(); };
+  return { store: () => end(store), fail: (message: string) => end(() => fail(new Error(message))) };
+}
+/** Closes the dialog, opens it again and types the next address. */
+async function reopen(close: () => void) {
+  close();
+  expectClosed();
+  fireEvent.change(await openDialog(), { target: { value: next } });
+}
+function expectNextDialog(label = 'Send') {
+  expect((screen.getByLabelText('Email Address') as HTMLInputElement).value).toBe(next);
+  expect(screen.queryByTestId('receipt-email-error')).toBeNull();
+  expect(sendLabel()).toBe(label);
+  expect(sendButton().disabled).toBe(false);
+}
+
+test.each([
+  ['Cancel', 'refused', cancel, () => answer({ status: 'failed', attempts: 1, error: refusal }), []],
+  ['Cancel', 'sent', cancel, () => answer({ status: 'sent', attempts: 1, error: '' }), [sentToast]],
+  ['Cancel', 'not answered for 15 seconds', cancel, () => pass(15_000), []],
+  ['Escape', 'refused', escape, () => answer({ status: 'failed', attempts: 1, error: refusal }), []],
+] as const)('after %s before the write landed, a request that is %s leaves the next dialog alone', async (_, outcome, close, end, said) => {
+  if (outcome.startsWith('not')) fakeTimeouts();
+  show();
+  await openDialog();
+  const write = sendHeld();
+  await reopen(close);
+  expect(sendLabel()).toBe('Sending…');
+  expect(sendButton().disabled).toBe(true);
+  expect(toasts()).toEqual([]);
+  await write.store();
+  expect(toasts()).toEqual([queuedToast]);
+  expectNextDialog();
+  act(() => dismissToast());
+  await end();
+  expect(toasts()).toEqual(said);
+  expectNextDialog();
+});
+
+test('after a cancelled request was refused, the next address is sent and its own answer closes the dialog', async () => {
+  show();
+  await openDialog();
+  const write = sendHeld();
+  await reopen(cancel);
+  await write.store();
+  await answer({ status: 'failed', attempts: 1, error: refusal });
+  expectNextDialog();
+  act(() => dismissToast());
+  await pressSend(next);
+  expectWaiting();
+  await answer({ status: 'sent', attempts: 1, error: '' });
+  expectClosed();
+  expect(toasts()).toEqual([sentToast]);
+});
+
+test('offline, a request cancelled before its write landed says queued once and leaves the next dialog open', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  show();
+  await openDialog();
+  const write = sendHeld();
+  await reopen(cancel);
+  await write.store();
+  expect(toasts()).toEqual([queuedToast]);
+  expectNextDialog('Send when online');
+});
+
+test('a write that fails after Cancel says so in a toast, not in the next dialog', async () => {
+  show();
+  await openDialog();
+  const write = sendHeld();
+  await reopen(cancel);
+  await write.fail('The disk is full');
+  expect(toasts()).toEqual([{ type: 'error', title: 'Receipt email not saved', description: 'The disk is full' }]);
+  expectNextDialog();
+});
+
+test('a write that fails with the dialog open says so in the dialog alone', async () => {
+  show();
+  await openDialog();
+  await sendHeld().fail('The disk is full');
+  expect(screen.getByTestId('receipt-email-error').textContent).toBe('The disk is full');
+  expect(toasts()).toEqual([]);
+  expect(sendButton().disabled).toBe(false);
 });
 
 test.each(['failed', 'sent', 'queued'] as const)('another request for the order that is %s never ends the wait', async status => {
