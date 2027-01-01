@@ -40,6 +40,13 @@ test('salesTableCsv writes head, rows and total with CRLF', () => {
   expect(salesTableCsv(table)).toBe('"Method","Orders","Amount","Share"\r\n"Card terminal","2","$7.00","77.8%"\r\n"Cash","1","$2.00","22.2%"\r\n"Total","2","$9.00",""');
 });
 
+test('N-2 salesTableCsv writes a note as one cell after the total only when present', () => {
+  const note = 'Not counted: 1 refund the till could not read or match to a sale';
+  const csv = '"Method","Orders","Amount","Share"\r\n"Card terminal","2","$7.00","77.8%"\r\n"Cash","1","$2.00","22.2%"\r\n"Total","2","$9.00",""';
+  expect(salesTableCsv(table)).toBe(csv);
+  expect(salesTableCsv({ ...table, note })).toBe(`${csv}\r\n"${note}"`);
+});
+
 test('salesTableCsv of an empty table is head and total', () => {
   expect(salesTableCsv({ ...table, rows: [] })).toBe('"Method","Orders","Amount","Share"\r\n"Total","2","$9.00",""');
 });

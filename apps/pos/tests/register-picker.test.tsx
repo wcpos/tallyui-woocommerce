@@ -518,9 +518,11 @@ test('#1062 U-9: Alt+Right and Alt+Left leave both parked sales alone without a 
   act(() => app.register.setSetting(true));
   await screen.findByTestId(`register-picker-row-${FRONT.id}`);
   expect(app.register.unbound).toBe(true);
+  act(() => dismissToast());
   for (const code of ['ArrowRight', 'ArrowLeft']) {
     await act(async () => pressChord(code));
     await act(() => new Promise<void>(resolve => { setTimeout(resolve, 100); }));
+    expect(getToasts()).toEqual([]);
     expect(await stored()).toEqual(before);
   }
 }, 20_000);

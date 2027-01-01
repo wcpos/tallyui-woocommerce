@@ -689,7 +689,7 @@ test.each<[string, CashierCapabilities]>([
   await renderTill(cashier, taxStore);
   addCharge('fee');
   expect(total().getByText('$8.80')).not.toBeNull();
-  // One edit per press; the states are in the order of TAX_CONTROLS.fee. Every control starts from $8.80.
+  // States follow TAX_CONTROLS.fee. The second "No tax" press and "No class" start from $8.30, the others from $8.80.
   for (const [name, states, sum] of [
     ['No tax', ['false', 'true', 'true', 'false'], '$8.30'],
     ['No tax', ['false', 'false', 'true', 'false'], '$8.80'], // taken back

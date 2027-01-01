@@ -7,6 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
+import * as pos from '@tallyui/pos';
 import { cashReturnId, createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, unbindRegister, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
@@ -617,7 +618,10 @@ test('#1057 C-3: a held sale that comes back to a closed register is parked agai
   expect([await ids(), await parkedLines()]).toEqual([parkedAgain, TEN_PARKED]);
 });
 
-test('#1062 U-5: a cashier change keeps the held sale through a reload until a register is chosen', async () => {
+test.each([
+  ['U-5: a cashier change keeps the held sale through a reload until a register is chosen', 'choose'],
+  ['T: switching registers off while waiting for a choice restores the held sale once', 'off'],
+])('#1062 %s', async (_name, action) => {
   const page = await openPage({ cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: () => runBeforeLeave() });
   await ringTen();
   await draftSaved();
@@ -648,6 +652,16 @@ test('#1062 U-5: a cashier change keeps the held sale through a reload until a r
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
   expect([await stored(), localStorage.getItem('held-test')]).toEqual([before, held]);
 
+  if (action === 'off') {
+    act(() => register.setSetting(false));
+    await screen.findByLabelText('Edit quantity of Cold Brew');
+    expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toBe('2');
+    expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+    await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([0, 0]));
+    expect(localStorage.getItem('held-test')).toBeNull();
+    return;
+  }
+
   fireEvent.click(screen.getByTestId(`register-picker-row-${front.id}`));
   await screen.findByTestId('open-register-card');
   await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
@@ -663,6 +677,28 @@ test('#1062 U-5: a cashier change keeps the held sale through a reload until a r
   expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
   await draftSaved();
   await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([0, 0]));
+});
+
+test('#1062 U: a failed first read of the chosen register leaves the held sale parked once and the cart empty', async () => {
+  const page = await openPage({ cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: () => runBeforeLeave() });
+  await ringTen();
+  await draftSaved();
+  ways['a cashier change']();
+  await waitFor(() => expect(localStorage.getItem('held-test')).not.toBeNull());
+  const held = localStorage.getItem('held-test');
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  await page.close();
+
+  vi.spyOn(pos, 'readBoundRegister').mockRejectedValueOnce(new Error('disk error'));
+  const start = vi.spyOn(tenderStart, 'useTenderStart');
+  render(till({}));
+  await screen.findByTestId('register-picker-unreachable');
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect(register.unbound).toBe(true);
+  expect(localStorage.getItem('held-test')).toBe(held);
+  expect((await parkedCarts.find().exec()).map(cart => cart.id)).toEqual([held]);
+  expect(await parkedLines()).toEqual(TEN_PARKED);
+  expect(start.mock.lastCall?.[0].order.lineItems).toEqual([]);
 });
 
 test('row 17: a completed sale does not come back', async () => {
@@ -1804,6 +1840,8 @@ test('#1052 C-5 guard: three copies of one sale without its draft all stay after
   await parkedCarts.bulkInsert(['copy0001', 'copy0002'].map(end => ({ ...cart, id: `${copiedOrderId(cart.id)}~${end}` })));
   await page.close();
   await openPage();
+  await waitFor(() => expect(startPass.runs.size).toBe(1));
+  await act(async () => { await Promise.all(startPass.runs.values()); });
   await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([3, 3]));
 });
 
@@ -1819,7 +1857,7 @@ test('#1052 C-6 guard: a pair stored while the page runs stays when the sale scr
   await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]));
 });
 
-test('#1052 C-7 guard: a sale parked before the till has its order store stays, in one tab', async () => {
+test('#1052 C-7 guard: a parked sale without a stored live draft stays in one tab', async () => {
   const { page, release } = await leaveWithCorrectionHeld();
   startPass.runs.clear(); // the next mount is the first of its page load
   page.show({});
