@@ -124,9 +124,9 @@ const text = (testId: string) => screen.getByTestId(testId).textContent;
 const disabled = () => screen.getByTestId('tender-take').getAttribute('aria-disabled');
 const legs = () => screen.queryAllByTestId(/^checkout-leg-/);
 
-test("N-8: the ledger and cancellation show the store's card title after a split payment", async () => {
+test.each([900, 600])("N-8: the ledger and cancellation show the store's card title after a split payment on a %i px screen", async width => {
   const [cash, card] = APP_PAYMENT_METHODS;
-  await renderSale('Card terminal', 900, { ...createWooCommerceConnector(),
+  await renderSale('Card terminal', width, { ...createWooCommerceConnector(),
     paymentMethods: async () => [cash, { ...card, title: 'Store terminal' }] });
   fireEvent.change(screen.getByLabelText('Terminal reference'), { target: { value: 'T-1' } });
   await takeLeg(200, 'pos_card');
