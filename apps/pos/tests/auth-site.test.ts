@@ -209,8 +209,24 @@ test.each([
   expect(fetchImpl.mock.calls).toStrictEqual(requests);
 });
 
+test('B-2: a page challenge takes precedence over a usable Link', async () => {
+  const fetchImpl = pageFetch(unreachable, () => new Response(null, { headers: { 'cf-mitigated': 'challenge', Link: apiLink } }));
+  await expect(discoverSite(page, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({ code: 'bot_challenge' });
+  expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 2));
+});
+
 for (const code of ['unreachable', 'not_wordpress']) {
+  test(`B-1: reports a page challenge after ${code}`, async () => {
+    const fetchImpl = pageFetch(code === 'unreachable' ? unreachable : html404,
+      () => new Response(null, { status: 403, headers: { 'cf-mitigated': 'Challenge ' } }));
+    await expect(discoverSite(page, fetchImpl as unknown as typeof fetch)).rejects.toMatchObject({
+      code: 'bot_challenge', message: "This store's hosting setup is blocking the app — the details page names the exact cause and fix.",
+    });
+    expect(fetchImpl.mock.calls).toStrictEqual(requests.slice(0, 2));
+  });
+
   test.each([
+    ['B-3: cf-mitigated block without a Link (already passes)', () => new Response(null, { headers: { 'cf-mitigated': 'block' } })],
     ['no Link header', () => new Response(null)],
     ['other relations', () => new Response(null, { headers: { Link: `<${shop}/wp-json/>; rel="https://api.w.org/other"` } })],
     ['plain permalinks', () => new Response(null, { headers: { Link: `<${shop}/?rest_route=/>; rel="https://api.w.org/"` } })],

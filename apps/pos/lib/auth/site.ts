@@ -52,20 +52,30 @@ export async function discoverSite(input: string, fetchImpl: typeof fetch = fetc
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
+    let page: Response;
     let base: string;
     try {
       // WCPOS exposes Link to browsers only with _method=HEAD and no custom headers.
-      const page = await fetchImpl(`${normalized}/?_method=HEAD`, { method: 'HEAD', signal: controller.signal });
+      page = await fetchImpl(`${normalized}/?_method=HEAD`, { method: 'HEAD', signal: controller.signal });
+    } catch { throw firstError; }
+    finally { clearTimeout(timer); }
+    throwIfBotChallenge(page);
+    try {
       const link = page.headers.get('Link')?.match(/<([^>]+)>[^,]*?;\s*rel\s*=\s*"https:\/\/api\.w\.org\/"(?=\s*(?:[,;]|$))/)?.[1];
       if (!link?.endsWith('/wp-json/')) throw firstError;
       base = normalizeSiteUrl(link.slice(0, -'/wp-json/'.length));
     } catch {
       throw firstError;
-    } finally {
-      clearTimeout(timer);
     }
     if (base === normalized) throw firstError;
     return lookupIndex(base, fetchImpl, report);
+  }
+}
+
+// v2: screens/auth/hooks/bot-challenge.ts.
+function throwIfBotChallenge(response: Response) {
+  if (response.headers.get('cf-mitigated')?.trim().toLowerCase() === 'challenge') {
+    throw new SiteError('bot_challenge', "This store's hosting setup is blocking the app — the details page names the exact cause and fix.");
   }
 }
 
@@ -85,10 +95,7 @@ async function lookupIndex(normalized: string, fetchImpl: typeof fetch, onStage:
   } finally {
     clearTimeout(timer);
   }
-  // v2: screens/auth/hooks/bot-challenge.ts.
-  if (response.headers.get('cf-mitigated')?.trim().toLowerCase() === 'challenge') {
-    throw new SiteError('bot_challenge', "This store's hosting setup is blocking the app — the details page names the exact cause and fix.");
-  }
+  throwIfBotChallenge(response);
   onStage?.('checking-wordpress');
   let index;
   try {
