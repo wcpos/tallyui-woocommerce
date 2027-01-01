@@ -24,7 +24,7 @@ import stores from './fixtures/stores.json';
 import { takeCash } from './tender-helpers';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { parkedTabs, resumeFromList } from './open-orders-helpers';
-import { openAddMenuItem } from './cart-head-helpers';
+import { applyOrderDiscount, openAddMenuItem } from './cart-head-helpers';
 // Applying a coupon awaits an RxDB lookup, so the 1 s default async timeout flakes on CI.
 configure({ asyncUtilTimeout: 5_000 });
 
@@ -151,7 +151,7 @@ test.each([
   expect(total().getByText('$3.00')).not.toBeNull();
   openAddMenuItem('discount');
   const dialog = within(screen.getByTestId('add-discount-dialog'));
-  expect(dialog.getByRole('group', { name: 'Order discount' })).not.toBeNull();
+  expect(dialog.getByTestId('discount-form')).not.toBeNull();
   expect(screen.queryByTestId('add-discount-kind-coupon')).toBeNull();
   expect(screen.queryByPlaceholderText('Search coupons...')).toBeNull();
 }, 20_000);
@@ -306,10 +306,7 @@ test('with an order discount and a coupon, the Discount row shows the order disc
   await renderTill();
   await addEspresso();
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  const form = within(dialog.getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   await applyCoupon('save10');
   const chip = within(await screen.findByTestId('coupon-chip-save10'));

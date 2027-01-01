@@ -19,7 +19,7 @@ import { StoreSettingsProvider, useHoldStoreSettings, useStoreSettingsSync, useT
 import { dismissToast, getToasts } from '../lib/toast/toast';
 import { noTaxSettings } from './fixtures/store-settings';
 import products from './fixtures/products.json';
-import { openAddMenuItem } from './cart-head-helpers';
+import { applyOrderDiscount, openAddMenuItem } from './cart-head-helpers';
 import { takeCash } from './tender-helpers';
 
 const mocks = vi.hoisted(() => ({ session: null as unknown, storeSettings: vi.fn() }));
@@ -317,9 +317,7 @@ test('empty till adopts 20%', async () => {
 const DISCOUNT_HELD = `${WAITS}. This sale has a discount but no products yet. Add a product, or press + to clear it.`;
 async function addDiscount() {
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
 }
 /** Sync in the Tax rates sheet, which stays open; the store answers with `settings`. */
@@ -416,9 +414,7 @@ test.each([
 ])('empty cart discount at $percent%, removed=$removed', async ({ percent, removed }) => {
   await renderTill();
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  fireEvent.change(dialog.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   if (removed) {
     fireEvent.click(screen.getByText('Espresso'));
