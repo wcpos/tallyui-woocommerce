@@ -540,7 +540,7 @@ test('a write that fails with the dialog open says so in the dialog alone', asyn
 });
 
 test.each(['failed', 'sent', 'queued'] as const)('another request for the order that is %s never ends the wait', async status => {
-  await insert(failedRow);
+  await insert({ ...failedRow, email });
   show();
   await vi.waitFor(() => screen.getByText(failedRow.error));
   await openDialog();
