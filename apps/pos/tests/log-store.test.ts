@@ -143,8 +143,166 @@ test('toLogRecord keeps a syncRecord with its reason cleaned of RxDB write param
     .toEqual({ collection: 'pos_orders', recordId: 'o1', outcome: 'ok' });
 });
 
+test('three attempts 40 seconds apart keep the first row and extend the window from each repeat', async () => {
+  const clock = vi.spyOn(Date, 'now');
+  try {
+    clock.mockReturnValueOnce(100_000);
+    taxLogger.error('A');
+    await store.flush();
+    const first = (await collection.find().exec())[0].toJSON();
+    expect(first.timestamp).toBe(100_000);
+    expect(first).not.toHaveProperty('count');
+    expect(first).not.toHaveProperty('lastSeen');
+    clock.mockReturnValueOnce(140_000);
+    taxLogger.error('A');
+    clock.mockReturnValueOnce(180_000);
+    taxLogger.error('A');
+    await store.flush();
+    expect((await collection.find().exec()).map(doc => doc.toJSON())).toEqual([{ ...first, count: 3, lastSeen: 180_000 }]);
+  } finally { clock.mockRestore(); }
+});
+
+test.each([[0, 1], [60_000, 1], [60_001, 2], [-1000, 2]])('a gap of %i ms gives %i rows', async (gap, size) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(100_000).mockReturnValueOnce(100_000 + gap);
+  try {
+    taxLogger.warn('A');
+    taxLogger.warn('A');
+  } finally { clock.mockRestore(); }
+  await store.flush();
+  const rows = await collection.find().exec();
+  expect(rows).toHaveLength(size);
+  if (size === 1) expect(rows[0].toJSON()).toMatchObject({ count: 2, lastSeen: 100_000 + gap });
+});
+
+test.each(['level', 'scope', 'message', 'code', 'outcome', 'actor id', 'other data', 'record id'])(
+  'a change to %s makes a separate row', async field => {
+    const data = { code: 'refused', outcome: 'failed', other: 1 };
+    const syncRecord = { collection: 'pos_orders', recordId: 'o1', outcome: 'failed' as const };
+    outboxLogger.error('A', data, { actor: { id: '7' }, syncRecord });
+    const logger = field === 'scope' ? taxLogger : outboxLogger;
+    logger[field === 'level' ? 'warn' : 'error'](field === 'message' ? 'B' : 'A', {
+      code: field === 'code' ? 'invalid' : data.code, outcome: field === 'outcome' ? 'pending' : data.outcome,
+      other: field === 'other data' ? 2 : data.other,
+    }, { actor: { id: field === 'actor id' ? '8' : '7' },
+      syncRecord: { ...syncRecord, recordId: field === 'record id' ? 'o2' : 'o1' } });
+    await store.flush();
+    expect(await collection.find().exec()).toHaveLength(2);
+  });
+
+test.each([[1, 2], [15, 2], [16, 1]])('%i other identities between equal lines leave %i attempts on the first', async (n, count) => {
+  taxLogger.warn('A');
+  for (let i = 0; i < n; i++) taxLogger.warn(String(i));
+  taxLogger.warn('A');
+  await store.flush();
+  const rows = await collection.find().exec();
+  expect(rows).toHaveLength(n + (count === 2 ? 1 : 2));
+  expect(rows.filter(row => row.message === 'A').map(row => row.count)).toEqual(count === 2 ? [2] : [undefined, undefined]);
+});
+
+test('a repeat moves its identity to the newest place in memory', async () => {
+  taxLogger.warn('A');
+  for (let i = 0; i < 15; i++) taxLogger.warn(String(i));
+  taxLogger.warn('A');
+  taxLogger.warn('new');
+  taxLogger.warn('A');
+  await store.flush();
+  expect((await collection.find({ selector: { message: 'A' } }).exec()).map(row => row.count)).toEqual([3]);
+});
+
+test.each([
+  ['pos_orders', 'o1', undefined, 3], ['pos_orders', 'o1', 42, 3],
+  ['pos_orders', 'o2', undefined, 2], ['customers', 'o1', undefined, 2],
+] as const)('sent for %s %s with duration %s leaves %i rows across two failures', async (name, recordId, durationMs, size) => {
+  const failed = { syncRecord: { collection: 'pos_orders', recordId: 'o1', outcome: 'failed' as const } };
+  outboxLogger.error('Failed', undefined, failed);
+  outboxLogger.info('Sent', durationMs === undefined ? undefined : { durationMs },
+    { syncRecord: { collection: name, recordId, outcome: 'ok' } });
+  outboxLogger.error('Failed', undefined, failed);
+  await store.flush();
+  const rows = await collection.find().exec();
+  expect(rows).toHaveLength(size);
+  expect(rows.filter(row => row.message === 'Failed').map(row => row.count)).toEqual(size === 2 ? [2] : [undefined, undefined]);
+});
+
+test('identical timings stay separate and do not evict other identities', async () => {
+  taxLogger.warn('A');
+  for (let i = 0; i < 15; i++) taxLogger.warn(String(i));
+  taxLogger.info('Timed', { durationMs: 0 });
+  taxLogger.info('Timed', { durationMs: 0 });
+  taxLogger.warn('A');
+  await store.flush();
+  const rows = await collection.find().exec();
+  expect(rows.filter(row => row.message === 'Timed')).toHaveLength(2);
+  expect(rows.filter(row => row.message === 'A').map(row => row.count)).toEqual([2]);
+});
+
+test('after removal the next line starts a new row and further repeats fold into it without a warning', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    taxLogger.warn('A');
+    await store.flush();
+    const [old] = await collection.find().exec();
+    await old.remove();
+    taxLogger.warn('A');
+    await store.flush();
+    const [fresh] = await collection.find().exec();
+    expect(fresh.id).not.toBe(old.id);
+    expect(fresh.toJSON()).not.toHaveProperty('count');
+    taxLogger.warn('A');
+    await store.flush();
+    expect((await collection.find().exec()).map(row => [row.id, row.count])).toEqual([[fresh.id, 2]]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally { warn.mockRestore(); }
+});
+
+test('a failed insert leaves the next equal line fresh', async () => {
+  const insert = vi.spyOn(collection, 'insert').mockRejectedValueOnce(new Error('disk full'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    taxLogger.warn('A');
+    taxLogger.warn('A');
+    await store.flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect((await collection.find().exec()).map(row => [row.message, row.count])).toEqual([['A', undefined]]);
+  } finally { insert.mockRestore(); warn.mockRestore(); }
+});
+
+test('a repeat keeps its original place under the cap, then starts fresh after eviction', async () => {
+  await store.detach();
+  store = attachLogStore(collection, { cap: 2, loggers: [taxLogger] });
+  for (const message of ['A', 'B', 'A', 'C']) taxLogger.warn(message);
+  await store.flush();
+  expect((await collection.find({ sort: [{ id: 'asc' }] }).exec()).map(row => row.message)).toEqual(['B', 'C']);
+  taxLogger.warn('A');
+  await store.flush();
+  expect((await collection.find({ sort: [{ id: 'asc' }] }).exec()).map(row => [row.message, row.count]))
+    .toEqual([['C', undefined], ['A', undefined]]);
+});
+
+test('a version 1 row opens unchanged in version 2', async () => {
+  expect(logRecordSchema.version).toBe(2);
+  const { count, lastSeen, ...properties } = logRecordSchema.properties;
+  const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
+  const options = { name: `logs_migration_${crypto.randomUUID()}`, multiInstance: false, storage };
+  const old: LogRecord = { id: 'old', timestamp: 1, level: 'error', scope: 'outbox', message: 'Failed',
+    actor: { id: '7' }, syncRecord: { collection: 'pos_orders', recordId: 'o1', outcome: 'failed' } };
+  const oldDb = await createRxDatabase(options);
+  try {
+    const { logs } = await oldDb.addCollections({ logs: { schema: { ...logRecordSchema, version: 1, properties },
+      migrationStrategies: { 1: (doc: any) => doc } } });
+    await logs.insert(old);
+  } finally { await oldDb.close(); }
+  const newDb = await createRxDatabase(options);
+  try {
+    const { logs } = await newDb.addCollections<{ logs: LogCollection }>({
+      logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies } });
+    expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual([old]);
+  } finally { await newDb.close(); }
+});
+
 test('a version 0 log row survives the move to version 1, which then stores actor and syncRecord', async () => {
-  const v0Schema: RxJsonSchema<Omit<LogRecord, 'actor' | 'syncRecord'>> = {
+  const v0Schema: RxJsonSchema<Omit<LogRecord, 'actor' | 'syncRecord' | 'count' | 'lastSeen'>> = {
     version: 0, primaryKey: 'id', type: 'object',
     properties: {
       id: { type: 'string', maxLength: 32 },

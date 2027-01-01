@@ -51,7 +51,9 @@ export function buildLogEntryReport(row: LogRecord): string {
     row.level && `Level: ${row.level}`, row.code && `Error code: ${row.code}`, row.scope && `Category: ${row.scope}`,
     actor && `Actor: ${actor}`, row.outcome && `Outcome: ${row.outcome}`, row.message && `Message: ${row.message}`,
     duration && `Request: ${duration}`, row.syncRecord && `Record: ${row.syncRecord.collection} ${row.syncRecord.recordId} · ${row.syncRecord.outcome}`,
-    row.syncRecord?.reason && `Reason: ${row.syncRecord.reason}`, row.id && `Log id: ${row.id}`, detail && `Details:\n${detail}`,
+    row.syncRecord?.reason && `Reason: ${row.syncRecord.reason}`,
+    (row.count ?? 1) > 1 && `Attempts: ${row.count} (${new Date(row.timestamp).toISOString()} → ${new Date(row.lastSeen ?? row.timestamp).toISOString()})`,
+    row.id && `Log id: ${row.id}`, detail && `Details:\n${detail}`,
   ].filter(Boolean).join('\n');
 }
 
@@ -85,10 +87,12 @@ export function formatLogTime(timestamp: number, now: number): string {
     : `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-/** v2's events today and errors today: rows since the start of the local day. */
+/** Count rows once, even with repeats. Events use the first occurrence and errors use the latest. */
 export function logStats(rows: LogRecord[], now: number): { eventsToday: number; errorsToday: number } {
-  const today = rows.filter(row => row.level !== 'debug' && row.timestamp >= startOfLocalDay(now));
-  return { eventsToday: today.length, errorsToday: today.filter(row => row.level === 'error').length };
+  const start = startOfLocalDay(now);
+  const eventsToday = rows.filter(row => row.level !== 'debug' && row.timestamp >= start).length;
+  const errorsToday = rows.filter(row => row.level === 'error' && (row.lastSeen ?? row.timestamp) >= start).length;
+  return { eventsToday, errorsToday };
 }
 
 export const IDLE_OUTBOX_STATE: OutboxState = { pending: 0, sending: false };
@@ -145,7 +149,8 @@ export function buildDebugInfo({ now, platform, storeName, siteUrl, connectivity
     `Events today: ${eventsToday}`, `Errors today: ${errorsToday}`, `Stuck records: ${sync.stuck}`,
     `Changes waiting to send: ${sync.waiting}`, `Verbose diagnostics: ${verbose ? 'on' : 'off'}`,
     '', `Recent errors (${errors.length}):`,
-    ...(errors.length ? errors.map(row => `  - ${new Date(row.timestamp).toISOString()} | ${row.code ?? '-'} | ${row.scope} | ${row.message}`) : ['  none']),
+    ...(errors.length ? errors.map(row => `  - ${new Date(row.timestamp).toISOString()} | ${row.code ?? '-'} | ${row.scope} | ${row.message}`
+      + ((row.count ?? 1) > 1 ? ` (×${row.count})` : '')) : ['  none']),
     '', `Stuck records (${sync.stuck}):`, ...(stuckLines.length ? stuckLines : ['  none']),
   ].join('\n');
 }
