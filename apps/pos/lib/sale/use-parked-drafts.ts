@@ -31,7 +31,8 @@ function isEnteredPayment(note: unknown): note is { paymentId: string } {
 export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   const { live, enteredPayment } = order;
   if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
-  return isEnteredPayment(enteredPayment) || order.payments.some(leg => leg.reopened !== true);
+  // Payments that cannot be read may hold money, so the sale stays listed.
+  return isEnteredPayment(enteredPayment) || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
 }
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
