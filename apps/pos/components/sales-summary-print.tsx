@@ -44,6 +44,7 @@ export function SalesSummaryPrint({ storeName, scope, date, period, money, cashi
         </View>
       ))}
       <Text testID={`${id}-total`}>{summary.total.cells.filter(cell => cell !== '').join(' — ')}</Text>
+      {summary.note && <Text testID={`${id}-note`}>{summary.note}</Text>}
       <Text>{`Printed: ${printed}`}</Text>
     </View>
   );

@@ -490,6 +490,7 @@ test('the Taxes card leaves out "on net" for a rate whose net the store does not
   expect(row.queryByText(/^on /)).toBeNull();
 });
 
+const BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
 // v2 reports/cards/refunds.tsx, the last card (cards/index.tsx:35).
 const refunds = (figures: Partial<Period>) => cards({ refundsRead: true, period: { ...empty, ...figures } });
 const barParts = () => Array.from(screen.getByTestId('card-refunds-bar').children, part =>
@@ -568,13 +569,25 @@ test.each([
 
 test.each([[0, '1 of 2'], [1, '1']] as const)('C-4 dated refunds with %i orders outside the period', (refundedOutside, orders) => {
   refunds({ refundsByDay: true, refundedOutside, refundedMinor: 500, refundedOrders: 1, count: 2, totalMinor: 2000 });
-  expect(screen.queryByTestId('card-refunds-basis')).toBeNull();
+  expect(text('card-refunds-basis')).toBe(BASIS);
   expect(text('card-refunds-orders')).toBe(orders);
 });
 
 test('C-5 dated refunds with none missed show no not counted line', () => {
   refunds({ refundsByDay: true, refundsNotCounted: 0, refundedMinor: 500, refundedOrders: 1 });
   expect(screen.queryByTestId('card-refunds-not-counted')).toBeNull();
+});
+
+// A refunded order beside nothing refunded keeps the card's figures drawn, so the line's own condition is what hides it.
+test.each<[string, Partial<Period>, string | undefined, string | undefined]>([
+  ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS, BASIS],
+  ['not by day', { refundedMinor: 500 }, "Counted on each order's day", undefined],
+  ['by day with nothing refunded', { refundsByDay: true, refundedMinor: 0 }, undefined, undefined],
+  ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined, undefined],
+])('W-1 and W-2 what the Refunds and Taxes cards say of refunds, %s', (_, figures, onRefunds, onTaxes) => {
+  refunds({ count: 2, totalMinor: 2000, refundedOrders: 1, ...figures });
+  expect(screen.queryByTestId('card-refunds-basis')?.textContent).toBe(onRefunds);
+  expect(screen.queryByTestId('card-taxes-basis')?.textContent).toBe(onTaxes);
 });
 
 test("a till's own figures show no Refunds card", () => {

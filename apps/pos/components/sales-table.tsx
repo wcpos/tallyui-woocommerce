@@ -119,6 +119,7 @@ export function SalesTable({ table, scope, ticks, filters, onClose, onExport, on
           </Table>}
         </ScrollView>
         <Text testID="sales-table-status" className="px-4">{table.status}</Text>
+        {table.basis && <Text testID="sales-table-basis" className="px-4 text-sm text-muted-foreground">{table.basis}</Text>}
         <DialogFooter testID="sales-table-footer" className="gap-2 border-t border-border px-4 pt-4">
           {onExport && <Button testID="sales-table-export" variant="outline" onPress={onExport}><Text>Export CSV</Text></Button>}
           {/* v2 reports/panels/panel.tsx:321: Print report beside Export CSV. v2 holds Print only while the store,

@@ -2134,6 +2134,20 @@ test('N-3 the Refunds table counts a matched refund and reports an orphan as not
   expect((await screen.findByTestId('sales-table-status')).textContent).toBe('1 refund · $5.00 · 1 not counted');
 }, 20_000);
 
+const BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
+test.each([['taxes', BASIS], ['payments', undefined]])('W-6 the %s table on screen and in print, beside dated refunds', async (name, basis) => {
+  const connector = storeConnector(statusRead(), async () => ({ refunds: [refundToday('900')], orphans: [], hasMore: false }));
+  connector.getOrders = async () => [storeOrder({ createdVia: 'woocommerce-pos' })];
+  await setup({ connector });
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$5.00'));
+  fireEvent.click(screen.getByTestId(`card-${name}-open`));
+  const table = within(await screen.findByTestId('sales-table'));
+  expect(table.queryByTestId('sales-table-basis')?.textContent).toBe(basis);
+  expect(table.queryAllByText(BASIS)).toHaveLength(basis ? 1 : 0);
+  await printTable();
+  expect(within(screen.getByTestId('sales-table-print')).queryByTestId('sales-table-print-basis')?.textContent).toBe(basis);
+}, 20_000);
+
 test('N-4 changing cashier closes the Refunds table when the new read is unknown', async () => {
   const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({ refunds: [], orphans: [], hasMore: false }));
   await setup({ connector: storeConnector(statusRead(), listRefunds) });
@@ -2970,7 +2984,7 @@ test.each([
 test("the printed summary counts in the store's number format", () => {
   const day = presetRange('today', new Date(), 'device');
   const { today } = salesRoom([], { now: new Date(), currency: 'USD', range: day, preset: 'today', comparison: day });
-  const period = { ...today, count: 1235, items: 1234 };
+  const period = { ...today, count: 1235, items: 1234, refundsByDay: true as const, refundedMinor: 500 };
   render(
     <StoreMoneyContext.Provider value={{ currency: 'USD', format: euFormat }}>
       <SalesSummaryPrint storeName="Shop" scope="Today" date="Today" period={period} money={String} cashierName={String} />
@@ -2978,6 +2992,8 @@ test("the printed summary counts in the store's number format", () => {
   );
   expect(text('sales-summary-orders-row-items')).toBe('Items sold — 1.234');
   expect(text('sales-summary-sales-row-orders')).toBe('Orders — 1.235');
+  // W-5: the note is drawn once.
+  expect(screen.getAllByText(BASIS)).toEqual([screen.getByTestId('sales-summary-note')]);
 });
 
 test('an open X-report and an open closure print close when the right to see expected cash goes, and the export goes too', async () => {
