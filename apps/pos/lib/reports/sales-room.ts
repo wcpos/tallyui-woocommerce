@@ -45,7 +45,7 @@ export type Period = {
   discountMinor: number;
   refundedMinor: number; refundedOrders: number;
   refundsUnknown?: string; refundsNotCounted?: number; refundedOutside?: number; refundsByDay?: true;
-  /** Orders with a refund that are not counted sales (refunded, cancelled, on hold): their full totals, not the part given back. */
+  /** Orders with a refund that are not counted sales (cancelled, on hold; `refunded` too unless refunds have their own day): their full totals, not the part given back. */
   uncountedRefundedTotalMinor: number; uncountedRefundedOrders: number;
   pending: number; rejected: number; splitCount: number;
   /** The cash payments of the refused orders `rejected` counts (unreplaced only): money the drawer still holds. */
