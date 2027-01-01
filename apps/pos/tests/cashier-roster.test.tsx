@@ -605,8 +605,10 @@ test('signInSaved says a firewall page is no refusal, and keeps the cashier', as
   await act(async () => {});
   await act(async () => {
     const failure = await result.current.signInSaved(home, a.tokens.user.uuid).catch(failure => failure);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(failure).toBeInstanceOf(Error);
     expect(failure).not.toBeInstanceOf(SessionExpiredError);
+    expect(failure.message).toBe('refresh failed: 403');
   });
   expect(result.current.session).toBeNull();
   expect(loadSession()).toBeNull();

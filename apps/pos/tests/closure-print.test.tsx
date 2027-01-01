@@ -305,6 +305,16 @@ test('#1008 L-7, L-11: the closure opened from the panel prints as a copy, the p
   await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
   expect(screen.queryByTestId('closure-print-document')).toBeNull();
   expect(screen.getByTestId('register-panel')).not.toBeNull();
+  expect(screen.getByTestId('cart-pane').closest('[data-print="hide"]')).toBeNull();
+  fireEvent.click(screen.getByTestId('register-panel-open-closure'));
+  fireEvent.click(await screen.findByTestId('closure-reprint'));
+  expect((await screen.findByTestId('print-sheet-print')).textContent).toBe('Print closure');
+  escape();
+  await waitFor(() => expect(screen.queryByTestId('closure-written-print-sheet')).toBeNull());
+  expect(screen.getByTestId('cart-pane').closest('[data-print="hide"]')).not.toBeNull();
+  escape();
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(screen.getByTestId('cart-pane').closest('[data-print="hide"]')).toBeNull();
   escape();
   await waitFor(() => expect(screen.queryByTestId('register-panel')).toBeNull());
 }, 30_000);
@@ -338,6 +348,18 @@ test('#1008 R-5: another last closure takes the view and its print sheet away fo
   act(() => setLag(null));
   await pause();
   expect(screen.getByTestId('register-panel-open-closure').textContent).toContain('Closure 1');
+  expect(screen.queryByTestId('closure-panel')).toBeNull();
+}, 30_000);
+
+test('the closing sheet replaces the open view even while the last closure still reads as the old one', async () => {
+  const { app } = await openCopy();
+  const old = app.register.lastClosure!;
+  act(() => setLag(old));
+  await act(async () => { await app.register.actions.startCounting(); });
+  await waitFor(() => expect(app.register.session?.status).toBe('counting'));
+  expect(screen.getByTestId('closure-panel')).not.toBeNull();
+  await act(async () => { await app.register.actions.closeSession({ counted: { cash: 10000 } }); });
+  expect(await screen.findByTestId('closure-sheet')).not.toBeNull();
   expect(screen.queryByTestId('closure-panel')).toBeNull();
 }, 30_000);
 

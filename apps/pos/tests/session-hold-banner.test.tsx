@@ -124,7 +124,7 @@ test('shows Session expired when no sale is waiting', async () => {
   expect(loadSession()).toEqual(session);
 }, 20_000);
 
-test('a background renewal answered 429 holds nothing, and a later 401 still does', async () => {
+test('a 429 on the first renewal leaves the session open and a 401 on the next still holds it', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   renderTill();
   await screen.findByText('Order store ready');

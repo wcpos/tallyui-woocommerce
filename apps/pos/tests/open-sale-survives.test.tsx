@@ -1754,6 +1754,8 @@ test('#1052 C-5 guard: three copies of one sale without its draft all stay after
   await parkedCarts.bulkInsert(['copy0001', 'copy0002'].map(end => ({ ...cart, id: `${copiedOrderId(cart.id)}~${end}` })));
   await page.close();
   await openPage();
+  await waitFor(() => expect(startPass.runs.size).toBe(1));
+  await act(async () => { await Promise.all(startPass.runs.values()); });
   await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([3, 3]));
 });
 
@@ -1769,7 +1771,7 @@ test('#1052 C-6 guard: a pair stored while the page runs stays when the sale scr
   await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]));
 });
 
-test('#1052 C-7 guard: a sale parked before the till has its order store stays, in one tab', async () => {
+test('#1052 C-7 guard: a parked sale without a stored live draft stays in one tab', async () => {
   const { page, release } = await leaveWithCorrectionHeld();
   startPass.runs.clear(); // the next mount is the first of its page load
   page.show({});
