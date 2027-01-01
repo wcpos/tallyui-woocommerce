@@ -110,7 +110,8 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
   const programmatic = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const endProgrammatic = () => { clearTimeout(programmatic.current); programmatic.current = undefined; };
   const trackProgrammatic = () => { clearTimeout(programmatic.current); programmatic.current = setTimeout(endProgrammatic, SCROLL_IDLE_MS); };
-  useEffect(() => () => clearTimeout(programmatic.current), []);
+  // Ended, not only cleared: react-native-web sends one more scroll callback after the strip is gone.
+  useEffect(() => endProgrammatic, []);
   const reducedMotion = useReducedMotion();
   // The first scroll is the strip finding its place on mount: it lands; every later one slides (v2 `settled`).
   const settled = useRef(false);
@@ -249,7 +250,11 @@ export function OpenOrderTabs({ parked, current, currentOpenedAt, currency, loca
         onContentSizeChange={width => setContentWidth(width)}
         onScrollBeginDrag={() => { dragged.current = true; }} onMomentumScrollEnd={endProgrammatic} scrollEventThrottle={16}
         // The browser sends no onScrollBeginDrag: there a scroll event that is not the strip's own is the cashier's.
-        onScroll={Platform.OS === 'web' ? () => { if (programmatic.current !== undefined) trackProgrammatic(); else dragged.current = true; } : undefined}>
+        // Sizes React has not been told yet mean the browser moved the row for a new layout: the effect above follows it (1 px: rounding).
+        onScroll={Platform.OS === 'web' ? ({ nativeEvent: { contentSize, layoutMeasurement } }) => {
+          if (programmatic.current !== undefined) trackProgrammatic();
+          else if (Math.abs(contentSize.width - contentWidth) <= 1 && Math.abs(layoutMeasurement.width - viewportWidth) <= 1) dragged.current = true;
+        } : undefined}>
         {sorted.map(cart => cart ? tab(cart.id, false,
           who(cart.customer?.name),
           cart.totalMinor, () => void run(() => onSelect(cart.id)), cart.parkedAt, cart.currency)

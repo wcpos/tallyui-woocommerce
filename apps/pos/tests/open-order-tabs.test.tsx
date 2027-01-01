@@ -1035,12 +1035,21 @@ type Measured = Element & { __reactLayoutHandler: (event: { nativeEvent: { layou
 const measure = (node: Element | null, width: number) =>
   (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width, height: 52 } } });
 
+/** The sizes the browser gives the ScrollView's node, which a scroll event reads; React is told of them later. */
+function browserSizes(scrollWidth: number, offsetWidth: number) {
+  Object.defineProperties(screen.getByTestId('open-order-scroll'), {
+    scrollWidth: { configurable: true, value: scrollWidth }, offsetWidth: { configurable: true, value: offsetWidth },
+  });
+}
+
 /** Report every tab's width, the tabs' content width, the strip's width and, last, the ScrollView's own width. */
 function rowLayout(strip: number, viewport: number, tabWidths: Record<string, number>) {
+  const content = Object.values(tabWidths).reduce((sum, width) => sum + width, 0);
+  browserSizes(Math.max(content, viewport), viewport);
   act(() => {
     for (const [id, width] of Object.entries(tabWidths)) measure(screen.getByTestId(`open-order-tab-${id}`), width);
     const scroll = screen.getByTestId('open-order-scroll');
-    measure(scroll.firstElementChild, Object.values(tabWidths).reduce((sum, width) => sum + width, 0));
+    measure(scroll.firstElementChild, content);
     measure(screen.getByTestId('open-order-strip'), strip);
     measure(scroll, viewport);
   });
@@ -1172,9 +1181,8 @@ test('0101g T-3: the strip\'s own scrolling is not taken for the cashier\'s, how
   const { scrollTo, grow } = laidOutStrip();
   pass(100);
   scrollStrip();
-  // 200 ms after the layout, 100 ms after the event before it.
-  pass(100);
-  scrollStrip();
+  // One event every 50 ms, to 350 ms after the layout: each must reach the strip, or its 150 ms run out.
+  for (let at = 150; at <= 350; at += 50) { pass(50); scrollStrip(); }
   pass(200);
   grow();
   expect(scrollTo).toHaveBeenCalledTimes(2);
@@ -1218,13 +1226,40 @@ test('0101g T-9: with reduced motion the strip lands on another open sale, witho
   expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: false });
 });
 
-test('0101g T-10: the strip leaves no timer behind', () => {
+test('0101g T-10: the strip leaves no timer behind, also not after the scroll event that follows its unmount', () => {
   fakeClock();
   const before = vi.getTimerCount();
   const { unmount } = laidOutStrip();
   pass(50);
+  scrollStrip();
   unmount();
+  // react-native-web's last callback comes 100 ms after the event; a timer it started would still run.
+  pass(150);
   expect(vi.getTimerCount()).toBe(before);
+});
+
+test('0101g T-11: tabs that get narrower move the row without the cashier, and the strip still follows', () => {
+  fakeClock();
+  const { scrollTo } = laidOutStrip();
+  pass(200);
+  browserSizes(300, 286);
+  scrollStrip();
+  rowLayout(390, 286, { a: 105, b: 105, current: 90 });
+  // The row's end, 300 - 286.
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 14, animated: true });
+});
+
+test('0101g T-12: a strip that gets wider moves the row without the cashier, and still follows', () => {
+  fakeClock();
+  const { scrollTo } = laidOutStrip();
+  pass(200);
+  browserSizes(315, 300);
+  scrollStrip();
+  rowLayout(404, 300, { a: 105, b: 105, current: 105 });
+  // The row's end, 315 - 300.
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 15, animated: true });
 });
 
 // kb-nav-tabs: v2 cart/tabs.tsx steps the open cart with ←/→ struck on a tab (web only), + last.
