@@ -572,6 +572,11 @@ test.each([[0, '1 of 2'], [1, '1']] as const)('C-4 dated refunds with %i orders 
   expect(text('card-refunds-orders')).toBe(orders);
 });
 
+test('C-5 dated refunds with none missed show no not counted line', () => {
+  refunds({ refundsByDay: true, refundsNotCounted: 0, refundedMinor: 500, refundedOrders: 1 });
+  expect(screen.queryByTestId('card-refunds-not-counted')).toBeNull();
+});
+
 test("a till's own figures show no Refunds card", () => {
   cards({ period: { ...period, refundedMinor: 2500, refundedOrders: 1 } });
   expect(screen.queryByTestId('card-refunds')).toBeNull();

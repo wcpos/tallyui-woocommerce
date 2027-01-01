@@ -345,6 +345,11 @@ test('T-3 the status includes refunds not counted', () => {
   expect(refundsByDayTable([dated], 2, refundOptions).status).toBe('1 refund · $5.00 · 2 not counted');
 });
 
+test('T-4 a multi-day refund shows the store’s day and time across midnight', () => {
+  const row = { ...dated, at: new Date('2026-10-05T23:30:00Z') };
+  expect(refundsByDayTable([row], 0, { ...refundOptions, multiDay: true }).rows[0].cells[1]).toBe('Tue 6 Oct · 01:30');
+});
+
 test('N-1 only a dated refund table with refunds left out has an export note', () => {
   expect(refundsByDayTable([dated], 2, refundOptions).note).toBe('Not counted: 2 refunds the till could not read or match to a sale');
   expect(refundsByDayTable([dated], 1, refundOptions).note).toBe('Not counted: 1 refund the till could not read or match to a sale');

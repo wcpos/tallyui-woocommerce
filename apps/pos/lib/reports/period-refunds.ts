@@ -18,7 +18,9 @@ export function periodRefunds(read: StoreRefundsInRange, leftOutIds: ReadonlySet
   }
   if (read.refunds === undefined) return { state: 'order-day' };
   const rows: RefundRow[] = [];
-  let notCounted = read.orphans.length + read.unscoped.length + read.unreadable;
+  let notCounted = read.unreadable
+    + read.orphans.filter(row => !leftOutIds.has(row.orderId)).length
+    + read.unscoped.filter(row => !leftOutIds.has(row.orderId)).length;
   for (const refund of read.refunds) {
     const { id, orderId, at, orderReference, reason } = refund;
     if (leftOutIds.has(orderId)) continue;
