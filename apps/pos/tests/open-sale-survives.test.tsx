@@ -1856,6 +1856,9 @@ test('#955 P-3 L: taking up a leftover draft of a completed sale cannot take ano
   fireEvent.click(commit());
   await receipt();
   expect([await drafts(), await storedOrders()].map(rows => rows.length)).toEqual([1, 1]);
+  // With its good note the finished sale is not listed (#1085): a damaged one keeps it there to be taken up.
+  page.show(null);
+  await editDraft(draft => { draft.enteredPayment.amountMinor = String(draft.enteredPayment.amountMinor); });
   await page.close();
   sessionsOff();
   await loadWithoutSession();
@@ -2003,4 +2006,26 @@ test('C-12 guard: with sessions off, another register’s draft with a voided pa
   await waitFor(() => expect(startPass.runs.size).toBe(1));
   await act(async () => { await Promise.all(startPass.runs.values()); });
   expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]);
+});
+
+test('#1085 T-13: a cash sale completed with the filled-in amount, its page closed on the receipt, is not listed with sessions off', async () => {
+  const page = await openPage();
+  fireEvent.click(await screen.findByText('Espresso'));
+  await screen.findByLabelText('Edit quantity of Espresso');
+  await checkout('pos_cash');
+  const left = async () => (await drafts()).map((draft: any) => [draft.payments, draft.enteredPayment]);
+  const noteOnly = [[[], expect.objectContaining({ paymentId: expect.any(String), method: 'cash', amountMinor: 300 })]];
+  fireEvent.click(commit());
+  await receipt();
+  const paid = [{ total: 300, payments: [['cash', 300]] }];
+  // The press fills the amount in: the leftover draft carries it as a note, and no payment.
+  await waitFor(async () => expect(await left()).toEqual(noteOnly));
+  expect(await storedOrders()).toEqual(paid);
+  await page.close();
+  sessionsOff();
+  await loadWithoutSession();
+  await waitFor(() => expect(parkedTabs()).toHaveLength(0));
+  // The list is read after the first paint: look again once it has settled.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 500); }));
+  expect([(await drafts()).length, parkedTabs().length, await storedOrders()]).toEqual([1, 0, paid]);
 });
