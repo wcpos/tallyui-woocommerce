@@ -8,6 +8,8 @@ import { PortalHost } from '@tallyui/primitives';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import type { customerOptionPages } from '../lib/customers/use-customer-options';
+import { dismissToast } from '../lib/toast/toast';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { APP_PAYMENT_METHODS, forgetPaymentMethods } from '../lib/sale/till-payment-methods';
 import type { OrderHistorySource } from '../lib/orders/order-history';
@@ -26,7 +28,7 @@ beforeEach(() => {
       user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
   });
 });
-afterEach(() => { cleanup(); forgetPaymentMethods(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); act(() => dismissToast()); forgetPaymentMethods(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 let localOrders: { insert(order: PosOrder): Promise<unknown> } | undefined;
 function OrderStoreReady() {
@@ -45,21 +47,23 @@ const scope = { cashierId: '2', createdVia: 'woocommerce-pos' };
 async function setup(fields: OrderHistorySource['fields'] = ['status', 'customerId', 'cashierId', 'storeId', 'createdVia', 'dateRange'],
   row: StoreOrder = order, paymentMethods?: readonly PaymentMethodDescriptor[], canViewOthersSales?: boolean) {
   const list = vi.fn<OrderHistorySource['list']>().mockResolvedValue({ orders: [row], hasMore: false });
-  const onCustomerSearch = vi.fn().mockResolvedValue([{ id: '7', name: 'Ada Lovelace' }]);
+  const customerPages = vi.fn<ReturnType<typeof customerOptionPages>>(async query => ({
+    options: query ? [{ value: '7', label: 'Ada Lovelace' }] : [{ value: '8', label: 'Grace Hopper' }], more: false,
+  }));
   // The same history and providers for every render, so a rerender changes the right alone.
   const history = { fields, list };
   const storage = getRxStorageMemory();
   const transportFor = () => ({ send: async () => ({ kind: 'results' as const, results: [] }) });
   const ui = (allowed?: boolean) => <SessionProvider><OutboxProvider storage={storage} transportFor={transportFor}>
     <OrderStoreReady />
-    <OrdersScreen onBack={() => {}} history={history} storeName="Store" cashierId="2" cashierName="Paul" onCustomerSearch={onCustomerSearch}
+    <OrdersScreen onBack={() => {}} history={history} storeName="Store" cashierId="2" cashierName="Paul" customerPages={customerPages}
       paymentMethods={paymentMethods} canViewOthersSales={allowed} />
     <PortalHost />
   </OutboxProvider></SessionProvider>;
   const { rerender } = render(ui(canViewOthersSales));
   await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
   await screen.findByTestId('history-row-901');
-  return { list, onCustomerSearch, setRight: (allowed: boolean) => rerender(ui(allowed)) };
+  return { list, customerPages, setRight: (allowed: boolean) => rerender(ui(allowed)) };
 }
 
 test('resting scope shows only supported pills and does not count as a filter', async () => {
@@ -109,13 +113,49 @@ test("the Status filter lists v2's POS open and POS partial", async () => {
   expect(screen.getByTestId('order-filter-status-pos-partial').textContent).toContain('POS partial');
 });
 
-test('customer search passes text and filters by the chosen customer', async () => {
-  const { list, onCustomerSearch } = await setup();
+type Measured = Element & { __reactLayoutHandler: (event: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void };
+const report = (node: Element | null, height: number) =>
+  (node as Measured).__reactLayoutHandler({ nativeEvent: { layout: { x: 0, y: 0, width: 900, height } } });
+async function openCustomers() {
+  fireEvent.click(screen.getByTestId('order-filter-customer'));
+  const scroll = await screen.findByTestId('order-filter-customer-list');
+  act(() => { report(scroll.firstElementChild, 44); report(scroll, 300); });
+  return scroll;
+}
+
+test('F-1: opening the Customer pill lists customers alongside Guest without typing', async () => {
+  const { customerPages } = await setup();
+  expect(customerPages).not.toHaveBeenCalled();
+  await openCustomers();
+  expect((await screen.findByTestId('order-filter-customer-8')).textContent).toContain('Grace Hopper');
+  expect(screen.getByTestId('order-filter-customer-0').textContent).toContain('Guest');
+  expect(customerPages.mock.calls).toEqual([['', 1]]);
+});
+
+test('F-2: scrolling near the end of the customer list shows page two alongside page one', async () => {
+  const { customerPages } = await setup();
+  customerPages.mockResolvedValueOnce({ options: [{ value: '7', label: 'Ada Lovelace' }], more: true });
+  const scroll = await openCustomers();
+  await screen.findByTestId('order-filter-customer-7');
+  Object.defineProperties(scroll, { scrollTop: { value: 680, configurable: true, writable: true },
+    scrollHeight: { value: 1000, configurable: true }, offsetHeight: { value: 300, configurable: true } });
+  fireEvent.scroll(scroll);
+  expect((await screen.findByTestId('order-filter-customer-8')).textContent).toContain('Grace Hopper');
+  expect(screen.getByTestId('order-filter-customer-7').textContent).toContain('Ada Lovelace');
+  expect(customerPages.mock.calls).toEqual([['', 1], ['', 2]]);
+});
+
+test('F-3: customer search passes text, filters by the chosen customer and keeps the name after search clears', async () => {
+  const { list, customerPages } = await setup();
   fireEvent.click(screen.getByTestId('order-filter-customer'));
   fireEvent.change(await screen.findByTestId('order-filter-customer-search'), { target: { value: 'ada' } });
-  await vi.waitFor(() => expect(onCustomerSearch).toHaveBeenCalledWith('ada'));
+  await vi.waitFor(() => expect(customerPages).toHaveBeenCalledWith('ada', 1));
   fireEvent.click(await screen.findByTestId('order-filter-customer-7'));
   await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, customerId: '7' }));
+  expect(customerPages.mock.calls).toEqual([['ada', 1], ['', 1]]);
+  fireEvent.click(screen.getByTestId('order-filter-customer'));
+  expect((await screen.findByTestId('order-filter-customer-8')).textContent).toContain('Grace Hopper');
+  expect(screen.getByTestId('order-filter-customer').textContent).toContain('Ada Lovelace');
 });
 
 test('Clear all returns status and customer to the resting scope', async () => {
@@ -154,12 +194,15 @@ test("a row's status filters the list to it and does not open the order", async 
   expect(await screen.findByTestId('order-modal')).not.toBeNull();
 });
 
-test("a row's customer chip filters to that customer and names them in the Customer chip", async () => {
+test("F-4: a row's customer chip filters to that customer and names them in the Customer chip", async () => {
   const { list } = await setup(undefined, { ...order, customer: { id: '7', name: 'Ada Lovelace' } });
   fireEvent.click(screen.getByTestId('history-901-customer-chip'));
   await vi.waitFor(() => expect(list).toHaveBeenLastCalledWith(1, undefined, { ...scope, customerId: '7' }));
   expect(screen.getByTestId('order-filter-customer').textContent).toContain('Ada Lovelace');
   expect(screen.queryByTestId('order-modal')).toBeNull();
+  await openCustomers();
+  expect((await screen.findByTestId('order-filter-customer-8')).textContent).toContain('Grace Hopper');
+  expect(screen.getByTestId('order-filter-customer').textContent).toContain('Ada Lovelace');
 });
 
 test("a guest's customer chip filters to Guest", async () => {
