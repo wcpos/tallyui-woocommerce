@@ -19,20 +19,12 @@ export function hasLiveMark(order: DraftData): boolean {
     (live.registerId === undefined || (typeof live.registerId === 'string' && live.registerId !== ''));
 }
 
-// The same checks as the library's own enteredPaymentOf (@tallyui/pos order/order-drafts.ts), which it does not export.
-function isEnteredPayment(note: unknown): note is { paymentId: string } {
-  if (!note || typeof note !== 'object') return false;
-  const { paymentId, registerId, method, methodId, amountMinor, reference, at } = note as Record<string, unknown>;
-  const optional = [registerId, methodId, reference].every(value => value === undefined || typeof value === 'string');
-  return optional && typeof paymentId === 'string' && !!paymentId && (method === 'cash' || method === 'external') &&
-    Number.isInteger(amountMinor) && (amountMinor as number) > 0 && typeof at === 'string' && !!at;
-}
-
 export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   const { live, enteredPayment } = order;
   if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
+  const entered = enteredPayment !== null && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
   // Payments that cannot be read may hold money, so the sale stays listed.
-  return isEnteredPayment(enteredPayment) || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
+  return entered || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
 }
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
