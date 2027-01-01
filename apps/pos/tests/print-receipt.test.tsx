@@ -225,6 +225,38 @@ test('only the newest receipt style prints, and the older one returns when it go
   removeA();
 });
 
+test('reinstalling an older receipt style at another width keeps its original place', () => {
+  const removeA = installReceiptPrintStyle('receipt-t1a');
+  const removeB = installReceiptPrintStyle('receipt-t1b');
+  removeA();
+  const removeNarrowA = installReceiptPrintStyle('receipt-t1a', '58mm');
+  const styles = Array.from(document.head.querySelectorAll<HTMLStyleElement>('style[data-receipt-print]'));
+  const styleA = styles.find(style => style.textContent?.includes('receipt-t1a'))!;
+  const styleB = styles.find(style => style.textContent?.includes('receipt-t1b'))!;
+  try {
+    expect(styleB.media).toBe('all');
+    expect(styleA.media).toBe('not all');
+    removeB();
+    expect(styleA.media).toBe('all');
+  } finally {
+    removeB();
+    removeNarrowA();
+  }
+});
+
+test('changing the first sheet’s paper width leaves the second sheet active', () => {
+  const sheets = (paperWidth: '80mm' | '58mm') => <>
+    <ReceiptPrintSheet orderId={null} paperWidth={paperWidth}><Text>First receipt</Text></ReceiptPrintSheet>
+    <ReceiptPrintSheet orderId={null}><Text>Second receipt</Text></ReceiptPrintSheet>
+  </>;
+  const { rerender } = render(sheets('80mm'));
+  const secondArea = screen.getAllByTestId('receipt-print-area')[1].getAttribute('data-receipt');
+  rerender(sheets('58mm'));
+  const active = document.head.querySelectorAll('style[data-receipt-print][media="all"]');
+  expect(active).toHaveLength(1);
+  expect(active[0].textContent).toContain(`[data-receipt="${secondArea}"]`);
+});
+
 test("TallyUI's Print receipt button prints with the page rule", async () => {
   await setup(async batch => ({ kind: 'results', results: batch.map(applied) }));
   await payCash();

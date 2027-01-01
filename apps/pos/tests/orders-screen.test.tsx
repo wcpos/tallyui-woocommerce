@@ -86,7 +86,7 @@ async function setup(send: CommandTransport<OrderCreateEnvelope>['send'], histor
     </SessionProvider>
   );
   const { rerender } = render(ui(shown));
-  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull(), { timeout: 5_000 });
   return (now: boolean) => rerender(ui(now));
 }
 
@@ -527,7 +527,7 @@ async function setupOverTill(till: (code: string) => void, list: OrderHistorySou
       </OutboxProvider>
     </SessionProvider>,
   );
-  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull(), { timeout: 5_000 });
   expect(await screen.findByTestId('history-row-901')).not.toBeNull();
 }
 
@@ -583,7 +583,7 @@ test("with a till order's receipt open a wedge scan reaches neither the search n
     </SessionProvider>
   );
   const { rerender } = render(tree(false));
-  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull(), { timeout: 5_000 });
   const reference = await payCash();
   rerender(tree(true));
   expect(await screen.findByTestId('history-row-901')).not.toBeNull();

@@ -1,5 +1,6 @@
 import { daysOf, orderFiltersQuery, type DatePreset, type DayRange, type PosOrder } from '@tallyui/pos';
 import { zoneParts } from '../time/store-zone';
+import type { PeriodRefunds } from './period-refunds';
 import { roomOrdersFromLocal, type RoomOrder } from './room-orders';
 
 /** A device-local store day (`yyyy-MM-dd`) at midnight, `plus` days on. */
@@ -43,6 +44,7 @@ export type Period = {
   /** The sum of the orders' discountMinor. */
   discountMinor: number;
   refundedMinor: number; refundedOrders: number;
+  refundsUnknown?: string; refundsNotCounted?: number; refundedOutside?: number; refundsByDay?: true;
   /** Orders with a refund that are not counted sales (refunded, cancelled, on hold): their full totals, not the part given back. */
   uncountedRefundedTotalMinor: number; uncountedRefundedOrders: number;
   pending: number; rejected: number; splitCount: number;
@@ -76,7 +78,7 @@ const NICE_STEPS = [30, 60, 90, 120, 180, 240, 300, 360];
 const emptyBucket = (hour: number, minute: number): HourBucket =>
   ({ hour, minute, today: { count: 0, totalMinor: 0 }, yesterday: { count: 0, totalMinor: 0 } });
 
-export type SalesRoomOptions = { now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange; zone?: string };
+export type SalesRoomOptions = { now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange; zone?: string; refunds?: PeriodRefunds };
 
 export function salesRoom(orders: readonly PosOrder[], options: {
   now: Date; currency: string; range: DayRange; preset?: DatePreset; comparison: DayRange;
@@ -91,7 +93,8 @@ export function salesRoom(orders: readonly PosOrder[], options: {
  * A range that ends today is live: the comparison's last day counts only up to now's time of day.
  */
 export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOptions): SalesRoom {
-  const { now, currency, range, preset, comparison } = options;
+  const { now, currency, range, preset, comparison, refunds } = options;
+  const orderDay = !refunds || refunds.state === 'order-day';
   const clock = zoneParts(now, options.zone);
   const cutoff = ((clock.hour * 60 + clock.minute) * 60 + now.getSeconds()) * 1000 + now.getMilliseconds();
   const days = isMultiDay(range, preset) ? [daysOf(range), daysOf(comparison)] : null;
@@ -107,6 +110,17 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
       pending: 0, rejected: 0, rejectedCashMinor: 0, splitCount: 0, byMethod: [], taxRates: [],
       byCashier: [],
     };
+    const unmatched = new Set<string>();
+    if (index === 0 && refunds?.state === 'unknown') period.refundsUnknown = refunds.line;
+    if (index === 0 && refunds?.state === 'day') {
+      period.refundsByDay = true;
+      period.refundsNotCounted = refunds.notCounted;
+      for (const row of refunds.rows) {
+        period.refundedMinor += row.amountMinor;
+        unmatched.add(row.orderId);
+      }
+      period.refundedOrders = unmatched.size;
+    }
     const totals: number[] = [];
     for (const order of orders) {
       if (order.currency !== currency || !inStoreRange(order.at, span, options.zone)) continue;
@@ -116,9 +130,12 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
         for (const payment of order.payments) if (payment.cash) period.rejectedCashMinor += payment.amountMinor;
         continue;
       }
-      period.refundedMinor += order.refundedMinor;
-      if (order.refundedMinor > 0) period.refundedOrders++;
-      if (!order.counted && order.refundedMinor > 0) {
+      if (orderDay) {
+        period.refundedMinor += order.refundedMinor;
+        if (order.refundedMinor > 0) period.refundedOrders++;
+      }
+      const refunded = orderDay ? order.refundedMinor > 0 : order.storeId !== undefined && unmatched.delete(order.storeId);
+      if (!order.counted && refunded) {
         period.uncountedRefundedTotalMinor += order.totalMinor;
         period.uncountedRefundedOrders++;
       }
@@ -187,6 +204,7 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
       hourly.count++;
       hourly.totalMinor += order.totalMinor;
     }
+    if (period.refundsByDay) period.refundedOutside = unmatched.size;
     period.averageMinor = period.count === 0 ? 0 : Math.round(period.totalMinor / period.count);
     totals.sort((a, b) => a - b);
     const middle = Math.floor(totals.length / 2);

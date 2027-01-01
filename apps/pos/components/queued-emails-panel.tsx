@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Badge, Button, Text } from '@tallyui/components';
 import type { PosOrder } from '@tallyui/pos';
-import { queueReceiptEmail, type ReceiptEmail, type ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
+import { emailOrderId, queueReceiptEmail, type ReceiptEmail, type ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { toast } from '../lib/toast/toast';
 
 export function queuedAgo(queuedAt: string, now: Date): string {
@@ -31,7 +31,7 @@ export function QueuedEmailsPanel({ collection, orders, now = () => new Date() }
     let active = true;
     async function resolveOrders() {
       const numbers = await Promise.all(rows.map(async row => {
-        const order = await orders?.findOne(row.id).exec();
+        const order = await orders?.findOne(emailOrderId(row.id)).exec();
         return [row.id, order?.serverRefs?.orderId ?? row.storeOrderId] as const;
       }));
       if (active) setOrderNumbers(Object.fromEntries(numbers));
@@ -46,7 +46,7 @@ export function QueuedEmailsPanel({ collection, orders, now = () => new Date() }
     try {
       const latest = await collection.findOne(id).exec();
       if (latest?.status === 'failed') {
-        await queueReceiptEmail(collection, id, latest.email, undefined, { saveToBilling: latest.saveToBilling === true,
+        await queueReceiptEmail(collection, emailOrderId(id), latest.email, undefined, { saveToBilling: latest.saveToBilling === true,
           storeOrderId: latest.storeOrderId });
       }
     } catch {
@@ -90,7 +90,7 @@ export function QueuedEmailsPanel({ collection, orders, now = () => new Date() }
         {rows.map(row => <View key={row.id} testID={`db-queued-email-row-${row.id}`} className="flex-row flex-wrap items-center gap-2 border-b border-border py-2">
           <View className="min-w-0 flex-1">
             <View className="flex-row flex-wrap items-center gap-2">
-              <Text className="font-medium">{`${row.email} · ${orderNumbers[row.id] !== undefined ? `#${orderNumbers[row.id]}` : `order ${row.id}`}`}</Text>
+              <Text className="font-medium">{`${row.email} · ${orderNumbers[row.id] !== undefined ? `#${orderNumbers[row.id]}` : `order ${emailOrderId(row.id)}`}`}</Text>
               <Badge variant={row.status === 'failed' ? 'destructive' : 'warning'} label={row.status === 'failed' ? 'failed' : 'waiting'}
                 testID={`db-queued-email-${row.status === 'failed' ? 'failed' : 'pending'}-${row.id}`} />
             </View>

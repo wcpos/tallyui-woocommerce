@@ -88,7 +88,7 @@ async function start(node: (offline: boolean) => React.ReactNode, sales: PosOrde
 
 const reports = (sales: PosOrder[] = [], storeOrders?: StoreOrder[]) => {
   const connector = Object.assign(createWooCommerceConnector(),
-    { listOrders: storeOrders && (async () => ({ orders: storeOrders, hasMore: false, total: storeOrders.length })) });
+    { listRefunds: undefined, listOrders: storeOrders && (async () => ({ orders: storeOrders, hasMore: false, total: storeOrders.length })) });
   const catalogue = { catalogue: { connector } as never, products: [], productsLoaded: true, status: 'ready' as const };
   const screenOf = () => <CatalogueContext.Provider value={catalogue}><ReportsScreen storeName="Shop" currency="USD" onBack={() => {}} /></CatalogueContext.Provider>;
   return start(screenOf, sales);

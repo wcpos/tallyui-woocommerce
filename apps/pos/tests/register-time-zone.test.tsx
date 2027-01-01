@@ -364,7 +364,7 @@ test.each<[Zone, string, string]>([
 }, 20_000);
 
 const reports = () => {
-  const connector = Object.assign(createWooCommerceConnector(), { listOrders: async () => ({ orders: [] as PosOrder[], hasMore: false, total: 0 }) });
+  const connector = Object.assign(createWooCommerceConnector(), { listRefunds: undefined, listOrders: async () => ({ orders: [] as PosOrder[], hasMore: false, total: 0 }) });
   return <CatalogueContext.Provider value={{ catalogue: { connector } as never, products: [], productsLoaded: true, status: 'ready' }}>
     <ReportsScreen storeName="Store" currency="USD" onBack={vi.fn()} />
   </CatalogueContext.Provider>;

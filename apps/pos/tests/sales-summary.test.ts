@@ -94,6 +94,24 @@ test('orders show items sold as a count and average order as an amount without a
   ], subtotal: null });
 });
 
+test('M-1 dated refunds have the same negative Refunded row', () => {
+  const rows = salesSummary({ ...period, refundsByDay: true, refundedMinor: 250, refundedOrders: 1 }, fmt).groups[0].rows;
+  expect(rows[3]).toEqual({ key: 'refunds', cells: ['Refunded', '', '$-2.50'] });
+});
+
+test.each(['Reading refunds', "The store's refunds could not be read"])('M-2 prints Not read for %s', refundsUnknown => {
+  const rows = salesSummary({ ...period, refundsUnknown }, fmt).groups[0].rows;
+  expect(rows[3]).toEqual({ key: 'refunds', cells: ['Refunded', '', 'Not read'] });
+});
+
+test.each([250, 0])('M-3 the number not counted prints with %i refunded', refundedMinor => {
+  const rows = salesSummary({ ...period, refundsByDay: true, refundedMinor, refundsNotCounted: 2 }, fmt).groups[0].rows;
+  expect(rows.slice(3, -1)).toEqual([
+    ...(refundedMinor ? [{ key: 'refunds', cells: ['Refunded', '', '$-2.50'] }] : []),
+    { key: 'refunds-not-counted', cells: ['Refunds not counted', '2', ''] },
+  ]);
+});
+
 test('the Refunded row shows a refund as a negative between tax and discounts', () => {
   const rows = salesSummary({ ...period, refundedMinor: 250, refundedOrders: 1 }, fmt).groups[0].rows;
   expect(rows.map(row => row.key)).toEqual(['orders', 'net', 'tax', 'refunds', 'discounts']);
