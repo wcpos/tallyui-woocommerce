@@ -121,7 +121,8 @@ test('V-4 guard: a row press and its in-cart control each add that variation onc
 
 // A stock of 0 is a value and comes first; only a variation that has none goes last.
 test.each([
-  ['price', { 104: { price: '', regular_price: '', sale_price: '', on_sale: false } }, [105, 106, 104], [106, 105, 104]],
+  ['price', { 104: { price: '', regular_price: '', sale_price: '', on_sale: false },
+    106: { price: '8.00', sale_price: '8.00', on_sale: true } }, [106, 105, 104], [105, 106, 104]],
   ['stock', { 104: { manage_stock: false, stock_quantity: null }, 106: { stock_quantity: 0, stock_status: 'onbackorder' } }, [106, 105, 104], [105, 106, 104]],
   ['sku', { 104: { sku: '' } }, [106, 105, 104], [105, 106, 104]],
   ['barcode', { 104: { barcode: '' } }, [105, 106, 104], [106, 105, 104]],
@@ -143,12 +144,16 @@ test('V-6: a sort in an opened product changes no catalogue sort and is forgotte
   const sort = { field: 'name', dir: 'desc' };
   table({ sort });
   const saved = data.get(CATALOGUE_VIEW_KEY);
-  renderView([products[0], polo, shirtWith()]);
+  const { onAddEntry } = renderView([products[0], polo, shirtWith()]);
   const before = ids(/^product-row-\d+$/);
   expect(before.slice(0, 2)).toEqual(['product-row-102', 'product-row-202']);
   press('product-row-102');
   press('product-table-sort-price');
   expect(rows()).toEqual([105, 104, 106]);
+  press('product-table-sort-price');
+  expect(rows()).toEqual([106, 104, 105]);
+  press('variation-row-106');
+  expect(onAddEntry.mock.calls.map(([entry]) => entry.variant.id)).toEqual(['106']);
   press('products-breadcrumb-back');
   expect(ids(/^product-row-\d+$/)).toEqual(before);
   expect(screen.getByTestId('product-table-head-name').getAttribute('aria-sort')).toBe('descending');
