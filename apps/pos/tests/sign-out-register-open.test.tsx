@@ -1,5 +1,5 @@
 import { noTaxSettings } from './fixtures/store-settings';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -130,4 +130,41 @@ test('register closed: the hand-over says nothing about the drawer', async () =>
   await setup(vi.fn(), SAM);
   await screen.findByTestId('open-register-card');
   expect(handOverDescription()).toBe('The POS reloads as Sam.');
+}, 20_000);
+
+// v2 user-sheet.tsx:367,905-922.
+test('T-1: the count started from the sheet holds the other cashier, and the sheet says why', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  const app = await setup(vi.fn(), SAM);
+  await openSessionThroughCard();
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  fireEvent.click(within(shell()).getByTestId('register-bar-avatar'));
+  expect(screen.queryByTestId('user-sheet-count-hold')).toBeNull();
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  fireEvent.click(screen.getByTestId('sign-out-confirm-close-register'));
+  await screen.findByTestId('register-count');
+  await waitFor(() => expect(screen.queryByTestId('user-sheet')).toBeNull());
+  fireEvent.click(within(shell()).getByTestId('register-bar-avatar'));
+  expect(screen.getByTestId('user-sheet-count-hold').textContent).toBe('Finish the count first');
+  fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+  expect(screen.queryByTestId('switch-confirm')).toBeNull();
+}, 20_000);
+
+test('T-2: in a narrow window a count started elsewhere brings the Cart tab forward once; Products stays a press away', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 600, height: 800, scale: 1, fontScale: 1 });
+  const selected = (tab: string) => screen.getByTestId(`pos-tab-${tab}`).getAttribute('aria-selected');
+  const app = await setup(vi.fn());
+  await openSessionThroughCard();
+  await waitFor(() => expect(app.register.session?.status).toBe('open'));
+  expect(selected('products')).toBe('true');
+  await act(async () => { await app.register.actions.startCounting(); });
+  const count = await screen.findByTestId('register-count');
+  expect(selected('cart')).toBe('true');
+  expect(screen.getByTestId('pos-pane-cart').contains(count)).toBe(true);
+  expect(screen.getByTestId('pos-pane-cart').style.display).not.toBe('none');
+  fireEvent.click(screen.getByTestId('pos-tab-products'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(app.register.session?.status).toBe('counting');
+  expect(selected('products')).toBe('true');
 }, 20_000);

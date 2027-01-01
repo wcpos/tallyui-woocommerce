@@ -340,6 +340,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const area = useContext(AppRailArea);
   // This screen stays mounted under a pushed area, so a rail press closes both sheets, as Cart Settings does.
   useEffect(() => { setDetailsOpen(false); setBillOpen(false); }, [area]);
+  const counting = !!register?.enabled && register.session?.status === 'counting';
+  // v2 user-sheet.tsx:602-617 ends at the count, which the tabs show in the cart pane. On a change only: Products stays a press away.
+  useEffect(() => { if (counting) setCartOpen(true); }, [counting, area]);
   const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt, storageRefuses: storage.refuses });
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
@@ -507,6 +510,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
       onRemove={props.onRemoveCashier}
       drawerRegister={signOutTitle ? register?.registerName ?? 'This till' : undefined}
       paying={sale.stage.kind === 'tender' || sale.saving}
+      counting={counting} reading={!!register?.enabled && register.loading}
       storeName={props.storeName}
       register={sheetRegister(register, { blocked: switchBlocked, onOpen: register?.refreshRegisters, onSwitch: switchRegister })}
       signedInAt={auth?.session?.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
