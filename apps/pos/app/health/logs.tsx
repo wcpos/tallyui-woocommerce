@@ -24,7 +24,7 @@ export default function HealthLogs() {
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   if (!catalogue) return <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />;
-  return <LogsScreen collection={catalogue.logs} storeName={catalogue.store.name} siteUrl={session.site.home}
+  return <LogsScreen collection={catalogue.logs} orders={outbox.enabled ? outbox.orders : null} storeName={catalogue.store.name} siteUrl={session.site.home}
     sync={outboxSyncStats(outbox.enabled ? outbox.state : IDLE_OUTBOX_STATE, undefined, waitsForStore(outbox))}
     runner={catalogue.cadence} siteInfo={siteInfo} hideDrawerFigures={blind} />;
 }

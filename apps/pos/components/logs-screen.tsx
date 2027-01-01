@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { Platform, Pressable, View } from 'react-native';
-import { Button, SearchInput, Text } from '@tallyui/components';
+import { Button, Loader, SearchInput, Text } from '@tallyui/components';
 import type { WooSiteInfo } from '@tallyui/connector-woocommerce';
 import type { SyncCadenceRunner, SyncCadenceTicker } from '@tallyui/database';
+import { watchFresh, type PosOrder } from '@tallyui/pos';
+import type { MangoQuery, RxCollection } from 'rxdb';
 import { useCheckStatusLabel } from '../lib/health/use-check-status';
 import { errorCodeDocUrl } from '../lib/logs/error-code-docs';
 import { useIsWide } from '../lib/layout/wide';
 import type { LogCollection, LogRecord } from '../lib/logs/log-store';
 import { IDLE_OUTBOX_STATE, buildDebugInfo, buildLogEntryReport, displayKind, formatDurationMs, formatLogTime, logStats, matchesLogFilter,
   outboxSyncStats, withoutDrawerFigures, type LevelKind, type LogPreset, type OutboxSyncStats } from '../lib/logs/log-view';
+import { useRecordNames } from '../lib/logs/use-record-names';
 import { useVerboseDiagnostics } from '../lib/logs/verbose';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { useSearchTerm } from '../lib/search-term';
@@ -17,6 +20,7 @@ import { chipInkClassName, chipToneClassName } from './catalogue-filter-chips';
 import { EmptyState } from './empty-state';
 import { DocsLink } from './docs-link';
 import { ChevronDownIcon, ChevronRightIcon } from './icons';
+import { ErrorBar } from './inline-error-boundary';
 
 // v2's Stat (packages/components/src/stat): the number above a muted label, pressable as a filter when it has onPress.
 // v2's tones: bad reads destructive, good reads success.
@@ -125,11 +129,20 @@ function RowDetail({ row, phone, copyText }: { row: LogRecord; phone: boolean; c
   </View>;
 }
 
-export function LogsScreen({ collection, storeName, siteUrl,
+// Between the parts of a row's subline.
+const DOT = <Text className="text-xs text-muted-foreground/50">·</Text>;
+
+// The read of one log collection: no rows before its first answer, and `attempt` counts the reads after a failure.
+type LogRead = { collection: LogCollection; attempt: number; rows?: LogRecord[]; failed?: { error: unknown } };
+const NO_ROWS: LogRecord[] = [];
+
+export function LogsScreen({ collection, orders, storeName, siteUrl,
   copyText = typeof navigator !== 'undefined' && navigator.clipboard?.writeText
     ? text => navigator.clipboard.writeText(text) : null, now = Date.now, sync, runner, siteInfo, hideDrawerFigures = false,
 }: {
   collection: LogCollection; storeName: string; siteUrl: string;
+  /** The till's orders, which name the order a row was written for; null while their store opens or without an outbox. */
+  orders?: RxCollection<PosOrder> | null;
   copyText?: ((text: string) => Promise<void>) | null; now?: () => number;
   /** The outboxes' stuck records and changes waiting to send (outboxSyncStats); both stats are drawn only when given. */
   sync?: OutboxSyncStats;
@@ -141,17 +154,25 @@ export function LogsScreen({ collection, storeName, siteUrl,
   hideDrawerFigures?: boolean;
 }): JSX.Element {
   const phone = !useIsWide();
-  const [stored, setStored] = useState<LogRecord[]>([]);
+  const [read, setRead] = useState<LogRead>({ collection, attempt: 0 });
+  if (read.collection !== collection) setRead({ collection, attempt: 0 });
+  const { attempt, failed, rows: stored = NO_ROWS } = read;
   const rows = useMemo(() => hideDrawerFigures ? stored.map(withoutDrawerFigures) : stored, [stored, hideDrawerFigures]);
+  const recordName = useRecordNames(orders, rows);
   const [preset, setPreset] = useState<LogPreset>('all');
   const [kind, setKind] = useState<LevelKind>();
   const { verbose, setVerbose } = useVerboseDiagnostics(now);
   const connectivity = useOnlineStatus().status;
   useEffect(() => {
-    const subscription = collection.find({ sort: [{ id: 'desc' }] }).$.subscribe(
-      docs => setStored(docs.map(doc => doc.toJSON())));
+    const query: MangoQuery<LogRecord> = { sort: [{ id: 'desc' }] };
+    const show = (rows: LogRecord[]) => setRead({ collection, attempt, rows });
+    const error = (error: unknown) => setRead({ collection, attempt, failed: { error } });
+    // RxDB keeps a failed query in its cache, so only a fresh read asks the storage again. It reads the whole log on
+    // each write, so the first read stays RxDB's own.
+    const subscription = attempt ? watchFresh(collection, query).subscribe({ next: show, error })
+      : collection.find(query).$.subscribe({ next: docs => show(docs.map(doc => doc.toJSON())), error });
     return () => subscription.unsubscribe();
-  }, [collection]);
+  }, [collection, attempt]);
   const { term, query: search, type } = useSearchTerm();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const toggle = (id: string) => setExpanded(previous => ({ ...previous, [id]: !previous[id] }));
@@ -218,6 +239,8 @@ export function LogsScreen({ collection, storeName, siteUrl,
         const time = formatLogTime(row.timestamp, now());
         // v2 ledger.tsx:182-210, :307: the pill and the phone level show the display kind, and the pill filters by it.
         const rowKind = displayKind(row);
+        // v2 logs/ledger.tsx:85-104: the name is a part of the subline after the category.
+        const name = recordName(row);
         // v2 logs/ledger.tsx:246 (hairline rule) and :288 (the press target's label).
         return <View key={row.id} testID={`logs-row-${row.id}`} className="border-b border-border/50">
         {/* v2 logs/ledger.tsx:296-320: the phone row, with status beside its first line. */}
@@ -232,7 +255,9 @@ export function LogsScreen({ collection, storeName, siteUrl,
             <Text testID={`logs-event-sm-${row.id}`} className="text-sm">{row.message}</Text>
             <View testID={`logs-subline-sm-${row.id}`} className="flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
               <Text className="font-mono text-xs text-muted-foreground/80">{row.scope}</Text>
-              {took && <Text className="text-xs text-muted-foreground/50">·</Text>}
+              {name && DOT}
+              {name && <Text testID={`logs-record-sm-${row.id}`} className="text-xs text-muted-foreground/80">{name}</Text>}
+              {took && DOT}
               {took && <Text testID={`logs-took-sm-${row.id}`} className="font-mono text-xs text-muted-foreground/80">{took}</Text>}
             </View>
           </Pressable>
@@ -252,7 +277,11 @@ export function LogsScreen({ collection, storeName, siteUrl,
           </View>
           <View className="min-w-0 flex-1">
             <Text>{row.message}</Text>
-            <Text testID={`logs-scope-${row.id}`} className="pt-0.5 font-mono text-xs text-muted-foreground/80">{row.scope}</Text>
+            <View className="flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
+              <Text testID={`logs-scope-${row.id}`} className="font-mono text-xs text-muted-foreground/80">{row.scope}</Text>
+              {name && DOT}
+              {name && <Text testID={`logs-record-${row.id}`} className="text-xs text-muted-foreground/80">{name}</Text>}
+            </View>
           </View>
           <Text testID={`logs-took-${row.id}`} className="w-16 text-right font-mono text-sm tabular-nums text-muted-foreground">
             {took ?? '—'}</Text>
@@ -262,8 +291,11 @@ export function LogsScreen({ collection, storeName, siteUrl,
         {expanded[row.id] && <RowDetail row={row} phone={phone} copyText={copyText} />}
       </View>;
       })}
-      {/* v2 ledger.tsx:418-424. */}
-      {filtered.length === 0 && <View testID="logs-empty"><EmptyState kind="empty" size="inline" title="No logs found" /></View>}
+      {/* v2 ledger.tsx:448-465: a loader while the log is read, a bar whose dismiss reads again. */}
+      {failed ? <ErrorBar error={failed.error} onDismiss={() => setRead({ collection, attempt: attempt + 1 })} />
+        : !read.rows ? <View testID="logs-loading" className="items-center justify-center py-8"><Loader /></View>
+        // v2 ledger.tsx:418-424.
+        : filtered.length === 0 && <View testID="logs-empty"><EmptyState kind="empty" size="inline" title="No logs found" /></View>}
       {/* v2 logs/index.tsx:70-110 and ledger.tsx:475; "last check X ago" waits on a last-tick value from @tallyui/database. */}
       <View className="mt-4 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border/50 py-2">
         <Text testID="logs-footer" className="text-muted-foreground">{`Showing ${filtered.length} of ${searched.length}`}</Text>
