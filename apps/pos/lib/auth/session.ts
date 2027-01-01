@@ -75,7 +75,13 @@ export async function refreshSession(
   if (usableToken(session.tokens.accessToken) && session.tokens.expiresAt - REFRESH_WINDOW_SECONDS > nowSeconds) return session;
   const response = await askRenewal(session, fetchImpl);
   if (response.status >= 500) throw new Error(`refresh failed: ${response.status}`);
-  if (response.status >= 400) throw new SessionExpiredError();
+  if (response.status >= 400) {
+    // A firewall, a proxy or a busy store answers 403, 404 or 429 too: the code alone says nothing about the sign-in. The store's
+    // own refusal names itself in the body; 401 alone counts because a security plugin can hide that body.
+    const ended = response.status === 401
+      || ['invalid_grant', 'invalid_request'].includes((await response.json().catch(() => null))?.error);
+    throw ended ? new SessionExpiredError() : new Error(`refresh failed: ${response.status}`);
+  }
   let body;
   try {
     body = await response.json();

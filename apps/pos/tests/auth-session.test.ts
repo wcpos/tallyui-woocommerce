@@ -142,9 +142,32 @@ test('rethrows the same network rejection', async () => {
   await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBe(error);
 });
 
-test.each([400, 401, 403, 404])('expires the session for HTTP %s regardless of body', async status => {
-  const fetchImpl = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>().mockResolvedValue(new Response('not JSON', { status }));
-  await expect(refreshSession(session, fetchImpl as unknown as typeof fetch, now)).rejects.toBeInstanceOf(SessionExpiredError);
+const brokenOff = () => new ReadableStream({ start(body) { body.error(new TypeError('Body broke off')); } });
+
+test.each<[string, () => BodyInit]>([
+  ['is not JSON', () => 'not JSON'], ['has another code', () => '{"code":"jwt_auth_invalid"}'], ['breaks off', brokenOff],
+])('E-1 guard: a 401 whose body %s expires the session, the body unread', async (_name, body) => {
+  const response = new Response(body(), { status: 401 });
+  await expect(refreshSession(session, async () => response, now)).rejects.toBeInstanceOf(SessionExpiredError);
+  expect(response.bodyUsed).toBe(false);
+});
+
+test.each([[400, 'invalid_grant'], [403, 'invalid_grant'], [404, 'invalid_grant'], [400, 'invalid_request']])('E-2, E-3 guard: HTTP %s with %s expires the session', async (status, error) => {
+  await expect(refreshSession(session, async () => Response.json({ error }, { status }), now)).rejects.toBeInstanceOf(SessionExpiredError);
+});
+
+test.each<[string, number, () => BodyInit]>([
+  ['403 HTML page', 403, () => '<html>Blocked</html>'],
+  ['404 rest_no_route', 404, () => '{"code":"rest_no_route"}'],
+  ['429', 429, () => ''], ['408', 408, () => ''],
+  ['400 null', 400, () => 'null'], ['403 []', 403, () => '[]'],
+  ['403 access_denied', 403, () => '{"error":"access_denied"}'],
+  ['403 whose body breaks off', 403, brokenOff],
+  ['503 invalid_grant (E-5 guard)', 503, () => '{"error":"invalid_grant"}'],
+])('E-4: a %s is a failed renewal, not an expired session', async (_name, status, body) => {
+  const error = await refreshSession(session, async () => new Response(body(), { status }), now).catch(error => error);
+  expect(error.constructor).toBe(Error);
+  expect(error.message).toBe(`refresh failed: ${status}`);
 });
 
 test.each([500, 503])('keeps HTTP %s errors distinct from expired sessions', async status => {
