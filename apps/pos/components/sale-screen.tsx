@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
@@ -99,6 +99,7 @@ import { CouponRows } from './coupon-entry';
 import { OpenOrderTabs, stripCartIds } from './open-order-tabs';
 import { OpenOrdersList } from './open-orders-list';
 import { PanelResizeHandle } from './panel-resize-handle';
+import { AppRailArea } from './app-rail';
 import { CartWithSettings } from './cart-settings';
 import { CartConditionsNotice, StockWaitingNotice } from './cart-conditions-notice';
 import { OrderDetailsSheet } from './order-details-sheet';
@@ -336,6 +337,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   // v2 voids at once and offers Undo (pos/hooks/use-void-order.ts): Undo brings the voided cart back as resumeCart does.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
+  const area = useContext(AppRailArea);
+  // This screen stays mounted under a pushed area, so a rail press closes both sheets, as Cart Settings does.
+  useEffect(() => { setDetailsOpen(false); setBillOpen(false); }, [area]);
   const voiding = useVoidSale(sale, { resumeCart, say: sayAtTill, openedAt: currentOpenedAt, storageRefuses: storage.refuses });
   const voidOffered = voiding.offered && selling.canVoidSales;
   const { changeCashier, signOut, switching } = useLeaveTill(sale, {
