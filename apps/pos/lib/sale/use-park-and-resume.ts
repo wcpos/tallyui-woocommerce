@@ -8,6 +8,7 @@ import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, typedAddr
 import type { CartRestore } from './use-cart-restore';
 
 const STUCK = "This till can't open parked sales right now.";
+const UNBOUND = 'This device has no register yet. The sale is in Parked sales: choose a register, then resume it.';
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
 const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
@@ -78,6 +79,8 @@ export interface ParkAndResumeContext {
   catalogueReady: boolean;
   /** Register sessions are on and none can take a sale, also after an interrupted close: an unpaid sale left in the cart is parked. */
   registerClosed: boolean;
+  /** Register sessions are on and the till has no register, so nothing would store a sale brought into the cart. */
+  registerUnbound: boolean;
   say(message: string | undefined): void;
 }
 /** Parking, resuming and holding the open cart. */
@@ -264,18 +267,19 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   async function resumeCart(selected: ParkedCart): Promise<string | null> {
     const { id } = selected;
-    const { store, storeWait, catalogueReady } = latest.current;
+    const { store, storeWait, registerUnbound, catalogueReady } = latest.current;
     // Pressed again while this same sale comes back: storing it again would leave it both open and parked.
     if (running.current === id) return BUSY;
     const refusal = running.current ? 'Another sale is being parked or resumed.' : paying.current ? PAYING
-      : storeWait ? storeWait === 'stuck' ? STUCK : 'The till is still starting.' : catalogueReady ? '' : 'The catalogue is still syncing.';
+      : storeWait ? storeWait === 'stuck' ? STUCK : 'The till is still starting.'
+      : registerUnbound ? UNBOUND : catalogueReady ? '' : 'The catalogue is still syncing.';
     if (refusal) {
       try {
         if (!store.parked.some(cart => cart.id === id)) await store.park(selected);
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
-      if (refusal === PAYING) return PAYING;
+      if (refusal === PAYING || refusal === UNBOUND) return refusal;
       return refusal === STUCK ? `${STUCK} The sale is in Parked sales: reload the page, then resume it.`
           + (currentOrder.current?.lineItems.length ? ' The items in this cart will have to be added again.' : '')
         : `${refusal} The sale is in Parked sales: resume it in a moment.`;
@@ -350,14 +354,14 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   }
 
   useEffect(() => {
-    if (!context.heldCartKey || !heldAtMount.current || context.storeWait || !context.catalogueReady
+    if (!context.heldCartKey || !heldAtMount.current || context.storeWait || context.registerUnbound || !context.catalogueReady
       || sale.stage.kind !== 'cart' || sale.order.lineItems.length || context.cartRestore.restoring || sale.switching) return;
     const cart = context.store.parked.find(cart => cart.id === heldAtMount.current);
     if (!cart) return;
     heldAtMount.current = null;
     try { localStorage.removeItem(context.heldCartKey); } catch {}
     void resumeCart(cart).then(error => { if (typeof error === 'string') context.say(error); });
-  }, [context.store.parked, context.storeWait, context.catalogueReady, sale.stage.kind, sale.order.lineItems.length, context.cartRestore.restoring, sale.switching]);
+  }, [context.store.parked, context.storeWait, context.registerUnbound, context.catalogueReady, sale.stage.kind, sale.order.lineItems.length, context.cartRestore.restoring, sale.switching]);
 
   // The library keeps an unpaid open sale only while the register has a session (#1057). Not an event: a held or voided sale
   // can also come back to a register that is closed already.

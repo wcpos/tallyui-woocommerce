@@ -7,7 +7,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import type { OrderCreateEnvelope } from '@tallyui/core';
-import { cashReturnId, createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, type CommandTransport, type Order } from '@tallyui/pos';
+import { cashReturnId, createOrderBuilder, EARLIER_CASH_ALREADY_RETURNED, EARLIER_CASH_UNKNOWN_SESSION, PAYMENT_IN_MOTION, RegisterTenderInProgressError, SALE_HAS_PAYMENT, unbindRegister, type CommandTransport, type Order } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { SaleScreen, type SaleScreenProps } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
@@ -15,11 +15,13 @@ import { heldMinor } from '../components/tender-pane';
 import { Toaster } from '../components/toaster';
 import { SessionProvider, useSession } from '../lib/auth/session-context';
 import { loadSession, PENDING_KEY, saveCashiers, saveSession } from '../lib/auth/session';
+import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
+import type { Catalogue } from '../lib/catalogue/start-catalogue';
 import { OnlineStatusContext, type OnlineStatus } from '../lib/online/online-status';
 import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { runBeforeLeave } from '../lib/sale/before-leave';
-import { ordersDatabaseName } from '../lib/sale/order-store';
+import { openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import { cartLogger } from '../lib/sale/cart-log';
 import * as tenderStart from '../lib/sale/use-tender-start';
 import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
@@ -610,6 +612,54 @@ test('#1057 C-3: a held sale that comes back to a closed register is parked agai
   expect(localStorage.getItem('held-test')).toBeNull();
   await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
   expect([await ids(), await parkedLines()]).toEqual([parkedAgain, TEN_PARKED]);
+});
+
+test('#1062 U-5: a cashier change keeps the held sale through a reload until a register is chosen', async () => {
+  const page = await openPage({ cashiers: [{ uuid: 'b', name: 'Sam' }], onSwitchCashier: () => runBeforeLeave() });
+  await ringTen();
+  await draftSaved();
+  ways['a cashier change']();
+  await waitFor(() => expect(localStorage.getItem('held-test')).not.toBeNull());
+  const held = localStorage.getItem('held-test');
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  const stored = async () => (await parkedCarts.find().exec()).map(cart => cart.toJSON());
+  const before = await stored();
+  expect(before.map(cart => cart.id)).toEqual([held]);
+  expect(await parkedLines()).toEqual(TEN_PARKED);
+  await closeRegister();
+  await page.close();
+
+  const key = ordersDatabaseName(loadSession()!);
+  const store = await openOrderStore(key, storage);
+  try {
+    await unbindRegister(store.orders.database.collections.register_sessions, key);
+  } finally {
+    await store.close();
+  }
+  const front = { id: crypto.randomUUID(), name: 'Front' };
+  const listed = { ...connector, listRegisters: async () => [front, { id: crypto.randomUUID(), name: 'Back' }],
+    registerTotals: async () => undefined, storeClock: async () => undefined };
+  const catalogue = { connector: listed, capabilities: { orderCreate: 1, register: 1 } } as unknown as Catalogue;
+  render(<CatalogueContext.Provider value={{ catalogue, products, status: 'ready' }}>{till({ connector: listed })}</CatalogueContext.Provider>);
+  await waitFor(() => expect(register.unbound && register.registerList === 'ready').toBe(true));
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect([await stored(), localStorage.getItem('held-test')]).toEqual([before, held]);
+
+  fireEvent.click(screen.getByTestId(`register-picker-row-${front.id}`));
+  await screen.findByTestId('open-register-card');
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: null, countedFloatMinor: 10000 }); });
+  await waitFor(() => expect(register.session?.status).toBe('open'));
+  await waitFor(() => expect(localStorage.getItem('held-test')).toBeNull());
+  await waitFor(() => expect(parkedTabs().length + screen.queryAllByLabelText('Edit quantity of Espresso').length).toBe(1));
+  if (parkedTabs().length) {
+    expect(await parkedLines()).toEqual(TEN_PARKED);
+    fireEvent.click(parkedTabs()[0]);
+  }
+  await screen.findByLabelText('Edit quantity of Cold Brew');
+  expect(screen.getByLabelText('Edit quantity of Espresso').textContent).toContain('2');
+  expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+  await draftSaved();
+  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([0, 0]));
 });
 
 test('row 17: a completed sale does not come back', async () => {
