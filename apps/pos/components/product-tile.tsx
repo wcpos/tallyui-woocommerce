@@ -28,7 +28,7 @@ const FILL = { width: '100%', height: '100%' } as const;
 // (14 x 1.25 = 17.5), the money row (14 x 1.35 = 18.9) and --spacing x 3 (12) for the gap and the foot.
 export const BAND = { height: 48.4 };
 // v2's factsRow: one wrapping row, three text-xs lines at most plus the two 1 px gaps between them.
-const FACTS_ROW = 'max-h-[calc(3*var(--text-xs--line-height)+0.125rem)] flex-row flex-wrap gap-x-2.5 gap-y-px overflow-hidden';
+export const FACTS_ROW = 'max-h-[calc(3*var(--text-xs--line-height)+0.125rem)] flex-row flex-wrap gap-x-2.5 gap-y-px overflow-hidden';
 // v2's scrim-stops.ts: the fade reaches 48 px above the words and eases up to 92% card colour.
 const SCRIM_REACH = 48;
 const SCRIM_STRENGTH = 0.92;
