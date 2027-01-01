@@ -10,8 +10,11 @@ const NO_REPORT = `:root:not(:has(${REPORT_DOCUMENTS}))`;
 let areas = 0;
 // Each mounted receipt sheet prints from its own area, so a receipt left on a hidden stack screen never prints with another.
 export function nextReceiptArea(): string { areas += 1; return `receipt-${areas}`; }
-const active: HTMLStyleElement[] = [];
-function refresh() { active.forEach((style, index) => { style.media = index === active.length - 1 ? 'all' : 'not all'; }); }
+// A paper width change reinstalls the style, but the area keeps its original place.
+const places = new Map<string, number>();
+const active: { area: string; place: number; style: HTMLStyleElement }[] = [];
+export function isPrintedReceipt(area: string): boolean { return active[active.length - 1]?.area === area; }
+function refresh() { active.forEach(({ style }, index) => { style.media = index === active.length - 1 ? 'all' : 'not all'; }); }
 
 // size: auto uses the printer's thermal roll; 80mm auto is invalid and 80mm alone is an 80 mm square.
 // jsdom cannot compute styles while any @page rule is mounted, so it is installed only between beforeprint and afterprint.
@@ -40,13 +43,18 @@ export function installReceiptPrintStyle(area: string, paperWidth: ReceiptPaperW
   style.setAttribute('data-receipt-print', paperWidth);
   style.textContent = receiptPrintCss(paperWidth, area);
   document.head.appendChild(style);
-  active.push(style); refresh();
+  const place = places.get(area) ?? places.size;
+  places.set(area, place);
+  const entry = { area, place, style };
+  active.push(entry);
+  active.sort((a, b) => a.place - b.place);
+  refresh();
   const page = document.createElement('style');
   page.setAttribute('data-receipt-page', '');
   page.textContent = receiptPageCss(paperWidth);
   // A mounted report document prints with its own margins, as the receipt CSS already steps aside for it.
   const beforeprint = () => {
-    if (active[active.length - 1] === style && !page.isConnected && !document.querySelector(REPORT_DOCUMENTS)) document.head.appendChild(page);
+    if (active[active.length - 1] === entry && !page.isConnected && !document.querySelector(REPORT_DOCUMENTS)) document.head.appendChild(page);
   };
   const afterprint = () => page.remove();
   if (typeof window.addEventListener === 'function') {
@@ -56,7 +64,7 @@ export function installReceiptPrintStyle(area: string, paperWidth: ReceiptPaperW
     if (typeof window.addEventListener === 'function') {
       window.removeEventListener('beforeprint', beforeprint); window.removeEventListener('afterprint', afterprint);
     }
-    page.remove(); style.remove(); const index = active.indexOf(style); if (index >= 0) active.splice(index, 1); refresh();
+    page.remove(); style.remove(); const index = active.indexOf(entry); if (index >= 0) active.splice(index, 1); refresh();
   };
 }
 
