@@ -22,8 +22,9 @@ import { runBeforeLeave } from '../lib/sale/before-leave';
 import { ordersDatabaseName } from '../lib/sale/order-store';
 import { cartLogger } from '../lib/sale/cart-log';
 import * as tenderStart from '../lib/sale/use-tender-start';
+import { startPass } from '../lib/sale/one-copy-at-start';
 import { ORDER_STORE_OPEN_LIMIT_MS, OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
-import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCartCollection } from '../lib/sale/parked-carts';
+import { copiedOrderId, parkCart, parkedCartMigrationStrategies, parkedCartSchema, type ParkedCart, type ParkedCartCollection } from '../lib/sale/parked-carts';
 import { SCAN_ALERT_TOAST_ID } from '../lib/scan/sale-scan';
 import { scanLogger } from '../lib/scan/scan-log';
 import { SCAN_SOUND_KEY } from '../lib/scan/scan-sound';
@@ -102,6 +103,8 @@ const orders = () => (outbox as typeof outbox & { enabled: true }).orders!;
 
 /** Mounts the whole app on `storage`, as a page load does, and waits for the open session (opened here the first time). */
 async function openPage(props: Partial<SaleScreenProps> | null = {}) {
+  startPass.runs.clear();
+  startPass.storedHere.clear();
   const view = render(till(props));
   await waitFor(() => expect(outbox.enabled && outbox.orders && register?.boundRegisterId).toBeTruthy());
   const openSessions = await orders().database.collections.register_sessions.find({ selector: { status: 'open' } }).exec();
@@ -1675,4 +1678,94 @@ test('#964 S-2 after a first opening that ended late a return to the sale screen
   await tapParked();
   expect(said()).toContain(STARTING);
   expect(await copies()).toBe(1);
+});
+
+/** Parks the $10 with "+"; the page stops after the copy is stored and before the library has removed its draft, then reloads. */
+async function reloadWhileParking(change: (draft: any) => void = () => {}) {
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  const [doc] = await orders().database.collections.drafts.find().exec();
+  const row = doc.toJSON();
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await waitFor(async () => expect([await copies(), (await drafts()).length]).toEqual([1, 0]));
+  page.show(null);
+  const draft = JSON.parse(row.data);
+  change(draft);
+  await orders().database.collections.drafts.insert({ ...row, data: JSON.stringify(draft) });
+  await page.close();
+  act(() => dismissToast());
+  return openPage();
+}
+async function openOnce() {
+  expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([0, 0, 1]));
+  expect(screen.getByTestId('cart-checkout').textContent).toContain('$10.00');
+}
+
+test('#1052 C-1: a reload in the moment of parking leaves the sale open, and not parked too', async () => {
+  await reloadWhileParking();
+  await openOnce();
+});
+
+test('#1052 C-2: in another register session that sale is in the strip once', async () => {
+  await reloadWhileParking(draft => { draft.live.sessionId = 'earlier'; });
+  await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([0, 1, 1]));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+});
+
+test('#1052 C-3: that sale is paid once, and nothing of it comes back', async () => {
+  const page = await reloadWhileParking();
+  await openOnce();
+  await checkout('pos_cash');
+  fireEvent.click(commit());
+  await receipt();
+  const paid = [{ total: 1000, payments: [['cash', 1000]] }];
+  expect([await storedOrders(), await copies()]).toEqual([paid, 0]); // the receipt shows no strip
+  await page.close();
+  await openPage();
+  await waitFor(async () => expect(await drafts()).toEqual([]));
+  expect(screen.getByText(EMPTY_CART_TEXT)).not.toBeNull();
+  expect([await storedOrders(), parkedTabs().length, await copies()]).toEqual([paid, 0, 0]);
+});
+
+test('#1052 C-4 guard: the draft was changed after the copy was stored: both are there', async () => {
+  await reloadWhileParking(draft => { draft.lineItems[0].quantity = 3; });
+  expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]));
+});
+
+test('#1052 C-5: three copies of one sale without its draft are one tab after a reload', async () => {
+  const page = await openPage();
+  await parkTen();
+  const cart = (await parkedCarts.findOne().exec())!.toMutableJSON() as ParkedCart;
+  await parkedCarts.bulkInsert(['copy0001', 'copy0002'].map(end => ({ ...cart, id: `${copiedOrderId(cart.id)}~${end}` })));
+  await page.close();
+  await openPage();
+  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([1, 1]));
+});
+
+test('#1052 C-6 guard: a pair stored while the page runs stays when the sale screen comes back', async () => {
+  const page = await openPage();
+  await ringTen();
+  await draftSaved();
+  page.show(null);
+  const [draft] = await drafts();
+  await parkedCarts.insert(parkCart(draft));
+  page.show({});
+  expect(await screen.findByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]));
+});
+
+test('#1052 C-7 guard: a sale parked before the till has its order store stays, in one tab', async () => {
+  const { page, release } = await leaveWithCorrectionHeld();
+  startPass.runs.clear(); // the next mount is the first of its page load
+  page.show({});
+  await ringTen();
+  fireEvent.click(screen.getByTestId('new-order-tab'));
+  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([1, 1]));
+  await act(async () => { release(); });
+  await ringTen();
+  await draftSaved();
+  expect([await copies(), parkedTabs().length]).toEqual([1, 1]);
 });

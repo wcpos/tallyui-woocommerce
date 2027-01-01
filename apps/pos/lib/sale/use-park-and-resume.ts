@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RxCollection } from 'rxdb';
-import { filter, firstValueFrom, merge, timer } from 'rxjs';
+import { filter, firstValueFrom, map, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
@@ -32,10 +32,11 @@ export function hasPaymentInProgress(sale: ReturnType<typeof useSale>) {
 // A removal that hangs must not keep the cashier on the till.
 const DRAFT_GONE_MS = 2_000;
 
-/** Resolves once the draft `id` is out of `drafts`, or after DRAFT_GONE_MS. */
-async function draftGone(drafts: RxCollection | undefined, id: string): Promise<void> {
-  if (!drafts) return;
-  try { await firstValueFrom(merge(drafts.findOne(id).$.pipe(filter(doc => !doc)), timer(DRAFT_GONE_MS))); } catch {}
+/** Resolves true once the draft `id` is out of `drafts`, false after DRAFT_GONE_MS or on an error. */
+async function draftGone(drafts: RxCollection | undefined, id: string): Promise<boolean> {
+  if (!drafts) return true;
+  const gone = drafts.findOne(id).$.pipe(filter(doc => !doc), map(() => true));
+  try { return await firstValueFrom(merge(gone, timer(DRAFT_GONE_MS).pipe(map(() => false)))); } catch { return false; }
 }
 
 export interface ParkAndResume {
@@ -331,10 +332,11 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    try { if (context.heldCartKey) localStorage.setItem(context.heldCartKey, held.id); } catch {}
     currentOrder.current = null;
-    // The next till would find the sale twice: held, and in the draft the library is still removing.
-    await draftGone(context.drafts?.collection, open.id);
+    // The next till would find the sale twice: held, and in the draft the library is still removing. While that draft is there,
+    // no key brings the held copy back into the cart.
+    const gone = await draftGone(context.drafts?.collection, open.id);
+    try { if (gone && context.heldCartKey) localStorage.setItem(context.heldCartKey, held.id); } catch {}
     return held;
   }
 

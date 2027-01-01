@@ -636,7 +636,7 @@ test.each([
 });
 
 /** The till with the library's drafts beside the stored carts. The default customer is Guest until `setDefault`. */
-async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false) {
+async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false, heldCartKey?: string) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const { result } = renderHook(() => {
@@ -646,7 +646,7 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
       defaultCustomer: lateDefault.given }));
     const store = useParkedCarts(collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey: undefined, storeWait: undefined, catalogueReady, registerClosed, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     return { sale, setMarked, setDefaultCustomer, given: lateDefault.given, ...till };
@@ -1168,4 +1168,33 @@ test('#1057 G-4: a product added during the automatic park is parked with the sa
   await settle();
   expect((await stored()).map(cart => cart.lines.map(line => [line.productId, line.quantity]))).toEqual([[['80', 1], ['84', 1]]]);
   expect([say.mock.calls, said()]).toEqual([[], []]);
+});
+
+test('#1052 F-4: a draft that stays past the two seconds: the sale is held, and no key brings it back', async () => {
+  const { result, drafts, addColdBrew } = await setupDrafts([], true, undefined, false, 'held');
+  addColdBrew();
+  await act(async () => { await drafts.insert(draftOf(result.current.sale.order.id)); });
+  const setItem = vi.spyOn(localStorage, 'setItem');
+  expect(await new Promise(resolve => { act(() => { void result.current.hold().then(resolve); }); })).toMatchObject({ totalMinor: 400 });
+  expect([setItem.mock.calls.filter(([key]) => key === 'held'), (await stored()).length, said()]).toEqual([[], 1, []]);
+}, 4_500);
+
+test('#1052 F-5: the key of a held sale is written once its draft is gone', async () => {
+  const { result, drafts, addColdBrew } = await setupDrafts([], true, undefined, false, 'held');
+  addColdBrew();
+  const { id } = result.current.sale.order;
+  await act(async () => { await drafts.insert(draftOf(id)); });
+  const answer = press(() => result.current.hold());
+  await waitFor(() => expect(result.current.sale.order.lineItems).toEqual([]));
+  expect([(await stored()).length, localStorage.getItem('held')]).toEqual([1, null]);
+  await act(async () => { await drafts.findOne(id).remove(); });
+  expect(await answer()).toMatchObject({ totalMinor: 400 });
+  expect(localStorage.getItem('held')).toBe((await stored())[0].id);
+});
+
+test('#1052 F-6 guard: without a drafts collection the key is written', async () => {
+  const { result, openLine } = await setup([], { heldCartKey: 'held' });
+  openLine();
+  expect(await press(() => result.current.hold())()).toMatchObject({ totalMinor: 300 });
+  expect(localStorage.getItem('held')).toBe((await stored())[0].id);
 });
