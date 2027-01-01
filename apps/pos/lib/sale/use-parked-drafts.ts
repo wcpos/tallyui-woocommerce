@@ -48,13 +48,15 @@ export function provesFinished(draft: DraftData, saleId: string, answer: OrdersR
     if (!answer || !asked.orders || answer.orders !== asked.orders || answer.sales !== asked.sales) return false;
     // As in the library, an order under the sale's own id is not taken for the one that finished it.
     const own = answer.found.filter(order => order.saleId === saleId && order.id !== saleId);
-    const { payments, enteredPayment: note } = draft;
-    const readable = [{ payments }, ...own].every(order => Array.isArray(order.payments) && order.payments.every(leg => !!leg && typeof leg === 'object'));
+    const { enteredPayment: note } = draft;
+    // A tax-exempt draft holds its payments twice, and the library opens it from the inner copy. An exempt draft without one throws here: no proof.
+    const copies = draft.taxExempt || draft.exemptedFrom !== undefined ? [draft, draft.exemptedFrom!] : [draft];
+    const readable = [...copies, ...own].every(order => Array.isArray(order.payments) && order.payments.every(leg => !!leg && typeof leg === 'object'));
     if (!own.length || !readable) return false;
     const captured = own.flatMap(order => order.payments).filter((leg: { id: string; status?: PaymentLegStatus }) => legStatus(leg) === 'captured');
     const holds = (id: unknown, takenAt?: string) => typeof id === 'string' && !!id &&
       captured.some(leg => leg.id === id && (takenAt === undefined || leg.takenAt === takenAt));
-    return payments.every(leg => legStatus(leg) === 'voided' || holds(leg.id, leg.captureMode === 'server' ? undefined : leg.takenAt)) &&
+    return copies.flatMap(order => order.payments).every(leg => legStatus(leg) === 'voided' || holds(leg.id, leg.captureMode === 'server' ? undefined : leg.takenAt)) &&
       (note === undefined || (isEnteredPayment(note) && holds(note.paymentId)));
   } catch { return false; }
 }

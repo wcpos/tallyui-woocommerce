@@ -231,9 +231,11 @@ const finishing = (...payments: unknown[]) => order('o', 'sale', payments);
 
 // The base case is proof: one payment, held by one order, read for just this sale. Each row differs from it in one thing.
 const asked = { orders: {} as RxCollection<PosOrder>, sales: '["sale"]' };
-type Case = { payments?: unknown; note?: unknown; found?: unknown[]; answer?: Partial<OrdersRead> | null };
-const proves = ({ payments = [paid], note: enteredPayment, found = [finishing(paid)], answer = {} }: Case) => provesFinished(
-  { live, payments, enteredPayment } as unknown as DraftData, 'sale', answer ? { ...asked, found: found as PosOrder[], ...answer } : undefined, asked);
+type Case = { payments?: unknown; note?: unknown; found?: unknown[]; answer?: Partial<OrdersRead> | null; more?: object };
+/** What a tax-exempt draft holds besides: the sale before tax was taken off, with its own list of payments. */
+const exempt = (payments: unknown) => ({ taxExempt: true, exemptedFrom: { payments } });
+const proves = ({ payments = [paid], note: enteredPayment, found = [finishing(paid)], answer = {}, more }: Case) => provesFinished(
+  { live, payments, enteredPayment, ...more } as unknown as DraftData, 'sale', answer ? { ...asked, found: found as PosOrder[], ...answer } : undefined, asked);
 
 test.each<[string, Case]>([
   ['matched payment', {}],
@@ -243,6 +245,8 @@ test.each<[string, Case]>([
   ["a reader's payment with another time", { payments: [{ ...paid, captureMode: 'server' }], found: [finishing({ ...paid, takenAt: later })] }],
   ['a draft payment without a time', { payments: [{ ...paid, takenAt: undefined }] }],
   ["an order under the sale's own id beside the one that finished it", { found: [order('sale', 'sale', null), finishing(paid)] }],
+  ['an exempt sale, both lists held', { more: exempt([paid]) }],
+  ['an exempt sale whose payment is only in the inner list, held', { payments: [], more: exempt([paid]) }],
 ])('#1085 P proof: %s', (_row, data) => { expect(proves(data)).toBe(true); });
 
 test.each<[string, Case]>([
@@ -270,6 +274,14 @@ test.each<[string, Case]>([
   ['a damaged order beside a good one that holds everything', { found: [finishing(paid), order('p', 'sale', null)] }],
   ['an order with a damaged payment beside a good one', { found: [finishing(paid), order('p', 'sale', ['cash'])] }],
   ['stored order itself null', { found: [null, finishing(paid)] }],
+  ['an exempt sale, money only in the inner list, not held', { payments: [], more: exempt([two]) }],
+  ['an exempt sale, the inner list holds one payment more', { more: exempt([paid, two]) }],
+  ['an exempt sale, the outer list holds one payment more', { payments: [paid, two], more: exempt([paid]) }],
+  ['an exempt sale, the inner list null', { more: exempt(null) }],
+  ['an exempt sale, the inner list [null]', { more: exempt([null]) }],
+  ['an exempt sale without its inner copy', { more: { taxExempt: true } }],
+  ['an inner copy of null', { more: { exemptedFrom: null } }],
+  ['an inner copy on a sale not marked exempt, its money not held', { more: { exemptedFrom: { payments: [two] } } }],
 ])('#1085 P doubt: %s', (_row, data) => { expect(proves(data)).toBe(false); });
 
 /** The real order collection with these orders, and the reads of its storage. */
@@ -311,6 +323,26 @@ test('#1085 H a finished sale leaves the list and the count; an open one and a p
   const { ids } = list(orders);
   await asked();
   expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([['other', 'parked'], 2]);
+});
+
+test('#1085 H an exempt sale of the library: it goes once its order holds its money', async () => {
+  const exemptDraft = (id: string) => {
+    const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
+    builder.addLine({ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 500, currency: 'USD' } });
+    builder.addPayment({ id: paid.id, method: 'cash', amountMinor: paid.amountMinor, takenAt: paid.takenAt });
+    builder.setTaxExempt(true);
+    return { id, data: JSON.stringify({ ...builder.getSnapshot(), id, live }), parkedAt: at };
+  };
+  const taken = [expect.objectContaining({ id: paid.id, amountMinor: paid.amountMinor, takenAt: paid.takenAt })];
+  expect(JSON.parse(exemptDraft('sale').data)).toMatchObject({ taxExempt: true, payments: taken, exemptedFrom: { payments: taken } });
+  const { orders, asked } = await orderStore(finishing(paid));
+  await add(exemptDraft('sale'));
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual([]);
+  await add(exemptDraft('other'));
+  await asked(2);
+  expect(ids()).toEqual(['other']);
 });
 
 test('#1085 H the first read hangs: listed', async () => {
