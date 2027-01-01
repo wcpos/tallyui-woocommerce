@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
@@ -11,6 +11,7 @@ import type { PosOrder, SentOrder, StoreSettingsState } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { CouponsScreen, expiresLabel, gmtDayText } from '../components/coupons-screen';
 import { CustomersScreen } from '../components/customers-screen';
+import { LedgerPane } from '../components/ledger-pane';
 import { OpenSaleReceipt } from '../components/open-sale-receipt';
 import { OrderDetailView } from '../components/order-detail';
 import { OrdersScreen } from '../components/orders-screen';
@@ -127,6 +128,18 @@ test('the zone is optional outside the provider and while loading', async () => 
   expect(result.current).toBeUndefined();
   act(() => finishLoading!());
   expect(result.current).toBe(tokyo);
+});
+
+test("N-10: the checkout ledger reads the store's zone", async () => {
+  const ledgerOrder = {
+    currency: 'USD', totalMinor: 350, paidMinor: 350, balanceDueMinor: 0, changeDueMinor: 0,
+    payments: [{ id: 'k1', method: 'card', amountMinor: 350, status: 'captured', takenAt: '2027-01-01T12:00:00Z' }],
+  } as unknown as ComponentProps<typeof LedgerPane>['order'];
+  render(<LedgerPane order={ledgerOrder} />, { wrapper: Providers });
+  await waitFor(() => {
+    expect(screen.getByTestId('checkout-time-leg-k1').textContent).toBe('21:00');
+    expect(screen.getByTestId('checkout-ledger-paid-in-full').textContent).toBe('Paid in full · 21:00');
+  });
 });
 
 async function showOrders() {
