@@ -22,8 +22,9 @@ export function useRecordNames(orders: Orders, rows: LogRecord[]): (row: LogReco
   const [answer, setAnswer] = useState<{ orders: Orders; found: Map<string, PosOrder | undefined> } | null>(null);
   if (watched.orders !== orders || ids.length !== watched.ids.length || ids.some(id => !watched.ids.includes(id))) {
     setWatched({ orders, ids });
-    // Names stay only while an order stays watched: one that comes back later may have changed unseen.
-    if (watched.orders !== orders || !ids.some(id => watched.ids.includes(id))) setAnswer(null);
+    // A name goes with the id that leaves: an order that comes back later may have changed unseen.
+    setAnswer(now => now && watched.orders === orders
+      ? { orders: now.orders, found: new Map([...now.found].filter(([id]) => ids.includes(id))) } : null);
   }
   useEffect(() => {
     const { orders, ids } = watched;

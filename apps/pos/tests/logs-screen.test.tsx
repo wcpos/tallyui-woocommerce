@@ -1407,6 +1407,64 @@ test('an order whose row left the log is not asked for any more, and the other k
   expect(nameOf(second)).toBe('Order: #78 · $45.00');
 });
 
+test('an order that left the log while another stayed shows no old name when it comes back before the next read', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert([anOrder('o1', numbered('77')), anOrder('o2', numbered('78'))]);
+  const change = await changeOf(orders, 'o1');
+  const first = await logAbout(10, 'o1');
+  const stays = await logAbout(11, 'o2');
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(first, 'Order: #77 · $45.00');
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  gate.hold();
+  await dropLog(first);
+  await waitFor(() => expect(nameOf(first)).toBeUndefined());
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  await change({ totalMinor: 5000 });
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+  const second = await logAbout(12, 'o1');
+  await screen.findByTestId(`logs-record-${second}`);
+  expect([nameOf(second), nameOf(stays)]).toEqual(['Order', 'Order: #78 · $45.00']);
+  await settle();
+  expect([nameOf(second), nameOf(stays)]).toEqual(['Order', 'Order: #78 · $45.00']);
+  await gate.release();
+  await named(second, 'Order: #77 · $50.00');
+  expect(nameOf(stays)).toBe('Order: #78 · $45.00');
+});
+
+test('guard: two orders swapped for two others in one render show no old name when they come back', async () => {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert(['o1', 'o2', 'o3', 'o4'].map((id, at) => anOrder(id, numbered(`${77 + at}`))));
+  const change = await changeOf(orders, 'o1');
+  const before = [await logAbout(10, 'o1'), await logAbout(11, 'o2')];
+  const gate = gateReads(orders);
+  render(<LogsScreen {...props} collection={collection} orders={orders} />);
+  await named(before[0], 'Order: #77 · $45.00');
+  expect(nameOf(before[1])).toBe('Order: #78 · $45.00');
+  gate.hold();
+  // The outer act draws only once the log has settled, so the four writes are one render.
+  const swap = async (from: string[], sequence: number, to: string[]) => {
+    const ids: string[] = [];
+    await act(async () => {
+      for (const [at, id] of to.entries()) ids.push(await logAbout(sequence + at, id));
+      for (const id of from) await dropLog(id);
+      await settle();
+    });
+    return ids;
+  };
+  const others = await swap(before, 12, ['o3', 'o4']);
+  expect(gate.asked()).toEqual([['o2', 'o1'], ['o4', 'o3']]);
+  expect(others.map(nameOf)).toEqual(['Order', 'Order']);
+  await change({ totalMinor: 5000 });
+  const back = await swap(others, 14, ['o1', 'o2']);
+  expect(back.map(nameOf)).toEqual(['Order', 'Order']);
+  await settle();
+  expect(back.map(nameOf)).toEqual(['Order', 'Order']);
+  await gate.release();
+  await named(back[0], 'Order: #77 · $50.00');
+});
+
 test('guard: three rows about one order ask for it once', async () => {
   const orders = await addPosOrderCollection(db);
   await orders.insert(anOrder('o1', numbered('77')));
