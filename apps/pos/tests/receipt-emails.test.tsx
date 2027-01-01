@@ -144,7 +144,8 @@ test('a failed send is not retried by ticks; Send again queues exactly one more 
   act(() => window.dispatchEvent(new Event('online')));
   await settle();
   expect(send).toHaveBeenCalledTimes(1);
-  await sendFromDialog();
+  // The refusal kept the dialog open.
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
   await vi.waitFor(() => expect(toastTitles()).toContain('Email sent'));
   expect(send).toHaveBeenNthCalledWith(2, '115', email, undefined);
   expect(send).toHaveBeenCalledTimes(2);
@@ -152,6 +153,43 @@ test('a failed send is not retried by ticks; Send again queues exactly one more 
   expect((await request())?.attempts).toBe(1);
   await tick();
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('a refused address is corrected in the open dialog and posted once more', async () => {
+  await order('sale', true);
+  send.mockRejectedValueOnce(new CustomerServiceError('invalid', 'Invalid address'));
+  start();
+  render(<><ReceiptEmail collection={collection} orderId="sale" defaultEmail={email} /><PortalHost /></>);
+  await sendFromDialog();
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-email-error').textContent).toBe('The store refused the email: Invalid address'));
+  expect(toastTitles()).toEqual([]);
+  fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'right@example.invalid' } });
+  fireEvent.click(screen.getByTestId('receipt-email-send'));
+  await vi.waitFor(() => expect(toastTitles()).toEqual(['Email sent']));
+  await vi.waitFor(() => expect(screen.queryByLabelText('Email Address')).toBeNull());
+  await settle();
+  expect(toastTitles()).toEqual(['Email sent']);
+  expect(send.mock.calls).toEqual([['115', email, undefined], ['115', 'right@example.invalid', undefined]]);
+});
+
+test('a store that cannot be reached closes the dialog with the queued toast after one post', async () => {
+  await order('sale', true);
+  let fail!: (cause: Error) => void;
+  const delivered = new Promise<void>((_resolve, reject) => { fail = reject; });
+  send.mockImplementationOnce(() => delivered);
+  start();
+  render(<><ReceiptEmail collection={collection} orderId="sale" defaultEmail={email} /><PortalHost /></>);
+  await sendFromDialog();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await settle();
+  expect(toastTitles()).toEqual([]);
+  expect(screen.getByTestId('receipt-email-send').textContent).toBe('Sending…');
+  await act(async () => { fail(new CustomerServiceError('network', 'Failed to fetch')); });
+  await vi.waitFor(() => expect(toastTitles()).toEqual([queuedText]));
+  expect(screen.queryByLabelText('Email Address')).toBeNull();
+  await settle();
+  expect(toastTitles()).toEqual([queuedText]);
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 test('recovers an interrupted send as queued and posts it once', async () => {
