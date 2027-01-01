@@ -108,9 +108,12 @@ const held = { live, payments: [paid] };
 test.each<[string, object, typeof till, boolean]>([
   ['B in the cart', held, { ...till, cartId: 'sale' }, false],
   ['C sessions on', held, { ...till, sessionsOn: true }, false],
+  ['C2 sessions on, draft names no register', { live: { sessionId: 's', at }, payments: [paid] }, { ...till, sessionsOn: true }, false],
   ['D cancelled', { live, payments: [{ ...paid, status: 'voided' }] }, till, true],
   ['D failed', { live, payments: [{ ...paid, status: 'failed' }] }, till, true],
   ['E entered', { live: { sessionId: 's', at }, enteredPayment: { paymentId: 'four', method: 'cash', amountMinor: 400, at } }, till, true],
+  ['E2 entered is text', { live, enteredPayment: 'cash' }, till, false],
+  ['E3 entered is a list', { live, enteredPayment: [1] }, till, false],
   ['F unpaid', { live }, till, false],
   ['G reopened', { live, payments: [{ ...paid, reopened: true }] }, till, false],
   ['H another register', { ...held, live: { ...live, registerId: 'other' } }, till, false],
@@ -165,4 +168,26 @@ test('#955 changing cart, session setting or register keeps other rows on every 
   }
   for (const ids of renders) expect(ids).toContain('parked');
   expect(find).toHaveBeenCalledTimes(reads);
+});
+
+test("#955 another store's drafts are never shown or counted under this store's name", async () => {
+  const other = await createRxDatabase({ name: `drafts_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  try {
+    const { drafts: empty } = await other.addCollections({ drafts: { schema: orderDraftSchema } });
+    await drafts.insert(draft('parked'));
+    saveOpenCartCount(other.name, 3);
+    const renders: [RxCollection, string[]][] = [];
+    const { rerender } = renderHook(({ from }) => {
+      const ids = useParkedDrafts(from).map(cart => cart.id);
+      renders.push([from, ids]);
+      return ids;
+    }, { initialProps: { from: drafts } });
+    await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(1));
+    rerender({ from: empty });
+    expect(loadOpenCartCounts()[other.name]).toBe(3);
+    await waitFor(() => expect(loadOpenCartCounts()[other.name]).toBeUndefined());
+    for (const [from, ids] of renders) if (from === empty) expect(ids).toEqual([]);
+  } finally {
+    await other.close();
+  }
 });

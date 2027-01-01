@@ -1779,12 +1779,14 @@ test('#955 P-1 A: with sessions off the $4 stays on the $10 sale through two rel
     expect(parkedTabs()).toHaveLength(0);
     await draftSaved(400);
     expect(await saleId()).toBe(id);
+    expect(parkedTabs()).toHaveLength(0);
     await checkout('pos_cash');
     expect(legs()).toEqual([expect.stringContaining('$4.00')]);
     expect(commit().textContent).toBe('Take $6.00 in Cash');
     if (finish) {
       fireEvent.click(commit());
       await receipt();
+      fireEvent.click(screen.getByText('New sale'));
       await waitFor(async () => expect(await drafts()).toEqual([]));
     } else expect(await storedOrders()).toEqual([]);
     const { database } = orders();
@@ -1813,14 +1815,10 @@ test('#955 P-2 C: sessions switched back on before reload leave exactly one copy
 test('#955 P-3 L: taking up a leftover draft of a completed sale cannot take another payment', async () => {
   const page = await reloadWithFourHeld();
   await screen.findByTestId('cart-restored');
-  const collection = orders().database.collections.drafts;
-  const copy = (await collection.findOne().exec())!.toJSON();
   await checkout('pos_cash');
   fireEvent.click(commit());
   await receipt();
-  await waitFor(async () => expect(await drafts()).toEqual([]));
-  page.show(null);
-  await collection.insert(copy);
+  expect([await drafts(), await storedOrders()].map(rows => rows.length)).toEqual([1, 1]);
   await page.close();
   sessionsOff();
   await loadWithoutSession();
