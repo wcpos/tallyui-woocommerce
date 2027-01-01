@@ -1747,14 +1747,14 @@ test('#1052 C-4 guard: the draft was changed after the copy was stored: both are
   await waitFor(async () => expect([await copies(), parkedTabs().length, (await drafts()).length]).toEqual([1, 1, 1]));
 });
 
-test('#1052 C-5: three copies of one sale without its draft are one tab after a reload', async () => {
+test('#1052 C-5 guard: three copies of one sale without its draft all stay after a reload', async () => {
   const page = await openPage();
   await parkTen();
   const cart = (await parkedCarts.findOne().exec())!.toMutableJSON() as ParkedCart;
   await parkedCarts.bulkInsert(['copy0001', 'copy0002'].map(end => ({ ...cart, id: `${copiedOrderId(cart.id)}~${end}` })));
   await page.close();
   await openPage();
-  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([1, 1]));
+  await waitFor(async () => expect([await copies(), parkedTabs().length]).toEqual([3, 3]));
 });
 
 test('#1052 C-6 guard: a pair stored while the page runs stays when the sale screen comes back', async () => {

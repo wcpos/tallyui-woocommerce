@@ -18,12 +18,12 @@ export function readLeftOver(databaseName: string): string[] {
   return [];
 }
 
-/** The draft as a parked cart; undefined when it holds more than a cart can, or the till would not show it. */
+/** Only a live draft with register sessions on can stand in for a parked copy. */
 function asCopy(data: string, sessionsOn: boolean): ParkedCart | undefined {
   try {
     const order: Order & { live?: unknown; discarded?: unknown; enteredPayment?: unknown } = JSON.parse(data);
     const unpaid = Array.isArray(order.payments) && !order.payments.length && !order.enteredPayment;
-    return unpaid && !order.discarded && (!order.live || sessionsOn) ? parkCart(order) : undefined;
+    return unpaid && !order.discarded && order.live && sessionsOn ? parkCart(order) : undefined;
   } catch { return undefined; }
 }
 
@@ -33,19 +33,13 @@ async function pass(
   // Before the rows: a removal that ends between the two reads would leave a row here that no list names any more.
   const leftOver = new Set(readLeftOver(parkedCarts.database.name));
   const copies = (await readFresh(parkedCarts, { selector: {} }))
-    .filter(({ id }) => copiedOrderId(id) && !leftOver.has(id) && !startPass.storedHere.has(id))
-    .sort((a, b) => a.parkedAt < b.parkedAt || (a.parkedAt === b.parkedAt && a.id < b.id) ? 1 : -1);
+    .filter(({ id }) => copiedOrderId(id) && !leftOver.has(id) && !startPass.storedHere.has(id));
   if (!copies.length) return;
   const stored = new Map((await readFresh(drafts, { selector: {} })).map(({ id, data }) => [id, data]));
-  const stays = new Map<string, ParkedCart | undefined>();
   for (const copy of copies) {
-    const orderId = copiedOrderId(copy.id)!;
-    if (!stays.has(orderId)) {
-      const data = stored.get(orderId);
-      stays.set(orderId, data === undefined ? copy : asCopy(data, sessionsOn));
-    }
-    const other = stays.get(orderId);
-    if (!other || other === copy || !sameSale(copy, other)) continue;
+    const data = stored.get(copiedOrderId(copy.id)!);
+    const draft = data === undefined ? undefined : asCopy(data, sessionsOn);
+    if (!draft || !sameSale(copy, draft)) continue;
     if (over()) return;
     if (!startPass.storedHere.has(copy.id)) await parkedCarts.findOne(copy.id).remove();
   }

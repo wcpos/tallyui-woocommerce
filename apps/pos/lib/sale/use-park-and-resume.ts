@@ -35,8 +35,10 @@ const DRAFT_GONE_MS = 2_000;
 /** Resolves true once the draft `id` is out of `drafts`, false after DRAFT_GONE_MS or on an error. */
 async function draftGone(drafts: RxCollection | undefined, id: string): Promise<boolean> {
   if (!drafts) return true;
-  const gone = drafts.findOne(id).$.pipe(filter(doc => !doc), map(() => true));
-  try { return await firstValueFrom(merge(gone, timer(DRAFT_GONE_MS).pipe(map(() => false)))); } catch { return false; }
+  try {
+    const gone = drafts.findOne(id).$.pipe(filter(doc => !doc), map(() => true));
+    return await firstValueFrom(merge(gone, timer(DRAFT_GONE_MS).pipe(map(() => false))));
+  } catch { return false; }
 }
 
 export interface ParkAndResume {

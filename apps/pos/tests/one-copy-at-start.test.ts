@@ -123,11 +123,13 @@ test.each<[string, unknown]>([
 });
 
 test.each([
-  ['a live draft is not shown, so the copy stays', true, [A]], ['a parked draft is listed, so the copy goes', false, []],
-])('S-5 register sessions off: %s', async (_name, live, left) => {
+  ['a live draft with register sessions off', true, false],
+  ['a parked draft with register sessions off', false, false],
+  ['a parked draft with register sessions on', false, true],
+])('S-5 %s: the copy stays', async (_name, live, sessionsOn) => {
   await keep(copy('a'));
   await draft(changed(order => { if (!live) delete order.live; }));
-  await expectLeft(left, () => start(false));
+  await expectLeft([A], () => start(sessionsOn));
 });
 
 test('S-6 two copies beside the draft: only the one that is the same goes', async () => {
@@ -136,24 +138,20 @@ test('S-6 two copies beside the draft: only the one that is the same goes', asyn
   await expectLeft([B]);
 });
 
-test('S-7 no draft, three copies: the newest and the different one stay', async () => {
+test('S-7 no draft, three copies: all stay', async () => {
   await keep(copy('b'), copy('c', undefined, EARLIER), copy('a', two, EARLIER));
-  await expectLeft([A, B]);
+  await expectLeft([A, B, C]);
 });
 
-test.each([['a', 'b'], ['b', 'a']])('S-8 no draft, the same parking time, %s stored before %s: the higher id stays', async (...order) => {
-  for (const suffix of order) await keep(copy(suffix));
-  await expectLeft([B]);
-});
-
-test('S-9 a copy whose removal is not confirmed is left alone, and is not the one that stays', async () => {
+test('S-9 a copy whose removal is not confirmed is left alone', async () => {
   localStorage.setItem(leftOverKey(parked.database.name), JSON.stringify([B, 'other~b']));
   await keep(copy('a', undefined, EARLIER), copy('b'), copy('b', undefined, NOON, 'other'));
+  await draft();
   await draft(changed(), 'other');
-  await expectLeft([A, B, 'other~b']);
+  await expectLeft([B, 'other~b']);
 });
 
-test('S-10 a copy this page stored is left alone, and is not the one that stays', async () => {
+test('S-10 a copy this page stored is left alone', async () => {
   const marked: boolean[] = [];
   const insert = parked.insert.bind(parked);
   vi.spyOn(parked, 'insert').mockImplementation(cart => { marked.push(startPass.storedHere.has((cart as ParkedCart).id)); return insert(cart); });
@@ -161,22 +159,21 @@ test('S-10 a copy this page stored is left alone, and is not the one that stays'
   for (const order of [ORDER, 'other']) await act(() => result.current.park(copy('b', undefined, NOON, order)));
   expect(marked).toEqual([true, true]);
   await keep(copy('a', undefined, EARLIER));
+  await draft();
   await draft(changed(), 'other');
-  await expectLeft([A, B, 'other~b']);
+  await expectLeft([B, 'other~b']);
 });
 
-test.each([
-  ['left alone', true, [B]], ['not the one that stays', false, [A, B]],
-])('S-10 a copy this page stores while the read is held is %s', async (_name, stored, left) => {
+test('S-10 a copy this page stores while the read is held is left alone', async () => {
   await keep(copy('a'), copy('b'));
-  if (stored) await draft();
+  await draft();
   const { asked, open } = hold(parked);
   const pass = start();
   expect(asked).toHaveBeenCalledOnce();
   startPass.storedHere.add(B);
   open();
   await pass;
-  expect(await ids()).toEqual(left);
+  expect(await ids()).toEqual([B]);
 });
 
 test('S-10 a copy this page stores while an earlier removal is held is left alone', async () => {
@@ -184,11 +181,11 @@ test('S-10 a copy this page stores while an earlier removal is held is left alon
   await draft();
   const { asked, open } = hold('removal');
   const pass = start();
-  await vi.waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(B));
-  startPass.storedHere.add(A);
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(A));
+  startPass.storedHere.add(B);
   open();
   await pass;
-  expect(await ids()).toEqual([A]);
+  expect(await ids()).toEqual([B]);
 });
 
 test('S-11 copies that name no order, and the copy of another order, are left alone', async () => {
@@ -209,7 +206,7 @@ test.each(['read of the parked carts', 'read of the drafts', 'first of two remov
 });
 
 test.each([
-  ['a removal', [A]], ['the read of the parked carts', [A, B]], ['the read of the drafts', [A, B]],
+  ['a removal', [B]], ['the read of the parked carts', [A, B]], ['the read of the drafts', [A, B]],
 ])('S-13 %s hangs: the pass ends after two seconds and then starts no removal', async (what, left) => {
   await keep(copy('a'), copy('b'));
   await draft();

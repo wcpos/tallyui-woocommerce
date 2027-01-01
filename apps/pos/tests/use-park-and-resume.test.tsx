@@ -1268,3 +1268,16 @@ test('#1052 F-6 guard: without a drafts collection the key is written', async ()
   expect(await press(() => result.current.hold())()).toMatchObject({ totalMinor: 300 });
   expect(localStorage.getItem('held')).toBe((await stored())[0].id);
 });
+
+test('#1052 F-7: a drafts collection that is closed does not keep the sale from being held, and no key is written', async () => {
+  const { result, drafts, addColdBrew } = await setupDrafts([], true, undefined, false, 'held');
+  addColdBrew();
+  const findOne = drafts.findOne.bind(drafts);
+  const closed = vi.fn(() => { throw new Error('collection closed'); });
+  vi.spyOn(drafts, 'findOne').mockImplementation(id => Object.defineProperty(findOne(id), '$', { configurable: true, get: closed }));
+  const held = new Promise((resolve, reject) => { act(() => { void result.current.hold().then(resolve, reject); }); });
+  await expect(held).resolves.toMatchObject({ totalMinor: 400 });
+  expect(closed).toHaveBeenCalled();
+  expect(await stored()).toHaveLength(1);
+  expect(localStorage.getItem('held')).toBeNull();
+});
