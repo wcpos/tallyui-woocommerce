@@ -104,6 +104,7 @@ test('a change of a field the library does not summarise reaches the list', asyn
 const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
 const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
 const held = { live, payments: [paid] };
+const note = { paymentId: 'four', method: 'cash', amountMinor: 400, at };
 
 test('D-1 parked and live drafts list the stored paid and due amounts with sessions off', async () => {
   const amounts = { paidMinor: 400, balanceDueMinor: 600 };
@@ -127,6 +128,15 @@ test.each<[string, object, typeof till, boolean]>([
   ['G reopened', { live, payments: [{ ...paid, reopened: true }] }, till, false],
   ['H another register', { ...held, live: { ...live, registerId: 'other' } }, till, false],
   ['I discarded', { ...held, discarded: { at } }, till, false],
+  ['T-9 mark with an empty register id', { ...held, live: { ...live, registerId: '' } }, till, false],
+  ['T-9 mark with a number as register id', { ...held, live: { ...live, registerId: 5 } }, till, false],
+  ['T-9 good note, all fields', { live, enteredPayment: { ...note, method: 'external', registerId: 'web', methodId: 'pos_card', reference: '12' } }, till, true],
+  ...([
+    ['empty', {}], ['a list', [note]], ['no paymentId', { ...note, paymentId: undefined }], ['method', { ...note, method: 'bank' }],
+    ['amount 0', { ...note, amountMinor: 0 }], ['amount 1.5', { ...note, amountMinor: 1.5 }], ['amount as text', { ...note, amountMinor: '400' }],
+    ['no at', { ...note, at: undefined }], ['registerId', { ...note, registerId: 5 }], ['methodId', { ...note, methodId: 5 }], ['reference', { ...note, reference: 5 }],
+    ['A-12 empty paymentId', { ...note, paymentId: '' }], ['A-12 paymentId', { ...note, paymentId: 4 }], ['A-12 empty at', { ...note, at: '' }], ['A-12 at', { ...note, at: 5 }],
+  ] as [string, object][]).map(([name, enteredPayment]): [string, object, typeof till, boolean] => [`T-9 damaged note: ${name}`, { live, enteredPayment }, till, false]),
 ])('#955 %s', async (_row, data, options, shown) => {
   await drafts.insert(draft('sale', data, at, 500));
   saveOpenCartCount(db.name, 3);

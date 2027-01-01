@@ -269,6 +269,8 @@ const guards: [string, Change][] = [
   ['missing live mark', order => { delete order.live; }],
   ['missing at', order => { delete order.live.at; }],
   ['empty session id', order => { order.live.sessionId = ''; }],
+  ['empty register id', order => { order.live.registerId = ''; }],
+  ['a number as register id', order => { order.live.registerId = 5; }],
   ['voided and captured', order => { order.payments.push({ ...voided, id: 'q', status: 'captured' }); }],
   ['failed', order => { order.payments[0].status = 'failed'; }],
   ['pending', order => { order.payments[0].status = 'pending'; }],

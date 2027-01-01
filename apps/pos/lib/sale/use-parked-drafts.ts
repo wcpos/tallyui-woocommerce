@@ -15,14 +15,23 @@ export type ListedSale = ParkedCart & { paidMinor?: number; balanceDueMinor?: nu
 export function hasLiveMark(order: DraftData): boolean {
   const { live } = order;
   return !!live && typeof live === 'object' && typeof live.sessionId === 'string' && !!live.sessionId &&
-    typeof live.at === 'string' && !!live.at;
+    typeof live.at === 'string' && !!live.at &&
+    (live.registerId === undefined || (typeof live.registerId === 'string' && live.registerId !== ''));
+}
+
+// The same checks as the library's own enteredPaymentOf (@tallyui/pos order/order-drafts.ts), which it does not export.
+function isEnteredPayment(note: unknown): note is { paymentId: string } {
+  if (!note || typeof note !== 'object') return false;
+  const { paymentId, registerId, method, methodId, amountMinor, reference, at } = note as Record<string, unknown>;
+  const optional = [registerId, methodId, reference].every(value => value === undefined || typeof value === 'string');
+  return optional && typeof paymentId === 'string' && !!paymentId && (method === 'cash' || method === 'external') &&
+    Number.isInteger(amountMinor) && (amountMinor as number) > 0 && typeof at === 'string' && !!at;
 }
 
 export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   const { live, enteredPayment } = order;
   if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
-  const entered = enteredPayment !== null && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
-  return entered || order.payments.some(leg => leg.reopened !== true);
+  return isEnteredPayment(enteredPayment) || order.payments.some(leg => leg.reopened !== true);
 }
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
