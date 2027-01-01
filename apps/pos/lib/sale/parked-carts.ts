@@ -7,7 +7,7 @@ import { deepEqual } from 'rxdb/plugins/utils';
 export interface ParkedLine {
   productId: string; variantId?: string; quantity: number; name: string; discounts: Discount[];
   sku?: string; picks?: Record<string, string>;
-  price?: { unitMinor: number; regularMinor?: number; taxInclusive: boolean };
+  price?: { unitMinor: number; regularMinor?: number; taxInclusive: boolean; typed?: true };
   custom?: { priceMinor: number; sku?: string; taxClass?: string; taxStatus: 'taxable' | 'none';
     virtual?: true; downloadable?: true };
 }
@@ -36,7 +36,7 @@ export type ParkedCartCollection = RxCollection<ParkedCart>;
 const addressSchema = { type: 'object', additionalProperties: false, properties: Object.fromEntries(['firstName', 'lastName',
   'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone', 'email'].map(key => [key, { type: 'string' }])) };
 export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
-  version: 11, primaryKey: 'id', type: 'object',
+  version: 12, primaryKey: 'id', type: 'object',
   properties: {
     id: { type: 'string', maxLength: 64 },
     parkedAt: { type: 'string', maxLength: 32 },
@@ -63,7 +63,7 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
         quantity: { type: 'number' }, name: { type: 'string' },
         sku: { type: 'string' }, picks: { type: 'object', additionalProperties: { type: 'string' } },
         price: { type: 'object', properties: {
-          unitMinor: { type: 'integer' }, regularMinor: { type: 'integer' }, taxInclusive: { type: 'boolean' },
+          unitMinor: { type: 'integer' }, regularMinor: { type: 'integer' }, taxInclusive: { type: 'boolean' }, typed: { type: 'boolean' },
         }, required: ['unitMinor', 'taxInclusive'], additionalProperties: false },
         custom: { type: 'object', properties: {
           priceMinor: { type: 'integer' }, sku: { type: 'string' }, taxClass: { type: 'string' },
@@ -117,8 +117,9 @@ export const parkedCartSchema: RxJsonSchema<ParkedCart> = {
 // v8 customers have no taxIdSource: their tax ids are their own.
 // v9 carts have no taxExempt, and they restore taxed.
 // v10 carts have no custom fields.
+// v11 catalogue lines have no typed mark, and restore as prices nobody typed.
 export const parkedCartMigrationStrategies = { 1: (doc: any) => doc, 2: (doc: any) => doc, 3: (doc: any) => doc, 4: (doc: any) => doc, 5: (doc: any) => doc,
-  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc, 11: (doc: any) => doc };
+  6: (doc: any) => doc, 7: (doc: any) => doc, 8: (doc: any) => doc, 9: (doc: any) => doc, 10: (doc: any) => doc, 11: (doc: any) => doc, 12: (doc: any) => doc };
 
 function discountFields({ type, value, label, couponCode }: Discount): Discount {
   return { type, value, ...(label !== undefined ? { label } : {}), ...(couponCode !== undefined ? { couponCode } : {}) };
@@ -152,14 +153,14 @@ export function parkCart(order: Order, now = new Date(), openedAt?: string): Par
     ...(order.note ? { note: order.note } : {}),
     ...(order.meta?.length ? { meta: order.meta.map(({ key, value }) => ({ key, value })) } : {}),
     lines: order.lineItems.map(({ productId, variantId, quantity, name, discounts, custom, unitPriceMinor, sku, taxClass, taxStatus,
-      regularUnitPriceMinor, taxInclusive, anyAttributes, attributes, virtual, downloadable }) => ({
+      regularUnitPriceMinor, taxInclusive, typedPrice, anyAttributes, attributes, virtual, downloadable }) => ({
       productId, ...(custom ? { custom: {
         priceMinor: unitPriceMinor, taxStatus: taxStatus ?? 'taxable',
         ...(sku ? { sku } : {}), ...(taxClass !== undefined ? { taxClass } : {}),
         ...(virtual === true ? { virtual } : {}), ...(downloadable === true ? { downloadable } : {}),
       } } : {
         ...(variantId !== undefined ? { variantId } : {}), ...(sku ? { sku } : {}),
-        price: { unitMinor: unitPriceMinor, taxInclusive, ...(regularUnitPriceMinor !== undefined ? { regularMinor: regularUnitPriceMinor } : {}) },
+        price: { unitMinor: unitPriceMinor, taxInclusive, ...(regularUnitPriceMinor !== undefined ? { regularMinor: regularUnitPriceMinor } : {}), ...(typedPrice ? { typed: true } : {}) },
         ...(anyAttributes?.length ? { picks: Object.fromEntries(anyAttributes.map(key => [key, attributes![key]])) } : {}),
       }), quantity, name, discounts: discounts.map(discountFields),
     })),
@@ -276,7 +277,7 @@ export function* restoreCart(
       problems.push(`${line.name} is at today's price: the store's tax setting has changed.`);
     } else if (price) {
       if (price.unitMinor !== item.unitPriceMinor) {
-        const refused = sale.setUnitPrice(lineId, price.unitMinor);
+        const refused = sale.setUnitPrice(lineId, price.unitMinor, { typed: price.typed === true });
         if (refused) problems.push(`Price for ${line.name} was refused: ${refused}.`);
       }
       if (price.regularMinor !== item.regularUnitPriceMinor) {

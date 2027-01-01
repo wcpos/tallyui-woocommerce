@@ -45,6 +45,18 @@ test('tileStockMark shows nothing for unmanaged, out-of-stock or variable stock'
   expect(tileStockMark({ status: 'in_stock', quantity: 5 }, true)).toBeNull();
 });
 
+test('tileStockMark marks a count at or below the low stock threshold, and only then', () => {
+  const stock = { status: 'in_stock', quantity: 3 } as const;
+  const count = { kind: 'count', value: 3, label: '3 left' };
+  for (const threshold of [5, 3]) expect(tileStockMark(stock, false, threshold)).toStrictEqual({ ...count, low: true });
+  for (const threshold of [2, 0, null, undefined]) expect(tileStockMark(stock, false, threshold)).toStrictEqual(count);
+});
+
+test('tileStockMark keeps Backorder and a variable product\'s missing mark whatever the threshold', () => {
+  expect(tileStockMark({ status: 'backorder', quantity: 0 }, false, 5)).toStrictEqual({ kind: 'backorder', label: 'Backorder' });
+  expect(tileStockMark({ status: 'in_stock', quantity: 3 }, true, 5)).toBeNull();
+});
+
 test('isSoldOut is true only for a product that is out, never a variable one', () => {
   expect(isSoldOut({ status: 'out_of_stock' }, false)).toBe(true);
   expect(isSoldOut({ status: 'out_of_stock' }, true)).toBe(false);

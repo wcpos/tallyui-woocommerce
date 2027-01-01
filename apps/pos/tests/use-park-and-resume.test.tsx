@@ -664,7 +664,7 @@ test('D1: a parked draft comes back into an empty cart with its payment, before 
   expect(await press(() => result.current.resume('draft'))()).toBeNull();
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
   expect(result.current.sale.order.payments.map(p => p.amountMinor)).toEqual([400]);
-  expect([result.current.parked, result.current.currentOpenedAt, await draftIds()]).toEqual([[], parkedSale.parkedAt, []]);
+  expect([result.current.parked, result.current.currentOpenedAt, await draftIds()]).toEqual([[], parkedSale.parkedAt, ['draft']]);
 });
 
 test('resuming a parked draft into an empty cart dismisses the old till message', async () => {
@@ -767,7 +767,8 @@ test.each([['held', HELD], ['entered', ENTERED]])('D4: with a payment %s, the op
     expect(await press<unknown>(leave)()).toBe(PAYING);
   }
   expect(lines()).toEqual(ESPRESSO_AND_COLD_BREW);
-  expect([await stored(), await draftIds()]).toEqual([[otherSale], ['waiting']]);
+  expect([await stored(), await draftIds()]).toEqual([[otherSale], ['draft', 'waiting']]);
+  expect(result.current.parked.map(cart => cart.id)).not.toContain('draft');
 });
 
 test.each([['held', HELD], ['entered', ENTERED]])('row 38: %s takes precedence over sync, including Undo', async (_, more) => {
@@ -831,7 +832,8 @@ test.each(['park', 'hold', 'other', 'waiting'] as const)('817b row 3: with $4.00
   await waitFor(() => expect(result.current.parked).toHaveLength(2));
   finishElsewhere();
   expect(await press<unknown>(() => way === 'park' || way === 'hold' ? result.current[way]() : result.current.resume(way))()).toBe(PAYING);
-  expect([said(), await stored(), await draftIds(), lines()]).toEqual([[], [otherSale], ['waiting'], ESPRESSO_AND_COLD_BREW]);
+  expect([said(), await stored(), await draftIds(), lines()]).toEqual([[], [otherSale], ['draft', 'waiting'], ESPRESSO_AND_COLD_BREW]);
+  expect(result.current.parked.map(cart => cart.id)).not.toContain('draft');
   expect(result.current.sale.order).toMatchObject({ id: 'draft', payments: [{ amountMinor: 400 }] });
 });
 

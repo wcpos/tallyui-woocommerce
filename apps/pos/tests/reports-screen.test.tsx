@@ -91,7 +91,7 @@ async function choose(name: 'cashier' | 'compare' | 'scope' | 'status', value: s
 }
 
 // A store with registers and no permission registry, where the reports right shows the expected cash.
-const registerStore = { connector: { ...createWooCommerceConnector(), listRegisters: async () => [] }, capabilities: { orderCreate: 1, register: 1 } };
+const registerStore = { connector: { ...createWooCommerceConnector(), listRegisters: async () => [], storeClock: async () => undefined }, capabilities: { orderCreate: 1, register: 1 } };
 const SIGHTED: CashierCapabilities = { known: true, granted: ['view_woocommerce_pos_reports'], registry: false };
 const BLIND: CashierCapabilities = { known: true, granted: [], registry: false };
 

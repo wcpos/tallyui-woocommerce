@@ -188,10 +188,9 @@ test.each<[string, CustomerTaxId[], CustomerTaxId[], string]>([
   expect(result).toEqual({ status, customer: { ...held, taxIds } });
 });
 
-// The limit of TallyUI#3542, over the real connector: it does not report a tax field that another plugin cut down to the digits of a listed ID,
-// so the store writes the whole number back and nobody is told. When #3542 is fixed, row 41 must read like row 42.
+// Over the real connector: a tax field that another plugin cut down to the digits of a listed ID holds a number the list does not (TallyUI#3542).
 test.each<[string, string, string, CustomerTaxId[][]]>([
-  ['row 41: a field without its country letters is written over (the limit)', '123456789', 'saved', [[de, fr]]],
+  ['row 41: a field without its country letters keeps the IDs back', '123456789', 'taxIdsHidden', []],
   ['row 42: a field with another number keeps the IDs back', '987654321', 'taxIdsHidden', []],
 ])('81u %s', async (_, field, status, sent) => {
   const row = (taxIds: CustomerTaxId[], number: string) => ({ id: 7, first_name: 'Ann', last_name: 'Lee', tax_ids: taxIds, meta_data: [

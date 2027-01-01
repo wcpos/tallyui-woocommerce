@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, SALE_FINISHED, type Order, type Payment, type TenderVoid, type useSale } from '@tallyui/pos';
+import { AFTER_CLOSE_PAYMENTS_CHANGED, cashVoidRefusal, EARLIER_CASH_OTHER_REGISTER, SALE_FINISHED, type Order, type Payment, type TenderVoid, type useSale } from '@tallyui/pos';
 import { expect, test, vi } from 'vitest';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import { useTenderCancel, VOID_RECORDED_KEPT } from '../lib/sale/use-tender-cancel';
@@ -25,7 +25,9 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
   const cancelTender = vi.fn(), complete = vi.fn(async () => {});
   const isEarlierCash = (id: string) => order.payments.some(p => p.id === id && p.sessionId === 'earlier' && p.method === 'cash');
   const voidEarlierCash = vi.fn(async (id: string) => markVoided(id));
-  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, voidRefusal: () => undefined, voidTender, removeTender, tenderAmount, cancelTender, cashRoundingParts: () => parts };
+  // Read live, as the library does: a cancel that already runs hears a later answer too.
+  const refusals = new Map<string, string>();
+  const sale = { ...finished, complete, isEarlierCash, voidEarlierCash, saving: false, stage: { kind }, voidRefusal: (id: string): string | undefined => refusals.get(id), voidTender, removeTender, tenderAmount, cancelTender, cashRoundingParts: () => parts };
   const bulkInsert = vi.fn(async (rows: TenderVoid[]) => ({ success: rows, error: [] as { status: number; documentId: string }[] }));
   const fake = { bulkInsert } as unknown as TenderVoidCollection;
   const context = { collection: () => fake, sessionId: 's-1', cashierRef: '2' };
@@ -37,6 +39,7 @@ function setup(payments: Payment[], fields: Pick<Order, 'cashRoundings' | 'after
   };
   const showReceipt = () => { sale.stage = { kind: 'receipt' }; rerender(); };
   return { result, order, changeSale, showReceipt, startSaving: () => { sale.saving = true; rerender(); },
+    refuse: (id: string, answer: string) => { refusals.set(id, answer); rerender(); },
     hold: (ids: string[]) => { sale.heldElsewhere = ids; rerender(); }, voidTender, voidEarlierCash, removeTender, cancelTender, complete, bulkInsert };
 }
 
@@ -599,4 +602,45 @@ test('817c row 12: Remove opens the question for a payment that is held or to ch
   expect(journalled(bulkInsert)).toEqual([[['r', 300]]]);
   expect(voidTender.mock.calls).toEqual([['r']]);
   for (const call of [removeTender, cancelTender, complete]) expect(call).not.toHaveBeenCalled();
+});
+
+test('removeLeg refuses cash of another register before journalling', async () => {
+  const { result, refuse, order, voidTender, bulkInsert } = setup([takenCash('a', 1000)]);
+  refuse('a', 'other_register');
+  await act(async () => { await result.current.removeLeg('a'); });
+  expect([bulkInsert.mock.calls, voidTender.mock.calls]).toEqual([[], []]);
+  expect(order.payments).toMatchObject([{ id: 'a', status: 'captured' }]);
+  expect(result.current.voidError).toBe(`The payment was kept: ${EARLIER_CASH_OTHER_REGISTER}`);
+});
+
+test('confirmCancel writes nothing for either payment when the second is cash of another register', async () => {
+  const { result, refuse, order, voidTender, bulkInsert, cancelTender } = setup([takenCash('a', 1000), takenCash('b', 500)]);
+  refuse('b', 'other_register');
+  await act(async () => { result.current.requestCancel(); });
+  await act(async () => { await result.current.confirmCancel(); });
+  expect([bulkInsert.mock.calls, voidTender.mock.calls, cancelTender.mock.calls]).toEqual([[], [], []]);
+  expect(order.payments.map(p => p.status)).toEqual(['captured', 'captured']);
+  expect(result.current.voidError).toBe(`The payment was kept: ${EARLIER_CASH_OTHER_REGISTER}`);
+});
+
+test('removeLeg leaves the answer earlier_session to the sale', async () => {
+  const { result, refuse, voidTender, bulkInsert } = setup([takenCash('a', 1000)]);
+  refuse('a', 'earlier_session');
+  await act(async () => { await result.current.removeLeg('a'); });
+  expect([bulkInsert.mock.calls.length, voidTender.mock.calls]).toEqual([1, [['a']]]);
+  expect(result.current.voidError).toBeUndefined();
+});
+
+test('a payment whose answer changes while an earlier one is paid out is kept', async () => {
+  const { result, refuse, order, voidTender, voidEarlierCash, bulkInsert, cancelTender } = setup([takenCash('b', 200), earlier]);
+  const payOut = voidEarlierCash.getMockImplementation()!;
+  voidEarlierCash.mockImplementation(async id => { refuse('b', 'other_register'); return payOut(id); });
+  act(() => result.current.requestCancel());
+  await act(async () => { await result.current.confirmCancel(); });
+  expect(voidEarlierCash.mock.calls).toEqual([[earlier.id]]);
+  expect(journalled(bulkInsert)).toEqual([[[earlier.id, 400]]]);
+  for (const call of [voidTender, cancelTender]) expect(call).not.toHaveBeenCalled();
+  expect(order.payments.map(p => p.status)).toEqual(['captured', 'voided']);
+  expect(result.current.voidError).toBe(`The payment was kept: ${EARLIER_CASH_OTHER_REGISTER}`);
+  expect(result.current.cancelling).toBe(true);
 });

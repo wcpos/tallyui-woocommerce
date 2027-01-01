@@ -1268,7 +1268,7 @@ async function voidRowOnly({ id: sale, payments: [{ id, method, amountMinor, ses
 
 test('#932 T1: a cancelled $4 whose draft was not saved stays cancelled after a reload: the split till takes $10', async () => {
   await reloadWithFourHeld({ multiplePayments: true }, voidRowOnly);
-  await screen.findByTestId('cart-restored');
+  await screen.findByLabelText('Edit quantity of Espresso');
   fireEvent.click(screen.getByTestId('cart-checkout'));
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   expect(screen.getByTestId('tender-take').textContent).toBe('Take $10.00 in Cash');
@@ -1282,7 +1282,9 @@ test('#932 T1: a cancelled $4 whose draft was not saved stays cancelled after a 
 
 test('#932 T2: the cancelled $4 is not expected in the drawer, and the closing report counts the $10 once', async () => {
   await reloadWithFourHeld({}, voidRowOnly);
-  await openCheckout();
+  await screen.findByLabelText('Edit quantity of Espresso');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await screen.findByTestId('checkout-title-bar');
   await act(async () => {});
   await waitFor(() => expect(register.expected.cash).toBe(10000));
   await takeCash(1000);
@@ -1338,7 +1340,7 @@ test.each([['T1', 'then switched off'], ['T2', 'on']])('#939 %s: $4 of an earlie
   await next.close();
 
   await openPage({ multiplePayments: true });
-  await screen.findByTestId('cart-restored');
+  await screen.findByLabelText('Edit quantity of Espresso');
   if (row === 'T1') {
     await toggleRegisterSessions();
     await waitFor(() => expect(register.enabled).toBe(false));
@@ -1443,9 +1445,11 @@ async function leaveWithFourHeld() {
 }
 /** The sale is back on the sale screen: what the split till asks for, and the status of the stored $4. */
 async function askedOnReturn() {
-  await screen.findByTestId('cart-restored');
-  expect(screen.getByLabelText('Edit quantity of Espresso')).not.toBeNull();
+  await screen.findByLabelText('Edit quantity of Espresso');
   const [{ payments }] = await drafts();
+  // The notice is there only while a payment still stands.
+  if (payments.some(p => p.status !== 'voided')) await screen.findByTestId('cart-restored');
+  else expect(screen.queryByTestId('cart-restored')).toBeNull();
   fireEvent.click(screen.getByTestId('cart-checkout'));
   fireEvent.click(await screen.findByTestId('tender-method-pos_cash'));
   return [screen.getByTestId('tender-take').textContent, payments.map(p => [p.amountMinor, p.status === 'voided'])];

@@ -291,13 +291,13 @@ test.each<[string, NonNullable<Customer>, string | null]>([
   }
 });
 
-test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v11 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
+test.each([undefined, gee, { ...gee, billing, shipping }, { ...gee, taxIds }])('the v12 schema stores a real parked cart with optional customer %j, variants and discount fields', async customer => {
   const db = await createRxDatabase({
     name: `parked_${crypto.randomUUID()}`, multiInstance: false,
     storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
   });
   try {
-    expect(parkedCartSchema.version).toBe(11);
+    expect(parkedCartSchema.version).toBe(12);
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
@@ -977,7 +977,7 @@ test('a flagged item the sale will not put back is reported, and the next line f
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Cold Brew']);
 });
 
-test('a v5 cart with a custom line migrates to v11 unchanged', async () => {
+test('a v5 cart with a custom line migrates to v12 unchanged', async () => {
   const v5Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v5Schema.version = 5;
   delete v5Schema.properties.taxExempt;
@@ -1002,7 +1002,7 @@ test('a v5 cart with a custom line migrates to v11 unchanged', async () => {
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(11);
+    expect(parked_carts.schema.version).toBe(12);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
   } finally {
@@ -1010,7 +1010,7 @@ test('a v5 cart with a custom line migrates to v11 unchanged', async () => {
   }
 });
 
-test('#626: a v6 cart whose customer has addresses migrates to v11 unchanged and restores', async () => {
+test('#626: a v6 cart whose customer has addresses migrates to v12 unchanged and restores', async () => {
   const v6Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v6Schema.version = 6;
   delete v6Schema.properties.taxExempt;
@@ -1033,7 +1033,7 @@ test('#626: a v6 cart whose customer has addresses migrates to v11 unchanged and
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(11);
+    expect(parked_carts.schema.version).toBe(12);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     const { order, problems } = restore(carts[0].toJSON() as ParkedCart);
@@ -1305,7 +1305,7 @@ test('81tb row 11: a customer refused at resume takes the typed ids along, and o
   expect(writes).toBe(0);
 });
 
-test("a v8 cart with the customer's own tax ids migrates to v11 unchanged", async () => {
+test("a v8 cart with the customer's own tax ids migrates to v12 unchanged", async () => {
   const v8Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v8Schema.version = 8;
   delete v8Schema.properties.taxExempt;
@@ -1314,7 +1314,7 @@ test("a v8 cart with the customer's own tax ids migrates to v11 unchanged", asyn
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_typed_ids_migration', multiInstance: false, storage };
   const parked = parkCart({ ...orderFixture(), customer: { ...gee, taxIds } });
-  const { 9: _, 10: __, 11: ___, ...toV8 } = parkedCartMigrationStrategies;
+  const { 9: _, 10: __, 11: ___, 12: ____, ...toV8 } = parkedCartMigrationStrategies;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({ parked_carts: { schema: v8Schema, migrationStrategies: toV8 } });
   await old.parked_carts.insert(parked);
@@ -1330,7 +1330,7 @@ test("a v8 cart with the customer's own tax ids migrates to v11 unchanged", asyn
   }
 });
 
-test('a v7 cart migrates to v11 unchanged, and v11 stores typed addresses', async () => {
+test('a v7 cart migrates to v12 unchanged, and v12 stores typed addresses', async () => {
   const v7Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v7Schema.version = 7;
   delete v7Schema.properties.taxExempt;
@@ -1352,7 +1352,7 @@ test('a v7 cart migrates to v11 unchanged, and v11 stores typed addresses', asyn
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(11);
+    expect(parked_carts.schema.version).toBe(12);
     const carts = await parked_carts.find().exec();
     expect(carts.map(cart => cart.toJSON())).toStrictEqual([parked]);
     for (const typed of [parkCart(typedSale(undefined, bonn)), parkCart(typedSale({ ...gee, billing }))]) {
@@ -1415,7 +1415,7 @@ test('85 row 20: a store that no longer takes it gets the sale back taxed, and t
   expect(order.fees?.map(fee => fee.name)).toEqual(['Service']);
 });
 
-test('85 row 22: a v9 cart migrates to v11 unchanged and restores taxed', async () => {
+test('85 row 22: a v9 cart migrates to v12 unchanged and restores taxed', async () => {
   const v9Schema = JSON.parse(JSON.stringify(parkedCartSchema));
   v9Schema.version = 9;
   delete v9Schema.properties.taxExempt;
@@ -1423,7 +1423,7 @@ test('85 row 22: a v9 cart migrates to v11 unchanged and restores taxed', async 
   const storage = wrappedValidateAjvStorage({ storage: getRxStorageMemory() });
   const options = { name: 'parked_tax_exempt_migration', multiInstance: false, storage };
   const parked = parkCart(chargedSale(false));
-  const { 10: _, 11: __, ...toV9 } = parkedCartMigrationStrategies;
+  const { 10: _, 11: __, 12: ___, ...toV9 } = parkedCartMigrationStrategies;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({ parked_carts: { schema: v9Schema, migrationStrategies: toV9 } });
   await old.parked_carts.insert(parked);
@@ -1433,7 +1433,7 @@ test('85 row 22: a v9 cart migrates to v11 unchanged and restores taxed', async 
     const { parked_carts } = await db.addCollections({
       parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
     });
-    expect(parked_carts.schema.version).toBe(11);
+    expect(parked_carts.schema.version).toBe(12);
     const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
     expect(cart).toStrictEqual(parked);
     const { order, problems } = restore(cart, products, 14, undefined, undefined, exemptStore);
@@ -1626,12 +1626,12 @@ test('87: a custom field the sale refuses is reported, and the rest of the sale 
   expect(result.current.order.lineItems.map(line => line.name)).toEqual(['Espresso']);
 });
 
-test('87: a v10 cart migrates to v11 unchanged and restores without custom fields', async () => {
+test('87: a v10 cart migrates to v12 unchanged and restores without custom fields', async () => {
   const v10Schema = { ...JSON.parse(JSON.stringify(parkedCartSchema)), version: 10 };
   delete v10Schema.properties.meta;
   const options = { name: 'parked_custom_fields_migration', multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) };
   const parked = parkCart({ ...chargedSale(true), note: 'Collect Friday' });
-  const { 11: _, ...toV10 } = parkedCartMigrationStrategies;
+  const { 11: _, 12: __, ...toV10 } = parkedCartMigrationStrategies;
   const oldDb = await createRxDatabase(options);
   const old = await oldDb.addCollections({ parked_carts: { schema: v10Schema, migrationStrategies: toV10 } });
   await old.parked_carts.insert(parked);
@@ -1641,10 +1641,59 @@ test('87: a v10 cart migrates to v11 unchanged and restores without custom field
     parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
   });
   const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
-  expect(parked_carts.schema.version).toBe(11);
+  expect(parked_carts.schema.version).toBe(12);
   await db.remove();
   expect(cart).toStrictEqual(parked);
   const { order, problems } = restore(cart, products, 14, undefined, undefined, exemptStore);
   expect(problems).toEqual([]);
   expect(order).toMatchObject({ note: 'Collect Friday', taxExempt: true });
+});
+
+/** A real sale of an Espresso (3.00, or `typed`) and an untouched Cold Brew (4.00). */
+function saleWithPrice(typed?: number) {
+  const { result } = restore();
+  act(() => result.current.add(espressoEntry, traits));
+  act(() => result.current.add(coldBrewEntry, traits));
+  if (typed !== undefined) act(() => { result.current.setUnitPrice(result.current.order.lineItems[0].id, typed); });
+  return result.current.order;
+}
+const pricesOf = (order: ReturnType<typeof saleWithPrice>) => order.lineItems.map(line => [line.name, line.unitPriceMinor, line.typedPrice]);
+
+test('a v11 cart migrates to v12 unchanged and restores its price without the typed mark', async () => {
+  const v11Schema = { ...JSON.parse(JSON.stringify(parkedCartSchema)), version: 11 };
+  delete v11Schema.properties.lines.items.properties.price.properties.typed;
+  const options = { name: 'parked_typed_price_migration', multiInstance: false, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) };
+  const parked = parkCart(saleWithPrice(225));
+  delete parked.lines[0].price!.typed;
+  const { 12: _, ...toV11 } = parkedCartMigrationStrategies;
+  const oldDb = await createRxDatabase(options);
+  const old = await oldDb.addCollections({ parked_carts: { schema: v11Schema, migrationStrategies: toV11 } });
+  await old.parked_carts.insert(parked);
+  await oldDb.close();
+  const db = await createRxDatabase(options);
+  const { parked_carts } = await db.addCollections({
+    parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
+  });
+  const [cart] = (await parked_carts.find().exec()).map(doc => doc.toJSON() as ParkedCart);
+  expect(parked_carts.schema.version).toBe(12);
+  await db.remove();
+  expect(cart).toStrictEqual(parked);
+  const { order, problems } = restore(cart);
+  expect(problems).toEqual([]);
+  expect(pricesOf(order)).toEqual([['Espresso', 225, undefined], ['Cold Brew', 400, undefined]]);
+});
+
+test('a typed price is parked with its mark, an untouched one without the key, and the schema takes both', async () => {
+  const parked = await stored(parkCart(saleWithPrice(225)));
+  expect(parked.lines.map(({ price }) => price)).toStrictEqual([
+    { unitMinor: 225, regularMinor: 300, taxInclusive: false, typed: true }, { unitMinor: 400, regularMinor: 500, taxInclusive: false }]);
+});
+
+test('a restored typed price stays typed; a parked price that is not today\'s and nobody typed is kept without the mark', () => {
+  const parked = parkCart(saleWithPrice(225));
+  const dearer = products.map(product => product.id === 84 ? { ...product, price: '4.50', sale_price: '4.50' } : product);
+  const { order, problems } = restore(parked, dearer);
+  expect(problems).toEqual([]);
+  expect(pricesOf(order)).toEqual([['Espresso', 225, true], ['Cold Brew', 400, undefined]]);
+  expect(order.totalMinor).toBe(parked.totalMinor);
 });
