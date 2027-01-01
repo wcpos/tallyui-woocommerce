@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { BarcodeScanningSettings } from '../components/settings/barcode-scanning-settings';
@@ -520,7 +520,7 @@ test('a clean scan of digits offers no suggestion', () => {
 
 // v2 form/saved-mark.tsx: a changed setting shows a check and "Saved" beside its key for 1200 ms.
 function marks(): string[] {
-  return screen.queryAllByTestId(/^saved-\w+$/).map(node => node.getAttribute('data-testid')!);
+  return screen.queryAllByTestId(/^(saved|failed)-\w+$/).map(node => node.getAttribute('data-testid')!);
 }
 
 test('changing the Prefix shows Saved beside its key, in the success ink, and no other mark', () => {
@@ -588,4 +588,108 @@ test('with sound on, picking another Sound theme marks Sound theme and nothing e
   expect(readScanSoundSettings().theme).toBe('soft');
   expect(marks()).toEqual(['saved-theme']);
   expect(screen.getByTestId('settings-barcode-sound-theme-row').contains(screen.getByTestId('saved-theme'))).toBe(true);
+});
+
+// v2 saved-mark.tsx: a write the device refused shows an alert and "Not saved", with no timer.
+const refuseWrites = () => vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage is full'); });
+const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`settings-barcode-${field}`), { target: { value: text } });
+const volumeThumb = () => within(screen.getByTestId('settings-barcode-sound-volume')).getByRole('slider');
+// The words beside a theme's radio write that theme even when it is the one chosen.
+const pressTheme = (label: string) => fireEvent.click(within(screen.getByTestId('settings-barcode-sound-theme-row')).getByText(label));
+
+test('H-1: a Prefix the device refused shows Not saved beside its key, in the error ink, and it stays', () => {
+  vi.useFakeTimers();
+  render(<BarcodeScanningSettings />);
+  refuseWrites();
+  type('prefix', ']C1');
+  expect(marks()).toEqual(['failed-prefix']);
+  expect(screen.getByTestId('failed-prefix').textContent).toBe('Not saved');
+  expect(screen.getByTestId('settings-barcode-prefix-row-key').contains(screen.getByTestId('failed-prefix'))).toBe(true);
+  for (const part of ['icon', 'label']) {
+    expect(classesOf(`failed-prefix-${part}`)).toContain('text-destructive');
+    expect(classesOf(`failed-prefix-${part}`)).not.toContain('text-success');
+  }
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(marks()).toEqual(['failed-prefix']);
+});
+
+test('H-2: the next write that succeeds stores the refused one too, and its Saved clears', () => {
+  vi.useFakeTimers();
+  render(<BarcodeScanningSettings />);
+  const refused = refuseWrites();
+  type('prefix', ']C1');
+  refused.mockRestore();
+  type('threshold', '40');
+  expect(marks()).toEqual(['saved-threshold']);
+  expect(readScanSettings()).toEqual({ threshold: 40, minChars: 8, prefix: ']C1', suffix: '' });
+  act(() => { vi.advanceTimersByTime(1200); });
+  expect(marks()).toEqual([]);
+  // Nothing is unsaved now, so a patch merges into the storage again and keeps what was written there since.
+  writeScanSettings({ suffix: '#' });
+  type('min-chars', '4');
+  expect(readScanSettings()).toEqual({ threshold: 40, minChars: 4, prefix: ']C1', suffix: '#' });
+});
+
+test('H-3: two refused scan fields both keep what was typed', () => {
+  render(<BarcodeScanningSettings />);
+  refuseWrites();
+  type('prefix', ']C1');
+  type('suffix', '#');
+  expect(value('settings-barcode-prefix')).toBe(']C1');
+  expect(value('settings-barcode-suffix')).toBe('#');
+  expect(marks()).toEqual(['failed-suffix']);
+});
+
+test('H-4: two refused sound settings both keep what was chosen', () => {
+  writeScanSoundSettings({ enabled: true });
+  render(<BarcodeScanningSettings />);
+  refuseWrites();
+  fireEvent.click(screen.getByTestId('settings-barcode-sound-success'));
+  fireEvent.keyDown(volumeThumb(), { key: 'End' });
+  expect(screen.getByTestId('settings-barcode-sound-success').getAttribute('aria-checked')).toBe('false');
+  expect(volumeThumb().getAttribute('aria-valuenow')).toBe('0.4');
+  expect(marks()).toEqual(['failed-volume']);
+});
+
+test('H-5: the timer of an earlier Saved does not clear a Not saved', () => {
+  vi.useFakeTimers();
+  render(<BarcodeScanningSettings />);
+  type('prefix', ']C1');
+  expect(marks()).toEqual(['saved-prefix']);
+  act(() => { vi.advanceTimersByTime(600); });
+  refuseWrites();
+  type('suffix', '#');
+  act(() => { vi.advanceTimersByTime(1200); });
+  expect(marks()).toEqual(['failed-suffix']);
+});
+
+test('H-15: a write that stores the whole sound group settles a Not saved on another of its settings', () => {
+  writeScanSoundSettings({ enabled: true });
+  render(<BarcodeScanningSettings />);
+  const refused = refuseWrites();
+  fireEvent.click(screen.getByTestId('sound-theme-soft'));
+  fireEvent.keyDown(volumeThumb(), { key: 'End' });
+  expect(marks()).toEqual(['failed-volume']);
+  pressTheme('Soft');
+  expect(marks()).toEqual(['failed-volume']);
+  refused.mockRestore();
+  pressTheme('Soft');
+  expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'soft', volume: 0.4, success: true, failure: true });
+  expect(marks()).toEqual(['saved-volume']);
+  // As H-2: with nothing unsaved a patch merges into the storage again.
+  writeScanSoundSettings({ failure: false });
+  fireEvent.click(screen.getByTestId('settings-barcode-sound-success'));
+  expect(readScanSoundSettings()).toEqual({ enabled: true, theme: 'soft', volume: 0.4, success: false, failure: false });
+});
+
+test('H-16: an unchanged sound setting leaves a Not saved on a scan field', () => {
+  writeScanSoundSettings({ enabled: true });
+  render(<BarcodeScanningSettings />);
+  const refused = refuseWrites();
+  type('prefix', ']C1');
+  refused.mockRestore();
+  const written = vi.spyOn(localStorage, 'setItem');
+  pressTheme('Classic');
+  expect(written).toHaveBeenCalledExactlyOnceWith(SCAN_SOUND_KEY, expect.any(String));
+  expect(marks()).toEqual(['failed-prefix']);
 });

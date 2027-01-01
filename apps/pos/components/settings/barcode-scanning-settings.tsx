@@ -182,9 +182,10 @@ const THEME_COPY: Record<ScanSoundTheme, { label: string; desc: string }> = {
 };
 
 // v2 barcode-scanning/settings.tsx:100-111: after a write, mark the keys it really changed; a write that changes nothing marks nothing.
+// The scan writers store the whole group, so a write also settles a failed mark on another of its keys.
 function useMarked<T extends object>([value, update]: [T, (patch: Partial<T>) => boolean]): [T, (patch: Partial<T>) => void] {
   const markWrite = useMarkWrite();
-  return [value, patch => markWrite(value, patch, update(patch))];
+  return [value, patch => markWrite(value, patch, update(patch), Object.keys(value))];
 }
 
 function PreviewButton({ testID, label, glyph, onPress }: { testID: string; label: string; glyph: string; onPress(): void }) {

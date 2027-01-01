@@ -88,13 +88,15 @@ export const savedKeys = (before: object, patch: object): string[] => Object.key
 
 /**
  * Marks a write: `stored` is the writer's answer. The keys that changed qualify, and so does a key whose failed mark
- * is standing, as pressing an unsaved choice again writes it again. With none, the standing mark stays.
+ * is standing, as pressing an unsaved choice again writes it again. With none, a standing failed name among `writes`,
+ * all the names this write stores, takes its result; otherwise the standing mark stays.
  */
-export function useMarkWrite(): (before: object, patch: object, stored: boolean) => void {
+export function useMarkWrite(): (before: object, patch: object, stored: boolean, writes?: string[]) => void {
   const { setMark } = useContext(SavedFieldContext);
-  return useCallback((before, patch, stored) => setMark(standing => {
+  return useCallback((before, patch, stored, writes = Object.keys(patch)) => setMark(standing => {
     const changed = savedKeys(before, patch);
-    const name = Object.keys(patch).filter(key => changed.includes(key) || (standing.failed && standing.name === key)).pop();
+    const name = Object.keys(patch).filter(key => changed.includes(key) || (standing.failed && standing.name === key)).pop()
+      ?? (standing.failed && writes.includes(standing.name) ? standing.name : undefined);
     return name === undefined ? standing : { name, failed: !stored };
   }), [setMark]);
 }
