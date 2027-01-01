@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import { combineLatest } from 'rxjs';
-import { legStatus, parkedOrderSummaries$, readFresh, type Order, type PaymentLegStatus, type PosOrder } from '@tallyui/pos';
+import { legStatus, parkedOrderSummaries$, watchFresh, type Order, type PaymentLegStatus, type PosOrder } from '@tallyui/pos';
 import { saveOpenCartCount } from './open-cart-counts';
 import { parkCart, type ParkedCart } from './parked-carts';
 
@@ -37,14 +37,16 @@ export function showsLiveDraft(order: DraftData, registerId: string): boolean {
 }
 
 /** Whether the stored orders that finished this sale hold every payment of its draft. In doubt it is not finished, so the row stays.
- *  The note counts like a payment: the till completes an amount it only filled in under the note's payment id. */
+ *  The note counts like a payment: the till completes an amount it only filled in under the note's payment id.
+ *  A payment the till took must have the stored one's time too (the library's heldByStoredOrder goes by it); a reader's, or one without a time, is known by its id. */
 function isFinished({ enteredPayment, payments }: DraftData, saleId: string, finished: PosOrder[]): boolean {
   const own = finished.filter(order => order.saleId === saleId);
   // The library stores captured payments only, without a status; one that does carry another status is not taken for captured.
-  const captured = new Set(own.flatMap(order => order.payments.filter((leg: { status?: PaymentLegStatus; id: string }) => legStatus(leg) === 'captured').map(leg => leg.id)));
-  const noteHeld = enteredPayment == null || (isEnteredPayment(enteredPayment) && captured.has(enteredPayment.paymentId));
-  return noteHeld && own.length > 0 &&
-    payments.every(leg => !!leg && (legStatus(leg) === 'voided' || captured.has(leg.id)));
+  const captured = own.flatMap(order => order.payments.filter((leg: { status?: PaymentLegStatus; id: string }) => legStatus(leg) === 'captured'));
+  const holds = (id: string, takenAt?: string) => captured.some(leg => leg.id === id && (takenAt === undefined || leg.takenAt === takenAt));
+  const noteHeld = enteredPayment == null || (isEnteredPayment(enteredPayment) && holds(enteredPayment.paymentId));
+  return noteHeld && own.length > 0 && Array.isArray(payments) &&
+    payments.every(leg => !!leg && (legStatus(leg) === 'voided' || holds(leg.id, leg.captureMode === 'server' ? undefined : leg.takenAt)));
 }
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): Row[] {
@@ -80,24 +82,24 @@ export function useParkedDrafts(drafts: RxCollection | undefined, unfinished?: U
     if (!read || read.drafts !== drafts) return [];
     return read.rows.flatMap(row => row.id === cartId ? [] : parkedRow(row, read.listed.has(row.id), registerId));
   }, [read, drafts, registerId, cartId]);
-  // The sales that may be finished already; a string, so the orders are read when the set changes and not at every keystroke.
+  // The sales that may be finished already; a string, so a new watch of the orders starts when the set changes and not at every keystroke.
   const candidates = JSON.stringify(rows.flatMap(({ sale, live }) => live ? [sale.id] : []).sort());
-  const [stored, setStored] = useState<{ orders: RxCollection<PosOrder>; finished: PosOrder[] }>();
+  const [stored, setStored] = useState<{ orders: RxCollection<PosOrder>; candidates: string; finished: PosOrder[] }>();
   useEffect(() => {
     const ids: string[] = JSON.parse(candidates);
     if (!orders || !ids.length) return;
-    let over = false;
-    void (async () => {
-      const found = await readFresh(orders, { selector: { saleId: { $in: ids } } });
-      // An order under the sale's own id is the refused one the sale was reopened from.
-      if (!over) setStored({ orders, finished: found.filter(order => order.id !== order.saleId) });
-    })().catch(() => { if (!over) setStored(undefined); }); // Unread is not finished: every row stays.
-    return () => { over = true; };
+    const subscription = watchFresh(orders, { selector: { saleId: { $in: ids } } }).subscribe({
+      // As in the library, an order under the sale's own id is not taken for the one that finished it.
+      next: found => setStored({ orders, candidates, finished: found.filter(order => order.id !== order.saleId) }),
+      error: () => setStored(undefined), // Unread is not finished: every row stays.
+    });
+    return () => subscription.unsubscribe();
   }, [orders, candidates]);
   const parked = useMemo(() => {
-    const finished = stored && stored.orders === orders ? stored.finished : [];
+    // An answer for another set of sales says nothing about this one.
+    const finished = stored && stored.orders === orders && stored.candidates === candidates ? stored.finished : [];
     return rows.filter(({ sale, live }) => !live || !isFinished(live, sale.id, finished)).map(({ sale }) => sale);
-  }, [rows, stored, orders]);
+  }, [rows, stored, orders, candidates]);
   useEffect(() => {
     if (read && read.drafts === drafts) saveOpenCartCount(drafts.database.name, parked.length);
   }, [read, drafts, parked]);

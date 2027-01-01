@@ -137,6 +137,7 @@ test.each<[string, object, typeof till, boolean]>([
     ['empty', {}], ['a list', [note]], ['no paymentId', { ...note, paymentId: undefined }], ['method', { ...note, method: 'bank' }],
     ['amount 0', { ...note, amountMinor: 0 }], ['amount 1.5', { ...note, amountMinor: 1.5 }], ['amount as text', { ...note, amountMinor: '400' }],
     ['no at', { ...note, at: undefined }], ['registerId', { ...note, registerId: 5 }], ['methodId', { ...note, methodId: 5 }], ['reference', { ...note, reference: 5 }],
+    ['A-12 empty paymentId', { ...note, paymentId: '' }], ['A-12 paymentId', { ...note, paymentId: 4 }], ['A-12 empty at', { ...note, at: '' }], ['A-12 at', { ...note, at: 5 }],
   ] as [string, object][]).map(([name, enteredPayment]): [string, object, typeof till, boolean] => [`T-9 damaged note: ${name}`, { live, enteredPayment }, till, false]),
 ])('#955 %s', async (_row, data, options, shown) => {
   await drafts.insert(draft('sale', data, at, 500));
@@ -234,13 +235,14 @@ const list = (orders?: RxCollection<PosOrder> | null, more: object = {}) => {
   return { rerender, unmount, ids: () => result.current.map(cart => cart.id).sort() };
 };
 const two = { ...paid, id: 'two' };
+const later = '2026-12-20T11:00:00.000Z';
 
 test.each<[string, object, PosOrder[], boolean]>([
   ['T-1 the stored order holds the payment', held, [order('o', 'sale', paid)], false],
   ['T-2 the stored order holds another payment', held, [order('o', 'sale', two)], true],
   ['T-3 the payment is voided in the stored order', held, [order('o', 'sale', { ...paid, status: 'voided' })], true],
-  ['T-4 refused and reopened', held, [order('sale', 'sale', paid)], true],
-  ['T-4 refused and reopened, then finished', held, [order('sale', 'sale', paid), order('o', 'sale', paid)], false],
+  ["T-4 an order under the sale's own id does not count", held, [order('sale', 'sale', paid)], true],
+  ['T-4 with a second order that holds the payment it is finished', held, [order('sale', 'sale', paid), order('o', 'sale', paid)], false],
   ['N-1 the order holds the payment of the note', { live, enteredPayment: note }, [order('o', 'sale', paid)], false],
   ['N-2 the order holds another payment than the note', { live, enteredPayment: note }, [order('o', 'sale', two)], true],
   ['N-3 a note the order lacks beside the matched payment', { ...held, enteredPayment: { ...note, paymentId: 'two' } }, [order('o', 'sale', paid)], true],
@@ -250,6 +252,11 @@ test.each<[string, object, PosOrder[], boolean]>([
   ['T-5 a damaged note beside the matched payment', { ...held, enteredPayment: {} }, [order('o', 'sale', paid)], true],
   ['T-6 one of two payments', { live, payments: [paid, two] }, [order('o', 'sale', paid)], true],
   ['T-6 a matched and a voided payment', { live, payments: [paid, { ...two, status: 'voided' }] }, [order('o', 'sale', paid)], false],
+  ['A-2 the order holds that id, taken at another time', held, [order('o', 'sale', { ...paid, takenAt: later })], true],
+  ['A-3 the payment of the draft has no time', { live, payments: [{ ...paid, takenAt: undefined }] }, [order('o', 'sale', paid)], false],
+  ['A-4 a reader payment, stored with another time', { live, payments: [{ ...paid, captureMode: 'server' }] }, [order('o', 'sale', { ...paid, captureMode: 'server', takenAt: later })], false],
+  ['A-5 two payments, each in an order of its own', { live, payments: [paid, two] }, [order('o', 'sale', paid), order('p', 'sale', two)], false],
+  ['A-6 the payment is pending in the stored order', held, [order('o', 'sale', { ...paid, status: 'pending' })], true],
   ['a payment that cannot be read', { live, payments: [paid, null] }, [order('o', 'sale', paid)], true],
 ])('#1085 %s', async (_row, data, stored, shown) => {
   const { orders, answered } = await orderStore(...stored);
@@ -316,4 +323,66 @@ test('#1085 a late answer for an earlier set of sales is ignored', async () => {
   late();
   await answered(2);
   expect(ids()).toEqual(['other']);
+});
+
+test.each([['null', null], ['missing', undefined], ['no list', {}]])('#1085 A-1 payments %s beside a note the order holds: the sale stays and the list is drawn', async (_row, payments) => {
+  const { orders, answered } = await orderStore(order('o', 'sale', paid));
+  const damaged = draft('sale', { live, enteredPayment: note, payments }, at, 500);
+  expect(JSON.parse(damaged.data).payments).toEqual(payments);
+  await drafts.bulkInsert([damaged, draft('other', held, at, 500)]);
+  const { ids } = list(orders);
+  await answered();
+  expect(ids()).toEqual(['other', 'sale']);
+});
+
+test('#1085 A-7 an order stored after the first answer takes the sale off the list, and its removal brings it back', async () => {
+  const { orders, answered } = await orderStore();
+  await drafts.insert(draft('sale', held, at, 500));
+  const { ids } = list(orders);
+  await answered();
+  expect(ids()).toEqual(['sale']);
+  await act(async () => { await orders.insert(order('o', 'sale', paid)); });
+  await waitFor(() => expect(ids()).toEqual([]));
+  await act(async () => { await orders.bulkRemove(['o']); });
+  await waitFor(() => expect(ids()).toEqual(['sale']));
+});
+
+/** The list after a good answer that hides its one sale. */
+async function hidden() {
+  const store = await orderStore(order('o', 'sale', paid));
+  await drafts.insert(draft('sale', held, at, 500));
+  const shown = list(store.orders);
+  await store.answered();
+  expect(shown.ids()).toEqual([]);
+  return { ...store, ...shown };
+}
+
+test('#1085 A-8 the answer for an earlier set of sales hides nothing while the next read hangs', async () => {
+  const { reads, ids } = await hidden();
+  reads.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => { await drafts.insert(draft('other', held, at, 500)); });
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(ids()).toEqual(['other', 'sale']));
+});
+
+test('#1085 A-9 a later read that fails brings the sale back', async () => {
+  const { orders, reads, answered, ids } = await hidden();
+  reads.mockRejectedValueOnce(new Error('disk'));
+  await act(async () => { await orders.insert(order('p', 'another')); });
+  await answered(2);
+  expect(ids()).toEqual(['sale']);
+});
+
+test('#1085 A-10 without the order collection the sale is listed again', async () => {
+  const { rerender, ids } = await hidden();
+  rerender({ ...till, orders: undefined });
+  expect(ids()).toEqual(['sale']);
+});
+
+test('#1085 A-11 a parked sale stays, whatever the stored orders hold', async () => {
+  const { orders, answered } = await orderStore(order('o', 'sale', paid), order('p', 'parked', paid));
+  await drafts.bulkInsert([draft('sale', held, at, 500), draft('parked', { payments: [paid] })]);
+  const { ids } = list(orders);
+  await answered();
+  expect(ids()).toEqual(['parked']);
 });
