@@ -29,6 +29,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { orderReference } from '@tallyui/components';
 import type { OrderCreateEnvelope, StoreOrder, StoreSettings, TallyConnector } from '@tallyui/core';
+import { StoreRefundsUnsupportedError } from '@tallyui/core';
 import { formatClosureDate, presetRange, type Closure, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { AppRailShown } from '../components/app-rail';
@@ -2013,8 +2014,8 @@ test('Sales shows the picked custom dates without a preset separator', async () 
   }
 }, 40_000);
 
-function storeConnector(listOrders: TallyConnector['listOrders']) {
-  return Object.assign(createWooCommerceConnector(), { listOrders });
+function storeConnector(listOrders: TallyConnector['listOrders'], listRefunds: TallyConnector['listRefunds'] = undefined) {
+  return Object.assign(createWooCommerceConnector(), { listOrders, listRefunds });
 }
 
 function storeOrder(over: Partial<StoreOrder>): StoreOrder {
@@ -2022,6 +2023,93 @@ function storeOrder(over: Partial<StoreOrder>): StoreOrder {
     coupons: [], taxLines: [], discountMinor: 0, discountTaxMinor: 0, taxMinor: 0, payments: [], refunds: [],
     currency: stores[0].currency, status: 'completed', placedAt: new Date().toISOString(), id: '900', totalMinor: 0, ...over };
 }
+
+const refundToday = (orderId: string, amountMinor = 500) => ({
+  id: `r-${orderId}`, orderId, amountMinor, currency: stores[0].currency, refundedAt: new Date().toISOString(), reason: 'Broken',
+});
+
+test('V-1 Store counts a refund today of an earlier POS sale and excludes a web refund', async () => {
+  const at = new Date();
+  const [y, m, d] = [at.getFullYear(), at.getMonth(), at.getDate()];
+  const placedAt = new Date(y, m, d - 7).toISOString();
+  const listRefunds = vi.fn<NonNullable<TallyConnector['listRefunds']>>(async () => ({
+    refunds: [{ ...refundToday('900'), refundedAt: new Date(y, m, d, 9, 15).toISOString() }, refundToday('901')],
+    orphans: [], hasMore: false,
+  }));
+  const connector = storeConnector(async () => ({ orders: [], hasMore: false, total: 0 }), listRefunds);
+  connector.getOrders = async () => [
+    storeOrder({ id: '900', reference: '1042', placedAt, createdVia: 'woocommerce-pos' }),
+    storeOrder({ id: '901', placedAt, createdVia: 'checkout' }),
+  ];
+  await setup({ connector });
+  await waitFor(() => expect(text('hero-refunded')).toBe('Refunded: $5.00'));
+  expect(text('card-refunds-figure')).toBe('$5.00');
+  expect(listRefunds.mock.calls[0][1]?.dateRange).toEqual({
+    after: new Date(y, m, d).toISOString(), before: new Date(y, m, d + 1).toISOString(),
+  });
+  fireEvent.click(screen.getByTestId('card-refunds-open'));
+  const table = within(await screen.findByTestId('sales-table'));
+  for (const heading of ['Order', 'Time', 'Reason', 'Amount']) table.getByText(heading);
+  expect(table.getByTestId('sales-table-row-r-900').textContent).toBe('#104209:15Broken$5.00');
+  expect(table.queryByTestId('sales-table-row-r-901')).toBeNull();
+}, 20_000);
+
+test('V-2 an unfinished refund read hides even a refund on the order', async () => {
+  await setup({ connector: storeConnector(statusRead(), () => new Promise(() => {})) });
+  expect((await screen.findByTestId('card-refunds-unknown')).textContent).toBe('Reading refunds 0');
+  expect(screen.queryByTestId('hero-refunded')).toBeNull();
+}, 20_000);
+
+test('V-3 a failed refund read hides even a refund on the order', async () => {
+  await setup({ connector: storeConnector(statusRead(), async () => { throw new Error('offline'); }) });
+  await waitFor(() => expect(text('card-refunds-unknown')).toBe("The store's refunds could not be read"));
+  expect(screen.queryByTestId('hero-refunded')).toBeNull();
+}, 20_000);
+
+test('V-4 unticking a till sale removes its dated refund by store order id', async () => {
+  const orders: StoreOrder[] = [];
+  const connector = storeConnector(async () => ({ orders, hasMore: false, total: orders.length }),
+    async () => ({ refunds: orders.map(order => refundToday(order.id, 300)), orphans: [], hasMore: false }));
+  connector.getOrders = async () => orders;
+  const app = await setup({ connector });
+  await choose('scope', 'till');
+  await payCash();
+  const id = (await app.orders.find().exec())[0].id;
+  orders.push(storeOrder({ clientOrderId: id, createdVia: 'woocommerce-pos', totalMinor: 300 }));
+  await choose('scope', 'store');
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$3.00'));
+  fireEvent.click(screen.getByTestId('sales-room-orders-open'));
+  fireEvent.click(await screen.findByTestId(`orders-panel-tick-${id}`));
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$0.00'));
+  expect(screen.queryByTestId('hero-refunded')).toBeNull();
+  expect(screen.queryByTestId('card-refunds-not-counted')).toBeNull();
+}, 20_000);
+
+test('V-5 choosing a cashier removes another cashier’s dated refund', async () => {
+  const orders = [storeOrder({ createdVia: 'woocommerce-pos', cashierId: '2' }),
+    storeOrder({ id: '901', createdVia: 'woocommerce-pos', cashierId: '9' })];
+  const connector = storeConnector(async () => ({ orders, hasMore: false, total: 2 }),
+    async () => ({ refunds: [refundToday('900'), refundToday('901', 200)], orphans: [], hasMore: false }));
+  connector.getOrders = async () => orders;
+  await setup({ connector });
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$7.00'));
+  await choose('cashier', '2');
+  await waitFor(() => expect(text('card-refunds-figure')).toBe('$5.00'));
+}, 20_000);
+
+test('V-6 guard (passes on old code too): This till closes the open Refunds table', async () => {
+  await setup({ connector: storeConnector(statusRead(), async () => ({ refunds: [], orphans: [], hasMore: false })) });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  await screen.findByTestId('sales-table');
+  await choose('scope', 'till');
+  await waitFor(() => expect(screen.queryByTestId('sales-table')).toBeNull());
+}, 20_000);
+
+test('V-7 a store that rejects dated refunds keeps the order-day figure and hero explanation', async () => {
+  await setup({ connector: storeConnector(statusRead(), async () => { throw new StoreRefundsUnsupportedError('old plugin'); }) });
+  await waitFor(() => expect(text('hero-refunded')).toBe("Refunded: $5.00 · counted on each order's day"));
+  expect(text('card-refunds-figure')).toBe('$5.00');
+}, 20_000);
 
 test("Store scope counts the store's POS orders once the read lands, as v2 does", async () => {
   const listOrders = vi.fn<NonNullable<TallyConnector['listOrders']>>(async () => ({ orders: [storeOrder({

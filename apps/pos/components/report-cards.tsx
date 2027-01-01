@@ -292,6 +292,13 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
 export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole'> & { onOpen(): void }) {
   const { shareText, ...numbers } = useCardNumbers();
   const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedTotalMinor, uncountedRefundedOrders } = period;
+  const { refundsUnknown, refundsNotCounted = 0, refundedOutside = 0 } = period;
+  if (refundsUnknown !== undefined) return (
+    <ReportCard testID="card-refunds" name="Refunds" figure="—">
+      <Text testID="card-refunds-unknown">{refundsUnknown}</Text>
+    </ReportCard>
+  );
+  const orders = numbers.count(refundedOrders) + (refundedOutside > 0 ? '' : ` of ${numbers.count(count + uncountedRefundedOrders)}`);
   // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
   // sides at its full total: what the shop still holds of it is kept, and a whole sale beside it stays kept.
   const sold = totalMinor + uncountedRefundedTotalMinor;
@@ -301,7 +308,7 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
       {refundedMinor === 0 && refundedOrders === 0 ? <Text testID="card-refunds-none">No refunds in this period</Text> : <>
         <StatGrid items={[
           { label: 'Refunded', value: money(refundedMinor), testID: 'card-refunds-refunded' },
-          { label: 'Orders', value: `${numbers.count(refundedOrders)} of ${numbers.count(count + uncountedRefundedOrders)}`, testID: 'card-refunds-orders' },
+          { label: 'Orders', value: orders, testID: 'card-refunds-orders' },
           { label: 'Kept', value: sold === 0 ? '—' : shareText(kept, sold), testID: 'card-refunds-kept' },
         ]} />
         <View testID="card-refunds-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
@@ -320,8 +327,10 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
             <Text className="font-semibold tabular-nums">{money(refundedMinor)}</Text>
           </View>
         </View>
-        <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>
+        {!period.refundsByDay && <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>}
       </>}
+      {refundsNotCounted > 0 && <Text testID="card-refunds-not-counted" className="text-sm text-muted-foreground">{
+        `Not counted: ${numbers.count(refundsNotCounted)} ${refundsNotCounted === 1 ? 'refund' : 'refunds'} the till could not read or match to a sale`}</Text>}
     </ReportCard>
   );
 }
