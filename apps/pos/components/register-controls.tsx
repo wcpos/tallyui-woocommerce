@@ -10,7 +10,7 @@ import { useFormatStoreMoney } from '../lib/money/store-money';
 import { useRegister } from '../lib/register/register-context';
 import { printReceipt } from '../lib/receipts/print-receipt';
 import { toast } from '../lib/toast/toast';
-import { SavedMark, savedKeys, useMarkSaved } from './settings/settings-form';
+import { SavedMark, useMarkWrite } from './settings/settings-form';
 import { ClosurePanel } from './closure-panel';
 import { ClosurePrint } from './closure-print';
 import { CountNotices, useUnsyncedSales } from './count-notices';
@@ -25,14 +25,12 @@ const MOVEMENT_NAMES = { paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No 
 export function RegisterSwitch({ inset = true }: { inset?: boolean }) {
   const register = useRegister();
   // Settings › General's Saved mark; outside a SavedFieldProvider both are the context default's no-ops.
-  const markSaved = useMarkSaved();
+  const markWrite = useMarkWrite();
   if (!register) return null;
   return (
     <View testID="register-switch-row" className={inset ? 'flex-row items-center gap-3 p-4' : 'flex-row items-center gap-3'}>
-      <Switch size="sm" checked={register.setting} accessibilityLabel="Use register sessions" onCheckedChange={on => {
-        register.setSetting(on);
-        markSaved(savedKeys({ register: register.setting }, { register: on }));
-      }} />
+      <Switch size="sm" checked={register.setting} accessibilityLabel="Use register sessions" onCheckedChange={on =>
+        markWrite({ register: register.setting }, { register: on }, register.setSetting(on))} />
       <View className="flex-1 gap-1">
         {/* The mark follows the key on its line, as barcode's Sound theme row (v2 property-row/index.tsx:150-178). */}
         <View className="flex-row items-center gap-x-2">

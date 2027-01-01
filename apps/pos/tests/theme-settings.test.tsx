@@ -1,6 +1,6 @@
 vi.mock('uniwind', () => ({ Uniwind: { setTheme: vi.fn() } }));
 import { Uniwind } from 'uniwind';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { ThemeSettings, themeColumns } from '../components/settings/theme-settings';
@@ -17,6 +17,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -198,4 +199,36 @@ test('no inner bordered box wraps the cards: only v2\'s flat section and measure
   // v2's `section` rank (text/ladder.ts:11): text-base, not text-sm.
   expect(classesOf('settings-theme-appearance-heading')).toEqual(expect.arrayContaining(['text-base', 'font-semibold']));
   expect(classesOf('settings-theme-appearance-heading')).not.toContain('text-sm');
+});
+
+// v2 form/saved-mark.tsx, on the status line.
+const marks = () => screen.queryAllByTestId(/^(saved|failed)-\w+$/).map(node => node.getAttribute('data-testid'));
+
+test('H-9: choosing a theme shows Saved on the status line for 1200 ms; the chosen one pressed again marks nothing', () => {
+  vi.useFakeTimers();
+  render(<ThemeSettings />);
+  fireEvent.click(screen.getByTestId('theme-option-dark'));
+  expect(marks()).toEqual(['saved-theme']);
+  expect(screen.getByTestId('settings-theme-status-row').contains(screen.getByTestId('saved-theme'))).toBe(true);
+  act(() => { vi.advanceTimersByTime(1199); });
+  expect(marks()).toEqual(['saved-theme']);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(marks()).toEqual([]);
+  fireEvent.click(screen.getByTestId('theme-option-dark'));
+  expect(marks()).toEqual([]);
+});
+
+test('H-10: a theme the device refused stays selected with Not saved, and pressing it again saves it', () => {
+  render(<ThemeSettings />);
+  const refused = vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('Storage is full'); });
+  fireEvent.click(screen.getByTestId('theme-option-dark'));
+  expect(marks()).toEqual(['failed-theme']);
+  expect(within(screen.getByTestId('settings-theme-status-row')).getByTestId('failed-theme').textContent).toBe('Not saved');
+  expect(screen.getByTestId('theme-option-dark').getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByTestId('theme-option-dark'));
+  expect(marks()).toEqual(['failed-theme']);
+  refused.mockRestore();
+  fireEvent.click(screen.getByTestId('theme-option-dark'));
+  expect(localStorage.getItem('tallywoo.theme')).toBe('dark');
+  expect(marks()).toEqual(['saved-theme']);
 });

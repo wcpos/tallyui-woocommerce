@@ -27,13 +27,17 @@ export function loadDefaultCustomerSetting(site: string, storage?: Storage): Def
   } catch { return undefined; }
 }
 
-export function saveDefaultCustomerSetting(site: string, setting: DefaultCustomerSetting, storage?: Storage): void {
+/** Whether the device stored it; it never throws. */
+export function saveDefaultCustomerSetting(site: string, setting: DefaultCustomerSetting, storage?: Storage): boolean {
+  let stored = false;
   try {
     let all: Record<string, unknown> = {};
     try { all = readAll(storage); } catch {}
     (storage ?? globalThis.localStorage).setItem(DEFAULT_CUSTOMER_KEY, JSON.stringify({ ...all, [site]: setting }));
+    stored = true;
   } catch {}
   listeners.forEach(listener => listener());
+  return stored;
 }
 
 /** v2's Restore server settings: drops this site's override so the store's value shows. A failed write throws. */
@@ -68,7 +72,7 @@ export async function resolveDefaultCustomer(
 
 /** The effective setting for this site and store, and its save; undefined until both are known. */
 export function useDefaultCustomerSetting(site: string | undefined, store: Store | undefined)
-  : [DefaultCustomerSetting | undefined, (next: DefaultCustomerSetting) => void] {
+  : [DefaultCustomerSetting | undefined, (next: DefaultCustomerSetting) => boolean] {
   const [stored, setStored] = useState(() => site ? loadDefaultCustomerSetting(site) : undefined);
   useEffect(() => {
     const reload = () => setStored(site ? loadDefaultCustomerSetting(site) : undefined);
@@ -76,7 +80,7 @@ export function useDefaultCustomerSetting(site: string | undefined, store: Store
     listeners.add(reload);
     return () => { listeners.delete(reload); };
   }, [site]);
-  const save = useCallback((next: DefaultCustomerSetting) => { if (site) saveDefaultCustomerSetting(site, next); }, [site]);
+  const save = useCallback((next: DefaultCustomerSetting) => site ? saveDefaultCustomerSetting(site, next) : false, [site]);
   return [store ? effectiveDefaultCustomerSetting(store, stored) : undefined, save];
 }
 

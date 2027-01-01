@@ -17,13 +17,15 @@ function readSetting(): boolean {
   } catch { return REGISTER_SESSIONS_DEFAULT; }
 }
 
-export function useRegisterSessionsSetting(): [boolean, (on: boolean) => void] {
+export function useRegisterSessionsSetting(): [boolean, (on: boolean) => boolean] {
   const [setting, setSetting] = useState(readSetting);
   const update = useCallback((on: boolean) => {
     // When the write throws, the switch still follows the cashier for the life of the hook, unsaved: a switch that
     // snapped back to the default (on) could never be turned off, which is the worse failure.
-    try { localStorage.setItem(REGISTER_SESSIONS_KEY, String(on)); } catch { /* not saved */ }
+    let stored = true;
+    try { localStorage.setItem(REGISTER_SESSIONS_KEY, String(on)); } catch { stored = false; }
     setSetting(on);
+    return stored;
   }, []);
   return [setting, update];
 }

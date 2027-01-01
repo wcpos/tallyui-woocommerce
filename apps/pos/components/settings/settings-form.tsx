@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type JSX, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { Text } from '@tallyui/components';
+import { AlertCircleIcon, Text } from '@tallyui/components';
 import { useIsWide } from '../../lib/layout/wide';
 import { CheckIcon } from '../icons';
 
@@ -38,11 +38,11 @@ export function SettingsField({ testID, label, help, trailing, indent, name, chi
   testID: string; label: string; help?: string; trailing?: ReactNode; indent?: boolean; name?: string; children?: ReactNode;
 }): JSX.Element {
   const line = useIsWide();
-  const savedName = useContext(SavedFieldContext).name;
-  const marked = name !== undefined && savedName === name;
+  const standing = useContext(SavedFieldContext).mark;
+  const marked = name !== undefined && standing.name === name;
   // v2 property-row/index.tsx:150-178: stacked, or with help, the mark follows the key on its line (the help wraps under).
   const keyLine = marked && (!line || !!help);
-  const mark = marked && <Mark name={name} />;
+  const mark = marked && <Mark name={name} failed={standing.failed} />;
   return (
     <View testID={testID} className={line ? 'min-h-11 flex-row items-center gap-3 py-1' : 'min-h-11 gap-1 py-1'}>
       {/* v2 property-row/index.tsx:166: indent adds pl-4 to the key column. */}
@@ -59,35 +59,64 @@ export function SettingsField({ testID, label, help, trailing, indent, name, chi
   );
 }
 
-const SavedFieldContext = createContext({ name: '', markSaved: (_names: string[]) => {} });
+/** The one mark of a page: the setting last written ('' for none), and whether the device refused to store it. */
+interface FieldMark { name: string; failed: boolean }
+const NO_MARK: FieldMark = { name: '', failed: false };
+const SavedFieldContext = createContext({ mark: NO_MARK, setMark: (_next: (standing: FieldMark) => FieldMark) => {} });
 /** v2 form/saved-mark.tsx:21: the mark holds this long, then clears; a newer write replaces it and restarts the hold. */
 const SAVED_HOLD_MS = 1200;
 
 export function SavedFieldProvider({ children }: { children: ReactNode }): JSX.Element {
-  const [saved, setSaved] = useState({ name: '' });
-  const markSaved = useCallback((names: string[]) => { if (names.length) setSaved({ name: names[names.length - 1] }); }, []);
+  const [mark, setMark] = useState(NO_MARK);
   useEffect(() => {
-    if (!saved.name) return;
-    const timer = setTimeout(() => setSaved({ name: '' }), SAVED_HOLD_MS);
+    // v2 saved-mark.tsx: a failed mark has no timer, it stays until the next write.
+    if (!mark.name || mark.failed) return;
+    const timer = setTimeout(() => setMark(NO_MARK), SAVED_HOLD_MS);
     return () => clearTimeout(timer);
-  }, [saved]);
-  return <SavedFieldContext.Provider value={{ name: saved.name, markSaved }}>{children}</SavedFieldContext.Provider>;
+  }, [mark]);
+  return <SavedFieldContext.Provider value={{ mark, setMark }}>{children}</SavedFieldContext.Provider>;
 }
 
-export const useMarkSaved = (): ((names: string[]) => void) => useContext(SavedFieldContext).markSaved;
+export function useMarkSaved(): (names: string[]) => void {
+  const { setMark } = useContext(SavedFieldContext);
+  return useCallback(names => setMark(standing => names.length ? { name: names[names.length - 1], failed: false } : standing), [setMark]);
+}
 
 /** v2 saved-mark.tsx:53-58: only the keys whose value really changed, compared as strings, so an echo is not acknowledged. */
 export const savedKeys = (before: object, patch: object): string[] => Object.keys(patch).filter(key =>
   String((before as Record<string, unknown>)[key] ?? '') !== String((patch as Record<string, unknown>)[key] ?? ''));
 
-// v2 SavedMark (saved-mark.tsx:95-108): a check and "Saved" in the help rank, both in the success ink.
-const Mark = ({ name, label = 'Saved' }: { name?: string; label?: string }): JSX.Element => (
-  <View testID={`saved-${name}`} className="h-5 flex-row items-center gap-1">
-    <CheckIcon testID={`saved-${name}-icon`} size={12} className="text-success" />
-    <Text testID={`saved-${name}-label`} className={SETTINGS_HELP_CLASS.replace('text-muted-foreground', 'text-success')}>{label}</Text>
-  </View>
-);
+/**
+ * Marks a write: `stored` is the writer's answer. The keys that changed qualify, and so does a key whose failed mark
+ * is standing, as pressing an unsaved choice again writes it again. With none, a standing failed name among `writes`,
+ * all the names this write stores, takes its result; otherwise the standing mark stays.
+ */
+export function useMarkWrite(): (before: object, patch: object, stored: boolean, writes?: string[]) => void {
+  const { setMark } = useContext(SavedFieldContext);
+  return useCallback((before, patch, stored, writes = Object.keys(patch)) => setMark(standing => {
+    const changed = savedKeys(before, patch);
+    const name = Object.keys(patch).filter(key => changed.includes(key) || (standing.failed && standing.name === key)).pop()
+      ?? (standing.failed && writes.includes(standing.name) ? standing.name : undefined);
+    return name === undefined ? standing : { name, failed: !stored };
+  }), [setMark]);
+}
+
+// v2 SavedMark (saved-mark.tsx:95-108): a check and "Saved" in the success ink, or an alert and "Not saved" in the
+// error ink, in the help rank.
+function Mark({ name, failed, label = 'Saved' }: { name: string; failed: boolean; label?: string }): JSX.Element {
+  const testID = `${failed ? 'failed' : 'saved'}-${name}`;
+  const ink = failed ? 'text-destructive' : 'text-success';
+  const Icon = failed ? AlertCircleIcon : CheckIcon;
+  return (
+    <View testID={testID} className="h-5 flex-row items-center gap-1">
+      <Icon testID={`${testID}-icon`} size={12} className={ink} />
+      <Text testID={`${testID}-label`} className={SETTINGS_HELP_CLASS.replace('text-muted-foreground', ink)}>{failed ? 'Not saved' : label}</Text>
+    </View>
+  );
+}
 
 // v2 SavedMark's `label`: "Restored" after a restore (general.tsx:414).
-export const SavedMark = ({ name, label }: { name: string; label?: string }): JSX.Element | null =>
-  useContext(SavedFieldContext).name === name ? <Mark name={name} label={label} /> : null;
+export function SavedMark({ name, label }: { name: string; label?: string }): JSX.Element | null {
+  const { mark } = useContext(SavedFieldContext);
+  return mark.name === name ? <Mark name={name} failed={mark.failed} label={label} /> : null;
+}

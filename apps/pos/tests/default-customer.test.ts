@@ -51,6 +51,23 @@ test('a throwing storage loads none and saving over it does not throw', () => {
   expect(() => saveDefaultCustomerSetting(siteA, { customerId: 7, isCashier: false }, broken)).not.toThrow();
 });
 
+test('H-13: a save answers whether the device stored it', () => {
+  const setting = { customerId: 7, isCashier: false };
+  expect(saveDefaultCustomerSetting(siteA, setting, storage)).toBe(true);
+  const inAct = (run: () => boolean) => { let stored: boolean | undefined; act(() => { stored = run(); }); return stored; };
+  const save = (site?: string) => (next: typeof setting) => {
+    const { result } = renderHook(() => useDefaultCustomerSetting(site, {}));
+    return inAct(() => result.current[1](next));
+  };
+  expect(save(siteA)(setting)).toBe(true);
+  // No site yet: there is nowhere to store it.
+  expect(save()(setting)).toBe(false);
+  vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+  // The hooks above still listen, so this save updates them too.
+  expect(inAct(() => saveDefaultCustomerSetting(siteA, setting, storage))).toBe(false);
+  expect(save(siteA)(setting)).toBe(false);
+});
+
 test('saving over a corrupt value replaces it', () => {
   storage.setItem(DEFAULT_CUSTOMER_KEY, '{');
   saveDefaultCustomerSetting(siteA, { customerId: 3, isCashier: false }, storage);

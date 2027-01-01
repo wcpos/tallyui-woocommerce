@@ -27,7 +27,8 @@ type Register = ReturnType<typeof useRegisterSession> & {
   registerName: string | null;
   setTenderInProgress: (on: boolean) => void;
   setting: boolean;
-  setSetting: (on: boolean) => void;
+  /** Whether the device stored it. */
+  setSetting: (on: boolean) => boolean;
   /** The store's registers; empty until read, and for a store that has none. */
   registers: RegisterInfo[];
   registerList: 'loading' | 'ready' | 'unreachable';

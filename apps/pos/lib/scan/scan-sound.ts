@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 // Themes, tone tables and limits as in v2's
 // `packages/core/src/screens/main/pos/products/scan-sound-themes.ts` (WCPOS monorepo).
@@ -83,15 +83,28 @@ export function readScanSoundSettings(): ScanSoundSettings {
   } catch { return { ...DEFAULT_SCAN_SOUND_SETTINGS }; }
 }
 
-export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>): ScanSoundSettings {
-  const next = normalizeScanSoundSettings({ ...readScanSoundSettings(), ...patch });
-  try { localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next)); } catch { /* the page keeps the value for this visit */ }
-  return next;
+/** Merges the patch into the stored settings and returns what it stored; undefined when the device refused the read or the write. */
+export function writeScanSoundSettings(patch: Partial<ScanSoundSettings>): ScanSoundSettings | undefined {
+  try {
+    const text = localStorage.getItem(SCAN_SOUND_KEY);
+    let base = {};
+    try { base = JSON.parse(text ?? '{}'); } catch {}
+    const next = normalizeScanSoundSettings({ ...base, ...patch });
+    localStorage.setItem(SCAN_SOUND_KEY, JSON.stringify(next));
+    return next;
+  } catch { return undefined; }
 }
 
-export function useScanSoundSettings(): [ScanSoundSettings, (patch: Partial<ScanSoundSettings>) => void] {
+export function useScanSoundSettings(): [ScanSoundSettings, (patch: Partial<ScanSoundSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSoundSettings);
-  const update = useCallback((patch: Partial<ScanSoundSettings>) => setSettings(writeScanSoundSettings(patch)), []);
+  const unsaved = useRef<Partial<ScanSoundSettings>>({}); // Only the refused changes: the next patch takes them along.
+  const update = useCallback((patch: Partial<ScanSoundSettings>) => {
+    const changes = { ...unsaved.current, ...patch };
+    const next = writeScanSoundSettings(changes), stored = next !== undefined;
+    unsaved.current = stored ? {} : changes;
+    setSettings(shown => next ?? normalizeScanSoundSettings({ ...shown, ...patch }));
+    return stored;
+  }, []);
   return [settings, update];
 }
 

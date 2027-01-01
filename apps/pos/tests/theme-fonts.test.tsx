@@ -29,6 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -106,4 +107,32 @@ test('Match theme follows the theme: Market draws Manrope in the Auto row and at
   renderPage();
   await act(async () => undefined);
   expect(screen.getByTestId('root-font').textContent).toBe('system:loaded');
+});
+
+// v2 form/saved-mark.tsx, on the status line.
+const marks = () => screen.queryAllByTestId(/^(saved|failed)-\w+$/).map(node => node.getAttribute('data-testid'));
+
+test('H-12: each way to choose a font writes once and shows Saved; a refused choice shows Not saved', async () => {
+  vi.useFakeTimers();
+  renderPage();
+  await act(async () => undefined);
+  const setItem = vi.spyOn(localStorage, 'setItem');
+  const press = {
+    manrope: () => screen.getByTestId('settings-fonts-manrope'),
+    grotesk: () => screen.getByTestId('settings-fonts-grotesk-samples'),
+    fraunces: () => within(screen.getByTestId('settings-fonts')).getByText('DM Sans · Fraunces'),
+  };
+  for (const [id, control] of Object.entries(press)) {
+    setItem.mockClear();
+    await act(async () => { fireEvent.click(control()); });
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(FONT_SETTING_KEY, id);
+    expect(marks(), id).toEqual(['saved-fonts']);
+    expect(screen.getByTestId('settings-fonts-status-row').contains(screen.getByTestId('saved-fonts'))).toBe(true);
+    act(() => { vi.advanceTimersByTime(1200); });
+    expect(marks(), id).toEqual([]);
+  }
+  setItem.mockImplementation(() => { throw new Error('Storage is full'); });
+  await act(async () => { fireEvent.click(press.manrope()); });
+  expect(marks()).toEqual(['failed-fonts']);
+  expect(screen.getByTestId('settings-fonts-manrope').getAttribute('aria-checked')).toBe('true');
 });

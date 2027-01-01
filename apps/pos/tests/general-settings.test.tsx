@@ -4,11 +4,14 @@ import * as ReactNative from 'react-native';
 import { PortalHost } from '@tallyui/primitives';
 import { GeneralSettings, languageLabel, type DefaultCustomerControl } from '../components/settings/general-settings';
 import { TaxSettings } from '../components/settings/tax-settings';
-import type { DefaultCustomerSetting } from '../lib/customers/default-customer';
+import { RegisterSwitch } from '../components/register-controls';
+import { saveDefaultCustomerSetting, useDefaultCustomerSetting, type DefaultCustomerSetting } from '../lib/customers/default-customer';
+import { useRegisterSessionsSetting } from '../lib/register/register-setting';
 import { classesOf } from './classes-of';
+import { memoryStorage } from './memory-storage';
 
 // No RegisterProvider here: useRegister is null (no register section) unless a test hands General a register.
-const held = vi.hoisted(() => ({ register: null as null | { setting: boolean; setSetting: (on: boolean) => void } }));
+const held = vi.hoisted(() => ({ register: null as null | { setting: boolean; setSetting: (on: boolean) => boolean } }));
 vi.mock('../lib/register/register-context', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/register/register-context')>(),
   useRegister: () => held.register,
@@ -18,7 +21,7 @@ beforeEach(() => {
   vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
 });
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); held.register = null; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); held.register = null; });
 
 const siteHome = 'https://shop.example/';
 const store = { id: 1, name: 'Corner Café', currency: 'USD', locale: 'en_US' };
@@ -56,8 +59,8 @@ test('Language sits under Localization and Currency under Currency & numbers', (
 });
 
 const gee = { id: '7', name: 'Gee Four', email: 'gee@example.invalid' };
-function renderDefaultCustomer(setting: DefaultCustomerSetting, customer: DefaultCustomerControl['customer'] = null) {
-  const onChange = vi.fn<DefaultCustomerControl['onChange']>();
+function renderDefaultCustomer(setting: DefaultCustomerSetting, customer: DefaultCustomerControl['customer'] = null, stored = true) {
+  const onChange = vi.fn<DefaultCustomerControl['onChange']>(() => stored);
   const source = { search: vi.fn().mockResolvedValue([gee]), create: vi.fn().mockResolvedValue(gee) };
   // The customer dropdown is a popover, drawn in the portal host.
   render(<><GeneralSettings store={store} siteHome={siteHome} defaultCustomer={{ setting, customer, source, onChange }} /><PortalHost /></>);
@@ -243,7 +246,7 @@ test('the base country and state read WooCommerce\'s names; an unknown country d
 
 // v2 general.tsx:178-182 with form/saved-mark.tsx: a changed setting shows "Saved" beside its key for 1200 ms.
 function marks(): string[] {
-  return screen.queryAllByTestId(/^saved-\w+$/).map(node => node.getAttribute('data-testid')!);
+  return screen.queryAllByTestId(/^(saved|failed)-\w+$/).map(node => node.getAttribute('data-testid')!);
 }
 
 test('flipping "Default Customer is Cashier" shows Saved inside that row\'s key, and no other mark', () => {
@@ -287,7 +290,7 @@ test('choosing the customer already stored marks nothing', async () => {
 
 test('flipping the register switch shows Saved inside its row', () => {
   vi.useFakeTimers();
-  const setSetting = vi.fn();
+  const setSetting = vi.fn(() => true);
   held.register = { setting: false, setSetting };
   render(<GeneralSettings store={store} siteHome={siteHome} />);
   expect(marks()).toEqual([]);
@@ -295,4 +298,64 @@ test('flipping the register switch shows Saved inside its row', () => {
   expect(setSetting).toHaveBeenCalledWith(true);
   expect(marks()).toEqual(['saved-register']);
   expect(screen.getByTestId('register-switch-row').contains(screen.getByTestId('saved-register'))).toBe(true);
+});
+
+// v2 saved-mark.tsx: a write the device refused shows "Not saved" instead.
+const refuseWrites = () => vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage is full'); });
+
+test('H-6: an "is Cashier" flip the device refused shows Not saved, and no Saved', () => {
+  renderDefaultCustomer({ customerId: 7, isCashier: false }, gee, false);
+  fireEvent.click(screen.getByTestId('settings-general-default_customer_is_cashier-switch'));
+  expect(marks()).toEqual(['failed-default_customer_is_cashier']);
+});
+
+test('H-7: a customer the device refused shows Not saved, and the select shows the one in force', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  saveDefaultCustomerSetting(siteHome, { customerId: 3, isCashier: false });
+  const source = { search: vi.fn().mockResolvedValue([gee]), create: vi.fn().mockResolvedValue(gee) };
+  function Host() {
+    const [setting, onChange] = useDefaultCustomerSetting(siteHome, { defaultCustomerId: 0 });
+    const customer = setting!.customerId === 7 ? gee : { id: '3', name: 'Anna Bell' };
+    return <GeneralSettings store={store} siteHome={siteHome} defaultCustomer={{ setting: setting!, customer, source, onChange }} />;
+  }
+  render(<><Host /><PortalHost /></>);
+  const pickGee = async () => {
+    fireEvent.click(defaultRow().getByTestId('settings-general-default_customer-select'));
+    fireEvent.change(screen.getByPlaceholderText('Search Customers'), { target: { value: 'gee' } });
+    fireEvent.click(await screen.findByLabelText('Gee Four, gee@example.invalid'));
+  };
+  const refused = refuseWrites();
+  await pickGee();
+  expect(marks()).toEqual(['failed-default_customer']);
+  expect(defaultRow().getByTestId('failed-default_customer').textContent).toBe('Not saved');
+  expect(defaultRow().getByRole('button', { name: 'Default Customer: Anna Bell' })).not.toBeNull();
+  refused.mockRestore();
+  await pickGee();
+  expect(marks()).toEqual(['saved-default_customer']);
+  expect(defaultRow().getByRole('button', { name: 'Default Customer: Gee Four' })).not.toBeNull();
+});
+
+test('H-8: a register switch the device refused shows Not saved inside its row and still follows the cashier', () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  function Host() {
+    const [setting, setSetting] = useRegisterSessionsSetting();
+    held.register = { setting, setSetting };
+    return <GeneralSettings store={store} siteHome={siteHome} />;
+  }
+  render(<Host />);
+  refuseWrites();
+  const control = () => screen.getByRole('switch', { name: 'Use register sessions' });
+  fireEvent.click(control());
+  expect(marks()).toEqual(['failed-register']);
+  expect(screen.getByTestId('register-switch-row').contains(screen.getByTestId('failed-register'))).toBe(true);
+  expect(control().getAttribute('aria-checked')).toBe('false');
+});
+
+test('R-8: outside a settings page the register switch draws no mark', () => {
+  const setSetting = vi.fn(() => false);
+  held.register = { setting: false, setSetting };
+  render(<RegisterSwitch />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Use register sessions' }));
+  expect(setSetting).toHaveBeenCalledWith(true);
+  expect(marks()).toEqual([]);
 });

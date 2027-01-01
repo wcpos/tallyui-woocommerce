@@ -30,16 +30,18 @@ export function applyStoredTheme(): void {
   Uniwind.setTheme(readThemeChoice());
 }
 
-export function useThemeChoice(): [ThemeChoice, (choice: ThemeChoice) => void] {
+export function useThemeChoice(): [ThemeChoice, (choice: ThemeChoice) => boolean] {
   const [choice, setChoice] = useState(readThemeChoice);
   const update = useCallback((next: ThemeChoice) => {
+    let stored = true;
     try {
       localStorage.setItem(THEME_SETTING_KEY, next);
     } catch {
-      // The choice then lasts for this session only.
+      stored = false; // The choice then lasts for this session only.
     }
     Uniwind.setTheme(next);
     setChoice(next);
+    return stored;
   }, []);
   return [choice, update];
 }

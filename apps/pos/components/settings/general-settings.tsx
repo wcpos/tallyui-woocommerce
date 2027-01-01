@@ -12,7 +12,7 @@ import { OpenExternalIcon } from '../docs-link';
 import { RegisterSwitch } from '../register-controls';
 import { ClearLocalData } from './clear-local-data';
 import { RestoreServerSettings } from './restore-server-settings';
-import { SavedFieldProvider, savedKeys, SETTINGS_KEY_CLASS, SettingsField, SettingsSection, useMarkSaved } from './settings-form';
+import { SavedFieldProvider, SETTINGS_KEY_CLASS, SettingsField, SettingsSection, useMarkWrite } from './settings-form';
 
 export function wooSettingsUrl(siteHome: string): string {
   return `${siteHome.replace(/\/+$/, '')}/wp-admin/admin.php?page=wc-settings`;
@@ -65,7 +65,8 @@ export interface DefaultCustomerControl {
   customer: CustomerSummary | null | undefined;
   source: CustomerSource | null;
   createBlockedReason?: string;
-  onChange(next: DefaultCustomerSetting): void;
+  /** Whether the device stored it. */
+  onChange(next: DefaultCustomerSetting): boolean;
 }
 
 // v2 General's default_customer (a customer select with Guest) and default_customer_is_cashier, which disables it.
@@ -74,13 +75,14 @@ function DefaultCustomerRows({ setting, customer, source, onChange }: DefaultCus
   const shown = chosen !== undefined ? chosen : customer ?? null;
   const name = shown ? shown.name : 'Guest';
   // v2 general.tsx:178-182: after a write, mark the v2 keys it really changed; choosing the stored customer marks nothing.
-  const markSaved = useMarkSaved();
+  const markWrite = useMarkWrite();
   function choose(next: CustomerSummary | null) {
     const id = next ? Number(next.id) : 0;
     const customerId = Number.isInteger(id) && id > 0 ? id : 0;
-    setChosen(next);
-    onChange({ ...setting, customerId });
-    markSaved(savedKeys({ default_customer: setting.customerId }, { default_customer: customerId }));
+    const stored = onChange({ ...setting, customerId });
+    // Refused: the select keeps showing the customer in force.
+    if (stored) setChosen(next);
+    markWrite({ default_customer: setting.customerId }, { default_customer: customerId }, stored);
   }
   return (
     <>
@@ -100,10 +102,8 @@ function DefaultCustomerRows({ setting, customer, source, onChange }: DefaultCus
       {/* v2 core.json:1744 reads "Default Customer is cashier"; the demo's "Cashier" wins. */}
       <SettingsField name="default_customer_is_cashier" testID="settings-general-default_customer_is_cashier" label="Default Customer is Cashier">
         <Switch size="sm" testID="settings-general-default_customer_is_cashier-switch" accessibilityLabel="Default Customer is Cashier"
-          checked={setting.isCashier} onCheckedChange={isCashier => {
-            onChange({ ...setting, isCashier });
-            markSaved(savedKeys({ default_customer_is_cashier: setting.isCashier }, { default_customer_is_cashier: isCashier }));
-          }} />
+          checked={setting.isCashier} onCheckedChange={isCashier => markWrite({ default_customer_is_cashier: setting.isCashier },
+            { default_customer_is_cashier: isCashier }, onChange({ ...setting, isCashier }))} />
       </SettingsField>
     </>
   );

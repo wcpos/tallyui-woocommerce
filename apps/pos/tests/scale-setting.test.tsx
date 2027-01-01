@@ -79,3 +79,39 @@ test('a remount reads the stored step back', () => {
   expect(screen.getByTestId('settings-scale-status').textContent).toBe('Current scale: Spacious');
   expect(screen.getByTestId('scale-step').textContent).toBe('spacious');
 });
+
+// v2 form/saved-mark.tsx, on the status line. An unsaved scale is a module variable, so each test ends with a good write.
+const marks = () => screen.queryAllByTestId(/^(saved|failed)-\w+$/).map(node => node.getAttribute('data-testid'));
+const refuseWrites = () => vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage is full'); });
+
+test('H-11: choosing a scale shows Saved on its status line, and Not saved when the device refused it', () => {
+  renderTheme();
+  fireEvent.click(screen.getByTestId('settings-scale-spacious'));
+  expect(marks()).toEqual(['saved-scale']);
+  expect(screen.getByTestId('settings-scale-status').parentElement!.contains(screen.getByTestId('saved-scale'))).toBe(true);
+  const refused = refuseWrites();
+  fireEvent.click(screen.getByTestId('settings-scale-compact'));
+  const failed = marks();
+  const shown = checked();
+  refused.mockRestore();
+  fireEvent.click(screen.getByTestId('settings-scale-regular'));
+  expect(failed).toEqual(['failed-scale']);
+  expect(shown).toEqual(['compact']);
+  expect(marks()).toEqual(['saved-scale']);
+  expect(localStorage.getItem('tallywoo.scale')).toBe('regular');
+});
+
+test('H-14: the theme already chosen, pressed again, leaves a Not saved on the scale', () => {
+  renderTheme();
+  const refused = refuseWrites();
+  fireEvent.click(screen.getByTestId('settings-scale-spacious'));
+  const before = marks();
+  refused.mockRestore();
+  fireEvent.click(screen.getByTestId('theme-option-system'));
+  const after = marks();
+  fireEvent.click(screen.getByTestId('settings-scale-regular'));
+  expect(before).toEqual(['failed-scale']);
+  // The press did write the theme: only its mark is withheld.
+  expect(localStorage.getItem('tallywoo.theme')).toBe('system');
+  expect(after).toEqual(['failed-scale']);
+});

@@ -14,7 +14,7 @@ import {
 } from '../../lib/scan/scan-sound';
 import { useWedgeScanner } from '../../lib/scan/use-wedge-scanner';
 import type { ScanSettings, WedgeAttempt, WedgeResult } from '../../lib/scan/wedge';
-import { SavedFieldProvider, SavedMark, savedKeys, SettingsField, SettingsSection, SETTINGS_HELP_CLASS, SETTINGS_KEY_CLASS, useMarkSaved } from './settings-form';
+import { SavedFieldProvider, SavedMark, SettingsField, SettingsSection, SETTINGS_HELP_CLASS, SETTINGS_KEY_CLASS, useMarkWrite } from './settings-form';
 import { CheckIcon, MoreIcon } from '../icons';
 import { DocsLink, SCAN_TEST_DOCS_URL, SCANNER_DOCS_URL } from '../docs-link';
 import { RIGHT_SHEET, SHEET_TITLE, SheetCloseButton } from '../sheet';
@@ -182,9 +182,10 @@ const THEME_COPY: Record<ScanSoundTheme, { label: string; desc: string }> = {
 };
 
 // v2 barcode-scanning/settings.tsx:100-111: after a write, mark the keys it really changed; a write that changes nothing marks nothing.
-function useMarked<T extends object>([value, update]: [T, (patch: Partial<T>) => void]): [T, (patch: Partial<T>) => void] {
-  const markSaved = useMarkSaved();
-  return [value, patch => { update(patch); markSaved(savedKeys(value, patch)); }];
+// The scan writers store the whole group, so a write also settles a failed mark on another of its keys.
+function useMarked<T extends object>([value, update]: [T, (patch: Partial<T>) => boolean]): [T, (patch: Partial<T>) => void] {
+  const markWrite = useMarkWrite();
+  return [value, patch => markWrite(value, patch, update(patch), Object.keys(value))];
 }
 
 function PreviewButton({ testID, label, glyph, onPress }: { testID: string; label: string; glyph: string; onPress(): void }) {

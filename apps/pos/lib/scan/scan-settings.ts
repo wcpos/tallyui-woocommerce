@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { DEFAULT_SCAN_SETTINGS, type ScanSettings } from './wedge';
 
 // Settings > Barcode Scanning, per device. v2 keeps these on the store document; this app has no local
@@ -27,14 +27,27 @@ export function readScanSettings(): ScanSettings {
   } catch { return { ...DEFAULT_SCAN_SETTINGS }; }
 }
 
-export function writeScanSettings(patch: Partial<ScanSettings>): ScanSettings {
-  const next = normalizeScanSettings({ ...readScanSettings(), ...patch });
-  try { localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next)); } catch { /* the page keeps the value for this visit */ }
-  return next;
+/** Merges the patch into the stored settings and returns what it stored; undefined when the device refused the read or the write. */
+export function writeScanSettings(patch: Partial<ScanSettings>): ScanSettings | undefined {
+  try {
+    const text = localStorage.getItem(SCAN_SETTINGS_KEY);
+    let base = {};
+    try { base = JSON.parse(text ?? '{}'); } catch {}
+    const next = normalizeScanSettings({ ...base, ...patch });
+    localStorage.setItem(SCAN_SETTINGS_KEY, JSON.stringify(next));
+    return next;
+  } catch { return undefined; }
 }
 
-export function useScanSettings(): [ScanSettings, (patch: Partial<ScanSettings>) => void] {
+export function useScanSettings(): [ScanSettings, (patch: Partial<ScanSettings>) => boolean] {
   const [settings, setSettings] = useState(readScanSettings);
-  const update = useCallback((patch: Partial<ScanSettings>) => setSettings(writeScanSettings(patch)), []);
+  const unsaved = useRef<Partial<ScanSettings>>({}); // Only the refused changes: the next patch takes them along.
+  const update = useCallback((patch: Partial<ScanSettings>) => {
+    const changes = { ...unsaved.current, ...patch };
+    const next = writeScanSettings(changes), stored = next !== undefined;
+    unsaved.current = stored ? {} : changes;
+    setSettings(shown => next ?? normalizeScanSettings({ ...shown, ...patch }));
+    return stored;
+  }, []);
   return [settings, update];
 }
