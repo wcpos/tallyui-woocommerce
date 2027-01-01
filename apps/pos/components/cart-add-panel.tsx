@@ -14,7 +14,7 @@ export function CartAddPanel({ testID, title, side, onClose, children }: {
   const railShown = useContext(AppRailShown);
   useShortcutBlock();
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogPortal>
-    <DialogOverlay className={railShown && side === 'left' ? BESIDE_RAIL : undefined} />
+    <DialogOverlay testID={`${testID}-overlay`} className={railShown && side === 'left' ? BESIDE_RAIL : undefined} />
     <DialogPrimitive.Content testID={testID} dataSet={{ side }} className={CART_SHEET[side](railShown)}>
       <View className="pl-4 pr-11">
         <DialogTitle testID={`${testID}-title`} className={SHEET_TITLE}>{title}</DialogTitle>

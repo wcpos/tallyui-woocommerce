@@ -11,6 +11,7 @@ import type { CartColumns } from '../lib/sale/cart-settings';
 import type { PanelPosition } from '../lib/catalogue/catalogue-view-state';
 import { AppFrame, BESIDE_RAIL } from '../components/app-rail';
 import { isWideWindow } from '../lib/layout/wide';
+import { openAddMenuItem } from './cart-head-helpers';
 import { classesOf, textPropsOf } from './classes-of';
 import products from './fixtures/products.json';
 import { memoryStorage } from './memory-storage';
@@ -503,6 +504,38 @@ test('leaving the sale screen from the rail closes the sheet, so it never floats
   expect(screen.getByTestId('cart-settings')).not.toBeNull();
   rerender(<Framed wide position="left" pathname="/orders" />);
   expect(screen.queryByTestId('cart-settings')).toBeNull();
+});
+
+test('leaving the sale screen from the rail closes an add panel', () => {
+  const { rerender } = render(<Framed wide position="left" />);
+  openAddMenuItem('discount');
+  expect(screen.getByTestId('add-discount-dialog')).not.toBeNull();
+  rerender(<Framed wide position="left" pathname="/orders" />);
+  expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
+  rerender(<Framed wide position="left" pathname="/catalogue" />);
+  expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
+});
+
+test('an add panel on the left leaves the rail undimmed, on the right or on a phone its backdrop fills the window', () => {
+  const wide = isWideWindow({ width: 1280, height: 800 });
+  render(<Framed wide={wide} position="left" />);
+  openAddMenuItem('discount');
+  expect(classesOf('add-discount-dialog-overlay')).toContain(BESIDE_RAIL);
+  cleanup();
+  render(<Framed wide={wide} position="right" />);
+  openAddMenuItem('discount');
+  expect(classesOf('add-discount-dialog-overlay')).not.toContain(BESIDE_RAIL);
+  cleanup();
+  render(<Framed wide={false} position="left" />);
+  openAddMenuItem('discount');
+  expect(classesOf('add-discount-dialog-overlay')).not.toContain(BESIDE_RAIL);
+});
+
+test('a tap on an add panel\'s backdrop closes it', () => {
+  render(<Framed wide position="left" />);
+  openAddMenuItem('discount');
+  fireEvent.click(screen.getByTestId('add-discount-dialog-overlay'));
+  expect(screen.queryByTestId('add-discount-dialog')).toBeNull();
 });
 
 test('the receipt switches are two plain rows, switch then label, with no group round them', () => {

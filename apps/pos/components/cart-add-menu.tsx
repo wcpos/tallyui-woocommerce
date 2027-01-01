@@ -1,6 +1,6 @@
 // v2's cart "+" menu (WCPOS monorepo `packages/core/src/screens/main/pos/cart/add-cart-items-menu.tsx`) lists
 // Add custom item (v2 a1c1d3340 / core.json:1074), Add Fee, Add Discount and Add Shipping, each opening a panel over the products.
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ComponentProps, JSX } from 'react';
 import { View } from 'react-native';
 import { Path } from 'react-native-svg';
@@ -14,6 +14,7 @@ import type { CustomerSource } from '../lib/customers/customer-source';
 import { useChord } from '../lib/sale/use-search-chord';
 import { cartLogger, useAssignCustomer } from '../lib/sale/cart-log';
 import { AddCustomerDialog } from './add-customer-dialog';
+import { AppRailArea } from './app-rail';
 import { CartAddPanel } from './cart-add-panel';
 import { CouponPicker } from './coupon-entry';
 import { BoxIcon } from './icons';
@@ -50,9 +51,12 @@ export function CartAddMenu({ side, sale, taxClasses, shippingMethods, coupons, 
 }): JSX.Element {
   const assignCustomer = useAssignCustomer(sale);
   const storeCountry = useCatalogue().catalogue?.store?.address?.country;
+  const area = useContext(AppRailArea);
   const [dialog, setDialog] = useState<'customer' | 'misc-product' | 'fee' | 'shipping' | 'discount' | 'discount-chord' | null>(null);
   const discountOpen = dialog === 'discount' || dialog === 'discount-chord';
   const [kind, setKind] = useState<'quick' | 'coupon'>('quick');
+  // The sale screen stays mounted under a pushed area, so a rail press closes the panel, as Cart Settings does.
+  useEffect(() => { setDialog(open => open === 'customer' ? open : null); }, [area]);
   const couponCollection = couponsOffered && coupons ? coupons : null;
   const discountOffered = canApplyDiscounts || couponCollection !== null;
   // v2's alt+d → pos.cart.discount opens this menu's Add Discount (pos/cart/add-cart-items-menu.tsx:41
