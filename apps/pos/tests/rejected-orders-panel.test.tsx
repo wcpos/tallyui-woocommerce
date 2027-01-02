@@ -472,9 +472,13 @@ test.each<[string, () => Promise<unknown>, object]>([
   ['cannot be read', async () => { vi.spyOn(orders.storageInstance, 'query').mockRejectedValue(new Error('storage fault')); }, NOT_DELETED],
 ])('DR-12: a discard that deletes nothing while the order %s toasts what is known', async (_, meanwhile, toasted) => {
   await insertOrder('f1', FREE);
-  discardPanel(async () => { await meanwhile(); return false; });
+  let deleted!: (done: boolean) => void;
+  discardPanel(() => new Promise(resolve => { deleted = resolve; }));
   await askDiscard('f1');
   press('db-rejected-discard-confirm');
+  // Not inside the handler: an act() within the press's own act() stops all drawing for the rest of this file.
+  await meanwhile();
+  await act(async () => deleted(false));
   await waitFor(() => expect(toasts()).toEqual([toasted]));
 });
 
