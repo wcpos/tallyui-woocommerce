@@ -68,6 +68,8 @@ test('names each discovery stage while the store connects', async () => {
   expect(screen.getByTestId('connect-progress').textContent).toBe('Checking WordPress…');
   act(() => { reportStage('checking-wcpos'); });
   expect(screen.getByTestId('connect-progress').textContent).toBe('Checking WooCommerce POS…');
+  act(() => { reportStage('checking-token'); });
+  expect(screen.getByTestId('connect-progress').textContent).toBe('Testing authorization methods…');
   act(() => { reportStage('saving'); });
   expect(screen.getByTestId('connect-progress').textContent).toBe('Saving…');
   fireEvent.click(screen.getByTestId('connect-store-button'));
@@ -83,7 +85,7 @@ test('does not connect while the address is empty', () => {
 
 test.each([
   ['no_wcpos', 'AUTH311'], ['wcpos_outdated', 'AUTH331'], ['invalid_url', 'AUTH411'],
-  ['bot_challenge', 'HOST121'], ['rest_restricted', 'AUTH301'],
+  ['bot_challenge', 'HOST121'], ['rest_restricted', 'AUTH301'], ['token_blocked', 'AUTH421'],
 ] as const)('links %s to its error code docs', async (code, errorCode) => {
   const startSignIn = vi.fn<StartSignIn>().mockRejectedValue(new SiteError(code, `Message for ${code}`));
   render(<ConnectForm startSignIn={startSignIn} />);
