@@ -59,7 +59,8 @@ export function HealthScreen({ receiptEmails, collections, runner, storageRefuse
         <DatabaseStats counts={counts} storageBytes={storageBytes} waiting={outbox.enabled ? outbox.state.pending : 0} />
         {/* v2 database.tsx: the attention panel follows the stat strip. */}
         <StuckRecordsBanner />
-        <RejectedOrdersPanel orders={orders} storageRefuses={storageRefuses} onReopen={onReopen} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
+        <RejectedOrdersPanel orders={orders} storageRefuses={storageRefuses} onReopen={onReopen} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))}
+          onDiscard={id => (outbox.enabled ? outbox.discard(id) : Promise.resolve(false))} />
         {clockSkew$ && <ClockSkewNotice skew$={clockSkew$} />}
         {/* v2 database.tsx:708-715, a warning Notice (TallyUI has none): v2 notice band, warning tone. */}
         {offline && <View testID="db-offline-notice" className="rounded-lg border border-warning/45 bg-warning/15 px-3 py-2.5">

@@ -1,25 +1,33 @@
 import { useRef, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import { Button, orderReference, Text } from '@tallyui/components';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  IconButton, orderReference, Text,
+} from '@tallyui/components';
 import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
-import { refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
+import { isDiscardableOrder, refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { isReopenableOrder, type ReopenAnswer, type ReopenRefused } from '../lib/orders/use-reopen-refused';
 import { toast } from '../lib/toast/toast';
+import { MoreIcon, TrashIcon } from './icons';
 import { queuedAgo } from './queued-emails-panel';
 
 // v2 core.json:2640 resolution_failed_hint, "reload WCPOS" as "reload the app" (the app never names itself to a cashier).
 const REQUEUE_FAILED = { type: 'error', title: 'Couldn’t queue that again.', description: 'Try again. If it keeps failing, reload the app.' } as const;
+const DISCARD_FAILED = { type: 'error', title: 'Couldn’t discard that change.', description: 'Try again. If it keeps failing, reload the app.' } as const;
 
 /** What a row holds of its last Reopen press. `text` is gone while the next press runs. */
 type RowAnswer = Partial<Omit<Extract<ReopenAnswer, { reopened: false }>, 'reopened'>>;
 
-export function RejectedOrdersPanel({ orders, onRequeue, onReopen, storageRefuses, now = () => new Date() }: {
+export function RejectedOrdersPanel({ orders, onRequeue, onReopen, onDiscard, storageRefuses, now = () => new Date() }: {
   orders: RxCollection<PosOrder> | null;
   onRequeue(orderIds: string[]): Promise<number>;
   /** Brings a refused sale back on the till (`useReopenRefused`); absent, no row offers it. */
   onReopen?: ReopenRefused;
+  /** Deletes a refused sale from the device (the outbox's `discard`); absent, no row offers it. */
+  onDiscard?(orderId: string): Promise<boolean>;
   /** True, with a toast, while the local database is stopped (`useStorageStop`). */
   storageRefuses?: () => boolean;
   now?: () => Date;
@@ -28,6 +36,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, storageRefuse
   const fmt = useFormatStoreMoney();
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
+  const [asked, setAsked] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, RowAnswer>>({});
 
   async function requeue(id: string) {
@@ -56,6 +65,19 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, storageRefuse
         withoutCoupon: answer.withoutCoupon ?? (answer.final ? undefined : before.withoutCoupon) });
     } finally { guard.current = false; setBusy(false); }
   }
+  async function discard(id: string) {
+    setAsked(null);
+    if (!onDiscard || guard.current || storageRefuses?.()) return;
+    guard.current = true;
+    setBusy(true);
+    try {
+      toast(await onDiscard(id) ? { type: 'success', title: 'Deleted from this device.' } : DISCARD_FAILED);
+    } catch { toast(DISCARD_FAILED); }
+    finally { guard.current = false; setBusy(false); }
+  }
+  const canDiscard = (order: PosOrder) => onDiscard !== undefined && isDiscardableOrder(order);
+  // Forgotten once its sale changed, so the question never comes back by itself.
+  if (asked !== null && !rows.some(order => order.id === asked && canDiscard(order))) setAsked(null);
   // v2 rejected-mutations.tsx:70-82: a failed read is a bad-tone Notice (TallyUI has none: session-hold-banner's band), never "none refused".
   if (readError) return (
     <View testID="db-rejected-read-error" className="gap-1 rounded-lg border border-destructive/45 bg-destructive/10 px-3 py-2.5">
@@ -88,13 +110,42 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, storageRefuse
           : collectMinor > 0 ? `: ${money(collectMinor, order.currency)} to collect` : '';
         return (
           <View key={order.id} testID={`db-rejected-row-${order.id}`} className="gap-1">
-            <Text className="font-semibold">{label}</Text>
+            <View className="flex-row items-center gap-2">
+              <Text className="flex-1 font-semibold">{label}</Text>
+              {canDiscard(order) && <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton testID={`db-rejected-menu-${order.id}`} accessibilityLabel="More actions" className="h-11 w-11"
+                    disabled={busy}><MoreIcon size={18} strokeWidth={1.5} className="text-muted-foreground" /></IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem testID={`db-rejected-discard-${order.id}`} className="gap-2" onPress={() => setAsked(order.id)}>
+                    <TrashIcon size={18} strokeWidth={1.5} className="text-destructive" />
+                    <Text className="text-destructive">Discard</Text></DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>}
+            </View>
             <Text>{reason}</Text>
             <Text>{`refused ${queuedAgo(order.updatedAt, now())}`}</Text>
             {isRequeueableOrder(order) && <Button variant="ghost" testID={`db-rejected-requeue-${order.id}`} disabled={busy} onPress={() => { void requeue(order.id); }}><Text>Send again</Text></Button>}
             {answer.text !== undefined && <Text testID={`db-rejected-reopen-error-${order.id}`}>{answer.text}</Text>}
             {canReopen(order) && !answer.final && <Button variant="ghost" testID={`db-rejected-reopen-${order.id}`} disabled={busy} onPress={() => { void reopen(order); }}><Text>Reopen</Text></Button>}
             {answer.withoutCoupon && <Button variant="ghost" testID={`db-rejected-reopen-without-${order.id}`} disabled={busy} onPress={() => { void reopen(order, true); }}><Text>{`Reopen without the coupon${settle}`}</Text></Button>}
+            {asked === order.id && canDiscard(order) && <AlertDialog open onOpenChange={() => setAsked(null)}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete this record from this device?</AlertDialogTitle>
+                  <AlertDialogDescription testID="db-rejected-discard-body">{`${label} was never saved to your store, so discarding permanently deletes it from this device. There is no version on your server to fall back on, and nothing is sent. This cannot be undone.`}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel asChild onPress={() => setAsked(null)}>
+                    <Button variant="outline" testID="db-rejected-discard-cancel"><Text>Cancel</Text></Button>
+                  </AlertDialogCancel>
+                  <AlertDialogAction asChild onPress={() => { void discard(order.id); }}>
+                    <Button variant="destructive" testID="db-rejected-discard-confirm"><Text>Delete</Text></Button>
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>}
           </View>
         );
       })}

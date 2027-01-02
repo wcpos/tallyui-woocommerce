@@ -4,6 +4,7 @@ import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
+import { PortalHost } from '@tallyui/primitives';
 import { RejectedOrdersPanel } from '../components/rejected-orders-panel';
 import type { ReopenAnswer, ReopenRefused } from '../lib/orders/use-reopen-refused';
 import { dismissToast, getToasts } from '../lib/toast/toast';
@@ -292,4 +293,150 @@ test('RP-7: a reopened sale leaves the list', async () => {
   }));
   fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
   await waitFor(() => expect(screen.queryByTestId('db-rejected')).toBeNull());
+});
+
+// A sale made free by a coupon or a discount, then refused: no payment, a total of 0 (desk ruling, 2 Jan 2027).
+const FREE = { ...PAYLOAD, subtotalMinor: 0, totalMinor: 0 } satisfies Partial<PosOrder>;
+const DELETED = { type: 'success', title: 'Deleted from this device.', description: undefined };
+const NOT_DELETED = { type: 'error', title: 'Couldn’t discard that change.', description: 'Try again. If it keeps failing, reload the app.' };
+const press = (testID: string) => fireEvent.click(screen.getByTestId(testID));
+const question = () => screen.queryByTestId('db-rejected-discard-body');
+const patch = (id: string, change: Partial<PosOrder>) =>
+  act(async () => { await (await orders.findOne(id).exec())!.incrementalPatch(change); });
+function discardPanel(onDiscard: (id: string) => Promise<boolean>, { onRequeue = async () => 1, storageRefuses }:
+  { onRequeue?: () => Promise<number>; storageRefuses?: () => boolean } = {}) {
+  render(<><RejectedOrdersPanel orders={orders} onRequeue={onRequeue} onDiscard={onDiscard} storageRefuses={storageRefuses} /><PortalHost /></>);
+}
+async function askDiscard(id: string) {
+  fireEvent.click(await screen.findByTestId(`db-rejected-menu-${id}`));
+  press(`db-rejected-discard-${id}`);
+}
+/** The sale with the one field has no menu; its twin without it has one, so the field is the only cause. */
+async function expectOnlyTwinOffers(field: Partial<PosOrder>) {
+  await insertOrder('twin', FREE);
+  await insertOrder('held', { ...FREE, ...field });
+  discardPanel(vi.fn(async () => true));
+  expect(await screen.findByTestId('db-rejected-row-held')).not.toBeNull();
+  expect(screen.getByTestId('db-rejected-menu-twin')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-menu-held')).toBeNull();
+}
+
+test('DR-1: a refused sale without money is deleted after the question', async () => {
+  await insertOrder('f1', FREE);
+  const onDiscard = vi.fn(async (id: string) => { await (await orders.findOne(id).exec())!.remove(); return true; });
+  discardPanel(onDiscard);
+  expect(await firstLine('f1')).toBe('Orders · f1 · $0.00');
+  press('db-rejected-menu-f1');
+  expect(screen.getByTestId('db-rejected-discard-f1').textContent).toBe('Discard');
+  press('db-rejected-discard-f1');
+  expect(screen.getByText('Delete this record from this device?')).not.toBeNull();
+  expect(question()!.textContent).toBe('Orders · f1 · $0.00 was never saved to your store, so discarding permanently deletes it from this device. There is no version on your server to fall back on, and nothing is sent. This cannot be undone.');
+  expect([screen.getByTestId('db-rejected-discard-cancel').textContent, screen.getByTestId('db-rejected-discard-confirm').textContent]).toEqual(['Cancel', 'Delete']);
+  expect(onDiscard).not.toHaveBeenCalled();
+  press('db-rejected-discard-confirm');
+  expect(question()).toBeNull();
+  expect(onDiscard).toHaveBeenCalledExactlyOnceWith('f1');
+  await waitFor(() => expect(toasts()).toEqual([DELETED]));
+  await waitFor(() => expect(screen.queryByTestId('db-rejected')).toBeNull());
+});
+
+test.each<[string, Partial<PosOrder>]>([
+  ['a cash payment', { payments: [{ id: 'p', method: 'cash', amountMinor: 500, tenderedMinor: 500, changeMinor: 0 }] }],
+  ['a card payment', { payments: [{ id: 'p', method: 'external', methodId: 'pos_card', amountMinor: 500, reference: 'ch_1' }] }],
+  ['a payment paid back in full', { payments: [{ id: 'p', method: 'cash', amountMinor: 0, paidBackMinor: 500, paidBackKind: 'cash_returned' }] }],
+  ['a released payment', { releasedPayments: [{ id: 'p', amountMinor: 500, status: 'authorized', reason: 'Reader lost',
+    approvedBy: '1', releasedAt: '2026-10-07T09:00:00.000Z' }] }],
+  ['a payment outcome', { paymentOutcomes: [{ paymentId: 'p', at: '2026-10-07T09:00:00.000Z', state: 'captured' }] }],
+  ['a settlement at the store', { storeSettlement: { kind: 'cancel', state: 'done', attemptId: 'a', at: '2026-10-07T09:00:00.000Z' } }],
+])('DR-2: a refused sale with %s keeps no Discard', async (_, field) => { await expectOnlyTwinOffers(field); });
+
+test.each<[string, Partial<PosOrder>]>([
+  ['storeOrderId', { storeOrderId: '85' }],
+  ['serverRefs.orderId', { serverRefs: { orderId: '85', totalMinor: 0 } }],
+  ['error.data.orderId', { error: { ...PAYLOAD.error, data: { orderId: '85' } } }],
+])('DR-3: a sale the store holds by %s keeps no Discard', async (_, field) => { await expectOnlyTwinOffers(field); });
+
+test('DR-4: Cancel deletes nothing, and the menu opens again', async () => {
+  await insertOrder('f1', FREE);
+  const onDiscard = vi.fn(async () => true);
+  discardPanel(onDiscard);
+  await askDiscard('f1');
+  press('db-rejected-discard-cancel');
+  expect(question()).toBeNull();
+  expect(screen.getByTestId('db-rejected-row-f1')).not.toBeNull();
+  await askDiscard('f1');
+  expect(question()).not.toBeNull();
+  expect(onDiscard).not.toHaveBeenCalled();
+  expect(toasts()).toEqual([]);
+});
+
+test.each<[string, () => Promise<boolean>]>([
+  ['answers false', async () => false],
+  ['throws', async () => { throw new Error('closed'); }],
+])('DR-5: a discard that %s toasts the error, and the menu works again', async (_, answer) => {
+  await insertOrder('f1', FREE);
+  const onDiscard = vi.fn(answer);
+  discardPanel(onDiscard);
+  await askDiscard('f1');
+  press('db-rejected-discard-confirm');
+  await waitFor(() => expect(toasts()).toEqual([NOT_DELETED]));
+  await waitFor(() => expect(off('db-rejected-menu-f1')).toBe(false));
+  await askDiscard('f1');
+  press('db-rejected-discard-confirm');
+  await waitFor(() => expect(onDiscard).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(off('db-rejected-menu-f1')).toBe(false));
+});
+
+test('DR-6: nothing is deleted while the local database is stopped', async () => {
+  await insertOrder('f1', FREE);
+  const onDiscard = vi.fn(async () => true);
+  const storageRefuses = vi.fn(() => true);
+  discardPanel(onDiscard, { storageRefuses });
+  await askDiscard('f1');
+  press('db-rejected-discard-confirm');
+  expect(storageRefuses).toHaveBeenCalledTimes(1);
+  expect(onDiscard).not.toHaveBeenCalled();
+  expect([question(), toasts(), off('db-rejected-menu-f1')]).toEqual([null, [], false]);
+});
+
+test('DR-7: Send again and a discard wait for each other, and a double press deletes once', async () => {
+  await insertOrder('f1', FREE);
+  let sent!: (count: number) => void, deleted!: (done: boolean) => void;
+  const onDiscard = vi.fn(() => new Promise<boolean>(resolve => { deleted = resolve; }));
+  discardPanel(onDiscard, { onRequeue: () => new Promise(resolve => { sent = resolve; }) });
+  fireEvent.click(await screen.findByTestId('db-rejected-requeue-f1'));
+  expect(off('db-rejected-menu-f1')).toBe(true);
+  await act(async () => sent(0));
+  expect(off('db-rejected-menu-f1')).toBe(false);
+  await askDiscard('f1');
+  const confirm = screen.getByTestId('db-rejected-discard-confirm');
+  act(() => { fireEvent.click(confirm); fireEvent.click(confirm); });
+  expect(onDiscard).toHaveBeenCalledTimes(1);
+  expect([off('db-rejected-requeue-f1'), off('db-rejected-menu-f1')]).toEqual([true, true]);
+  await act(async () => deleted(true));
+  expect([off('db-rejected-requeue-f1'), off('db-rejected-menu-f1')]).toEqual([false, false]);
+});
+
+test.each<[string, Partial<PosOrder>, Partial<PosOrder>]>([
+  ['gets a payment', { payments: [{ id: 'p', method: 'cash', amountMinor: 500 }] }, { payments: [] }],
+  ['is sent again', { syncStatus: 'pending' }, { syncStatus: 'rejected' }],
+])('DR-8: the question goes away when its sale %s, and does not come back by itself', async (_, change, back) => {
+  await insertOrder('f1', FREE);
+  const onDiscard = vi.fn(async () => true);
+  discardPanel(onDiscard);
+  await askDiscard('f1');
+  expect(question()).not.toBeNull();
+  await patch('f1', change);
+  await waitFor(() => expect(question()).toBeNull());
+  await patch('f1', back);
+  expect(await screen.findByTestId('db-rejected-menu-f1')).not.toBeNull();
+  expect(question()).toBeNull();
+  expect(onDiscard).not.toHaveBeenCalled();
+});
+
+test('DR-9: without onDiscard no row has a menu', async () => {
+  await insertOrder('f1', FREE);
+  panel();
+  expect(await screen.findByTestId('db-rejected-row-f1')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-menu-f1')).toBeNull();
 });

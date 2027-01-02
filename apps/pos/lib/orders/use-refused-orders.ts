@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
-import { isReopened, watchFresh, type PosOrder } from '@tallyui/pos';
+import { isReopened, storeOrderLeft, watchFresh, type PosOrder } from '@tallyui/pos';
 import { plainMoney, type FormatStoreMoney } from '../money/store-money';
 
 export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean };
@@ -25,6 +25,15 @@ export function useRefusedOrdersRead(orders: RxCollection<PosOrder> | null): Ref
 
 /** The sales the store refused, newest first. */
 export function useRefusedOrders(orders: RxCollection<PosOrder> | null): PosOrder[] { return useRefusedOrdersRead(orders).rows; }
+
+// A refused sale may be deleted only when it holds no money and the store holds no order of it (desk, 2 Jan 2027).
+// The outbox's discard() does not look at the payments; every stored payment is money, and a released one may still be held.
+export function isDiscardableOrder(order: PosOrder): boolean {
+  return order.syncStatus === 'rejected' && order.reopenedAt === undefined
+    && order.storeOrderId === undefined && order.serverRefs?.orderId === undefined && storeOrderLeft(order) === undefined
+    && order.payments.length === 0 && !order.releasedPayments?.length && !order.paymentOutcomes?.length
+    && order.storeSettlement === undefined;
+}
 
 export interface TotalsApart { reference: string; tillMinor: number; serverMinor: number; currency: string }
 

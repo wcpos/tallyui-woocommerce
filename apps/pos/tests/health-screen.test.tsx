@@ -5,6 +5,7 @@ import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
+import { PortalHost } from '@tallyui/primitives';
 import { HealthScreen } from '../components/health-screen';
 import type { DatabaseCountRow } from '../components/database-counts';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
@@ -348,4 +349,17 @@ test('Reopen on a coupon refusal reaches the page’s own onReopen', async () =>
   fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
   expect(onReopen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c1' }), undefined);
   await waitFor(() => expect(screen.getByTestId('db-rejected-reopen-c1').getAttribute('aria-disabled')).not.toBe('true'));
+});
+
+test('DH-1: Discard goes through the outbox', async () => {
+  act(() => dismissToast());
+  mocks.outbox = { enabled: true, orders, state: { pending: 0, sending: false }, discard: vi.fn(async () => true) };
+  await insertOrder('f1', { syncStatus: 'rejected', subtotalMinor: 0, totalMinor: 0 });
+  render(<><HealthScreen receiptEmails={receiptEmails} collections={collections} /><PortalHost /></>);
+  fireEvent.click(await screen.findByTestId('db-rejected-menu-f1'));
+  fireEvent.click(screen.getByTestId('db-rejected-discard-f1'));
+  fireEvent.click(screen.getByTestId('db-rejected-discard-confirm'));
+  expect(mocks.outbox.discard).toHaveBeenCalledExactlyOnceWith('f1');
+  await waitFor(() => expect(toasts()).toEqual([{ type: 'success', title: 'Deleted from this device.', description: undefined }]));
+  act(() => dismissToast());
 });
