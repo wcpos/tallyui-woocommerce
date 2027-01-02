@@ -1352,12 +1352,18 @@ test('#1076 P-3: without the stored list a sale with lines is not held, and no s
   expect([lines(), result.current.parked, await stored(), localStorageNow()]).toEqual([[['80', 1]], [], [], before]);
 });
 
-test('#1076 P-4: without the stored list a payment in progress is still what refuses the hold', async () => {
-  const { result, openLine, payCash, lines } = await setup([], { till: withoutList() });
-  openLine();
-  payCash(100);
+// The payment stands on a sale in the cart; at the checkout hold() has nothing to refuse.
+test.each([['held', HELD], ['entered', ENTERED]])('#1076 P-4: without the stored list a payment in progress is still what refuses the hold (%s)', async (_kind, more) => {
+  const { result, lines } = await setupDrafts([draftOf('draft', more)], true, undefined, false, undefined, true);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await waitFor(() => expect(result.current.parked).toEqual([]));
+  const now = () => { const { order, enteredPayment } = result.current.sale; return { lines: lines(), id: order.id, payments: order.payments, enteredPayment }; };
+  const before = now();
+  expect(before.lines).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect([...before.payments, before.enteredPayment].flatMap(payment => payment?.amountMinor ?? [])).toEqual([400]);
   expect(await press(() => result.current.hold())()).toBe(PAYING);
-  expect([lines(), result.current.sale.order.payments.length, await stored()]).toEqual([[['80', 1]], 1, []]);
+  expect(now()).toEqual(before);
+  expect([result.current.parked, await stored()]).toEqual([[], []]);
 });
 
 test('#1076 P-5: without the stored list an empty cart lets the till go, and the key of a held sale stays for a later start', async () => {
@@ -1412,7 +1418,6 @@ test('#1076 P-9: without the stored list an undone void comes back into an empty
 test.each<[string, { productTraits?: typeof traits; till?: object }, ParkedCart, string | undefined]>([
   ['the open sale has lines', {}, parkedSale, '84'],
   ['a product cannot be read', { productTraits: brokenTraits }, parkedSale, undefined],
-  ['the currency is another', {}, { ...parkedSale, currency: 'EUR' }, undefined],
   ['the till has no register', { till: { registerUnbound: true } }, parkedSale, undefined],
   ['the order store is opening', { till: { storeWait: 'opening' } }, parkedSale, undefined],
 ])('#1076 P-10: without the stored list a void that cannot be undone never claims to be in the parked sales (%s)', async (_why, { till, ...more }, voided, open) => {
@@ -1423,6 +1428,13 @@ test.each<[string, { productTraits?: typeof traits; till?: object }, ParkedCart,
   expect(answer).not.toMatch(/in (the )?parked sales/i);
   await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['parked']));
   expect([lines(), await stored()]).toEqual([open ? [[open, 1]] : [], []]);
+});
+
+test('#1076 P-12: without the stored list an undone void in another currency comes back into the cart and says only that', async () => {
+  const { result, lines } = await setup([], { till: withoutList() });
+  expect(await press(() => result.current.resumeCart({ ...parkedSale, currency: 'EUR' }))())
+    .toBe("The store's currency has changed since this sale was parked: products are at today's prices.");
+  expect([lines(), result.current.parked, await stored()]).toEqual([ESPRESSO_AND_COLD_BREW, [], []]);
 });
 
 test('#1076 P-11: with neither a stored list nor its absence said, parking keeps the sale in memory as before', async () => {

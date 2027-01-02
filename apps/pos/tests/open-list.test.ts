@@ -9,12 +9,12 @@ import { openList } from '../lib/catalogue/open-list';
 addRxPlugin(RxDBMigrationSchemaPlugin);
 
 interface Row { id: string; name: string; upgraded?: boolean }
-type Strategy = (row: Row) => Row;
+type Strategy = (row: Row) => Row | Promise<Row>;
 const schema = (version: number) => ({
   version, primaryKey: 'id', type: 'object', required: ['id', 'name'],
   properties: { id: { type: 'string', maxLength: 40 }, name: { type: 'string' }, ...(version > 0 ? { upgraded: { type: 'boolean' } } : {}) },
 });
-const upgrade: Strategy = row => ({ ...row, upgraded: true });
+const upgrade = (row: Row): Row => ({ ...row, upgraded: true });
 const rowsOf = (count: number): Row[] => Array.from({ length: count }, (_, i) => ({ id: `row-${String(i).padStart(4, '0')}`, name: `Sale ${i}` }));
 const upgraded = (rows: Row[]) => rows.map(upgrade);
 
@@ -150,8 +150,19 @@ test('O-7: a database that closes during the try rejects, and the rows are there
   const rows = rowsOf(5);
   await stored(rows);
   let closed: Promise<unknown> | undefined;
+  // close() waits until the database is idle and then runs its handlers: every row waits for them, so the upgrade still runs.
+  let handlersRan!: () => void;
+  const closing = new Promise<void>(resolve => { handlersRan = resolve; });
+  const strategy: Strategy = async row => {
+    if (!closed) {
+      db.onClose.push(async () => handlersRan());
+      closed = db.close();
+    }
+    await closing;
+    return upgrade(row);
+  };
   const add = vi.spyOn(db, 'addCollections');
-  await expect(open(row => { closed ??= db.close(); return upgrade(row); })).rejects.toThrow();
+  await expect(open(strategy)).rejects.toThrow('The database closed while list was opened');
   expect(add).toHaveBeenCalledTimes(1);
   await closed;
   await reopen();
