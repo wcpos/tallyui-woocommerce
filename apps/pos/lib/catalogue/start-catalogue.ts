@@ -1,9 +1,9 @@
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { errorKind, type ServerCapabilities, type SyncContext, type SyncNotice, type TallyConnector } from '@tallyui/core';
 import {
-  createRequestMetrics, createTallyDatabase, meteredFetch, persistRequestMetrics, readSyncCadence,
+  createRequestMetrics, createTallyDatabase, DEFAULT_SYNC_CADENCE_PRESET, meteredFetch, persistRequestMetrics, readSyncCadence,
   REQUEST_METRICS_COLLECTION, replicationGeneration, requestMetricsCollection, resetCollection, startCatalogueReconcile, startReplication,
-  startSyncCadence, SYNC_CADENCE_COLLECTION, syncCadence$, syncCadenceCollection,
+  startSyncCadence, SYNC_CADENCE_COLLECTION, SYNC_CADENCE_PRESETS, syncCadence$, syncCadenceCollection,
 } from '@tallyui/database';
 import type {
   RequestMetrics, RequestMetricsCollection, SyncCadenceCollection, SyncCadenceRunner, TallyDatabase,
@@ -11,10 +11,11 @@ import type {
 } from '@tallyui/database';
 import type { RxCollection } from 'rxdb';
 import {
-  BehaviorSubject, concat, filter, firstValueFrom, map, merge, NEVER, switchMap, type Observable, type ObservableInput,
+  BehaviorSubject, concat, filter, firstValueFrom, map, merge, NEVER, of, switchMap, type Observable, type ObservableInput,
 } from 'rxjs';
 import {
-  addPrinterProfileCollection, addScannerProfileCollection, type PrinterProfileCollection, type ScannerProfileCollection,
+  addPrinterProfileCollection, SCANNER_PROFILES_COLLECTION, scannerProfileCollection,
+  type PrinterProfileCollection, type ScannerProfileCollection,
 } from '@tallyui/pos';
 import { appStorage, trackOpen } from '../app-storage';
 import type { Session } from '../auth/session';
@@ -27,6 +28,8 @@ import { logPulledBatches } from '../logs/pull-log';
 import { watchClock } from '../online/clock-skew';
 import { fetchWithDeadline, StoreTimeoutError } from '../online/fetch-with-deadline';
 import { openInTurn } from '../open-in-turn';
+import { parkedCameBack, type MissingLists } from './missing-lists';
+import { openList, openTwice, type Opened } from './open-list';
 import { fetchStoreInfo } from './store-info';
 import type { StoreInfo } from './store-info';
 import { logCatalogueChecks } from '../logs/catalogue-check-log';
@@ -37,12 +40,16 @@ const COUPON_RECONCILE_INTERVAL_MS = 15 * 60_000;
 export interface Catalogue {
   db: TallyDatabase;
   coupons: RxCollection;
-  parkedCarts: ParkedCartCollection;
-  receiptEmails: ReceiptEmailCollection;
+  // Undefined when the list could not be opened in this start; `missing` names it and its rows stay stored.
+  parkedCarts?: ParkedCartCollection;
+  receiptEmails?: ReceiptEmailCollection;
+  missing: MissingLists;
+  // How many parked sales are back after a start without their list; 0 when none are, or the cashier has confirmed it.
+  parkedCameBack: number;
   logs: LogCollection;
-  printerProfiles: PrinterProfileCollection;
+  printerProfiles?: PrinterProfileCollection;
   // Scanners connected directly on this device (v2 device-local scanner_profiles); never replicated.
-  scannerProfiles: ScannerProfileCollection;
+  scannerProfiles?: ScannerProfileCollection;
   connector: TallyConnector;
   store: StoreInfo;
   // The permissions as read at the start.
@@ -60,7 +67,7 @@ export interface Catalogue {
   // Hourly request buckets of this device.
   requestMetrics: RequestMetrics;
   // The sync_cadence collection; D10c writes it.
-  syncCadence: SyncCadenceCollection;
+  syncCadence?: SyncCadenceCollection;
   // The polling runner; D10c reads nextDueAtMs$.
   cadence: SyncCadenceRunner;
   // The products replication's notice; it follows the replication across clearAndSync.
@@ -155,28 +162,38 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   onOpen(close);
   options.onProgress?.(75);
   // House rule: local-only collections, never replicated.
-  const {
-    parked_carts: parkedCarts, receipt_emails: receiptEmails, sync_cadence: syncCadence, request_metrics,
-  } = await db.addCollections<{
-    parked_carts: ParkedCartCollection; receipt_emails: ReceiptEmailCollection;
-    sync_cadence: SyncCadenceCollection; request_metrics: RequestMetricsCollection;
-  }>({
-    parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies },
-    receipt_emails: { schema: receiptEmailSchema, migrationStrategies: receiptEmailMigrationStrategies },
-    [SYNC_CADENCE_COLLECTION]: syncCadenceCollection(),
-    [REQUEST_METRICS_COLLECTION]: requestMetricsCollection(),
-  });
+  // Each list on its own: one that cannot be upgraded must not keep the till shut.
+  const failed: { list: string; name: string; error: string }[] = [];
+  const opened = async <T>(list: string, name: string, opening: Promise<Opened<T>>) => {
+    const { collection, error } = await opening;
+    if (error !== undefined) failed.push({ list, name, error });
+    return collection;
+  };
+  const parkedCarts = await opened('parked_carts', 'parked sales', openList<ParkedCartCollection>(db, 'parked_carts',
+    { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies }));
+  const receiptEmails = await opened('receipt_emails', 'receipt emails', openList<ReceiptEmailCollection>(db, 'receipt_emails',
+    { schema: receiptEmailSchema, migrationStrategies: receiptEmailMigrationStrategies }));
+  const syncCadence = await opened(SYNC_CADENCE_COLLECTION, 'sync interval',
+    openList<SyncCadenceCollection>(db, SYNC_CADENCE_COLLECTION, syncCadenceCollection()));
+  const requestCounts = await opened(REQUEST_METRICS_COLLECTION, 'request counts',
+    openList<RequestMetricsCollection>(db, REQUEST_METRICS_COLLECTION, requestMetricsCollection()));
   const { logs, emptied } = await openLogCollection(db);
   // With no product held the till has nothing to sell, and a refused sign-in ends the first sync on an empty page.
   const noProducts = !await db.products.findOne().exec();
-  const metricsStore = persistRequestMetrics(requestMetrics, request_metrics);
-  const cadenceProfile = await readSyncCadence(syncCadence);
+  const metricsStore = requestCounts && persistRequestMetrics(requestMetrics, requestCounts);
+  const cadenceProfile = syncCadence ? await readSyncCadence(syncCadence)
+    : { preset: DEFAULT_SYNC_CADENCE_PRESET, ...SYNC_CADENCE_PRESETS[DEFAULT_SYNC_CADENCE_PRESET] };
   // Also local only (v2 device-local schema); the Print Dialog stays in memory, never stored.
-  const printerProfiles = await addPrinterProfileCollection(db);
-  const scannerProfiles = await addScannerProfileCollection(db);
+  const printerProfiles = await opened('printer_profiles', 'printers', openTwice(db, () => addPrinterProfileCollection(db)));
+  const scannerProfiles = await opened(SCANNER_PROFILES_COLLECTION, 'scanners',
+    openList<ScannerProfileCollection>(db, SCANNER_PROFILES_COLLECTION, scannerProfileCollection()));
+  const cameBack = await parkedCameBack(name, parkedCarts);
   options.onProgress?.(90);
   const logStore = attachLogStore(logs);
   if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded and was emptied', { error: emptied });
+  for (const { list, name, error } of failed) {
+    syncLogger.warn(`The ${name} list could not be upgraded and was left as it is`, { list, error });
+  }
   // RxDB fixes the page size at start, so a change on the Performance page applies from the next start.
   const { pullBatchSize } = cadenceProfile;
   const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };
@@ -201,7 +218,8 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   const pullLogs = [logPulledBatches(replication, 'products'), logPulledBatches(couponReplication, 'coupons')];
   // The arrows read the current replication, so the cadence follows clearAndSync.
   const cadence = startSyncCadence({
-    targets: [{ reSync: () => replication.reSync(), isPaused: () => replication.isPaused() }], cadence$: syncCadence$(syncCadence),
+    targets: [{ reSync: () => replication.reSync(), isPaused: () => replication.isPaused() }],
+    cadence$: syncCadence ? syncCadence$(syncCadence) : of(cadenceProfile),
   });
   const products$ = new BehaviorSubject(replication);
   const productsReady$ = new BehaviorSubject(false);
@@ -293,7 +311,9 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
     return swapTo(name, state);
   }
   return {
-    db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles,
+    db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles, parkedCameBack: cameBack,
+    missing: { parkedCarts: !parkedCarts, receiptEmails: !receiptEmails,
+      settings: failed.filter(({ list }) => list !== 'parked_carts' && list !== 'receipt_emails').map(({ name }) => name) },
     connector, store, cashier, cashier$: permissionsWatch.cashier$, capabilities, requestMetrics, syncCadence, cadence,
     permissions: { reading$: permissionsWatch.reading$, refresh: permissionsWatch.refresh },
     clockSkew$: clock.skew$,
@@ -332,7 +352,7 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
       couponReconcile.stop();
       await replication.cancel();
       await couponReplication.cancel();
-      await metricsStore.stop();
+      await metricsStore?.stop();
     }, close)),
   };
 }

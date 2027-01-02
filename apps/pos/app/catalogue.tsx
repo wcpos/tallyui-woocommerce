@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Redirect, usePathname, useRouter, type Href } from 'expo-router';
 import { CatalogueUnavailable } from '../components/catalogue-unavailable';
+import { MissingListsNotice } from '../components/missing-lists-notice';
 import { SaleScreen } from '../components/sale-screen';
 import { SessionHoldBanner } from '../components/session-hold-banner';
 import { StoreSettingsGate } from '../components/store-settings-gate';
@@ -49,6 +50,8 @@ export default function Catalogue() {
   return (
     <>
     <SessionHoldBanner />
+    <MissingListsNotice key={databaseName(session)} missing={catalogue.missing} parkedCameBack={catalogue.parkedCameBack}
+      databaseName={databaseName(session)} />
     <StoreSettingsGate store={store}>{(settings) => <SaleScreen
       storeSettings={settings}
       storeTax={catalogue.store}
@@ -57,7 +60,9 @@ export default function Catalogue() {
       defaultCustomer={defaultCustomer}
       mailer={mailer}
       receiptEmails={catalogue.receiptEmails}
+      receiptEmailsMissing={catalogue.missing.receiptEmails}
       parkedCarts={catalogue.parkedCarts}
+      parkedCartsMissing={catalogue.missing.parkedCarts}
       currency={catalogue.store.currency}
       locale={catalogue.store.locale}
       multiplePayments={catalogue.capabilities?.multiplePayments === true}

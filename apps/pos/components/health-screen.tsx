@@ -12,6 +12,7 @@ import { useOutbox } from '../lib/sale/outbox-context';
 import { isReadyToSell } from '../lib/health/database-stats';
 import { useOnlineStatus } from '../lib/online/online-status';
 import { ClockSkewNotice } from './clock-skew-notice';
+import { ReceiptEmailsOff } from './missing-lists-notice';
 import { QueuedEmailsPanel } from './queued-emails-panel';
 import { DatabaseCounts, type DatabaseCountRow } from './database-counts';
 import { DatabaseStats } from './database-stats';
@@ -23,7 +24,8 @@ import { DocsLink } from './docs-link';
 const HOW_SYNCING_WORKS_DOCS_URL = 'https://docs.wcpos.com/products/sync'; // v2 health/database.tsx:557
 
 export function HealthScreen({ receiptEmails, collections, runner, storageRefuses, permissions, clockSkew$ }: {
-  receiptEmails: ReceiptEmailCollection; collections: DatabaseCountRow[];
+  /** Undefined when this start could not open the list. */
+  receiptEmails: ReceiptEmailCollection | undefined; collections: DatabaseCountRow[];
   /** The catalogue polling runner, for the check line (as Logs reads it). */
   runner?: Pick<SyncCadenceRunner, 'nextDueAtMs$'>;
   /** True, with a toast, while the local database is stopped (`useStorageStop`). */
@@ -66,7 +68,7 @@ export function HealthScreen({ receiptEmails, collections, runner, storageRefuse
             : "You're offline and still setting up — this till can't sell until its catalog finishes downloading."}</Text>
         </View>}
         <DatabaseCounts rows={rows} onCount={onCount} />
-        <QueuedEmailsPanel collection={receiptEmails} orders={orders} />
+        {receiptEmails ? <QueuedEmailsPanel collection={receiptEmails} orders={orders} /> : <ReceiptEmailsOff />}
         {/* v2 database.tsx:815-863, the Freshness station. Last check and a failed check wait on a last-tick value from
             @tallyui/database, so the line reads as Logs' does; the totals line needs the connector. */}
         <View testID="db-freshness" className="flex-row flex-wrap items-end justify-between gap-3 pt-1">

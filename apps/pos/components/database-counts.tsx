@@ -17,7 +17,8 @@ import { MoreIcon, TrashIcon } from './icons';
 export interface DatabaseCountRow {
   key: string;
   label: string;
-  collection: RxCollection<any>;
+  /** Undefined when this start could not open the list. */
+  collection: RxCollection<any> | undefined;
   onSyncNow?(): Promise<void>;
   onClear?(): Promise<void>;
 }
@@ -51,12 +52,16 @@ export function DatabaseCounts({ rows, onCount }: {
         <Text testID="db-head-size" className={`${SIZE} ${HEAD}`}>Size</Text>
         <View className={ACTIONS} />
       </View>
-      {rows.map(row => <CountRow key={row.key} row={row} onCount={onCount} />)}
+      {rows.map(row => row.collection ? <CountRow key={row.key} row={{ ...row, collection: row.collection }} onCount={onCount} />
+        : <View key={row.key} testID={`db-row-${row.key}`} className={`${ROW} flex-row items-center justify-between`}>
+          <Text className="font-medium">{row.label}</Text>
+          <Text testID={`db-row-count-${row.key}`} className="text-muted-foreground">Could not be opened</Text>
+        </View>)}
     </View>
   );
 }
 
-function CountRow({ row, onCount }: { row: DatabaseCountRow; onCount?(key: string, count: number): void }): JSX.Element {
+function CountRow({ row, onCount }: { row: DatabaseCountRow & { collection: RxCollection<any> }; onCount?(key: string, count: number): void }): JSX.Element {
   const [count, setCount] = useState<number | null>(null);
   const [size, setSize] = useState<number | null>(null);
   const { syncing, sync } = useManualSync(() => row.onSyncNow!());
