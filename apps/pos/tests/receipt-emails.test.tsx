@@ -318,6 +318,16 @@ test('a correction replaces the failed copy even when the plain row was sent', a
   expect(copy.getLatest()).toMatchObject({ email: 'right@example.invalid', status: 'queued', attempts: 0 });
 });
 
+test('a correction to an address that already waits leaves the failed copy and sends one email', async () => {
+  await queueReceiptEmail(collection, 'sale', email);
+  const copy = await queueReceiptEmail(collection, 'sale', second);
+  await copy.incrementalPatch({ status: 'failed', attempts: 1, error: 'Invalid address' });
+  await queueReceiptEmail(collection, 'sale', email, undefined, { replaces: copy.id });
+  expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale', email, status: 'queued' }, { id: copy.id, email: second, status: 'failed' },
+  ]);
+});
+
 test('a correction for order 90 cannot replace a failed row of order 901', async () => {
   const longer = await queueReceiptEmail(collection, '901', email);
   const before = (await longer.incrementalPatch({ status: 'failed', error: 'Invalid address' })).toJSON();
@@ -1049,5 +1059,21 @@ test.each([['a mailer', true], ['no mailer', false]])('#1076 E-1: without the wa
   expect(screen.queryByTestId('receipt-email-off')?.textContent)
     .toBe(available ? 'Sending receipts by email is off: the waiting emails could not be opened.' : undefined);
   expect(screen.queryByTestId('receipt-email-button')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Print receipt' }).length).toBeGreaterThan(0);
+}, 20_000);
+
+test('#1076 E-1: a till that sends no sales to a store says nothing about the waiting emails', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  render(
+    <SessionProvider>
+      <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+        storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} mailer={mailer} receiptEmailsMissing />
+    </SessionProvider>,
+  );
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-order')).not.toBeNull());
+  expect(screen.queryByTestId('receipt-email-off')).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Print receipt' }).length).toBeGreaterThan(0);
 }, 20_000);

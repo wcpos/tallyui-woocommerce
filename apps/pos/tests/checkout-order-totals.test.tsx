@@ -65,6 +65,14 @@ test('T-8 two rates appear separately or as Total Tax', () => {
   expect(screen.getAllByTestId(/^cart-total-tax-/).map(row => row.textContent)).toEqual(['Total TaxExcluding tax$1.35']);
 });
 
+test('T-8 a sale without tax has no Total Tax row either', () => {
+  const builder = createOrderBuilder({ currency: 'USD', taxContext: noTax });
+  builder.addLine(espresso);
+  render(<CheckoutOrderLines order={builder.getSnapshot()} methods={[]} taxLabel={taxLabel} taxDisplay="single" />);
+  expect(screen.getByText('Subtotal')).not.toBeNull();
+  expect(screen.queryAllByTestId(/^cart-total-tax-/).map(row => row.textContent)).toEqual([]);
+});
+
 test('T-9 products, each fee, shipping and totals stand in order', () => {
   const builder = createOrderBuilder({ currency: 'USD', taxContext: noTax });
   const id = builder.addLine(espresso);

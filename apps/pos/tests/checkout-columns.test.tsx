@@ -1,7 +1,7 @@
 import { setLineQuantity } from './cart-line-helpers';
 import { classesOf } from './classes-of';
 import { noTaxSettings } from './fixtures/store-settings';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -16,10 +16,12 @@ import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import { OnlineStatusContext } from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { forgetPaymentMethods } from '../lib/sale/till-payment-methods';
+import * as storeSettings from '../lib/sale/store-settings-context';
 import type { TenderVoidCollection } from '../lib/sale/tender-voids';
 import forkList from './fixtures/fork-payment-methods.json';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
+import { parkedTabs } from './open-orders-helpers';
 import { takeLeg } from './tender-helpers';
 
 // Design memo spec 2 (amended 23 Nov): at 900 and up the tender takes the products column, and the cart column shows the
@@ -172,6 +174,41 @@ test.each([true, false])("the customer and the time stand over the order's lines
   fireEvent.click(screen.getByTestId('checkout-close')); // C-3
   await waitFor(() => expect(screen.queryByTestId('checkout-order-lines')).toBeNull());
   expect(screen.queryByTestId('checkout-ledger-header')).toBeNull();
+}, 20_000);
+
+const openedTime = () => screen.getByTestId('checkout-ledger-time').textContent;
+
+test('a sale taken back from the parked ones keeps the time it was opened', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-11-10T09:00:00Z'));
+    await checkout();
+    const opened = openedTime();
+    fireEvent.click(screen.getByTestId('checkout-close'));
+    await waitFor(() => expect(screen.queryByTestId('checkout-order-lines')).toBeNull());
+    await act(async () => { fireEvent.click(screen.getByTestId('new-order-tab')); });
+    await waitFor(() => expect(parkedTabs()).toHaveLength(1));
+    vi.setSystemTime(new Date('2026-11-10T10:10:00Z'));
+    await act(async () => { fireEvent.click(parkedTabs()[0]); });
+    await waitFor(() => expect(cart().queryAllByTestId('quantity-popover-trigger')).toHaveLength(2));
+    await waitFor(() => expect(parkedTabs()).toHaveLength(0));
+    fireEvent.click(screen.getByTestId('cart-checkout'));
+    await screen.findByTestId('tender-keypad');
+    expect(openedTime()).toBe(opened);
+  } finally { vi.useRealTimers(); }
+}, 20_000);
+
+test("the time over the order's lines is the store's, not the device's", async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const now = new Date('2026-11-10T16:30:00Z');
+    vi.setSystemTime(now);
+    // Two zones, so that one is not the device's own.
+    const [zone, time] = now.getTimezoneOffset() === -540 ? ['Asia/Kolkata', '22:00'] : ['Asia/Tokyo', '01:30'];
+    vi.spyOn(storeSettings, 'useStoreZone').mockReturnValue(zone);
+    await checkout();
+    expect(openedTime()).toBe(` · Today · ${time}`);
+  } finally { vi.useRealTimers(); }
 }, 20_000);
 
 test("907: the ledger scrolls in its own area under the order's lines, which keep a least height", async () => {

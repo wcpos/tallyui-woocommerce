@@ -127,6 +127,11 @@ test('L-6 two products with the other form are several', () => {
   expect(scanOutcome(twice, traits, UPC13, context)).toEqual({ kind: 'several', count: 2, searchFor: UPC });
 });
 
+test('L-6 two variable products with the other form are several, and the search gets the stored form', () => {
+  const twice = [{ ...shirt, global_unique_id: UPC }, { ...shirt, id: 980, global_unique_id: UPC }];
+  expect(lookupCode(twice, traits, UPC13, context)).toEqual({ kind: 'several', count: 2, searchFor: UPC });
+});
+
 test('L-7 a variable product\'s own barcode comes before another product\'s SKU', () => {
   expect(lookupCode([tea('', { sku: UPC }), { ...shirt, global_unique_id: UPC }], traits, UPC, context)).toMatchObject({
     kind: 'product', product: { id: 102 },

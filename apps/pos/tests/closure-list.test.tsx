@@ -362,6 +362,13 @@ test('CL-1 a row without amounts reads a dash, has no result and shows the count
   expect(document.body.textContent).not.toContain('$0.00');
 });
 
+test('CL-1 on a phone a corrected row without amounts says Corrected and no result', () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  render(<ClosureList {...props} rows={[{ ...withheld('held'), corrections_count: 1 }]} />);
+  expect(screen.getByTestId('closure-badge-held').textContent).toBe('Corrected');
+  expect(screen.queryAllByTestId(/^closure-result-/).map(badge => badge.textContent)).toEqual([]);
+});
+
 test('CL-2 the day summary adds only the rows with amounts, and a day without any has none', () => {
   render(<ClosureList {...props} rows={[withheld('today', { cash: 500 }), c4, { ...withheld('earlier'), business_day: '2026-11-09' }]} />);
   expect(screen.getByTestId('closure-day-summary-2026-11-10').textContent).toBe('$119.00 counted · $1.00 short');

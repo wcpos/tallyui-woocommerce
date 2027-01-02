@@ -41,7 +41,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-async function setup(onSignOut: () => void, cashiers: { uuid: string; name: string }[] = []) {
+async function setup(onSignOut: () => void, cashiers: { uuid: string; name: string }[] = [], storage = getRxStorageMemory()) {
   let register!: ReturnType<typeof useRegister>;
   let outbox!: ReturnType<typeof useOutbox>;
   function Probe() { register = useRegister(); outbox = useOutbox(); return null; }
@@ -50,7 +50,7 @@ async function setup(onSignOut: () => void, cashiers: { uuid: string; name: stri
   }));
   const till = (
     <SessionProvider>
-      <OutboxProvider transportFor={() => ({ send })} storage={getRxStorageMemory()}>
+      <OutboxProvider transportFor={() => ({ send })} storage={storage}>
         <RegisterProvider>
           <Probe />
           <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
@@ -102,6 +102,32 @@ test('register closed: Sign out signs out at once', async () => {
   fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
   expect(onSignOut).toHaveBeenCalledTimes(1);
   expect(screen.queryByTestId('sign-out-confirm')).toBeNull();
+}, 20_000);
+
+test('register not read yet: Sign out asks first, as it may be open', async () => {
+  localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+  let readSessions!: () => void;
+  const sessions = new Promise<void>(resolve => { readSessions = resolve; });
+  const storage = getRxStorageMemory();
+  const create = storage.createStorageInstance.bind(storage);
+  storage.createStorageInstance = async params => {
+    const instance = await create(params);
+    if (params.collectionName !== 'register_sessions') return instance;
+    const query = instance.query.bind(instance);
+    instance.query = async prepared => { await sessions; return query(prepared); };
+    return instance;
+  };
+  const onSignOut = vi.fn();
+  try {
+    const app = await setup(onSignOut, [], storage);
+    await waitFor(() => expect([app.register.enabled, app.register.loading]).toEqual([true, true]));
+    fireEvent.click(within(shell()).getByTestId('register-bar-avatar'));
+    fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+    expect(onSignOut).not.toHaveBeenCalled();
+    expect(within(screen.getByTestId('sign-out-confirm')).getByText('The register may still be open. Sign out anyway?')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('sign-out-confirm-anyway'));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  } finally { await act(async () => readSessions()); }
 }, 20_000);
 
 test('sessions off: Sign out signs out at once', async () => {

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { defaultPaymentMethods, type PaymentMethodDescriptor } from '@tallyui/core';
 import CardReadersSettingsRoute from '../app/settings/card-readers';
@@ -150,6 +151,18 @@ test('C-1: Try again after a failed read loads the readers', async () => {
   expect(screen.queryByTestId('card-readers-retry')).toBeNull();
 });
 
+test('C-1: the error is gone by the time Try again asks the store', async () => {
+  const { fail } = openRoute();
+  await fail(0, 'Network down');
+  const shown: boolean[][] = [];
+  mocks.paymentMethods.mockImplementation(() => {
+    shown.push(['card-readers-error', 'card-readers-loading'].map(id => screen.queryByTestId(id) !== null));
+    return new Promise(() => {});
+  });
+  fireEvent.click(screen.getByText('Try again'));
+  expect(shown).toEqual([[false, true]]);
+});
+
 test('C-2: a second failure shows its own message and keeps Try again', async () => {
   const { fail } = openRoute();
   await fail(0, 'Network down');
@@ -168,6 +181,24 @@ test('C-3: a connection that comes back while the error shows reads again, once'
   expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
 });
 
+test('C-3: a connection that drops and comes back just as the page starts to load reads once', async () => {
+  mocks.paymentMethods.mockRejectedValueOnce(new Error('Network down')).mockImplementation(() => new Promise(() => {}));
+  let again = false;
+  // Called once the page is drawn and before its effects: the error's listener is still there.
+  const drawn = () => {
+    if (!again || !screen.queryByTestId('card-readers-loading')) return;
+    again = false;
+    window.dispatchEvent(new Event('online'));
+  };
+  render(<Profiler id="page" onRender={drawn}><CardReadersSettingsRoute /></Profiler>);
+  await screen.findByTestId('card-readers-error');
+  again = true;
+  online();
+  expect(again).toBe(false);
+  expect(screen.getByTestId('card-readers-loading')).not.toBeNull();
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
+});
+
 test('C-4: a connection that comes back during the first read or after a good answer reads nothing', async () => {
   const { answers } = openRoute();
   online();
@@ -175,6 +206,17 @@ test('C-4: a connection that comes back during the first read or after a good an
   online();
   expect(screen.getByTestId('card-readers-smart')).not.toBeNull();
   expect(mocks.paymentMethods).toHaveBeenCalledTimes(1);
+});
+
+test('C-4: a connection that comes back after Try again loaded the readers leaves them on the page', async () => {
+  const { answers, fail } = openRoute();
+  await fail(0, 'Network down');
+  fireEvent.click(screen.getByText('Try again'));
+  await act(async () => answers[1].resolve(methods));
+  online();
+  expect(screen.getByTestId('smart-reader-stripe-r1')).not.toBeNull();
+  expect(screen.queryByTestId('card-readers-loading')).toBeNull();
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
 });
 
 test('C-5: leaving the page during the second read leaves no error and no listener', async () => {
