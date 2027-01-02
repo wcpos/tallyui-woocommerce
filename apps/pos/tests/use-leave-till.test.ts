@@ -3,8 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { runBeforeLeave } from '../lib/sale/before-leave';
 import { usePaymentInFlight } from '../lib/sale/payment-in-flight';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); dismissToast(); vi.useRealTimers(); });
 
 test('a sale being saved refuses the redirect and holds nothing', async () => {
   const sale = { stage: { kind: 'cart' }, saving: true };
@@ -156,4 +157,65 @@ test.each([['older', 0], ['newer', 1]])('U-3: two tills pay, and the %s one that
   expect(paying.current).toBe(true);
   tills[1 - first].unmount();
   expect(paying.current).toBe(false);
+});
+
+/** A till asked to leave at 0 ms, whose save waits until the test ends it. */
+function savingTill() {
+  vi.useFakeTimers();
+  let end!: { resolve(held: unknown): void; reject(error: Error): void };
+  const hold = vi.fn(() => new Promise((resolve, reject) => { end = { resolve, reject }; }));
+  const { unmount } = renderHook(() => useLeaveTill(IDLE as never, { hold, say: vi.fn() } as never));
+  return { hold, unmount, answer: runBeforeLeave(), resolve: (held: unknown) => end.resolve(held), reject: (error: Error) => end.reject(error) };
+}
+const STILL_SAVING = expect.objectContaining({ id: 'leave-still-saving', type: 'info', title: 'The open sale is still being saved.',
+  description: 'Leaving the till waits for it. You can go on with the sale.' });
+
+test('L-4: a save that takes 10 s is said once, and goes on; a second ask shares it', async () => {
+  const { hold, answer, resolve } = savingTill();
+  const answered = vi.fn();
+  void answer.then(answered, answered);
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(getToasts()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getToasts()).toEqual([STILL_SAVING]);
+  const second = runBeforeLeave();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getToasts()).toEqual([STILL_SAVING]);
+  // The toast's own 10 s are over: a timer of the second ask would show it again now.
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(getToasts()).toEqual([]);
+  expect(hold).toHaveBeenCalledTimes(1);
+  expect(answered).not.toHaveBeenCalled();
+  resolve(undefined);
+  await expect(Promise.all([answer, second])).resolves.toEqual([null, null]);
+});
+
+test.each([['held', undefined, null], ['refused', 'disk full', 'disk full'], ['failed', new Error('broken'), null]])(
+  'L-5: a slow save that ends %s closes the toast and answers as before', async (_name, ends, expected) => {
+    const { answer, resolve, reject } = savingTill();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getToasts()).toEqual([STILL_SAVING]);
+    if (ends instanceof Error) { reject(ends); await expect(answer).rejects.toBe(ends); }
+    else { resolve(ends); await expect(answer).resolves.toBe(expected); }
+    expect(getToasts()).toEqual([]);
+  });
+
+// Read at 10 s too: a toast shown then is gone by itself at 20 s.
+async function expectNoToast() {
+  for (const ms of [10_000, 10_000]) { await vi.advanceTimersByTimeAsync(ms); expect(getToasts()).toEqual([]); }
+}
+
+test('L-6: a save that ends at once says nothing', async () => {
+  const { answer, resolve } = savingTill();
+  resolve(undefined);
+  await expect(answer).resolves.toBeNull();
+  await expectNoToast();
+});
+
+test('L-7: a till that goes while its sale is being saved says nothing', async () => {
+  const { answer, resolve, unmount } = savingTill();
+  unmount();
+  await expectNoToast();
+  resolve(undefined);
+  await expect(answer).resolves.toBeNull();
 });

@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { useSale } from '@tallyui/pos';
+import { LONG_MESSAGE_DURATION } from '../toast/till-message';
+import { dismissToast, toast } from '../toast/toast';
 import { clearBeforeLeave, setBeforeLeave, type BeforeLeave } from './before-leave';
 import { setPaymentInFlight } from './payment-in-flight';
 import type { ParkAndResume } from './use-park-and-resume';
+
+// How long the open sale may take to save before the cashier is told. Nothing ends the save: the sale would be lost or stand twice.
+const SLOW_SAVE_MS = 10_000;
+const SLOW_SAVE_TOAST_ID = 'leave-still-saving';
 
 export interface LeaveTillContext {
   hold: ParkAndResume['hold'];
@@ -25,13 +31,18 @@ export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTil
     return () => setPaymentInFlight(owner, false);
   }, [owner, tendering]);
   useEffect(() => {
+    let slow: ReturnType<typeof setTimeout> | undefined;
     const handler: BeforeLeave = async () => {
       if (leave.current.tendering) return 'Finish or cancel the payment first.';
-      const result = await leave.current.hold();
-      return typeof result === 'string' ? result : null;
+      slow = setTimeout(() => toast({ id: SLOW_SAVE_TOAST_ID, type: 'info', title: 'The open sale is still being saved.',
+        description: 'Leaving the till waits for it. You can go on with the sale.', duration: LONG_MESSAGE_DURATION }), SLOW_SAVE_MS);
+      try {
+        const result = await leave.current.hold();
+        return typeof result === 'string' ? result : null;
+      } finally { clearTimeout(slow); dismissToast(SLOW_SAVE_TOAST_ID); }
     };
     setBeforeLeave(handler);
-    return () => clearBeforeLeave(handler);
+    return () => { clearTimeout(slow); clearBeforeLeave(handler); };
   }, []);
 
   const asked = useRef(0);
