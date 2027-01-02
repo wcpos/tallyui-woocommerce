@@ -7,16 +7,23 @@ import { toast } from '../lib/toast/toast';
 
 const LINE = 'font-medium text-foreground';
 
+/** Loads the app again. False when this build cannot: the toast then says what to do. */
+export function reloadApp(): boolean {
+  if (Platform.OS === 'web') window.location.reload();
+  else toast({ type: 'error', title: "This build can't reload itself — close the app completely and open it again." });
+  return Platform.OS === 'web';
+}
+
 async function tryAgain() {
   const refusal = await runBeforeLeave();
   if (refusal !== null) toast({ type: 'error', title: refusal });
-  else if (Platform.OS === 'web') window.location.reload();
-  else toast({ type: 'error', title: "This build can't reload itself — close the app completely and open it again." });
+  else reloadApp();
 }
 
 /** The local lists this start runs without, and the parked sales that are back since. In the style of storage-outage-banner.tsx. */
-export function MissingListsNotice({ missing, parkedCameBack, databaseName }: {
+export function MissingListsNotice({ missing, parkedCameBack, databaseName, onShow }: {
   missing: MissingLists; parkedCameBack: number; databaseName: string;
+  /** Opens the page with what the missing lists hold; missing settings have no such page. */ onShow?: () => void;
 }): JSX.Element | null {
   // The flag, not only the count: the count is the start's, and an OK must also hold when the till is drawn again.
   const [back, setBack] = useState(() => parkedCameBack > 0 && parkedWereMissed(databaseName));
@@ -38,6 +45,8 @@ export function MissingListsNotice({ missing, parkedCameBack, databaseName }: {
       </View>
       <View className="flex-row flex-wrap gap-2">
         {anyMissing && <Button testID="missing-try-again" variant="ghost" size="sm" onPress={() => void tryAgain()}><Text>Try again</Text></Button>}
+        {onShow && (missing.parkedCarts || missing.receiptEmails) && <Button testID="missing-show" variant="ghost" size="sm" onPress={onShow}>
+          <Text>Show what is stored</Text></Button>}
         {back && <Button testID="parked-came-back-ok" variant="ghost" size="sm"
           onPress={() => { clearParkedMissed(databaseName); setBack(false); }}><Text>OK</Text></Button>}
       </View>
