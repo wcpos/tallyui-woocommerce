@@ -761,17 +761,17 @@ test('J-5: unreadable sound settings stay intact and the switch keeps the unsave
   expect(screen.getByTestId('settings-barcode-sound-success').getAttribute('aria-checked')).toBe('false');
 });
 
-/** The page with one saved scanner, its document, and a press on Remove in the row's menu. */
-async function savedScanner(run: (scanner: { doc: { remove(): Promise<unknown> }; pressRemove(): Promise<void> }) => Promise<void>) {
+/** The page with one saved scanner, its collection, and a press on Remove in the row's menu. */
+async function savedScanner(run: (scanner: { collection: Awaited<ReturnType<typeof addScannerProfileCollection>>; pressRemove(): Promise<void> }) => Promise<void>) {
   const db = await createRxDatabase({ name: `scanner_remove_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
   try {
     const collection = await addScannerProfileCollection(db);
-    const doc = await collection.insert({ deviceKey: 'hid-pos:1:2', name: 'Counter', deviceName: '', connectionType: 'hid-pos', vendorId: 1, productId: 2 });
+    await collection.insert({ deviceKey: 'hid-pos:1:2', name: 'Counter', deviceName: '', connectionType: 'hid-pos', vendorId: 1, productId: 2 });
     render(<CatalogueContext.Provider value={{ catalogue: { scannerProfiles: collection } as never, products: [], status: 'ready' }}>
       <BarcodeScanningSettings /><PortalHost />
     </CatalogueContext.Provider>);
     await screen.findByTestId('scanner-profile-row');
-    await run({ doc, pressRemove: async () => {
+    await run({ collection, pressRemove: async () => {
       fireEvent.click(screen.getByTestId('scanner-profile-menu'));
       fireEvent.click(await screen.findByTestId('scanner-profile-delete'));
     } });
@@ -782,8 +782,9 @@ async function savedScanner(run: (scanner: { doc: { remove(): Promise<unknown> }
   }
 }
 
-test('B-1: a scanner the device cannot remove says so and stays, and the next Remove works', () => savedScanner(async ({ doc, pressRemove }) => {
-  const remove = vi.spyOn(doc, 'remove').mockRejectedValue(new Error('disk full'));
+test('B-1: a scanner the device cannot remove says so and stays, and the next Remove works', () => savedScanner(async ({ collection, pressRemove }) => {
+  // Not doc.remove: RxDB makes it a non-configurable getter, so a spy on it cannot be taken off again.
+  const remove = vi.spyOn(collection, 'bulkRemove').mockRejectedValue(new Error('disk full'));
   await pressRemove();
   await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ type: 'error', title: 'Scanner setting could not be saved' })]));
   expect(screen.getByTestId('scanner-profile-row').textContent).toContain('Counter');
