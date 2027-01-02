@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { discoverSite, DISCOVERY_TIMEOUT_MS, normalizeSiteUrl, SiteError } from '../lib/auth/site';
+import { checkLoginToken, discoverSite, DISCOVERY_TIMEOUT_MS, normalizeSiteUrl, SiteError, TOKEN_CHECK_TIMEOUT_MS } from '../lib/auth/site';
 import { memoryStorage } from './memory-storage';
 
 beforeEach(() => {
@@ -330,4 +330,69 @@ test('reports each stage once when the first index is not WordPress and the root
   await discoverSite(page, fetchImpl as unknown as typeof fetch, onStage);
   expect(onStage.mock.calls).toEqual([['finding-store'], ['checking-wordpress'], ['checking-wcpos']]);
   expect(fetchImpl.mock.calls).toStrictEqual(requests);
+});
+
+const shopSite = { name: 'Shop', home: shop, wpApiUrl: `${shop}/wp-json`, wcposApiUrl: `${shop}/wp-json/wcpos/v2`, authUrl: `${shop}/wcpos-auth/` };
+const echo = (received: unknown, v = 1) => ({ v, headers: { authorization: { received, length: received === true ? 24 : 0 } } });
+const echoFetch = (answer: (init?: RequestInit) => Response | Promise<Response>) =>
+  vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => answer(init));
+const checkToken = (fetchImpl: ReturnType<typeof echoFetch>) => checkLoginToken(shopSite, fetchImpl as unknown as typeof fetch);
+
+test('T-1: asks the store once whether the login token arrives', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_791_239_000_123);
+  const fetchImpl = echoFetch(() => Response.json(echo(true)));
+  await expect(checkToken(fetchImpl)).resolves.toBeUndefined();
+  expect(fetchImpl.mock.calls).toStrictEqual([[`${shop}/wp-json/wcpos/v2/echo?_=1791239000123`, {
+    headers: { Authorization: 'Bearer mock.connect.test', 'X-WCPOS': '1' }, signal: expect.any(AbortSignal),
+  }]]);
+});
+
+test('T-2: names a host that strips the login token', async () => {
+  const failure = await checkToken(echoFetch(() => Response.json(echo(false)))).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(SiteError);
+  expect(failure).toMatchObject({
+    code: 'token_blocked', message: "The store's server is blocking the login token — ask your host about the Authorization header.",
+  });
+});
+
+test.each([
+  ['a failed request', unreachable],
+  ['a 404 that says no', () => Response.json(echo(false), { status: 404 })],
+  ['HTML', () => new Response('<html>Store</html>')],
+  ['null', () => Response.json(null)],
+  ['an empty object', () => Response.json({})],
+  ['another version', () => Response.json(echo(false, 2))],
+  ['no headers', () => Response.json({ v: 1 })],
+  ['a null authorization', () => Response.json({ v: 1, headers: { authorization: null } })],
+  ['a string', () => Response.json(echo('false'))],
+  ['a zero', () => Response.json(echo(0))],
+] as const)('T-3: %s is no reason to stop', async (_label, answer) => {
+  const fetchImpl = echoFetch(answer);
+  await expect(checkToken(fetchImpl)).resolves.toBeUndefined();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+// A body that only its signal ends, with an error, as the browser does.
+const endlessBody = (init?: RequestInit) => new Response(new ReadableStream({
+  start(body) { init?.signal?.addEventListener('abort', () => body.error(new DOMException('Aborted', 'AbortError'))); },
+}));
+
+test.each([['request', neverAnswers], ['body', endlessBody]] as const)('T-4: a %s that never ends holds the login for 3 s', async (_label, answer) => {
+  vi.useFakeTimers();
+  let done = false;
+  const check = checkToken(echoFetch(answer)).then(() => { done = true; });
+  expect(TOKEN_CHECK_TIMEOUT_MS).toBe(3_000);
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(done).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await check;
+  expect(done).toBe(true);
+});
+
+test.each([true, false])('T-5: leaves no timer after received: %s', async received => {
+  vi.useFakeTimers();
+  const outcome = await checkToken(echoFetch(() => Response.json(echo(received)))).then(() => 'resolved', (error: SiteError) => error.code);
+  expect(outcome).toBe(received ? 'resolved' : 'token_blocked');
+  expect(vi.getTimerCount()).toBe(0);
 });

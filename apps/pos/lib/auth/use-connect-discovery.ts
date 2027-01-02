@@ -7,6 +7,7 @@ export const CONNECT_STAGE_COPY: Record<ConnectStage, string> = {
   'finding-store': 'Finding your store…',
   'checking-wordpress': 'Checking WordPress…',
   'checking-wcpos': 'Checking WooCommerce POS…',
+  'checking-token': 'Testing authorization methods…',
   saving: 'Saving…',
 };
 
@@ -22,6 +23,7 @@ const SITE_ERROR_CODES: Record<SiteError['code'], string | null> = {
   no_wcpos: 'AUTH311',      // REST_ROUTE_MISSING
   wcpos_outdated: 'AUTH331', // WCPOS_PLUGIN_OUTDATED
   bot_challenge: 'HOST121', // BOT_CHALLENGE_BLOCKING_API
+  token_blocked: 'AUTH421', // AUTH_TOKEN_BLOCKED_BY_HOST
 };
 
 // Resolves false when a later ask overtook the address lookup: the page stays.
