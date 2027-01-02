@@ -487,6 +487,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
 
   const { onScan: scanAdd, onTenderScan, matchesNothing } = saleScanHandlers({
     products: props.products, traits: connector.traits.product, currency, add: addChecked, showOutOfStock: viewState.showOutOfStock,
+    productsDownloaded: props.productsDownloaded,
   });
   // v2 use-barcode.ts:173-181: refused before the lookup, so a locked till never reads a scan as "not found".
   // A typed word that is no code is a search, locked or not: v2's search box (products/index.tsx:418,578) reports nothing on Enter.
