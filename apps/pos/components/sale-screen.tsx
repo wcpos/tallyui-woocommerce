@@ -93,6 +93,7 @@ import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
 import { CheckoutColumn, leaveCheckout } from './checkout-column';
 import { useSingleSave } from './tender-pane';
+import { CheckoutIdentity } from './checkout-identity';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
 import { sheetRegister } from './cashier-sheet-register';
@@ -602,6 +603,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
+        <CheckoutIdentity order={sale.order} openedAt={currentOpenedAt} zone={zone} />
         <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker}
           taxLabel={taxLabel} taxDisplay={props.storeTax?.taxTotalDisplay} couponDiscountMinor={couponDiscountMinor}
           coupons={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={false} /> : undefined} />

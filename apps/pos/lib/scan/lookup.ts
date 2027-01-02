@@ -1,29 +1,34 @@
 import type { ProductTraits, TraitContext } from '@tallyui/core';
-import { catalogueEntries } from '@tallyui/pos';
+import { catalogueEntries, retailCodeTwin } from '@tallyui/pos';
 import type { CatalogueEntry } from '@tallyui/pos';
 import { resolveStock } from '../products/resolve-stock';
 import { entryStockDocs } from '../stock/stock-guard';
 
-export type CodeLookup<Doc> =
+/** `searchFor`: the stored form of the code, set only when a product was found by the other form of the scanned UPC. */
+export type CodeLookup<Doc> = { searchFor?: string } & (
   | { kind: 'entry'; entry: CatalogueEntry<Doc> }
   | { kind: 'product'; product: Doc }
   | { kind: 'several'; count: number }
-  | { kind: 'none' };
+  | { kind: 'none' });
 
 export function lookupCode<Doc>(products: Doc[], traits: ProductTraits<Doc>, code: string, context?: TraitContext): CodeLookup<Doc> {
   const normalized = code.trim().toLowerCase();
   if (!normalized) return { kind: 'none' };
   const entries = catalogueEntries(products, traits, context);
-  for (const field of ['barcode', 'sku'] as const) {
-    const matches = entries.filter(entry => entry.variant[field]?.trim().toLowerCase() === normalized);
-    if (matches.length === 1) return { kind: 'entry', entry: matches[0] };
-    if (matches.length > 1) return { kind: 'several', count: matches.length };
+  // v2's order (barcode-search.ts): a variable product's own barcode comes before another product's SKU with the same text.
+  // The other form of a UPC (12 or 13 digits, as the scanner reads it) is compared with barcodes only, never with SKUs.
+  for (const [field, wanted] of [['barcode', normalized], ['barcode', retailCodeTwin(normalized)], ['sku', normalized]] as const) {
+    if (!wanted) continue;
+    const carries = (stored: string | undefined) => stored?.trim().toLowerCase() === wanted;
+    const form = wanted === normalized ? {} : { searchFor: wanted };
+    const matches = entries.filter(entry => carries(entry.variant[field]));
+    if (matches.length === 1) return { kind: 'entry', entry: matches[0], ...form };
+    if (matches.length > 1) return { kind: 'several', count: matches.length, ...form };
+    const parents = products.filter(product => traits.hasVariants(product)
+      && carries(field === 'barcode' ? traits.getBarcode(product) : traits.getSku(product)));
+    if (parents.length === 1) return { kind: 'product', product: parents[0], ...form };
+    if (parents.length > 1) return { kind: 'several', count: parents.length, ...form };
   }
-  const matches = products.filter(product => traits.hasVariants(product) && (
-    traits.getBarcode(product)?.trim().toLowerCase() === normalized || traits.getSku(product)?.trim().toLowerCase() === normalized
-  ));
-  if (matches.length === 1) return { kind: 'product', product: matches[0] };
-  if (matches.length > 1) return { kind: 'several', count: matches.length };
   return { kind: 'none' };
 }
 
@@ -31,8 +36,8 @@ export function lookupCode<Doc>(products: Doc[], traits: ProductTraits<Doc>, cod
 export type ScanOutcome<Doc> =
   | { kind: 'add'; entry: CatalogueEntry<Doc>; label: string }
   | { kind: 'out-of-stock'; label: string }
-  | { kind: 'choose'; product: Doc }
-  | { kind: 'several'; count: number }
+  | { kind: 'choose'; product: Doc; searchFor?: string }
+  | { kind: 'several'; count: number; searchFor?: string }
   | { kind: 'none' };
 
 export function scanOutcome<Doc>(products: Doc[], traits: ProductTraits<Doc>, code: string, context?: TraitContext, options?: { showOutOfStock?: boolean }): ScanOutcome<Doc> {
@@ -45,6 +50,6 @@ export function scanOutcome<Doc>(products: Doc[], traits: ProductTraits<Doc>, co
     if (!options?.showOutOfStock && resolveStock(docs.variation ?? docs.product) === 'outofstock') return { kind: 'out-of-stock', label };
     return { kind: 'add', entry: result.entry, label };
   }
-  if (result.kind === 'product') return { kind: 'choose', product: result.product };
+  if (result.kind === 'product') return { ...result, kind: 'choose' };
   return result;
 }
