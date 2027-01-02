@@ -332,6 +332,11 @@ it until the ruling changes.
   It is taken up once the payment correction of finished sales has run on a real store.
 - **The till opens without a local list that cannot be upgraded** (front desk, 2 Jan 2027; #1076). The parked sales stay
   stored, and the sale screen says at every start that they are missing until the list opens again.
+- **Reopen on a refused sale** (Store health; 2 Jan 2027; #1130). A sale the store refused over its coupon goes back on
+  the till with the money it holds. The coupon is not kept: the till works its coupons out itself and keeps no amounts
+  per line, so Reopen offers the sale without the coupon and names the amount to collect. If the device's clock is set
+  back afterwards, the sale can be listed again; Reopen then answers "This sale was already reopened as another sale."
+  (#1141).
 - **Translations wait for `@tallyui/i18n`** (row 21; front desk, 19 Nov 2026). No catalogue load from jsDelivr now.
 - **Layout slots are out of scope** (front desk, 19 Nov 2026): nothing a cashier can see.
 - **Handing an open order to another cashier, register or store is out of scope** (front desk, 19 Nov 2026): Tally's
