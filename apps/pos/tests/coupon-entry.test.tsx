@@ -324,10 +324,7 @@ test('C-1 wide checkout shows the read-only coupon once and the order discount s
   await renderTill();
   await addEspresso();
   openAddMenuItem('discount');
-  const dialog = within(screen.getByTestId('add-discount-dialog'));
-  const form = within(dialog.getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   await applyCoupon('save10');
   await screen.findByTestId('coupon-chip-save10');
