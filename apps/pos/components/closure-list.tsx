@@ -3,14 +3,23 @@ import { Pressable, View } from 'react-native';
 import { Path } from 'react-native-svg';
 import { Badge, Button, createSvgIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney } from '../lib/money/store-money';
-import { formatClosureDate, type Closure } from '@tallyui/pos';
+import { formatClosureDate, type ClosureRowsStatus } from '@tallyui/pos';
 import { useIsWide } from '../lib/layout/wide';
+import type { ListedClosure } from '../lib/reports/store-closures';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import { dayBefore, libraryZone } from '../lib/time/store-zone';
 import { ChevronRightIcon } from './icons';
 import { drawerResultClass } from './till-strip';
 
 export type ClosureFilter = 'all' | 'open' | 'closed';
+
+/** What the foot of the list says while the store's closures are not all there. */
+const READ_LINE: Partial<Record<ClosureRowsStatus, string>> = {
+  loading: 'Loading closures from the store…',
+  unavailable: 'Closures from the store are unavailable offline',
+  denied: 'The store does not let this cashier read its closures',
+  error: "Could not load the store's closures",
+};
 
 type Tone = 'bad' | 'ok' | 'muted' | 'warning';
 // v2 `Badge tinted size="lg"` (components/src/badge/index.tsx): the tone at 15% under foreground words; muted is solid.
@@ -66,8 +75,8 @@ export function resultText(varianceMinor: number, money: (amount: number) => str
   return varianceMinor === 0 ? 'Exact' : `${money(Math.abs(varianceMinor))} ${varianceMinor < 0 ? 'short' : 'over'}`;
 }
 
-export function ClosureList({ rows, sessionRows, openSessions, blind, today, currency, locale, resolveCashierName, onOpen, filter: held, onFilterChange }: {
-  rows: readonly Closure[];
+export function ClosureList({ rows, sessionRows, openSessions, blind, today, currency, locale, resolveCashierName, onOpen, filter: held, onFilterChange, read }: {
+  rows: readonly ListedClosure[];
   /** Rendered under the Today heading, at the head of the list (the open-session card). */
   sessionRows?: ReactNode;
   /** 1 while a session is open or counting, else 0. */
@@ -79,10 +88,12 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   locale: string;
   resolveCashierName(id: string): string;
   /** A tap on a closure row's figures opens its detail panel. */
-  onOpen?(closure: Closure): void;
+  onOpen?(closure: ListedClosure): void;
   /** The All / Open / Closed tab when the screen holds it (v2 lifts it to disable Export CSV on Open); else the list keeps its own. */
   filter?: ClosureFilter;
   onFilterChange?(next: ClosureFilter): void;
+  /** The read of the store's closures; without it the rows are all there are. */
+  read?: { status: ClosureRowsStatus; hasMore: boolean; onMore(): void };
 }): JSX.Element {
   const formatMoney = useFormatStoreMoney();
   const timezone = libraryZone(useStoreZone());
@@ -97,7 +108,7 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   const n = rows.length + openSessions;
   const showSessions = openSessions > 0 && filter !== 'closed';
   const showRows = filter !== 'open';
-  const byDay = new Map<string, Closure[]>();
+  const byDay = new Map<string, ListedClosure[]>();
   for (const row of rows) {
     const day = row.business_day ?? formatClosureDate(row.opened_at, { timezone, locale }).date_ymd;
     if (!byDay.has(day)) byDay.set(day, []);
@@ -107,6 +118,9 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
   if (showSessions && !byDay.has(today)) groups.unshift([today, []]);
   const visible = groups.filter(([day, closures]) => (showRows && closures.length > 0) || (day === today && showSessions));
   const yesterday = dayBefore(today);
+  const store = filter === 'open' ? undefined : read;
+  const more = store?.status === 'ready' && store.hasMore;
+  const complete = !store || (store.status === 'ready' && !more);
 
   return (
     // v2 `ClosureList`'s `<Card>` (`border-border bg-card rounded-lg border`): the tabs, the heads, the day bands and
@@ -131,23 +145,29 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
         // The head names the business day itself: a closure stamped in the device's zone can open on another store day.
         const f = formatClosureDate(`${day}T12:00:00Z`, { timezone: 'UTC', locale });
         const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : `${f.weekday_short} ${Number(f.day)} ${f.month_short}`;
-        const counted = closures.reduce((sum, c) => sum + (c.counted.cash ?? 0), 0);
-        const variance = closures.reduce((sum, c) => sum + (c.variance.cash ?? 0), 0);
+        const summed = closures.filter(c => !c.withheld);
+        const counted = summed.reduce((sum, c) => sum + (c.counted.cash ?? 0), 0);
+        const variance = summed.reduce((sum, c) => sum + (c.variance.cash ?? 0), 0);
         return <View key={day} testID={`closure-day-${day}`}>
           <View className="flex-row items-baseline justify-between bg-muted/50 px-4 py-2">
             <Text testID={`closure-day-label-${day}`}>{label}</Text>
-            {closures.length > 0 && <Text testID={`closure-day-summary-${day}`} className="text-muted-foreground">
+            {summed.length > 0 && <Text testID={`closure-day-summary-${day}`} className="text-muted-foreground">
               {`${money(counted)} counted`}{!blind && <> · <Text className={drawerResultClass(variance)}>{resultText(variance, money)}</Text></>}
             </Text>}
           </View>
           {day === today && showSessions && <>
             {sessionRows}
-            {closures.length === 0 && showRows && <Text testID="closures-none-today" className="border-t border-border px-4 py-2 text-muted-foreground">No closures yet today</Text>}
+            {closures.length === 0 && showRows && complete && <Text testID="closures-none-today" className="border-t border-border px-4 py-2 text-muted-foreground">No closures yet today</Text>}
           </>}
           {showRows && closures.map(c => {
             const open = formatClosureDate(c.opened_at, { timezone, locale });
             const closed = formatClosureDate(c.closed_at, { timezone, locale });
             const v = c.variance.cash ?? 0;
+            const tone = c.withheld ? '' : drawerResultClass(v);
+            const given = c.store?.currencyMismatch ? undefined : c.store?.counted?.cash;
+            const expectedText = c.withheld ? '—' : money(c.expected.cash ?? 0);
+            const countedText = !c.withheld ? money(c.counted.cash ?? 0) : given === undefined ? '—' : money(given);
+            const differenceText = c.withheld ? '—' : signedMoney(v, money);
             const corrected = (c.corrections_count ?? 0) > 0;
             // v2 closure-list.tsx:265: the stamped closer name first, as the panel, print and Closures CSV read it.
             const closer = String(c.breakdowns.closed_by_name || '') || (c.closed_by ? resolveCashierName(c.closed_by) : 'Cashier');
@@ -159,21 +179,21 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
                   </View>
                   <Text testID={`closure-subline-${c.id}`} className="text-sm text-muted-foreground">{`${open.time} → ${closed.time} · ${closer}`}</Text>
                   {phone && <Text testID={`closure-figures-${c.id}`} className="text-sm text-muted-foreground tabular-nums">
-                    {!blind && <>Expected <Text className="text-foreground">{money(c.expected.cash ?? 0)}</Text>{' · '}</>}
-                    Counted <Text className="text-foreground">{money(c.counted.cash ?? 0)}</Text>
-                    {!blind && <>{' · Difference '}<Text className={drawerResultClass(v)}>{signedMoney(v, money)}</Text></>}
+                    {!blind && <>Expected <Text className="text-foreground">{expectedText}</Text>{' · '}</>}
+                    Counted <Text className="text-foreground">{countedText}</Text>
+                    {!blind && <>{' · Difference '}<Text className={tone}>{differenceText}</Text></>}
                   </Text>}
-                  {((phone && !blind) || corrected) && <View className="flex-row gap-2">
-                    {phone && !blind && <ToneBadge testID={`closure-result-${c.id}`} tone={resultTone(v)}>{resultWord(v)}</ToneBadge>}
+                  {((phone && !blind && !c.withheld) || corrected) && <View className="flex-row gap-2">
+                    {phone && !blind && !c.withheld && <ToneBadge testID={`closure-result-${c.id}`} tone={resultTone(v)}>{resultWord(v)}</ToneBadge>}
                     {corrected && <ToneBadge testID={`closure-badge-${c.id}`} tone="warning">Corrected</ToneBadge>}
                   </View>}
                 </View>
                 {!phone && <>
-                  {!blind && <Text testID={`closure-expected-${c.id}`} className="w-28 text-right tabular-nums text-muted-foreground">{money(c.expected.cash ?? 0)}</Text>}
-                  <Text testID={`closure-counted-${c.id}`} className="w-28 text-right tabular-nums">{money(c.counted.cash ?? 0)}</Text>
+                  {!blind && <Text testID={`closure-expected-${c.id}`} className="w-28 text-right tabular-nums text-muted-foreground">{expectedText}</Text>}
+                  <Text testID={`closure-counted-${c.id}`} className="w-28 text-right tabular-nums">{countedText}</Text>
                   {!blind && <>
-                    <Text testID={`closure-difference-${c.id}`} className={`w-28 text-right tabular-nums ${drawerResultClass(v)}`}>{signedMoney(v, money)}</Text>
-                    <View className="w-20 items-end"><ToneBadge testID={`closure-result-${c.id}`} tone={resultTone(v)}>{resultWord(v)}</ToneBadge></View>
+                    <Text testID={`closure-difference-${c.id}`} className={`w-28 text-right tabular-nums ${tone}`}>{differenceText}</Text>
+                    <View className="w-20 items-end">{!c.withheld && <ToneBadge testID={`closure-result-${c.id}`} tone={resultTone(v)}>{resultWord(v)}</ToneBadge>}</View>
                   </>}
                 </>}
                 <ChevronRightIcon testID={`closure-chevron-${c.id}`} size={18} className="text-muted-foreground" />
@@ -182,7 +202,13 @@ export function ClosureList({ rows, sessionRows, openSessions, blind, today, cur
           })}
         </View>;
       })}
-      {visible.length === 0 && <Text testID="closures-empty" className="p-4 text-muted-foreground">No closures in this period</Text>}
+      {visible.length === 0 && complete && <Text testID="closures-empty" className="p-4 text-muted-foreground">No closures in this period</Text>}
+      {store && !complete && <View className="gap-2 border-t border-border px-4 py-3">
+        {READ_LINE[store.status] && <Text testID={`closures-${store.status}`} className="text-muted-foreground">{READ_LINE[store.status]}</Text>}
+        {(more || store.status === 'error') && <Button testID={more ? 'closures-load-more' : 'closures-retry'} variant="outline" className="w-full" onPress={store.onMore}>
+          <Text>{more ? 'Load more' : 'Try again'}</Text>
+        </Button>}
+      </View>}
     </View>
   );
 }

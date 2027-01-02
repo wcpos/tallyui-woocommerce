@@ -28,7 +28,7 @@ import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
 import { orderReference } from '@tallyui/components';
-import type { OrderCreateEnvelope, StoreOrder, StoreSettings, TallyConnector } from '@tallyui/core';
+import type { OrderCreateEnvelope, StoreClosure, StoreOrder, StoreSettings, TallyConnector } from '@tallyui/core';
 import { StoreRefundsUnsupportedError } from '@tallyui/core';
 import { formatClosureDate, presetRange, type Closure, type CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
@@ -43,6 +43,7 @@ import type { CashierCapabilities } from '../lib/auth/capabilities';
 import { SessionProvider } from '../lib/auth/session-context';
 import { loadSession, saveCashiers, saveSession } from '../lib/auth/session';
 import { StoreMoneyContext, type StoreMoney } from '../lib/money/store-money';
+import * as onlineStatus from '../lib/online/online-status';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import { StoreSettingsProvider } from '../lib/sale/store-settings-context';
 import * as tillSettings from '../lib/sale/use-till-store-settings';
@@ -93,8 +94,12 @@ async function choose(name: 'cashier' | 'compare' | 'scope' | 'status', value: s
   expect(screen.queryByTestId(`hero-${name}-menu`)).toBeNull();
 }
 
+type ClosuresList = NonNullable<TallyConnector['closures']>['list'];
+/** The store's closures answered by `list`; nothing else of them is asked for. */
+const closureReads = (list: ClosuresList) => ({ list, get: async () => null }) as unknown as NonNullable<TallyConnector['closures']>;
 // A store with registers and no permission registry, where the reports right shows the expected cash.
-const registerStore = { connector: { ...createWooCommerceConnector(), listRegisters: async () => [], storeClock: async () => undefined }, capabilities: { orderCreate: 1, register: 1 } };
+const registerStore = { connector: { ...createWooCommerceConnector(), listRegisters: async () => [], storeClock: async () => undefined,
+  closures: closureReads(async () => ({ items: [], hasMore: false })) }, capabilities: { orderCreate: 1, register: 1 } };
 const SIGHTED: CashierCapabilities = { known: true, granted: ['view_woocommerce_pos_reports'], registry: false };
 const BLIND: CashierCapabilities = { known: true, granted: [], registry: false };
 
@@ -3039,4 +3044,193 @@ test('an open sales summary stays when the right to see expected cash goes', asy
   await act(async () => {});
   expect(app.register.blind).toBe(true);
   expect(screen.getByTestId('reports-print-sheet')).not.toBeNull();
+}, 20_000);
+
+/** A connector with no store orders, whose closures are `list`'s. */
+function closuresConnector(list: ClosuresList | TallyConnector['closures']) {
+  const connector = storeConnector(async () => ({ orders: [], hasMore: false, total: 0 }), async () => ({ refunds: [], orphans: [], hasMore: false }));
+  return Object.assign(connector, { closures: typeof list === 'function' ? closureReads(list) : list });
+}
+
+/** Another till's closure of this morning, by Ann: $50.00 float, $120.00 expected, $121.00 counted. */
+function storeClosure(over: Partial<StoreClosure> = {}): StoreClosure {
+  const at = (hour: number) => new Date(new Date().setHours(hour, 0, 0, 0)).toISOString();
+  return { id: 's1', number: 7, registerId: 'r9', sessionId: 'x9', reason: '', businessDay: dayBefore(0), openedAt: at(8), closedAt: at(9), closedBy: { id: '5', name: 'Ann' },
+    openingFloat: { counted: 5000, expected: 5000 }, expected: { cash: 12000 }, counted: { cash: 12100 }, variance: { cash: 100 }, unsyncedCount: 0, printCount: 0, ...over };
+}
+const page = (...items: StoreClosure[]) => ({ items, hasMore: false });
+const statNote = (id: string) => screen.getByTestId(`closure-stat-${id}`).nextSibling?.textContent;
+
+test('store closures: read only while the room is shown, for its period, and again on the next visit', async () => {
+  const list = vi.fn<ClosuresList>(async () => page());
+  await setup({ connector: closuresConnector(list) });
+  await act(async () => {});
+  expect(list).not.toHaveBeenCalled();
+  await enterClosures();
+  await screen.findByTestId('closures-empty');
+  expect(list.mock.calls.map(([, query]) => query)).toEqual([{ registerId: undefined, after: dayBefore(0), before: dayBefore(0), page: 1, perPage: 50 }]);
+  fireEvent.click(screen.getByRole('button', { name: 'Sales' }));
+  await screen.findByTestId('reports-hero');
+  expect(list).toHaveBeenCalledTimes(1);
+  await enterClosures();
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+}, 20_000);
+
+test("store closures: another till's closure is listed, summed and exported beside ours", async () => {
+  const app = await setup({ connector: closuresConnector(async () => page(storeClosure())) });
+  await openRegister();
+  await closeRegister('98.00');
+  await enterClosures();
+  await screen.findByTestId('closure-row-s1');
+  const name = app.register.registerName;
+  expect(screen.getAllByTestId(/^closure-title-/).map(title => title.textContent)).toEqual([`Closure 1 · ${name}`, 'Closure 7 · Another register']);
+  expect(text('closure-subline-s1')).toBe('08:00 → 09:00 · Ann');
+  expect(text('closures-title')).toBe(`${stores[0].name} · All registers`);
+  // Ours: $100.00 float and expected, $98.00 counted.
+  expect(['discrepancy', 'sessions', 'cash-at-open', 'cash-activity', 'cash-at-close'].map(id => text(`closure-stat-${id}`)))
+    .toEqual(['−$1.00', '2', '$150.00', '+$70.00', '$219.00']);
+  expect(text(`closure-day-summary-${dayBefore(0)}`)).toBe('$219.00 counted · $1.00 short');
+  act(() => dismissToast());
+  const [header, ...data] = (await exportClosures()).csv.split('\r\n').map(line => line.split(',').map(cell => cell.slice(1, -1)));
+  const column = (label: string) => data.map(cells => cells[header.indexOf(label)]);
+  expect([column('Closure'), column('Register'), column('Closer')]).toEqual([['1', '7'], [name, 'Another register'], ['Paul', 'Ann']]);
+  expect(getToasts()).toEqual([]);
+}, 20_000);
+
+test('store closures: the title names the one register that made every row', async () => {
+  let registerId = '';
+  const app = await setup({ connector: closuresConnector(async () => page(storeClosure({ registerId }))) });
+  registerId = app.register.boundRegisterId!;
+  await enterClosures();
+  await screen.findByTestId('closure-row-s1');
+  expect(text('closures-title')).toBe(`${stores[0].name} · ${app.register.registerName}`);
+  expect(text('closure-title-s1')).toBe(`Closure 7 · ${app.register.registerName}`);
+}, 20_000);
+
+test("store closures: a store row opens the library's panel without print, our own row opens ours", async () => {
+  const app = await setup({ connector: closuresConnector(async () => page(storeClosure())) });
+  await openRegister();
+  await closeRegister('100.00');
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-s1'));
+  await screen.findByTestId('closure-panel-figures');
+  expect(text('closure-panel-scope')).toBe(`${stores[0].name} · Another register`);
+  expect(text('closure-panel-expected-cash')).toBe('$120.00');
+  expect(text('closure-panel-counted-cash')).toBe('$121.00');
+  for (const id of ['closure-panel-print', 'closure-panel-recount', 'closure-reprint']) expect(screen.queryByTestId(id)).toBeNull();
+  fireEvent.click(screen.getByTestId('closure-panel-close'));
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  fireEvent.click(screen.getByTestId(`closure-open-${app.register.lastClosure!.id}`));
+  expect(await screen.findByTestId('closure-reprint')).not.toBeNull();
+  expect(screen.queryByTestId('closure-panel-figures')).toBeNull();
+}, 20_000);
+
+test('store closures: a blind till sees only what was counted', async () => {
+  await setup({ rights: BLIND, connector: closuresConnector(async () => page(storeClosure())) });
+  await enterClosures();
+  expect((await screen.findByTestId('closure-counted-s1')).textContent).toBe('$121.00');
+  for (const id of ['closure-expected-s1', 'closure-difference-s1', 'closure-result-s1', 'closure-stats', 'closures-csv']) expect(screen.queryByTestId(id)).toBeNull();
+  fireEvent.click(screen.getByTestId('closure-open-s1'));
+  const panel = await screen.findByTestId('closure-panel');
+  expect(text('closure-panel-title')).toContain('7');
+  expect(screen.queryByTestId('closure-panel-expected-cash')).toBeNull();
+  expect(panel.textContent).not.toContain('120.00');
+}, 20_000);
+
+test('store closures: while the answer is out the room says loading, never that there are none', async () => {
+  let answer!: (value: ReturnType<typeof page>) => void;
+  await setup({ connector: closuresConnector(() => new Promise(resolve => { answer = resolve; })) });
+  await enterClosures();
+  expect(text('closures-loading')).toBe('Loading closures from the store…');
+  expect(screen.queryByTestId('closures-empty')).toBeNull();
+  await act(async () => { answer(page()); });
+  expect(screen.queryByTestId('closures-loading')).toBeNull();
+  expect(text('closures-empty')).toBe('No closures in this period');
+}, 20_000);
+
+// The real connector's read, against a store that answers every request with `status`.
+test.each([[403, 'denied', 'The store does not let this cashier read its closures'], [401, 'error', "Could not load the store's closures"]])(
+  'store closures: HTTP %i ends in %s', async (status, line, words) => {
+    const connector = closuresConnector(createWooCommerceConnector().closures);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })));
+    await setup({ connector });
+    await enterClosures();
+    expect((await screen.findByTestId(`closures-${line}`)).textContent).toBe(words);
+    expect(screen.queryByTestId('closures-retry') !== null).toBe(line === 'error');
+    expect(screen.queryByTestId('closures-empty')).toBeNull();
+  }, 20_000);
+
+test('store closures: Try again after a failed read reads once more, and the line goes', async () => {
+  const list = vi.fn<ClosuresList>(async () => page(storeClosure())).mockRejectedValueOnce(new Error('down'));
+  await setup({ connector: closuresConnector(list) });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closures-retry'));
+  await screen.findByTestId('closure-row-s1');
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByTestId('closures-error')).toBeNull();
+  expect(screen.queryByTestId('closures-retry')).toBeNull();
+}, 20_000);
+
+test('store closures: offline our own stay, with a line that the store is not there', async () => {
+  const list = vi.fn<ClosuresList>(async () => page(storeClosure()));
+  const app = await setup({ connector: closuresConnector(list) });
+  await openRegister();
+  await closeRegister('100.00');
+  vi.spyOn(onlineStatus, 'useIsOnline').mockReturnValue(false);
+  await enterClosures();
+  expect(text('closures-unavailable')).toBe('Closures from the store are unavailable offline');
+  expect(screen.getByTestId(`closure-row-${app.register.lastClosure!.id}`)).not.toBeNull();
+  expect(statNote('sessions')).toBe('0 open · 1 closed so far');
+  expect(list).not.toHaveBeenCalled();
+}, 20_000);
+
+test('store closures: until the last page is read the sums are "so far" and the file says it is not whole', async () => {
+  const list = vi.fn<ClosuresList>(async (_, query) => query?.page === 1 ? { items: [storeClosure()], hasMore: true } : page(storeClosure({ id: 's2', number: 6 })));
+  await setup({ connector: closuresConnector(list) });
+  await enterClosures();
+  const more = await screen.findByTestId('closures-load-more');
+  expect(more.textContent).toBe('Load more');
+  expect(statNote('sessions')).toBe('0 open · 1 closed so far');
+  expect(classesOf('closure-stat-discrepancy')).not.toContain('text-success');
+  expect((await exportClosures()).days).toHaveLength(1);
+  expect(getToasts().map(({ title }) => title)).toEqual(['The file holds only the closures loaded so far.']);
+  act(() => dismissToast());
+  fireEvent.click(more);
+  await screen.findByTestId('closure-row-s2');
+  expect(list.mock.calls.map(([, query]) => query?.page)).toEqual([1, 2]);
+  expect(screen.queryByTestId('closures-load-more')).toBeNull();
+  expect(statNote('sessions')).toBe('0 open · 2 closed');
+  expect(classesOf('closure-stat-discrepancy')).toContain('text-success');
+  fireEvent.click(screen.getByTestId('closures-csv'));
+  expect(getToasts()).toEqual([]);
+}, 20_000);
+
+test('store closures: without a connector the room is as it was', async () => {
+  const app = await setup();
+  await openRegister();
+  await closeRegister('99.00');
+  await enterClosures();
+  await screen.findByTestId(`closure-row-${app.register.lastClosure!.id}`);
+  expect(screen.queryByTestId(/^closures-(loading|unavailable|denied|error|retry|load-more)$/)).toBeNull();
+  expect(text('closures-title')).toBe(`${stores[0].name} · ${app.register.registerName}`);
+  expect(text('closure-stat-discrepancy')).toBe('−$1.00');
+  expect(classesOf('closure-stat-discrepancy')).toContain('text-destructive');
+  expect(statNote('sessions')).toBe('0 open · 1 closed');
+}, 20_000);
+
+test.each(['period', 'cashier'])('store closures: another %s drops the rows at once, and the open panel with them', async what => {
+  const list = vi.fn<ClosuresList>(() => new Promise(() => {})).mockResolvedValueOnce(page(storeClosure()));
+  await setup({ connector: closuresConnector(list) });
+  await enterClosures();
+  fireEvent.click(await screen.findByTestId('closure-open-s1'));
+  await screen.findByTestId('closure-panel-figures');
+  if (what === 'cashier') await choose('cashier', '2');
+  else {
+    fireEvent.click(screen.getByTestId('reports-period'));
+    fireEvent.click(await screen.findByTestId('reports-period-lastWeek'));
+  }
+  await waitFor(() => expect(screen.queryByTestId('closure-panel')).toBeNull());
+  expect(screen.queryByTestId('closure-row-s1')).toBeNull();
+  expect(screen.getByTestId('closures-loading')).not.toBeNull();
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 }, 20_000);

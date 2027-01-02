@@ -2,6 +2,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import type { Closure } from '@tallyui/pos';
 import { ClosureStats } from '../components/closure-stats';
+import type { ListedClosure } from '../lib/reports/store-closures';
+import { classesOf } from './classes-of';
 
 afterEach(cleanup);
 
@@ -78,4 +80,41 @@ test('a blind view renders no tiles', () => {
   const { container } = render(<ClosureStats {...props} blind rows={[c2, c1]} openSession={{ counted_float_minor: 2500 }} />);
   expect(container.innerHTML).toBe('');
   expect(screen.queryByTestId('closure-stats')).toBeNull();
+});
+
+const stats = ['discrepancy', 'sessions', 'cash-at-open', 'cash-activity', 'cash-at-close'];
+const values = () => stats.map(id => screen.getByTestId(`closure-stat-${id}`).textContent);
+const notes = () => stats.map(note);
+const withheld = (id: string): ListedClosure => ({ ...c2, id, expected: {}, counted: {}, variance: {}, breakdowns: {}, withheld: true });
+
+test('CS-1 a row without amounts is a session and in no sum, and the notes say so', () => {
+  const { rerender } = render(<ClosureStats {...props} rows={[c2, withheld('w1'), c1]} openSession={null} />);
+  expect(values()).toEqual(['−$1.00', '3', '$150.00', '+$73.00', '$222.00']);
+  expect(notes()).toEqual(['1 short · 1 exact · 1 without amounts', '0 open · 3 closed', 'floats · 1 without amounts',
+    'sales − refunds ± movements · 1 without amounts', '2 counts · 1 without amounts']);
+  rerender(<ClosureStats {...props} rows={[withheld('w1'), withheld('w2')]} openSession={null} />);
+  expect(values()).toEqual(['—', '2', '—', '—', '—']);
+  expect(notes()).toEqual(['2 without amounts', '0 open · 2 closed', 'floats · 2 without amounts', 'sales − refunds ± movements · 2 without amounts', '2 without amounts']);
+  rerender(<ClosureStats {...props} rows={[withheld('w1'), withheld('w2')]} openSession={{ counted_float_minor: 2500 }} />);
+  expect(values()).toEqual(['—', '3', '$25.00', '—', '—']);
+});
+
+test('CS-2 a store row without an opening float leaves cash at open and cash activity unsaid', () => {
+  const unfloated: ListedClosure = { ...c1, id: 's1', breakdowns: {} };
+  const store = { id: 's1' } as ListedClosure['store'];
+  const { rerender } = render(<ClosureStats {...props} rows={[c2, { ...unfloated, store }]} openSession={{ counted_float_minor: 2500 }} />);
+  expect(values()).toEqual(['−$1.00', '3', '—', '—', '$222.00']);
+  // Our own closure without a float counts 0, as before.
+  rerender(<ClosureStats {...props} rows={[c2, unfloated]} openSession={null} />);
+  expect(values()).toEqual(['−$1.00', '2', '$100.00', '+$123.00', '$222.00']);
+});
+
+test('CS-3 while more may come, the sessions are "so far" and the discrepancy has no colour', () => {
+  const { rerender } = render(<ClosureStats {...props} rows={[c2, c1]} openSession={null} partial />);
+  expect(values()).toEqual(['−$1.00', '2', '$150.00', '+$73.00', '$222.00']);
+  expect(note('sessions')).toBe('0 open · 2 closed so far');
+  expect(classesOf('closure-stat-discrepancy')).not.toContain('text-destructive');
+  rerender(<ClosureStats {...props} rows={[c2, c1]} openSession={null} />);
+  expect(note('sessions')).toBe('0 open · 2 closed');
+  expect(classesOf('closure-stat-discrepancy')).toContain('text-destructive');
 });
