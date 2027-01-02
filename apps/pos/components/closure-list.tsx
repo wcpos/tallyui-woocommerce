@@ -20,7 +20,7 @@ const TONE_BADGE: Record<Tone, { variant: 'destructive' | 'success' | 'secondary
   warning: { variant: 'warning', className: 'bg-warning/15', text: 'text-foreground' },
   muted: { variant: 'secondary', className: 'bg-muted', text: 'text-muted-foreground' },
 };
-function ToneBadge({ testID, tone, children }: { testID: string; tone: Tone; children: string }): JSX.Element {
+export function ToneBadge({ testID, tone, children }: { testID: string; tone: Tone; children: string }): JSX.Element {
   const badge = TONE_BADGE[tone];
   return <Badge testID={testID} variant={badge.variant} className={`h-6 min-w-6 justify-center self-start px-2 py-0 ${badge.className}`}>
     <Text className={`text-sm font-bold tabular-nums ${badge.text}`}>{children}</Text>
