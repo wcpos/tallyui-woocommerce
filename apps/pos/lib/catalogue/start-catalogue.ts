@@ -47,6 +47,8 @@ export interface Catalogue {
   // How many parked sales are back after a start without their list; 0 when none are, or the cashier has confirmed it.
   parkedCameBack: number;
   logs: LogCollection;
+  // Resolves once every log line so far is stored; a page that reloads at once loses the others.
+  flushLogs(): Promise<void>;
   printerProfiles?: PrinterProfileCollection;
   // Scanners connected directly on this device (v2 device-local scanner_profiles); never replicated.
   scannerProfiles?: ScannerProfileCollection;
@@ -311,7 +313,7 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
     return swapTo(name, state);
   }
   return {
-    db, coupons: db.coupons, parkedCarts, receiptEmails, logs, printerProfiles, scannerProfiles, parkedCameBack: cameBack,
+    db, coupons: db.coupons, parkedCarts, receiptEmails, logs, flushLogs: () => logStore.flush(), printerProfiles, scannerProfiles, parkedCameBack: cameBack,
     missing: { parkedCarts: !parkedCarts, receiptEmails: !receiptEmails,
       settings: failed.filter(({ list }) => list !== 'parked_carts' && list !== 'receipt_emails').map(({ name }) => name) },
     connector, store, cashier, cashier$: permissionsWatch.cashier$, capabilities, requestMetrics, syncCadence, cadence,

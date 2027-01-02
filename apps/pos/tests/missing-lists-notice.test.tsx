@@ -84,3 +84,17 @@ test('N-5: OK leaves the line of a list that is still missing', () => {
   fireEvent.click(screen.getByTestId('parked-came-back-ok'));
   expect(drawn()).toEqual([undefined, EMAILS, undefined, undefined]);
 });
+
+test.each<[string, Partial<MissingLists>, boolean, number]>([
+  ['parked sales', { parkedCarts: true }, true, 1],
+  ['waiting emails', { receiptEmails: true }, true, 1],
+  ['settings only', { settings: ['printers'] }, true, 0],
+  ['no page to open', { parkedCarts: true, receiptEmails: true }, false, 0],
+])('N-show: what is stored can be looked at: %s', (_what, missing, page, buttons) => {
+  const onShow = vi.fn();
+  render(<MissingListsNotice missing={{ ...none, ...missing }} parkedCameBack={0} databaseName="till" onShow={page ? onShow : undefined} />);
+  const shown = screen.queryAllByTestId('missing-show');
+  expect(shown.map(button => button.textContent)).toEqual(Array(buttons).fill('Show what is stored'));
+  shown.forEach(button => fireEvent.click(button));
+  expect(onShow).toHaveBeenCalledTimes(buttons);
+});

@@ -51,7 +51,7 @@ export default function Catalogue() {
     <>
     <SessionHoldBanner />
     <MissingListsNotice key={databaseName(session)} missing={catalogue.missing} parkedCameBack={catalogue.parkedCameBack}
-      databaseName={databaseName(session)} />
+      databaseName={databaseName(session)} onShow={() => router.push('/health/stored-lists' as Href)} />
     <StoreSettingsGate store={store}>{(settings) => <SaleScreen
       storeSettings={settings}
       storeTax={catalogue.store}
