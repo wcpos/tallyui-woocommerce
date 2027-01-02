@@ -20,6 +20,7 @@ import { refreshBuyer } from '../lib/orders/store-buyer';
 import { useOrderRefresh } from '../lib/orders/use-order-refresh';
 import { useStoreBuyer } from '../lib/orders/use-store-buyer';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
+import { useAreaState } from '../lib/area-memory';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
@@ -80,10 +81,10 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const registerFacts = useRegisterFacts();
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useAreaState('orders-filters', initial);
   const customers = useCustomerOptions(customerPages, value.customerId);
   // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
-  const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
+  const [picked, setPicked] = useAreaState<Array<{ value: string; label: string }>>('orders-picked-cashiers', []);
   // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
   if (!canViewOthersSales && picked.length > 0) {
     setPicked([]);
@@ -95,7 +96,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       ...(value.cashierId !== undefined ? [{ id: value.cashierId, name: '' }] : [])] : [])];
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
-  const [seenPayments, setSeenPayments] = useState<StoreOrder['payments']>([]);
+  const [seenPayments, setSeenPayments] = useAreaState<StoreOrder['payments']>('orders-seen-payments', []);
   useEffect(() => {
     if (!orders.length) return;
     setSeenPayments(previous => {
@@ -141,7 +142,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState<'close' | 'receipt' | null>(null);
   if (asking && !unsaved.length) setAsking(null);
-  const { term, query: search, type, set } = useSearchTerm();
+  const { term, query: search, type, set } = useSearchTerm('orders');
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
   const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
   // v2's page gutter (ground.ts:46-72): the bar, the table card (OrdersTable) and this page's notes; the receipt keeps 16.
