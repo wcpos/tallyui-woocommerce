@@ -35,7 +35,7 @@ function read(from = orders) {
     return answer;
   }, { initialProps: { source: from } });
   return { ...hook, shown, lists: (ids: string[]) => waitFor(() =>
-    expect(hook.result.current).toEqual({ rows: ids.map(id => expect.objectContaining({ id })), readError: false })) };
+    expect(hook.result.current).toMatchObject({ rows: ids.map(id => expect.objectContaining({ id })), readError: false })) };
 }
 
 test('LR-1: a reopened sale whose draft is there is not listed', async () => {

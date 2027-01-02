@@ -442,6 +442,42 @@ test('DR-9: without onDiscard no row has a menu', async () => {
   expect(screen.queryByTestId('db-rejected-menu-f1')).toBeNull();
 });
 
+test('DR-10: a refused sale that was reopened and is listed again keeps no Discard', async () => {
+  await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  await insertOrder('twin', { ...FREE, ...COUPON });
+  await insertOrder('held', { ...FREE, ...COUPON, reopenedAt: '2026-10-07T09:40:00.000Z' });
+  discardPanel(vi.fn(async () => true));
+  expect(await screen.findByTestId('db-rejected-row-held')).not.toBeNull();
+  expect(screen.getByTestId('db-rejected-menu-twin')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-menu-held')).toBeNull();
+});
+
+test('DR-11: a refused sale that replaced an earlier refused one keeps no Discard, which would bring that one back', async () => {
+  await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  await insertOrder('first', { ...FREE, ...COUPON, reopenedAt: '2026-10-07T09:40:00.000Z' });
+  await insertOrder('second', { ...FREE, saleId: 'first' });
+  await insertOrder('third', { ...FREE, saleId: 'a-sale-of-its-own' });
+  discardPanel(vi.fn(async () => true));
+  expect(await screen.findByTestId('db-rejected-row-second')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-row-first')).toBeNull();
+  expect(screen.getByTestId('db-rejected-menu-third')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-menu-second')).toBeNull();
+});
+
+// DR-5 holds the answer false for an order that is still refused.
+const RESOLVED = { type: 'info', title: 'Already resolved — nothing more to do.', description: undefined };
+test.each<[string, () => Promise<unknown>, object]>([
+  ['was applied', () => patch('f1', { syncStatus: 'applied' }), RESOLVED],
+  ['is gone', () => act(async () => { await (await orders.findOne('f1').exec())!.remove(); }), RESOLVED],
+  ['cannot be read', async () => { vi.spyOn(orders.storageInstance, 'query').mockRejectedValue(new Error('storage fault')); }, NOT_DELETED],
+])('DR-12: a discard that deletes nothing while the order %s toasts what is known', async (_, meanwhile, toasted) => {
+  await insertOrder('f1', FREE);
+  discardPanel(async () => { await meanwhile(); return false; });
+  await askDiscard('f1');
+  press('db-rejected-discard-confirm');
+  await waitFor(() => expect(toasts()).toEqual([toasted]));
+});
+
 test('RP-8: a reopened sale that was lost is listed with Reopen and without Send again', async () => {
   await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await insertOrder('c1', { ...COUPON, reopenedAt: '2026-10-07T09:40:00.000Z' });

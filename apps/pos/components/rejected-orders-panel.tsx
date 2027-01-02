@@ -6,7 +6,7 @@ import {
   AlertDialogHeader, AlertDialogTitle, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   IconButton, orderReference, Text,
 } from '@tallyui/components';
-import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
+import { isRequeueableOrder, readFresh, type PosOrder } from '@tallyui/pos';
 import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { isDiscardableOrder, refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { isReopenableOrder, type ReopenAnswer, type ReopenRefused } from '../lib/orders/use-reopen-refused';
@@ -17,6 +17,9 @@ import { queuedAgo } from './queued-emails-panel';
 // v2 core.json:2640 resolution_failed_hint, "reload WCPOS" as "reload the app" (the app never names itself to a cashier).
 const REQUEUE_FAILED = { type: 'error', title: 'Couldn’t queue that again.', description: 'Try again. If it keeps failing, reload the app.' } as const;
 const DISCARD_FAILED = { type: 'error', title: 'Couldn’t discard that change.', description: 'Try again. If it keeps failing, reload the app.' } as const;
+
+// v2 health.database.already_resolved: somebody else settled the change first.
+const ALREADY_RESOLVED = { type: 'info', title: 'Already resolved — nothing more to do.' } as const;
 
 /** What a row holds of its last Reopen press. `text` is gone while the next press runs. */
 type RowAnswer = Partial<Omit<Extract<ReopenAnswer, { reopened: false }>, 'reopened'>>;
@@ -32,7 +35,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, onDiscard, st
   storageRefuses?: () => boolean;
   now?: () => Date;
 }): JSX.Element | null {
-  const { rows, readError } = useRefusedOrdersRead(orders);
+  const { rows, readError, standsFor } = useRefusedOrdersRead(orders);
   const fmt = useFormatStoreMoney();
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
@@ -66,17 +69,22 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, onDiscard, st
         withoutCoupon: answer.withoutCoupon ?? (answer.final ? undefined : before.withoutCoupon) });
     } finally { guard.current = false; setBusy(false); }
   }
+  /** After a discard that deleted nothing: false when there is nothing left to discard. A failed read throws. */
+  const stillRefused = async (id: string) => !orders
+    || (await readFresh(orders, { selector: { id } }))[0]?.syncStatus === 'rejected';
   async function discard(id: string) {
     setAsked(null);
     if (!onDiscard || guard.current || storageRefuses?.()) return;
     guard.current = true;
     setBusy(true);
     try {
-      toast(await onDiscard(id) ? { type: 'success', title: 'Deleted from this device.' } : DISCARD_FAILED);
+      toast(await onDiscard(id) ? { type: 'success', title: 'Deleted from this device.' }
+        : await stillRefused(id) ? DISCARD_FAILED : ALREADY_RESOLVED);
     } catch { toast(DISCARD_FAILED); }
     finally { guard.current = false; setBusy(false); }
   }
-  const canDiscard = (order: PosOrder) => onDiscard !== undefined && isDiscardableOrder(order);
+  // Deleting an order that replaced an earlier refused one would bring that earlier one back to the list.
+  const canDiscard = (order: PosOrder) => onDiscard !== undefined && isDiscardableOrder(order) && !standsFor?.has(order.id);
   // Forgotten once its sale changed, so the question never comes back by itself.
   if (asked !== null && !rows.some(order => order.id === asked && canDiscard(order))) setAsked(null);
   // v2 rejected-mutations.tsx:70-82: a failed read is a bad-tone Notice (TallyUI has none: session-hold-banner's band), never "none refused".

@@ -4,7 +4,8 @@ import { catchError, combineLatest, connect, map, merge, of, switchMap, takeUnti
 import { isReopened, REOPENABLE_CODES, saleLogger, storeOrderLeft, watchFresh, type PosOrder } from '@tallyui/pos';
 import { plainMoney, type FormatStoreMoney } from '../money/store-money';
 
-export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean };
+/** `standsFor`: the ids of the rows that replaced an earlier refused order which is still stored; absent when there is none. */
+export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean; standsFor?: ReadonlySet<string> };
 
 /** How long the list waits for the two reads below before it shows what it has. */
 export const LOST_SALES_LIMIT_MS = 2_000;
@@ -38,6 +39,12 @@ function withLostSales(orders: RxCollection<PosOrder>, refused: PosOrder[]): Obs
   );
 }
 
+/** A reopened sale keeps the refused order's id as its sale id, so only a `saleId` that names another stored order counts. */
+function replacements(rows: PosOrder[], refused: PosOrder[]): Pick<RefusedOrdersRead, 'standsFor'> {
+  const ids = rows.filter(row => refused.some(order => order.id === row.saleId && order.id !== row.id)).map(row => row.id);
+  return ids.length ? { standsFor: new Set(ids) } : {};
+}
+
 /**
  * The sales the store refused, newest first, or the fact that they could not be read (v2 use-rejected-mutations.ts:109-129:
  * "cannot read" must never look like "none refused"). A failed read carries no rows; the next good emission clears it.
@@ -49,9 +56,9 @@ export function useRefusedOrdersRead(orders: RxCollection<PosOrder> | null): Ref
   useEffect(() => {
     if (!orders) { setRead({ rows: [], readError: false }); return; }
     const subscription = watchFresh(orders, { selector: { syncStatus: 'rejected' }, sort: [{ createdAt: 'desc' }] }).pipe(
-      switchMap(refused => withLostSales(orders, refused)),
+      switchMap(refused => withLostSales(orders, refused).pipe(map(rows => ({ rows, readError: false, ...replacements(rows, refused) })))),
     ).subscribe({
-      next: rows => setRead({ rows, readError: false }),
+      next: setRead,
       error: () => setRead({ rows: [], readError: true }),
     });
     return () => subscription.unsubscribe();
