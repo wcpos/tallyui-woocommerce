@@ -1,6 +1,7 @@
 // Real storages after a real failed upgrade: a row that is not read, or deleted unseen, is lost.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { addRxPlugin, createRxDatabase, getAllCollectionDocuments, type RxDatabase, type RxStorageInstance } from 'rxdb';
+import { addRxPlugin, createRxDatabase, getAllCollectionDocuments, getRxReplicationMetaInstanceSchema, hasEncryption, prepareQuery,
+  type RxDatabase, type RxJsonSchema, type RxStorageInstance } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
@@ -23,13 +24,13 @@ let db: RxDatabase;
 
 const reopen = async () => { db = await createRxDatabase({ name, multiInstance: false, storage }); };
 const open = (strategy: (row: Row) => Row = upgrade) => openList(db, 'list', { schema: schema(1), migrationStrategies: { 1: strategy } });
-/** Stores the rows in the old version, then a later start whose upgrade fails on every row. */
-async function unopened(rows: Row[]) {
+/** Stores the rows in the old version, then a later start whose upgrade fails: on every row, unless a strategy is given. */
+async function unopened(rows: Row[], strategy: (row: Row) => Row = () => { throw new Error('Bad row'); }) {
   const { list } = await db.addCollections({ list: { schema: schema(0) } });
   await list.bulkInsert(rows);
   await db.close();
   await reopen();
-  const opened = await open(() => { throw new Error('Bad row'); });
+  const opened = await open(strategy);
   expect(opened.collection).toBeUndefined();
   expect(opened.error).toBeDefined();
 }
@@ -41,24 +42,34 @@ async function laterOpen() {
   expect(opened.error).toBeUndefined();
   return (await opened.collection!.find({ sort: [{ id: 'asc' }] }).exec()).map(doc => doc.toJSON());
 }
+/** The schema of a version of the list, as the database keeps it. */
+const storedSchema = async (version: number): Promise<RxJsonSchema<any>> => (await getAllCollectionDocuments(db.internalStore))
+  .map(({ data }) => data).find(data => data.name === 'list' && data.version === version)!.schema;
+/** The names in the copies an upgrade from this version keeps; its checkpoint has none. */
+async function copiedNames(old: RxJsonSchema<any>): Promise<string[]> {
+  const meta = getRxReplicationMetaInstanceSchema<any, any>(old, hasEncryption(old));
+  const instance = await db.storage.createStorageInstance<any>({ collectionName: `rx-migration-state-meta-list-${old.version}`,
+    databaseInstanceToken: db.token, databaseName: db.name, multiInstance: false, options: {}, schema: meta, devMode: false });
+  const { documents } = await instance.query(prepareQuery<any>(meta, { selector: {}, sort: [{ id: 'asc' }], skip: 0 }));
+  await instance.close();
+  return documents.flatMap(({ docData }) => docData?.name ?? []);
+}
 /** Writes one row straight into the storage of a version, as a stopped upgrade or another start leaves it. */
 async function put(version: number, row: Row, deleted = false) {
-  const { schema: full } = (await getAllCollectionDocuments(db.internalStore)).map(({ data }) => data)
-    .find(data => data.name === 'list' && data.version === version)!;
   const instance = await db.storage.createStorageInstance<any>({ collectionName: 'list', databaseInstanceToken: db.token,
-    databaseName: db.name, multiInstance: false, options: {}, schema: full, devMode: false });
+    databaseName: db.name, multiInstance: false, options: {}, schema: await storedSchema(version), devMode: false });
   const [previous] = await instance.findDocumentsById([row.id], true);
   const { error } = await instance.bulkWrite([{ previous, document: {
     ...row, _deleted: deleted, _attachments: {}, _meta: { lwt: Date.now() }, _rev: `${previous ? 2 : 1}-test` } }], 'test');
   expect(error).toEqual([]);
   await instance.close();
 }
-/** Lets a test change each storage of the list as it is opened. */
-function onOpened(change: (instance: RxStorageInstance<any, any, any>, version: number) => unknown) {
+/** Lets a test change each storage of the list, or the storages of another name, as it is opened. */
+function onOpened(change: (instance: RxStorageInstance<any, any, any>, version: number) => unknown, collectionName = 'list') {
   const create = db.storage.createStorageInstance.bind(db.storage);
   return vi.spyOn(db.storage, 'createStorageInstance').mockImplementation(async params => {
     const instance: RxStorageInstance<any, any, any> = await create(params as never);
-    if (params.collectionName === 'list') await change(instance, params.schema.version);
+    if (params.collectionName === collectionName) await change(instance, params.schema.version);
     return instance as never;
   });
 }
@@ -169,4 +180,26 @@ test('U-7: when one version cannot be removed the call fails, and what is left c
 test('U-8: a long list is read whole', async () => {
   await unopened(rowsOf(450));
   expect(await readUnopened(db, 'list')).toEqual(rowsOf(450));
+});
+
+test('U-9: the copies a stopped upgrade left are removed with the list', async () => {
+  const rows = rowsOf(250);
+  await unopened(rows, row => { if (row.id >= 'row-0200') throw new Error('Bad row'); return upgrade(row); });
+  const old = await storedSchema(0);
+  expect(await copiedNames(old)).toContain('Sale 0');
+  const shown = await readUnopened(db, 'list');
+  expect(shown).toHaveLength(250);
+  expect(await emptyUnopened(db, 'list', shown)).toBe(true);
+  expect(await copiedNames(old)).toEqual([]);
+  expect(await laterOpen()).toEqual([]);
+});
+
+test.each([0, 1])('U-10: when the copies of version %i cannot be removed the call fails, and the list is untouched', async version => {
+  const rows = rowsOf(3);
+  await unopened(rows);
+  const spy = onOpened(instance => { instance.remove = async () => { throw new Error('Drop failed'); }; },
+    `rx-migration-state-meta-list-${version}`);
+  await expect(emptyUnopened(db, 'list', rows.map(row => ({ ...row })))).rejects.toThrow('Drop failed');
+  spy.mockRestore();
+  expect(await readUnopened(db, 'list')).toEqual(rows);
 });

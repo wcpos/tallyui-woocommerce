@@ -1,4 +1,5 @@
-import { deepEqual, getAllCollectionDocuments, prepareQuery, removeCollectionStorages, type RxDatabase } from 'rxdb';
+import { deepEqual, getAllCollectionDocuments, getRxReplicationMetaInstanceSchema, hasEncryption, prepareQuery, removeCollectionStorages,
+  type RxDatabase, type RxJsonSchema } from 'rxdb';
 
 /** A row as it is stored, whatever version wrote it: only the id is sure to be there. */
 export type StoredRow = { id: string } & Record<string, unknown>;
@@ -16,14 +17,18 @@ export async function readUnopened(db: RxDatabase, name: string): Promise<Stored
   try { return await Promise.race([readVersions(db, name), late]); } finally { clearTimeout(timer); }
 }
 
+const storedVersions = async (db: RxDatabase, name: string) => (await getAllCollectionDocuments(db.internalStore)).map(({ data }) => data)
+  .filter(data => data.name === name).sort((a, b) => a.version - b.version);
+
+const openStorage = (db: RxDatabase, collectionName: string, schema: RxJsonSchema<any>) => db.storage.createStorageInstance<any>({
+  collectionName, databaseInstanceToken: db.token, databaseName: db.name, multiInstance: db.multiInstance, options: {}, schema,
+  password: db.password, devMode: false });
+
 async function readVersions(db: RxDatabase, name: string): Promise<StoredRow[]> {
-  const versions = (await getAllCollectionDocuments(db.internalStore)).map(({ data }) => data)
-    .filter(data => data.name === name).sort((a, b) => a.version - b.version);
   // A stopped upgrade can leave a row in two versions: the newest one's wins, as in the upgrade itself.
   const rows = new Map<string, StoredRow>();
-  for (const { schema } of versions) {
-    const storage = await db.storage.createStorageInstance<any>({ collectionName: name, databaseInstanceToken: db.token,
-      databaseName: db.name, multiInstance: db.multiInstance, options: {}, schema, password: db.password, devMode: false });
+  for (const { schema } of await storedVersions(db, name)) {
+    const storage = await openStorage(db, name, schema);
     try {
       const { documents } = await storage.query(prepareQuery<any>(schema,
         { selector: { _deleted: { $eq: false } }, sort: [{ id: 'asc' }], skip: 0 }));
@@ -38,6 +43,11 @@ async function readVersions(db: RxDatabase, name: string): Promise<StoredRow[]> 
 /** Deletes every version of a list that is not open, but only while it still holds exactly the rows that were shown. */
 export async function emptyUnopened(db: RxDatabase, name: string, shown: StoredRow[]): Promise<boolean> {
   if (!deepEqual(await readUnopened(db, name), shown)) return false;
+  // A stopped upgrade keeps copies of the rows in a storage of its own, which removeCollectionStorages does not know.
+  for (const { schema, version } of await storedVersions(db, name)) {
+    await (await openStorage(db, `rx-migration-state-meta-${name}-${version}`,
+      getRxReplicationMetaInstanceSchema(schema, hasEncryption(schema)))).remove();
+  }
   await removeCollectionStorages(db.storage, db.internalStore, db.token, db.name, name, db.multiInstance, db.password, db.hashFunction);
   return true;
 }
