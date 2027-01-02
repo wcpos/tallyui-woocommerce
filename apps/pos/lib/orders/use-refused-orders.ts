@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
-import { catchError, combineLatest, map, of, switchMap, type Observable } from 'rxjs';
-import { isReopened, REOPENABLE_CODES, watchFresh, type PosOrder } from '@tallyui/pos';
+import { catchError, combineLatest, connect, map, merge, of, switchMap, takeUntil, timer, type Observable } from 'rxjs';
+import { isReopened, REOPENABLE_CODES, saleLogger, watchFresh, type PosOrder } from '@tallyui/pos';
 import { plainMoney, type FormatStoreMoney } from '../money/store-money';
 
 export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean };
+
+/** How long the list waits for the two reads below before it shows what it has. */
+export const LOST_SALES_LIMIT_MS = 2_000;
+const lateFor = new WeakSet<object>();
 
 /** The refused sales to list: a reopened one only when neither its draft nor an order that replaced it is on this device. */
 function withLostSales(orders: RxCollection<PosOrder>, refused: PosOrder[]): Observable<PosOrder[]> {
@@ -22,6 +26,14 @@ function withLostSales(orders: RxCollection<PosOrder>, refused: PosOrder[]): Obs
     map(([held, later]) => ids.filter(id => !held.some(draft => draft.id === id) && !later.some(order => order.saleId === id && order.id !== id))),
     // A list that could not be checked must not hide taken money; the library refuses a wrong press by itself.
     catchError(() => of(ids)),
+    // A read that never answers must not empty the list either. An answer that comes later still counts.
+    connect(checked => merge(checked, timer(LOST_SALES_LIMIT_MS).pipe(takeUntil(checked), map(() => {
+      if (!lateFor.has(orders)) {
+        lateFor.add(orders);
+        saleLogger.warn('The check for lost reopened sales is late, so all of them are listed', { limitMs: LOST_SALES_LIMIT_MS });
+      }
+      return ids;
+    })))),
     map(list),
   );
 }

@@ -3,8 +3,8 @@ import { addRxPlugin, createRxDatabase, type RxCollection } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { addPosOrderCollection, stampDiscarded, type PosOrder } from '@tallyui/pos';
-import { useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
+import { addPosOrderCollection, saleLogger, stampDiscarded, type PosOrder } from '@tallyui/pos';
+import { LOST_SALES_LIMIT_MS, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { openOrderStore } from '../lib/sale/order-store';
 
 addRxPlugin(RxDBMigrationSchemaPlugin);
@@ -14,7 +14,7 @@ let store: Awaited<ReturnType<typeof openOrderStore>>;
 let orders: RxCollection<PosOrder>;
 let drafts: RxCollection;
 beforeEach(async () => { store = await open(); orders = store.orders; drafts = orders.database.collections.drafts; });
-afterEach(async () => { vi.restoreAllMocks(); await store.close(); });
+afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await store.close(); });
 
 /** A refused sale of `hour` o'clock on one day. */
 const refuse = (id: string, hour: string, extra: Partial<PosOrder> = {}, into = orders) => into.insert({
@@ -157,4 +157,57 @@ test('LR-9: other orders start over, and nothing is read after the list is gone'
   expect(shown).toEqual([[], ['lost'], ['elsewhere']]);
   expect(errors).not.toHaveBeenCalled();
   await other.close();
+});
+
+/** RxJS counts the limit with these. Testing Library's `waitFor` needs the real ones back, and `vi.waitFor` moves these on by its `interval`. */
+const stopClock = () => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+const pass = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+
+test.each(['drafts', 'successors'])('LR-10: when the %s never answer, every refused sale is listed at the limit, and a late answer still counts', async silent => {
+  await refuse('lost', '10', STAMPED);
+  await refuse('plain', '11');
+  // Both reads would hide the sale, so only the limit can list it.
+  await hold();
+  await replace();
+  const storage = silent === 'drafts' ? drafts.storageInstance : orders.storageInstance;
+  const query = storage.query.bind(storage);
+  const asked = vi.fn();
+  let letGo = () => {};
+  const held = new Promise<void>(resolve => { letGo = resolve; });
+  vi.spyOn(storage, 'query').mockImplementation(async (prepared: Parameters<typeof query>[0]) => {
+    if (silent === 'successors' && !JSON.stringify(prepared.query.selector).includes('saleId')) return query(prepared);
+    asked();
+    await held;
+    return query(prepared);
+  });
+  const warn = vi.spyOn(saleLogger, 'warn');
+  stopClock();
+  const hooks = [read(), read()];
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2), { interval: 0 });
+  await pass(LOST_SALES_LIMIT_MS - 1);
+  for (const { shown } of hooks) expect(shown).toEqual([[]]);
+  expect(warn).not.toHaveBeenCalled();
+  await pass(1);
+  vi.useRealTimers();
+  for (const { lists } of hooks) await lists(['plain', 'lost']);
+  expect(warn.mock.calls).toEqual([['The check for lost reopened sales is late, so all of them are listed', { limitMs: LOST_SALES_LIMIT_MS }]]);
+  letGo();
+  for (const { lists } of hooks) await lists(['plain']);
+});
+
+test('LR-11: several reopened sales are judged one by one, and a check that answers in time is not late', async () => {
+  await refuse('old', '08', STAMPED);
+  await refuse('next', '09', { saleId: 'old', syncStatus: 'pending' });
+  await refuse('lost', '10', STAMPED);
+  await refuse('held', '11', STAMPED);
+  await drafts.insert({ id: 'held', data: '{}' });
+  const warn = vi.spyOn(saleLogger, 'warn');
+  stopClock();
+  const { lists, shown } = read();
+  await vi.waitFor(() => expect(shown).toEqual([[], ['lost']]), { interval: 0 });
+  await pass(LOST_SALES_LIMIT_MS);
+  vi.useRealTimers();
+  await lists(['lost']);
+  expect(shown).toEqual([[], ['lost']]);
+  expect(warn).not.toHaveBeenCalled();
 });
