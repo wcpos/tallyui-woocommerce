@@ -334,7 +334,10 @@ it until the ruling changes.
   stored, and the sale screen says at every start that they are missing until the list opens again.
 - **A refused sale can be discarded only when its total is 0 and it holds no payment, taken or in motion** (front desk, 2 Jan
   2027). v2 offers it for every refused change. The question does not say whether the store holds the order: after
-  "Send again" the till may no longer know of one, and then an order of 0.00 stays at the store (TallyUI#3697).
+  "Send again", or when a sale was sent twice because the first answer never came, the till may not know of one, and then an
+  order of 0.00 stays at the store (TallyUI#3697). A sale that replaced an earlier refused one (Reopen) is not offered it
+  while that earlier one is on the device, because the earlier one would be listed again. A sale discarded before the register
+  closes is not in the closing report's number of sales, its discounts or its order list.
 - **Translations wait for `@tallyui/i18n`** (row 21; front desk, 19 Nov 2026). No catalogue load from jsDelivr now.
 - **Layout slots are out of scope** (front desk, 19 Nov 2026): nothing a cashier can see.
 - **Handing an open order to another cashier, register or store is out of scope** (front desk, 19 Nov 2026): Tally's
