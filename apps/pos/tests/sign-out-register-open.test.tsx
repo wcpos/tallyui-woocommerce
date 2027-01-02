@@ -176,3 +176,29 @@ test('T-2: in a narrow window a count started elsewhere brings the Cart tab forw
   app.goTo('pos');
   expect(selected('cart')).toBe('true');
 }, 20_000);
+
+// The till stays mounted under a pushed area (browser back and forward reach it with a dialog open).
+test.each([['L-1: the sign-out question', 'user-sheet-sign-out', 'sign-out-confirm'], ['L-2: the hand-over question', 'user-sheet-user-b', 'switch-confirm']])(
+  '%s closes on going to another area, and stays closed at the till', async (_name, press, question) => {
+    localStorage.setItem(REGISTER_SESSIONS_KEY, 'true');
+    const onSignOut = vi.fn();
+    const app = await setup(onSignOut, SAM);
+    await openSessionThroughCard();
+    await waitFor(() => expect(app.register.session?.status).toBe('open'));
+    fireEvent.click(within(shell()).getByTestId('register-bar-avatar'));
+    fireEvent.click(screen.getByTestId(press));
+    expect(screen.getByTestId(question)).not.toBeNull();
+    app.goTo('orders');
+    expect(screen.queryByTestId(question)).toBeNull();
+    app.goTo('pos');
+    expect(screen.queryByTestId(question)).toBeNull();
+    expect(onSignOut).not.toHaveBeenCalled();
+    expect(app.register.session?.status).toBe('open');
+  }, 20_000);
+
+test('L-3: the sheet itself stays open on going to another area', async () => {
+  const app = await setup(vi.fn(), SAM);
+  fireEvent.click(within(shell()).getByTestId('register-bar-avatar'));
+  app.goTo('orders');
+  expect(screen.getByTestId('user-sheet')).not.toBeNull();
+}, 20_000);

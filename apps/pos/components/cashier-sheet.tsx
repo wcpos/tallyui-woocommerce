@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
@@ -12,6 +12,7 @@ import type { SalesTotal } from '../lib/cashier/sheet-figures';
 import { useIsOnline } from '../lib/online/online-status';
 import { useMinuteClock } from '../lib/reports/use-minute-clock';
 import { useStoreZone } from '../lib/sale/store-settings-context';
+import { AppRailArea } from './app-rail';
 import { RegisterPane, RegisterRow, SwitchRegisterQuestion, useRegisterPane } from './cashier-sheet-register';
 import type { SheetRegister } from './cashier-sheet-register';
 import { SheetCloseButton } from './sheet';
@@ -168,6 +169,9 @@ export function CashierSheet(props: {
   const [asking, setAsking] = useState(false);
   const [removing, setRemoving] = useState<CashierOption | null>(null);
   const [handingTo, setHandingTo] = useState<CashierOption | null>(null);
+  const area = useContext(AppRailArea);
+  // The sale screen stays mounted under a pushed area: both questions close there. The sheet stays, as an amount may be typed in it.
+  useEffect(() => { setAsking(false); setHandingTo(null); }, [area]);
   const pane = useRegisterPane(props.register, !!props.paying, () => setOpen(false));
   const n = props.awaitingStore ?? 0;
   // v2 user-sheet.tsx:496: counted while closed, so opening never flashes $0.00.
