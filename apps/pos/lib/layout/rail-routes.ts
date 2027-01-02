@@ -29,6 +29,8 @@ export interface RailStep { method: 'push' | 'replace' | 'dismissTo'; href: stri
 // catalogue.tsx pushes areas over the POS so the POS stays mounted and the cart survives; the rail keeps
 // that: back to the POS dismisses to it, the POS pushes an area, and an area replaces an area, so the
 // stack stays at most POS plus one area.
+// The sign-out question relies on this single mounted till: its leave check is one handler for the whole app
+// (lib/sale/before-leave.ts), so with two tills "Sign out anyway" could pass a payment running in the other (#1109).
 /** null when from === to; to 'pos' → dismissTo '/catalogue'; from 'pos' → push; otherwise replace. */
 export function railNavigation(from: RailKey, to: RailKey): RailStep | null {
   if (from === to) return null;

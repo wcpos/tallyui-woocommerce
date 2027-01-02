@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { runBeforeLeave } from '../lib/sale/before-leave';
+import { usePaymentInFlight } from '../lib/sale/payment-in-flight';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
 
 afterEach(cleanup);
@@ -125,3 +126,34 @@ test.each([['Another account', 'onAddCashier'], ['Sign out', 'onSignOut']] as co
     await act(async () => { refuse('disk full'); await ended; });
     expect(context.say.mock.calls).toEqual([[undefined], [undefined], ['too late'], ['disk full']]);
   });
+
+const TENDER = { stage: { kind: 'tender' }, saving: false };
+const SAVING = { stage: { kind: 'cart' }, saving: true };
+const IDLE = { stage: { kind: 'cart' }, saving: false };
+/** A mounted till, and whether a payment is in flight as another screen reads it. */
+const till = (sale: object) => renderHook(({ sale }) => useLeaveTill(sale as never, { hold: vi.fn(), say: vi.fn() } as never), { initialProps: { sale } });
+const elsewhere = () => renderHook(() => usePaymentInFlight()).result;
+
+test('U-1: another screen sees the payment from the tender until the sale is saved', () => {
+  const paying = elsewhere();
+  const { rerender } = till(IDLE);
+  const seen = [TENDER, SAVING, IDLE].map(sale => { rerender({ sale }); return paying.current; });
+  expect(seen).toEqual([true, true, false]);
+});
+
+test('U-2: a till that goes during a payment leaves none in flight', () => {
+  const paying = elsewhere();
+  const { unmount } = till(TENDER);
+  expect(paying.current).toBe(true);
+  unmount();
+  expect(paying.current).toBe(false);
+});
+
+test.each([['older', 0], ['newer', 1]])('U-3: two tills pay, and the %s one that goes first does not clear the payment of the other', (_name, first) => {
+  const paying = elsewhere();
+  const tills = [till(TENDER), till(TENDER)];
+  tills[first].unmount();
+  expect(paying.current).toBe(true);
+  tills[1 - first].unmount();
+  expect(paying.current).toBe(false);
+});

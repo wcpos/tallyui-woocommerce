@@ -666,11 +666,12 @@ test('without onSwitchCashier the header keeps the cashier name and Sign out but
 // a quiet + row under the caption, the WordPress Admin link with its glyph, Sign out and Close in the footer.
 function openSheet(extra: Partial<Parameters<typeof CashierSheet>[0]> = {}, status: OnlineStatus = 'online-website-available') {
   const handlers = { onAddAnother: vi.fn(), onSignOut: vi.fn() };
-  render(<OnlineStatusContext.Provider value={{ status }}>
-    <CashierSheet name="Bob Ross" cashiers={[]} onSwitch={() => {}} {...handlers} {...extra} /><PortalHost />
-  </OnlineStatusContext.Provider>);
+  const sheet = (props: typeof extra) => <OnlineStatusContext.Provider value={{ status }}>
+    <CashierSheet name="Bob Ross" cashiers={[]} onSwitch={() => {}} {...handlers} {...props} /><PortalHost />
+  </OnlineStatusContext.Provider>;
+  const { rerender } = render(sheet(extra));
   fireEvent.click(screen.getByTestId('register-bar-avatar'));
-  return handlers;
+  return { ...handlers, change: (props: typeof extra) => rerender(sheet(props)) };
 }
 
 test.each(['user-sheet-close-x', 'user-sheet-close'])('%s closes the sheet', testID => {
@@ -937,9 +938,10 @@ test('while paying the cashier rows, Remove and Sign out are held and Another ac
   expect(screen.getByTestId('user-sheet')).not.toBeNull();
 });
 
-test('without paying there is no hold notice and every row works', () => {
+test('C-4 (guard): without paying, counting or reading there is no hold notice and every row works', () => {
   const { onSignOut } = openSheet({ cashiers: [{ uuid: 'b', name: 'Sam' }], onRemove: vi.fn() });
   expect(screen.queryByTestId('user-sheet-hold')).toBeNull();
+  expect(screen.queryByTestId('user-sheet-count-hold')).toBeNull();
   expect(isDisabled('user-sheet-user-b')).toBe(false);
   expect(isDisabled('user-sheet-remove-b')).toBe(false);
   expect(isDisabled('user-sheet-sign-out')).toBe(false);
@@ -949,6 +951,82 @@ test('without paying there is no hold notice and every row works', () => {
   fireEvent.click(screen.getByTestId('switch-confirm-cancel'));
   fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
   expect(onSignOut).toHaveBeenCalledTimes(1);
+});
+
+// v2 user-sheet.tsx:367,905-922: no hand-over while the drawer is counted.
+test('C-1: during a count the cashier rows are held, the band says why, and the rest works', () => {
+  const { onSignOut, onAddAnother } = openSheet({ counting: true, cashiers: [{ uuid: 'b', name: 'Sam' }], onRemove: vi.fn() });
+  expect(within(screen.getByTestId('user-sheet-switch-band')).getByTestId('user-sheet-count-hold').textContent).toBe('Finish the count first');
+  expect(classesOf('user-sheet-count-hold')).toEqual(expect.arrayContaining(['text-sm', 'text-muted-foreground']));
+  expect(isDisabled('user-sheet-user-b')).toBe(true);
+  fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+  expect(screen.queryByTestId('switch-confirm')).toBeNull();
+  fireEvent.click(screen.getByTestId('user-sheet-remove-b'));
+  expect(screen.getByText('Remove Sam')).not.toBeNull();
+  fireEvent.click(screen.getByTestId('user-sheet-remove-cancel'));
+  fireEvent.click(screen.getByTestId('user-sheet-another-account'));
+  expect(onAddAnother).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTestId('register-bar-avatar'));
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+});
+
+test('C-2 (guard against both lines at once): a payment during a count gives only its own reason', () => {
+  openSheet({ counting: true, paying: true });
+  expect(screen.getByTestId('user-sheet-hold')).not.toBeNull();
+  expect(screen.queryByTestId('user-sheet-count-hold')).toBeNull();
+});
+
+// The read of the register's session has no deadline, so Sign out asks instead of waiting for it.
+const MAY_BE_OPEN = 'The register may still be open. Sign out anyway?';
+const question = () => within(screen.getByTestId('sign-out-confirm'));
+test("C-3: while the register's session is read Sign out asks, without Close register, and can sign out", () => {
+  const { onSignOut } = openSheet({ reading: true });
+  expect(isDisabled('user-sheet-sign-out')).toBe(false);
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  expect(question().getByText(MAY_BE_OPEN)).not.toBeNull();
+  expect(question().queryByTestId('sign-out-confirm-close-register')).toBeNull();
+  expect(onSignOut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('sign-out-confirm-anyway'));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+});
+
+test('C-5: Cancel while the register is read signs nobody out and keeps the sheet, whose cashier rows work', () => {
+  const { onSignOut } = openSheet({ reading: true, cashiers: [{ uuid: 'b', name: 'Sam' }] });
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  fireEvent.click(screen.getByTestId('sign-out-confirm-cancel'));
+  expect(onSignOut).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('sign-out-confirm')).toBeNull();
+  expect(screen.getByTestId('user-sheet')).not.toBeNull();
+  expect(screen.queryByTestId('user-sheet-count-hold')).toBeNull();
+  fireEvent.click(screen.getByTestId('user-sheet-user-b'));
+  expect(screen.getByTestId('switch-confirm')).not.toBeNull();
+});
+
+test('C-6: the question stays when the read ends with an open register, and then offers Close register', () => {
+  const openRegister = { title: 'Main is still open at $12.00. Close it first?', onClose: vi.fn(async () => true) };
+  const { change } = openSheet({ reading: true });
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  change({ reading: false, openRegister });
+  expect(question().getByText(openRegister.title)).not.toBeNull();
+  expect(question().queryByText(MAY_BE_OPEN)).toBeNull();
+  fireEvent.click(question().getByTestId('sign-out-confirm-close-register'));
+  expect(openRegister.onClose).toHaveBeenCalledTimes(1);
+});
+
+test('C-6: the question stays when the read ends without an open register, and Sign out anyway signs out', () => {
+  const { change, onSignOut } = openSheet({ reading: true });
+  fireEvent.click(screen.getByTestId('user-sheet-sign-out'));
+  change({ reading: false });
+  expect(question().getByText(MAY_BE_OPEN)).not.toBeNull();
+  expect(onSignOut).not.toHaveBeenCalled();
+  fireEvent.click(question().getByTestId('sign-out-confirm-anyway'));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+});
+
+test('C-7 (guard): a payment holds Sign out while the register is read too', () => {
+  openSheet({ reading: true, paying: true });
+  expect(isDisabled('user-sheet-sign-out')).toBe(true);
 });
 
 test('the Store row shows Store and the store name, and is absent without one', () => {
