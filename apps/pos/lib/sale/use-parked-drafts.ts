@@ -7,13 +7,17 @@ import { parkCart, type ParkedCart } from './parked-carts';
 
 type DraftRow = { id: string; data: string; parkedAt?: string };
 /** What the library keeps beside the order in a draft's `data`. */
-export type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
+export type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; open?: { at?: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
 type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string; orders?: RxCollection<PosOrder> | null };
 /** The order collection and the sales asked about: their ids, sorted, as JSON. */
 export type OrdersAsked = { orders: RxCollection<PosOrder> | null | undefined; sales: string };
 export type OrdersRead = OrdersAsked & { found: PosOrder[] };
 
-export type ListedSale = ParkedCart & { paidMinor?: number; balanceDueMinor?: number };
+export type ListedSale = ParkedCart & {
+  paidMinor?: number; balanceDueMinor?: number;
+  /** Nobody parked this sale. It was still open when its till went away. */
+  leftOpen?: true;
+};
 /** `live` is the draft of a sale that was left open, not parked. */
 type Row = { sale: ListedSale; live?: DraftData };
 
@@ -70,7 +74,8 @@ function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId
       if (registerId === undefined || !showsLiveDraft(order, registerId)) return [];
       parkedAt = live.at;
     } else if (!listed) return [];
-    const sale = { ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor };
+    const sale: ListedSale = { ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor,
+      ...(live || order.open || order.unfinished ? { leftOpen: true } : {}) };
     return [{ sale, live: live && order }];
   } catch { return []; }
 }
