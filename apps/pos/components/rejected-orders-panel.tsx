@@ -1,9 +1,9 @@
 import { useRef, useState, type JSX } from 'react';
 import { View } from 'react-native';
 import type { RxCollection } from 'rxdb';
-import { Button, Text } from '@tallyui/components';
+import { Button, orderReference, Text } from '@tallyui/components';
 import { isRequeueableOrder, type PosOrder } from '@tallyui/pos';
-import { useFormatStoreMoney } from '../lib/money/store-money';
+import { plainMoney, useFormatStoreMoney } from '../lib/money/store-money';
 import { refusedReason, useRefusedOrdersRead } from '../lib/orders/use-refused-orders';
 import { toast } from '../lib/toast/toast';
 import { queuedAgo } from './queued-emails-panel';
@@ -50,7 +50,10 @@ export function RejectedOrdersPanel({ orders, onRequeue, storageRefuses, now = (
         <Text>Your server refused these and nothing will retry them on its own. Send again rebuilds each one from what is on this device.</Text>
       </View>
       {rows.map(order => {
-        const label = order.serverRefs?.orderId ? `Orders · #${order.serverRefs.orderId}` : `Orders · ${order.id.slice(0, 8)}`;
+        const { orderId, displayId } = order.serverRefs ?? {};
+        const storeId = orderId && !displayId ? ` · #${orderId}` : '';
+        const total = { amount: order.totalMinor, currency: order.currency };
+        const label = `Orders · ${orderReference(order)}${storeId} · ${fmt(total) ?? plainMoney(total)}`;
         const reason = refusedReason(order, fmt);
         return (
           <View key={order.id} testID={`db-rejected-row-${order.id}`} className="gap-1">
