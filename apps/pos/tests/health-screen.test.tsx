@@ -340,6 +340,16 @@ test('P-4: the permissions panel comes last, and only with permissions', () => {
   expect(screen.queryByTestId('health-permissions')).toBeNull();
 });
 
+test('Reopen on a coupon refusal reaches the page’s own onReopen', async () => {
+  mocks.outbox = { enabled: true, orders, state: { pending: 0, sending: false }, requeue: vi.fn(async () => 1) };
+  await insertOrder('c1', { syncStatus: 'rejected', error: { code: 'coupon_invalid', message: 'Expired' } });
+  const onReopen = vi.fn(async () => ({ reopened: true as const }));
+  render(<HealthScreen receiptEmails={receiptEmails} collections={collections} onReopen={onReopen} />);
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
+  expect(onReopen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c1' }), undefined);
+  await waitFor(() => expect(screen.getByTestId('db-rejected-reopen-c1').getAttribute('aria-disabled')).not.toBe('true'));
+});
+
 test('#1076 E-4: the database page draws without the waiting emails and the parked sales', async () => {
   await products.insert({ id: 'a' });
   render(<HealthScreen receiptEmails={undefined} collections={[...collections, { key: 'parked', label: 'Parked sales', collection: undefined }]} />);
