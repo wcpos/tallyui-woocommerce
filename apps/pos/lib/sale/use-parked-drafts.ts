@@ -17,6 +17,8 @@ export type ListedSale = ParkedCart & {
   paidMinor?: number; balanceDueMinor?: number;
   /** Nobody parked this sale. It was still open when its till went away. */
   leftOpen?: true;
+  /** Part of its stored data cannot be read: it is listed, but cannot be opened. */
+  damaged?: true;
 };
 /** `live` is the draft of a sale that was left open, not parked. */
 type Row = { sale: ListedSale; live?: DraftData };
@@ -65,6 +67,21 @@ export function provesFinished(draft: DraftData, saleId: string, answer: OrdersR
   } catch { return false; }
 }
 
+/** A sale that cannot be read whole may hold money: it is listed with what can be read, each part only in the type the list draws. */
+function damagedSale(order: DraftData, id: string, parkedAt: string | undefined): ListedSale {
+  const { totalMinor, currency, createdAt, paidMinor, balanceDueMinor }: Partial<Record<keyof DraftData, unknown>> = order;
+  const customer = order.customer as { id?: unknown; name?: unknown } | null | undefined;
+  const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+  const isWhole = (value: unknown): value is number => Number.isInteger(value);
+  return {
+    id, parkedAt: [parkedAt, order.unfinished?.at, createdAt].find(isText) ?? '',
+    lines: [], orderDiscounts: [], itemCount: 0, totalMinor: isWhole(totalMinor) ? totalMinor : 0, damaged: true,
+    ...(isText(currency) ? { currency } : {}),
+    ...(typeof customer?.id === 'string' && typeof customer.name === 'string' ? { customer: { id: customer.id, name: customer.name } } : {}),
+    ...(isWhole(paidMinor) ? { paidMinor } : {}), ...(isWhole(balanceDueMinor) ? { balanceDueMinor } : {}),
+  };
+}
+
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): Row[] {
   try {
     const order: DraftData = JSON.parse(data);
@@ -74,8 +91,14 @@ function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId
       if (registerId === undefined || !showsLiveDraft(order, registerId)) return [];
       parkedAt = live.at;
     } else if (!listed) return [];
-    const sale: ListedSale = { ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor,
-      ...(live || order.open || order.unfinished ? { leftOpen: true } : {}) };
+    let sale: ListedSale;
+    try {
+      sale = { ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor };
+    } catch {
+      if (typeof order !== 'object' || Array.isArray(order)) return [];
+      sale = damagedSale(order, id, parkedAt);
+    }
+    if (live || order.open || order.unfinished) sale.leftOpen = true;
     return [{ sale, live: live && order }];
   } catch { return []; }
 }

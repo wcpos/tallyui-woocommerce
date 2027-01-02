@@ -1446,3 +1446,24 @@ test('#1076 P-11: with neither a stored list nor its absence said, parking keeps
   expect(await press(() => result.current.resume(result.current.parked[0].id))()).toBeNull();
   expect(lines()).toEqual([['80', 1]]);
 });
+
+const DAMAGED = "This sale can't be opened: part of it can't be read. It stays in the list, and nothing was changed.";
+
+test('#1112 a sale that cannot be read is not opened, and the open sale stays', async () => {
+  const row = draftOf('draft', { ...HELD, lineItems: undefined });
+  const { result, drafts, lines, addColdBrew, draftIds, resumingRenders } = await setupDrafts([row]);
+  addColdBrew();
+  const { id } = result.current.sale.order;
+  expect(await press(() => result.current.resume('draft'))()).toBe(DAMAGED);
+  expect([result.current.sale.order.id, lines()]).toEqual([id, [['84', 1]]]);
+  expect([await stored(), await draftIds()]).toEqual([[], ['draft']]);
+  expect((await drafts.findOne('draft').exec()).data).toBe(row.data);
+  expect(result.current.parked.map(cart => cart.id)).toEqual(['draft']);
+  expect(resumingRenders).not.toContain(true);
+});
+
+test('#1112 the same with an empty cart', async () => {
+  const { result, lines, draftIds } = await setupDrafts([draftOf('draft', { ...HELD, lineItems: undefined })]);
+  expect(await press(() => result.current.resume('draft'))()).toBe(DAMAGED);
+  expect([lines(), await draftIds(), result.current.parked.map(cart => cart.id)]).toEqual([[], ['draft'], ['draft']]);
+});

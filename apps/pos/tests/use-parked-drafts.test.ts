@@ -502,3 +502,62 @@ test('#1085 H a damaged stored order and a damaged draft break nothing, and the 
   await asked();
   expect(ids()).toEqual(['noted', 'other', 'parked']);
 });
+
+const [espresso] = JSON.parse(draft('sale').data).lineItems;
+const { discounts: _discounts, ...noDiscounts } = espresso;
+/** The list as it stands once it has `count` rows. */
+async function listedRows(rows: { id: string; data: string }[], count = 1) {
+  await drafts.bulkInsert(rows);
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(result.current).toHaveLength(count));
+  return result.current;
+}
+
+test.each<[string, object]>([
+  ['missing lines', { lineItems: undefined }],
+  ['lines that are no list', { lineItems: 'x' }],
+  ['an empty line', { lineItems: [null] }],
+  ['a line without discounts', { lineItems: [noDiscounts] }],
+  ['missing discounts', { discounts: undefined }],
+  ['an empty fee', { fees: [null] }],
+])('#1112 a parked sale is listed though %s cannot be read', async (_why, damage) => {
+  expect(await listedRows([draft('sale', damage)])).toMatchObject([
+    { id: 'sale', parkedAt: at, totalMinor: 600, currency: 'USD', itemCount: 0, lines: [], damaged: true }]);
+});
+
+test('#1112 a sale left open with a payment is listed with its time and the amount taken', async () => {
+  expect(await listedRows([draft('sale', { ...held, paidMinor: 400, balanceDueMinor: 200, lineItems: undefined }, '')])).toMatchObject([
+    { id: 'sale', parkedAt: live.at, paidMinor: 400, balanceDueMinor: 200, leftOpen: true, damaged: true }]);
+});
+
+test('#1112 only readable parts reach the list', async () => {
+  const [row] = await listedRows([draft('sale', { totalMinor: '600', currency: 7, customer: { id: 5, name: null }, paidMinor: 'x',
+    balanceDueMinor: null, lineItems: undefined, createdAt: 3 }, '')]);
+  expect(row).toEqual({ id: 'sale', parkedAt: '', lines: [], orderDiscounts: [], itemCount: 0, totalMinor: 0, damaged: true });
+});
+
+test("#1112 a readable customer's name is kept", async () => {
+  const [row] = await listedRows([draft('sale', { customer: { id: '4', name: 'Vera Vat', email: 7 }, lineItems: undefined })]);
+  expect(row.customer).toEqual({ id: '4', name: 'Vera Vat' });
+});
+
+test('#1112 a discarded sale with unreadable lines stays out', async () => {
+  const rows = await listedRows([draft('approved', { discarded: { at, sessionId: 's', approvedBy: '2' }, lineItems: undefined }),
+    draft('discarded', { discarded: { at }, lineItems: undefined }), draft('readable')]);
+  expect(rows.map(row => row.id)).toEqual(['readable']);
+});
+
+test('#1112 a list, a number and a text in the place of a sale stay out', async () => {
+  const rows = await listedRows([...['[]', '3', '"x"'].map((data, index) => ({ id: `odd${index}`, data, parkedAt: at })), draft('readable')]);
+  expect(rows.map(row => row.id)).toEqual(['readable']);
+});
+
+test('#1112 a readable sale is not marked', async () => {
+  const [row] = await listedRows([draft('sale')]);
+  expect('damaged' in row).toBe(false);
+});
+
+test('#1112 a damaged sale counts', async () => {
+  await listedRows([draft('readable'), draft('damaged', { lineItems: undefined })], 2);
+  await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(2));
+});

@@ -4,6 +4,7 @@ import { filter, firstValueFrom, map, merge, timer } from 'rxjs';
 import { countsTowardPaid, isInMotion, legStatus, type ParkedOrderSummary, type useSale } from '@tallyui/pos';
 import { parkCart, type ParkedCart } from './parked-carts';
 import type { ParkedCartStore } from './use-parked-carts';
+import type { ListedSale } from './use-parked-drafts';
 import { clearedWithoutProducts, heldWithoutProducts, moreThanAddress, typedAddress, typedOnSale } from './typed-address';
 import type { CartRestore } from './use-cart-restore';
 
@@ -17,6 +18,7 @@ const MISSING_CLOSED = "Parked sales could not be opened, so this sale can't be 
   + 'Open the register and finish it before this page is closed or reloaded.';
 // Without the stored list an undone void is kept in memory only.
 const UNTIL_RELOAD = 'It stays in the list until this page is closed or reloaded.';
+const DAMAGED = "This sale can't be opened: part of it can't be read. It stays in the list, and nothing was changed.";
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
@@ -76,7 +78,7 @@ export interface ParkAndResumeContext {
   store: ParkedCartStore;
   cartRestore: CartRestore;
   /** The library's drafts of this till's order store, and the parked ones among them; undefined without an order store. */
-  drafts?: { collection: RxCollection | undefined; parked: ParkedCart[] };
+  drafts?: { collection: RxCollection | undefined; parked: ListedSale[] };
   /** Where a held cart's id is kept across a redirect; undefined turns holding-for-later off. */
   heldCartKey: string | undefined;
   /** `opening`: the order store is not handed over yet; `stuck`: it is open, but the check of its drafts has not ended in time;
@@ -229,6 +231,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   async function resume(id: string) {
     const draft = drafts.find(cart => cart.id === id);
+    // Before the open sale is parked for it: the library would throw only after that.
+    if (draft?.damaged) return DAMAGED;
     if (draft) return resumeDraft(draft);
     if (paying.current) return PAYING;
     // Only an undone void is in the list then, and a reload would lose it: resumeCart has the words for that.
