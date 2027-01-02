@@ -1,7 +1,7 @@
 // Real RxDB migrations: the point of every test is which rows are stored afterwards.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { addRxPlugin, createRxDatabase, type RxDatabase, type RxStorageInstance } from 'rxdb';
-import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
+import { addRxPlugin, createRxDatabase, getSingleDocument, type RxDatabase, type RxStorageInstance } from 'rxdb';
+import { RxDBMigrationSchemaPlugin, type RxMigrationStatusDocument } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { openList } from '../lib/catalogue/open-list';
@@ -144,6 +144,18 @@ test("O-6: an earlier session's stored ERROR does not fail the first try", async
   const add = vi.spyOn(db, 'addCollections');
   expect(await read(await open())).toEqual(upgraded(rows));
   expect(add).toHaveBeenCalledTimes(1);
+});
+
+test("O-6: an upgrade that worked keeps nothing of an earlier session's error", async () => {
+  await stored(rowsOf(5));
+  await expect(db.addCollections({ list: { schema: schema(1), migrationStrategies: { 1: () => { throw new Error('Bad row'); } } } }))
+    .rejects.toMatchObject({ code: 'DM4' });
+  await db.close();
+  await reopen();
+  const status = async (id: string) => (await getSingleDocument<RxMigrationStatusDocument>(db.internalStore, id))!.data;
+  const { statusDocId } = (await open()).collection!.getMigrationState();
+  expect(await status(statusDocId)).toMatchObject({ status: 'DONE' });
+  expect(await status(statusDocId)).not.toHaveProperty('error');
 });
 
 test('O-7: a database that closes during the try rejects, and the rows are there at the next open', async () => {

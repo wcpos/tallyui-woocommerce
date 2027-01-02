@@ -3,9 +3,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { createRxDatabase, type RxCollection } from 'rxdb';
+import { addRxPlugin, createRxDatabase, type RxCollection } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { catalogueEntries, createOrderBuilder, orderDraftSchema, TaxProvider, useSale } from '@tallyui/pos';
+import { attachLogStore, logRecordMigrationStrategies, logRecordSchema, TALLYUI_LOGGERS, type LogCollection } from '../lib/logs/log-store';
 import { parkCart, restoreCart } from '../lib/sale/parked-carts';
 import { useCartRestore, type CartRestore, type RestoreResult } from '../lib/sale/use-cart-restore';
 import products from './fixtures/products.json';
@@ -154,6 +157,29 @@ test('a coupon whose check throws is reported and the next one is still tried', 
   expect(JSON.stringify(done)).not.toContain('requestRemote');
   expect(applyCoupon.mock.calls).toEqual([['ten'], ['five']]);
   expect(result.current.sale.order.lineItems.map(line => line.productId)).toEqual(['80', '84']);
+});
+
+test('a coupon whose check throws leaves a row in the till log', async () => {
+  addRxPlugin(RxDBMigrationSchemaPlugin);
+  const logsDb = await createRxDatabase({ name: `restore_logs_${crypto.randomUUID()}`, multiInstance: false,
+    storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }) });
+  const { logs } = await logsDb.addCollections<{ logs: LogCollection }>({
+    logs: { schema: logRecordSchema, migrationStrategies: logRecordMigrationStrategies } });
+  const store = attachLogStore(logs, { loggers: TALLYUI_LOGGERS });
+  try {
+    const { result } = setup(products, { applyCoupon: async () => { throw new Error('the coupons are closed'); } });
+    let pending!: Promise<RestoreResult>;
+    act(() => { pending = result.current.restore({ ...parkCart(orderFixture()), coupons: ['ten'] }, linesBack); });
+    await act(async () => { await pending; });
+    await store.flush();
+    const rows = (await logs.find().exec()).map(row => row.toJSON());
+    expect(rows.filter(row => row.scope === 'cart')).toMatchObject([
+      { level: 'warn', message: 'Coupon could not be applied', code: 'ten', detail: expect.stringContaining('the coupons are closed') },
+    ]);
+  } finally {
+    await store.detach();
+    await logsDb.close();
+  }
 });
 
 test('another sale started while the lines come back ends the restore and stays', async () => {

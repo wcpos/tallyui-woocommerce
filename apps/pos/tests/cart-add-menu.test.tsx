@@ -170,6 +170,18 @@ test.each([
   }
 }, 20_000);
 
+test('the sheet lies against the right edge when the products are on the right', async () => {
+  await renderTill();
+  fireEvent.click(screen.getByTestId('cart-settings-button'));
+  fireEvent.click(screen.getByTestId('cart-setting-panel-position-left'));
+  fireEvent.click(screen.getByTestId('cart-settings-x'));
+  openAddMenuItem('fee');
+  const classes = classesOf('add-fee-dialog');
+  expect(classes).toEqual(expect.arrayContaining(['right-0', 'border-l']));
+  expect(classes).not.toContain('left-0');
+  expect(classes).not.toContain('border-r');
+}, 20_000);
+
 test('P-2: Add Discount starts at Amount and Percent takes a percentage instead', async () => {
   await renderTill();
   await addEspresso();

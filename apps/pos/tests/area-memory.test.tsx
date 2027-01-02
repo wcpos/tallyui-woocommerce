@@ -11,6 +11,7 @@ import { CustomersScreen } from '../components/customers-screen';
 import { ProductsScreen } from '../components/products-screen';
 import { AreaMemoryProvider } from '../lib/area-memory';
 import type { Session } from '../lib/auth/session';
+import { CATALOGUE_VIEW_KEY } from '../lib/catalogue/catalogue-view-state';
 import type { CustomerSource } from '../lib/customers/customer-source';
 import fixtures from './fixtures/products.json';
 import variations from './fixtures/variations.json';
@@ -115,6 +116,18 @@ test('M-3 Products: an open product is open again; once the search was cleared i
   back(productsScreen([shirt]));
   expect(crumb()).toBeUndefined();
   expect(ids('product')).toEqual([String(shirt.id)]);
+});
+
+test('M-3 Products: a product opened in the list still shows its variations', () => {
+  localStorage.setItem(CATALOGUE_VIEW_KEY, JSON.stringify({ variationsStyle: 'inline' }));
+  const { back } = app(productsScreen([shirt]));
+  const shown = () => screen.queryAllByTestId(/^products-variation-row-/).map(row => row.getAttribute('data-testid'));
+  expect(shown()).toEqual([]);
+  click(`product-variations-${shirt.id}`);
+  const opened = shown();
+  expect(opened).toHaveLength(shirt.variation_docs.length);
+  back(productsScreen([shirt]));
+  expect(shown()).toEqual(opened);
 });
 
 test('M-4 Coupons: the search and a filter are still on', async () => {

@@ -318,6 +318,16 @@ test('a correction replaces the failed copy even when the plain row was sent', a
   expect(copy.getLatest()).toMatchObject({ email: 'right@example.invalid', status: 'queued', attempts: 0 });
 });
 
+test('a correction to an address that already waits leaves the failed copy and sends one email', async () => {
+  await queueReceiptEmail(collection, 'sale', email);
+  const copy = await queueReceiptEmail(collection, 'sale', second);
+  await copy.incrementalPatch({ status: 'failed', attempts: 1, error: 'Invalid address' });
+  await queueReceiptEmail(collection, 'sale', email, undefined, { replaces: copy.id });
+  expect(await collection.find().exec()).toMatchObject([
+    { id: 'sale', email, status: 'queued' }, { id: copy.id, email: second, status: 'failed' },
+  ]);
+});
+
 test('a correction for order 90 cannot replace a failed row of order 901', async () => {
   const longer = await queueReceiptEmail(collection, '901', email);
   const before = (await longer.incrementalPatch({ status: 'failed', error: 'Invalid address' })).toJSON();
