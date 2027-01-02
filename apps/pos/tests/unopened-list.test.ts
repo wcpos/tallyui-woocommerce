@@ -174,7 +174,7 @@ test('U-7: when one version cannot be removed the call fails, and what is left c
   });
   await expect(emptyUnopened(db, 'list', shown)).rejects.toThrow('Drop failed');
   spy.mockRestore();
-  expect(await readUnopened(db, 'list')).toEqual(rows);
+  expect(await readUnopened(db, 'list')).toEqual(shown);
 });
 
 test('U-8: a long list is read whole', async () => {
@@ -202,4 +202,20 @@ test.each([0, 1])('U-10: when the copies of version %i cannot be removed the cal
   await expect(emptyUnopened(db, 'list', rows.map(row => ({ ...row })))).rejects.toThrow('Drop failed');
   spy.mockRestore();
   expect(await readUnopened(db, 'list')).toEqual(rows);
+});
+
+test('U-11: when the newest version cannot be removed once the call fails, its rows are kept, and a second call empties the list', async () => {
+  await unopened(rowsOf(2));
+  const copied = { id: 'row-9', name: 'Copied' };
+  await put(1, copied);
+  const shown = await readUnopened(db, 'list');
+  const spy = onOpened((instance, version) => {
+    if (version === 1) instance.remove = async () => { throw new Error('Drop failed'); };
+  });
+  await expect(emptyUnopened(db, 'list', shown)).rejects.toThrow('Drop failed');
+  spy.mockRestore();
+  const left = await readUnopened(db, 'list');
+  expect(left).toEqual([copied]);
+  expect(await emptyUnopened(db, 'list', left)).toBe(true);
+  expect(await laterOpen()).toEqual([]);
 });
