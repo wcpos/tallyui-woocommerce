@@ -120,3 +120,16 @@ test('HR-2: a sale that did not reopen keeps the cashier on the page, without a 
   expect(getToasts()).toEqual([]);
   expect(mocks.router.dismissTo).not.toHaveBeenCalled();
 });
+
+test('HR-3: a cashier who left the page before the answer gets the toast and stays where they are', async () => {
+  let end!: (answer: { reopened: true }) => void;
+  mocks.reopen.mockReturnValueOnce(new Promise(resolve => { end = resolve; }));
+  const { unmount } = render(<HealthDatabase />);
+  const running = mocks.props!.onReopen!({ id: 'r1' } as PosOrder);
+  unmount();
+  end({ reopened: true });
+  expect(await running).toEqual({ reopened: true });
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Sale reopened.' }]);
+  expect(mocks.router.dismissTo).not.toHaveBeenCalled();
+  act(() => dismissToast());
+});

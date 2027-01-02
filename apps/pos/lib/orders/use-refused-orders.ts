@@ -1,21 +1,45 @@
 import { useEffect, useState } from 'react';
 import type { RxCollection } from 'rxdb';
-import { isReopened, watchFresh, type PosOrder } from '@tallyui/pos';
+import { catchError, combineLatest, map, of, switchMap, type Observable } from 'rxjs';
+import { isReopened, REOPENABLE_CODES, watchFresh, type PosOrder } from '@tallyui/pos';
 import { plainMoney, type FormatStoreMoney } from '../money/store-money';
 
 export type RefusedOrdersRead = { rows: PosOrder[]; readError: boolean };
 
+/** The refused sales to list: a reopened one only when neither its draft nor an order that replaced it is on this device. */
+function withLostSales(orders: RxCollection<PosOrder>, refused: PosOrder[]): Observable<PosOrder[]> {
+  const drafts: RxCollection<{ id: string }> | undefined = orders.database?.collections?.drafts;
+  const reopened = refused.filter(order => isReopened(order) && order.storeOrderId === undefined && REOPENABLE_CODES.includes(order.error?.code ?? ''));
+  const oldest = reopened.at(-1)?.createdAt;
+  const list = (lost: string[]) => refused.filter(order => !isReopened(order) || lost.includes(order.id));
+  if (!drafts || oldest === undefined) return of(list([]));
+  const ids = reopened.map(order => order.id);
+  return combineLatest([
+    watchFresh(drafts, { selector: { id: { $in: ids } } }),
+    // `saleId` has no index, `createdAt` has: a sale is finished later than it was refused.
+    watchFresh(orders, { selector: { createdAt: { $gte: oldest }, saleId: { $in: ids } } }),
+  ]).pipe(
+    map(([held, later]) => ids.filter(id => !held.some(draft => draft.id === id) && !later.some(order => order.saleId === id && order.id !== id))),
+    // A list that could not be checked must not hide taken money; the library refuses a wrong press by itself.
+    catchError(() => of(ids)),
+    map(list),
+  );
+}
+
 /**
  * The sales the store refused, newest first, or the fact that they could not be read (v2 use-rejected-mutations.ts:109-129:
  * "cannot read" must never look like "none refused"). A failed read carries no rows; the next good emission clears it.
- * A reopened refusal lives on as a parked sale and is left out (ADR-077 d4b).
+ * A reopened refusal is left out while its sale is held as a draft or replaced by another order (ADR-077 d4b). It comes back
+ * when neither is there: the library removes the draft of a resumed sale whose payments are all reopened, so a reload loses it.
  */
 export function useRefusedOrdersRead(orders: RxCollection<PosOrder> | null): RefusedOrdersRead {
   const [read, setRead] = useState<RefusedOrdersRead>({ rows: [], readError: false });
   useEffect(() => {
     if (!orders) { setRead({ rows: [], readError: false }); return; }
-    const subscription = watchFresh(orders, { selector: { syncStatus: 'rejected' }, sort: [{ createdAt: 'desc' }] }).subscribe({
-      next: next => setRead({ rows: next.filter(order => !isReopened(order)), readError: false }),
+    const subscription = watchFresh(orders, { selector: { syncStatus: 'rejected' }, sort: [{ createdAt: 'desc' }] }).pipe(
+      switchMap(refused => withLostSales(orders, refused)),
+    ).subscribe({
+      next: rows => setRead({ rows, readError: false }),
       error: () => setRead({ rows: [], readError: true }),
     });
     return () => subscription.unsubscribe();

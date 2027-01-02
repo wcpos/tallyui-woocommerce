@@ -1,4 +1,5 @@
 import { Redirect, useRouter } from 'expo-router';
+import { useEffect, useRef } from 'react';
 import { CatalogueUnavailable } from '../../components/catalogue-unavailable';
 import { HealthScreen } from '../../components/health-screen';
 import { useSession } from '../../lib/auth/session-context';
@@ -14,6 +15,8 @@ export default function HealthDatabase() {
   const storage = useStorageStop(catalogue?.db);
   const reopen = useReopenRefused();
   const router = useRouter();
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   if (!catalogue) return (
@@ -32,7 +35,8 @@ export default function HealthDatabase() {
       const answer = await reopen(order, withoutCoupon);
       if (answer.reopened) {
         toast({ type: 'success', title: 'Sale reopened.', description: 'It is with the open orders.' });
-        router.dismissTo('/catalogue');
+        // A cashier who left this page while the sale was reopened is not pulled away.
+        if (mounted.current) router.dismissTo('/catalogue');
       }
       return answer;
     })}
