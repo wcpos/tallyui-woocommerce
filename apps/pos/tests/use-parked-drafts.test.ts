@@ -5,7 +5,8 @@ import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } fro
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { Observable } from 'rxjs';
-import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, TaxProvider, useSale, type PosOrder } from '@tallyui/pos';
+import { addPosOrderCollection, addRegisterSessionCollection, createOrderBuilder, orderDraftSchema, reopenRefusedOrder, TaxProvider, useSale, type PosOrder } from '@tallyui/pos';
+import { useRefusedOrders } from '../lib/orders/use-refused-orders';
 import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
 import { provesFinished, useParkedDrafts, type DraftData, type OrdersRead } from '../lib/sale/use-parked-drafts';
 import { memoryStorage } from './memory-storage';
@@ -327,6 +328,11 @@ test.each<[string, Case]>([
   ['an exempt sale without its inner copy', { more: { taxExempt: true } }],
   ['an inner copy of null', { more: { exemptedFrom: null } }],
   ['an inner copy on a sale not marked exempt, its money not held', { more: { exemptedFrom: { payments: [two] } } }],
+  // Guards: the rule was right about these four before they were written down.
+  ['no payment at all and no order', { payments: [], found: [] }],
+  ['only a voided payment and no order', { payments: [{ ...paid, status: 'voided' }], found: [] }],
+  ["the draft's payments stored as one voided payment, not a list", { payments: { ...paid, status: 'voided' } }],
+  ['an exempt sale, its inner payments stored as one voided payment, not a list', { more: exempt({ ...two, status: 'voided' }) }],
 ])('#1085 P doubt: %s', (_row, data) => { expect(proves(data)).toBe(false); });
 
 /** The real order collection with these orders, and the reads of its storage. */
@@ -351,9 +357,9 @@ const add = (...rows: ReturnType<typeof draft>[]) => act(async () => { await dra
 const sale = draft('sale', held, at, 500);
 const other = draft('other', held, at, 500);
 
-/** The list after a good answer that hides its one sale. */
-async function hidden() {
-  const store = await orderStore(finishing(paid));
+/** The list after a good answer that hides its one sale; `more` are orders of sales that are not listed. */
+async function hidden(...more: PosOrder[]) {
+  const store = await orderStore(finishing(paid), ...more);
   await add(sale);
   saveOpenCartCount(db.name, 3);
   const shown = list(store.orders);
@@ -447,6 +453,15 @@ test('#1085 H its stored order is removed while the next read hangs: listed agai
   expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([['sale'], 1]);
 });
 
+// A guard: the list was right about this before it was written down.
+test('#1085 H an order of another sale is removed while the next read hangs: the finished sale stays hidden', async () => {
+  const { orders, asked, hang, ids } = await hidden(order('x', 'elsewhere', [two]));
+  hang();
+  await act(async () => { await orders.bulkRemove(['x']); });
+  await asked(2);
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([[], undefined]);
+});
+
 test('#1085 H sessions off, on, off with the last read hanging: listed', async () => {
   const { orders, asked, hang, ids, rerender } = await hidden();
   hang();
@@ -501,4 +516,56 @@ test('#1085 H a damaged stored order and a damaged draft break nothing, and the 
   const { ids } = list(orders);
   await asked();
   expect(ids()).toEqual(['noted', 'other', 'parked']);
+});
+
+/** The order `o` of `sale` as the store refused it. The library reopens it as a draft under the order's own id, `o`. */
+const refused = { ...finishing(paid), syncStatus: 'rejected', error: { code: 'total_mismatch', message: 'x' } } as PosOrder;
+/** That draft once it holds money of its own: only then does the library give it its `live` mark. */
+const corrected = (more: object) => draft('o', { live, payments: [{ ...paid, reopened: true }], ...more }, at, 500);
+const withTwo = { payments: [{ ...paid, reopened: true }, two] };
+
+test('#1113 R-1 a refused sale reopened by the library is listed', async () => {
+  const line = { id: 'l', productId: '80', variantId: '80', name: 'Espresso', sku: '', quantity: 2, unitPriceMinor: 200, discountMinor: 0, netMinor: 400, taxLines: [] };
+  const { orders, reads, asked } = await orderStore({ ...refused, lines: [line], subtotalMinor: 400, totalMinor: 400 });
+  await reopenRefusedOrder('o', { orders, drafts, sessions: await addRegisterSessionCollection(db), taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
+  const reopened = JSON.parse((await drafts.findOne('o').exec()).data);
+  expect(reopened).toMatchObject({ id: 'o', totalMinor: 400, payments: [{ amountMinor: 400, takenAt: at, reopened: true }] });
+  expect(reopened.live).toBeUndefined();
+  await add(sale); // the orders are read only for a sale with a live mark
+  reads.mockClear(); // the library's own reads
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['o']);
+  expect((await orders.findOne('o').exec())!.toJSON()).toMatchObject({ saleId: 'sale', syncStatus: 'rejected' });
+});
+
+test.each<[string, object]>([
+  ['a payment', withTwo],
+  ['a pending payment', { payments: [{ ...paid, reopened: true }, { ...two, status: 'pending' }] }],
+  ['an entered payment', { enteredPayment: { ...note, paymentId: 'two' } }],
+])('#1113 R-2 a refused sale open again stays listed once it holds money of its own: %s', async (_row, more) => {
+  const { orders, asked } = await orderStore(refused);
+  await add(corrected(more));
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['o']);
+});
+
+test('#1113 R-3 the sale it was made from stays hidden beside it', async () => {
+  const { orders, asked } = await orderStore(refused);
+  await add(sale, corrected(withTwo));
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['o']);
+  // Only until the library marks the order `reopenedAt`, its last step: from then on the draft alone stands for it.
+  const { result } = renderHook(() => useRefusedOrders(orders));
+  await waitFor(() => expect(result.current.map(({ id }) => id)).toEqual(['o']));
+});
+
+test('#1113 R-4 it goes once the corrected sale is finished', async () => {
+  const { orders, asked } = await orderStore(refused, order('n', 'o', [paid, two]));
+  await add(corrected(withTwo));
+  const { ids } = list(orders);
+  await asked();
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([[], undefined]);
 });
