@@ -4,7 +4,7 @@ import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } fro
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
-import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, type Order, type PosOrder } from '@tallyui/pos';
+import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, saleLogger, type Order, type PosOrder } from '@tallyui/pos';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { leftOverKey, oneCopyAtStart, START_PASS_LIMIT_MS, startPass } from '../lib/sale/one-copy-at-start';
 import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
@@ -425,4 +425,81 @@ test('F-10 (guard) a copy whose removal is not confirmed is not touched, althoug
   await keep(copy('a'), copy('b'));
   await orders.insert(sold());
   await expectLeft([A]);
+});
+
+test('F-11 (guard) copies of two sales, both sold: both go', async () => {
+  await keep(copy('a'), copy('a', undefined, NOON, 'other'));
+  await orders.bulkInsert([sold(), sold({ id: 'finished-2', saleId: 'other' })]);
+  await expectLeft([]);
+});
+
+test('F-12 (guard) a copy of an unsold sale stands before the copy of a sold one: only the second goes', async () => {
+  await keep(copy('a'), copy('a', undefined, NOON, 'other'));
+  await orders.insert(sold({ id: 'finished-2', saleId: 'other' }));
+  await expectLeft([A]);
+});
+
+/** Starts the pass while a call is held, lets the limit pass, and then lets the call go on. */
+async function runOutOfTime(what: Parameters<typeof hold>[0], beforeLimit = () => {}) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { asked, open } = hold(what);
+  const ended = vi.fn();
+  void start().then(ended);
+  while (!asked.mock.calls.length) await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(START_PASS_LIMIT_MS - 1);
+  expect(ended).not.toHaveBeenCalled();
+  beforeLimit();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ended).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+  open();
+  await new Promise(resolve => { setTimeout(resolve, 50); });
+}
+
+test.each(['fails', 'hangs'])('F-13 (guard) the first removal of a sold sale %s: the second copy stays', async how => {
+  await keep(copy('a'), copy('b'));
+  await orders.insert(sold());
+  if (how === 'hangs') {
+    await runOutOfTime('removal');
+    expect(await ids()).toEqual([B]); // the removal that was under way still ends
+    return;
+  }
+  const [failure, log] = [new Error('disk'), vi.spyOn(saleLogger, 'warn')];
+  const asked = vi.spyOn(parked, 'findOne').mockImplementationOnce((() => ({ remove: () => Promise.reject(failure) })) as any);
+  await expectLeft([A, B]);
+  expect(warn.mock.calls).toEqual([[expect.any(String), failure]]);
+  expect(asked).toHaveBeenCalledOnce();
+  expect(log).not.toHaveBeenCalled();
+});
+
+test('F-14 the time runs out while a copy goes by its draft: the orders are not read, and the copy of a sold sale stays', async () => {
+  await keep(copy('a'), copy('a', undefined, NOON, 'other'));
+  await draft();
+  await orders.insert(sold({ saleId: 'other' }));
+  const read = vi.spyOn(orders.storageInstance, 'query');
+  await runOutOfTime('removal');
+  expect(await ids()).toEqual([OTHER]);
+  expect(read).not.toHaveBeenCalled();
+});
+
+test('F-15 the time runs out: the log says so once', async () => {
+  await keep(copy('a'));
+  await orders.insert(sold());
+  const log = vi.spyOn(saleLogger, 'warn');
+  await runOutOfTime(orders, () => expect(log).not.toHaveBeenCalled());
+  await start();
+  expect(log.mock.calls).toEqual([['The check for copies of paid sales ran out of time, so such a copy may still be parked', { limitMs: START_PASS_LIMIT_MS }]]);
+});
+
+test('F-16 (guard) a check that ends in time writes nothing to the log, also after the limit', async () => {
+  await keep(copy('a'));
+  await orders.insert(sold());
+  const log = vi.spyOn(saleLogger, 'warn');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const ended = vi.fn();
+  void start().then(ended);
+  while (!ended.mock.calls.length) await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(START_PASS_LIMIT_MS);
+  expect(await ids()).toEqual([]);
+  expect(log).not.toHaveBeenCalled();
 });

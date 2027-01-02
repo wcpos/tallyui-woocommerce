@@ -1,4 +1,4 @@
-import { legStatus, readFresh, type PaymentLegStatus, type PosOrder } from '@tallyui/pos';
+import { legStatus, readFresh, saleLogger, type PaymentLegStatus, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { REGISTER_ID } from '../register/register-id';
 import { copiedOrderId, parkCart, sameSale, type ParkedCart, type ParkedCartCollection } from './parked-carts';
@@ -58,7 +58,7 @@ async function pass(
     if (over()) return;
     if (!startPass.storedHere.has(copy.id)) await parkedCarts.findOne(copy.id).remove();
   }
-  if (!left.length) return;
+  if (!left.length || over()) return;
   // Only createdAt has an index, so the oldest parking time keeps the read short.
   const oldest = left.map(({ parkedAt }) => parkedAt).sort()[0];
   const sales = [...new Set(left.map(({ id }) => copiedOrderId(id)!))];
@@ -86,7 +86,11 @@ export function oneCopyAtStart(orders: RxCollection<PosOrder>, parkedCarts: Park
     run = !parkedCarts ? Promise.resolve() : Promise.race([
       pass(orders, collections.drafts, parkedCarts, sessionsOn, () => over)
         .catch(error => console.warn('The parked sales could not be checked for copies of stored drafts', error)),
-      new Promise<void>(resolve => { limit = setTimeout(() => { over = true; resolve(); }, START_PASS_LIMIT_MS); }),
+      new Promise<void>(resolve => { limit = setTimeout(() => {
+        over = true;
+        resolve(); // first: a log sink that throws must not keep the till waiting
+        saleLogger.warn('The check for copies of paid sales ran out of time, so such a copy may still be parked', { limitMs: START_PASS_LIMIT_MS });
+      }, START_PASS_LIMIT_MS); }),
     ]).finally(() => clearTimeout(limit));
     startPass.runs.set(name, run);
   }
