@@ -2139,6 +2139,21 @@ test('N-3 the Refunds table counts a matched refund and reports an orphan as not
   expect((await screen.findByTestId('sales-table-status')).textContent).toBe('1 refund · $5.00 · 1 not counted');
 }, 20_000);
 
+test('N-7 a refund whose order cannot be read is named as not counted, and the others still count', async () => {
+  const connector = storeConnector(statusRead(), async () => ({
+    refunds: [refundToday('900'), refundToday('901')], orphans: [], hasMore: false,
+  }));
+  connector.getOrders = async (_context, _ids, options) => {
+    if (!options?.onUnreadable) throw new Error('order 901 cannot be read');
+    options.onUnreadable('901');
+    return [storeOrder({ id: '900', createdVia: 'woocommerce-pos' })];
+  };
+  await setup({ connector });
+  fireEvent.click(await screen.findByTestId('card-refunds-open'));
+  expect((await screen.findByTestId('sales-table-status')).textContent).toBe('1 refund · $5.00 · 1 not counted');
+  expect(text('card-refunds-figure')).toBe('$5.00');
+}, 20_000);
+
 const BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
 test.each([['taxes', BASIS], ['payments', undefined]])('W-6 the %s table on screen and in print, beside dated refunds', async (name, basis) => {
   const connector = storeConnector(statusRead(), async () => ({ refunds: [refundToday('900')], orphans: [], hasMore: false }));

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { createRxDatabase, type RxJsonSchema, type RxStorage, type RxStorageInstanceCreationParams } from 'rxdb';
+import { createRxDatabase, type RxCollection, type RxJsonSchema, type RxStorage, type RxStorageInstanceCreationParams } from 'rxdb';
 import { addRxPlugin } from 'rxdb';
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
@@ -10,6 +10,7 @@ import { databaseName } from '../lib/catalogue/start-catalogue';
 import { getOrdersHealth, openOrderStore, ordersDatabaseName } from '../lib/sale/order-store';
 import schemaV9 from './fixtures/pos-orders-schema-v9.json';
 import schemaV11 from './fixtures/pos-orders-schema-v11.json';
+import schemaV39 from './fixtures/pos-orders-schema-v39.json';
 
 // Upgrade tests build an old-schema store before openOrderStore runs, so they register the plugin themselves rather than relying on test order.
 addRxPlugin(RxDBMigrationSchemaPlugin);
@@ -158,11 +159,11 @@ test('closes after a collection fails', async () => {
   await second.close();
 });
 
-test('opens pos_orders at schema version 39', async () => {
+test('opens pos_orders at schema version 40', async () => {
   const name = `tallywoo_orders_${crypto.randomUUID()}`;
   const store = await openOrderStore(name, getRxStorageMemory());
   try {
-    expect(store.orders.schema.version).toBe(39);
+    expect(store.orders.schema.version).toBe(40);
   } finally {
     await store.close();
   }
@@ -238,7 +239,7 @@ test("keeps a till's version-9 orders byte for byte when the store opens at the 
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(39);
+    expect(store.orders.schema.version).toBe(40);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === pending.id)?.syncStatus).toBe(pending.syncStatus);
@@ -318,7 +319,7 @@ test("keeps a till's version-11 orders byte for byte when the store opens at the
 
   const store = await openOrderStore(name, storage);
   try {
-    expect(store.orders.schema.version).toBe(39);
+    expect(store.orders.schema.version).toBe(40);
     const after = (await store.orders.find({ sort: [{ id: 'asc' }] }).exec()).map(order => order.toJSON());
     expect(after).toEqual(before);
     expect(after.find(order => order.id === synced.id)?.sentVersion).toBe(7);
@@ -344,6 +345,64 @@ test("keeps a till's version-11 orders byte for byte when the store opens at the
     expect(inserted?.payments[0]?.takenAt).toBe('2026-10-14T09:31:00.000Z');
   } finally {
     await store.close();
+  }
+});
+
+test('a store written by 6.64.0 (schema 39) opens at 40 with every sale as it was', async () => {
+  const name = `tallywoo_orders_${crypto.randomUUID()}`;
+  const storage = getRxStorageMemory();
+  const [sessionA, sessionB] = [crypto.randomUUID(), crypto.randomUUID()];
+  const cash = (sessionId: string, amountMinor: number, takenAt: string): PosOrder['payments'][number] =>
+    ({ id: crypto.randomUUID(), method: 'cash', amountMinor, tenderedMinor: amountMinor, changeMinor: 0, sessionId, takenAt });
+  const sale = (createdAt: string, payments: PosOrder['payments']): PosOrder => {
+    const totalMinor = payments.reduce((sum, payment) => sum + payment.amountMinor, 0);
+    return {
+      id: crypto.randomUUID(), saleId: crypto.randomUUID(), commandId: crypto.randomUUID(), createdAt, updatedAt: createdAt,
+      currency: 'EUR', pricesIncludeTax: false, syncStatus: 'pending', registerId: 'web', sessionId: sessionB, cashierRef: '2',
+      taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false },
+      lines: [{ id: crypto.randomUUID(), productId: '103', name: 'Canvas tote', sku: 'TOTE', quantity: 1, taxStatus: 'none',
+        unitPriceMinor: totalMinor, discountMinor: 0, netMinor: totalMinor, taxLines: [] }],
+      subtotalMinor: totalMinor, discountMinor: 0, taxMinor: 0, totalMinor, payments, customer: null,
+    };
+  };
+  const applied = (order: PosOrder, orderId: string): PosOrder => ({ ...order, syncStatus: 'applied', sentVersion: 17,
+    serverRefs: { orderId, displayId: `WC-${orderId}`, totalMinor: order.totalMinor } });
+  const twoSessions = applied(sale('2027-01-02T09:00:00.000Z', [
+    cash(sessionA, 100, '2026-12-31T16:00:00.000Z'), cash(sessionB, 200, '2027-01-02T09:00:00.000Z'),
+  ]), '5042');
+  const oneSession = applied(sale('2027-01-02T09:10:00.000Z', [cash(sessionB, 250, '2027-01-02T09:10:00.000Z')]), '5043');
+  const waiting = sale('2027-01-02T09:20:00.000Z', [cash(sessionB, 400, '2027-01-02T09:20:00.000Z')]);
+  const rows = async (orders: RxCollection<PosOrder>) =>
+    (await orders.find({ sort: [{ createdAt: 'asc' }] }).exec()).map(order => order.toJSON());
+
+  const db = await createRxDatabase({ name, storage, multiInstance: false });
+  let before;
+  try {
+    const { pos_orders: orders } = await db.addCollections({
+      pos_orders: { schema: schemaV39 as unknown as RxJsonSchema<PosOrder> },
+    });
+    expect(orders.schema.version).toBe(39);
+    for (const order of [twoSessions, oneSession, waiting]) await orders.insert(order);
+    before = await rows(orders);
+    expect(before).toEqual([twoSessions, oneSession, waiting]);
+  } finally {
+    await db.close();
+  }
+
+  const upgraded = [{ ...before[0], otherSessionTakenAt: '2026-12-31T16:00:00.000Z' }, before[1], before[2]];
+  for (const _opening of ['the upgrade', 'the next start']) {
+    const store = await openOrderStore(name, storage);
+    try {
+      expect(store.orders.schema.version).toBe(40);
+      const after = await rows(store.orders);
+      expect(after).toStrictEqual(upgraded);
+      expect(after.map(order => 'otherSessionTakenAt' in order)).toEqual([true, false, false]);
+      expect(after[2]).toMatchObject({ syncStatus: 'pending', commandId: waiting.commandId });
+      const visiting = await store.orders.find({ selector: { otherSessionTakenAt: { $gt: '' } } }).exec();
+      expect(visiting.map(order => order.id)).toEqual([twoSessions.id]);
+    } finally {
+      await store.close();
+    }
   }
 });
 

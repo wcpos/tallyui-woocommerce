@@ -12,7 +12,7 @@ against TallyUI 3.10 to 3.19 and the monorepo's old `next` lane. Those versions 
   controls were read; spacing, colour and motion were not. The last pixel round (12 Nov, TallyUI 3.19.0) scored 8 of
   45 screens as matching, so "looks like" is lower than the figure below.
 - **Since then** rows are updated one by one, each in the PR that changes it; v2 is then read at the monorepo's `next`.
-- **The pin:** the till pins `@tallyui/*` 6.64.0 (1 Jan 2027).
+- **The pin:** the till pins `@tallyui/*` 6.65.0 (2 Jan 2027).
 
 **Where it stands (counted from the table, 2 Jan 2027): 68 of 178 judged rows match (38%); 80 partial, 30 missing, 3 not planned.** The frame is v2's:
 rail, sale screen, cash tender, register and browse screens. Most of what a v2 cashier does beyond a plain cash sale
