@@ -690,6 +690,7 @@ test('L-8: an overtaken Open POS that the store refuses still says so, and the l
 });
 
 const newHome = 'https://new.example';
+const echoAnswer = (received: boolean) => Response.json({ v: 1, headers: { authorization: { received } } });
 
 // The sign-in page again, with a page that must not leave unasked and an address lookup at `newHome` the test answers by hand.
 async function waitingLookup() {
@@ -699,15 +700,18 @@ async function waitingLookup() {
     get: (target, key) => key === 'location' ? { ...target.location, assign } : Reflect.get(target, key),
   }));
   let answerLookup!: (response: Response) => void;
+  // The store's answer to the login token check: it arrives, unless a test says otherwise.
+  const echo = vi.fn<() => Promise<Response>>(async () => echoAnswer(true));
   const renew = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => {
     if (!String(input).startsWith(`${newHome}/`)) return renew(input, init);
+    if (String(input).startsWith(`${newHome}/wp-json/wcpos/v2/echo?`)) return echo();
     if (init?.method === 'HEAD') return Promise.resolve(new Response(null, { status: 200 }));
     return new Promise(resolve => { answerLookup = resolve; });
   });
   const onStage = vi.fn();
   return {
-    ...till, assign, onStage,
+    ...till, assign, onStage, echo,
     signIn: () => till.result.current.startSignIn(newHome, onStage),
     found: () => answerLookup(Response.json({
       name: 'New', url: newHome, home: newHome, namespaces: ['wp/v2', 'wcpos/v2'],
@@ -788,7 +792,7 @@ test('S-6: a sign-in at a new address goes to its login', async () => {
   const { signIn, found, assign, pending, onStage } = await waitingLookup();
   const lookup = signIn();
   await act(async () => { found(); expect(await lookup).not.toBe(false); });
-  expect(onStage).toHaveBeenLastCalledWith('saving');
+  expect(onStage.mock.calls).toEqual([['finding-store'], ['checking-wordpress'], ['checking-wcpos'], ['checking-token'], ['saving']]);
   expect(assign).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`${newHome}/wcpos-auth/`));
   expect(pending().site.home).toBe(newHome);
 });
@@ -844,6 +848,44 @@ test('S-10: a press for a cashier who is not saved leaves a waiting Open POS alo
   await act(async () => { renewals[0](); expect(await answer).toBe(true); });
   expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
   expect(loadSession()).toEqual(result.current.session);
+});
+
+test('S-11: a store whose host strips the login token stops before its login', async () => {
+  const { result, signIn, found, assign, pending, onStage, echo } = await waitingLookup();
+  echo.mockResolvedValue(echoAnswer(false));
+  const lookup = signIn();
+  await act(async () => { found(); await expect(lookup).rejects.toMatchObject({ code: 'token_blocked' }); });
+  expect(onStage).toHaveBeenLastCalledWith('checking-token');
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+  expect(result.current.session).toBeNull();
+  expect(loadSession()).toBeNull();
+});
+
+test('S-12: a login token check that answers after Open POS signed a cashier in goes nowhere', async () => {
+  const { result, renewals, ask, signIn, found, assign, pending, onStage, echo } = await waitingLookup();
+  let answerEcho!: (response: Response) => void;
+  echo.mockImplementation(() => new Promise(resolve => { answerEcho = resolve; }));
+  const lookup = signIn();
+  await act(async () => { found(); await vi.advanceTimersByTimeAsync(0); });
+  expect(echo).toHaveBeenCalledTimes(1);
+  const answer = ask(b);
+  await act(async () => { renewals[0](); expect(await answer).toBe(true); });
+  await act(async () => { answerEcho(echoAnswer(true)); expect(await lookup).toBe(false); });
+  expect(result.current.session!.tokens.user).toEqual(b.tokens.user);
+  expect(loadSession()).toEqual(result.current.session);
+  expect(onStage).not.toHaveBeenCalledWith('saving');
+  expect(assign).not.toHaveBeenCalled();
+  expect(pending()).toBeNull();
+});
+
+test('S-13: a login token check that fails still leads to the login (passes on the old code)', async () => {
+  const { signIn, found, assign, pending, echo } = await waitingLookup();
+  echo.mockRejectedValue(new TypeError('Failed to fetch'));
+  const lookup = signIn();
+  await act(async () => { found(); expect(await lookup).not.toBe(false); });
+  expect(assign).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`${newHome}/wcpos-auth/`));
+  expect(pending().site.home).toBe(newHome);
 });
 
 test('signInSaved rejects an unknown cashier', async () => {

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import * as ReactNative from 'react-native';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PortalHost } from '@tallyui/primitives';
 import { SavedSites, type SavedSitesProps } from '../components/saved-sites';
@@ -304,11 +305,12 @@ test('with the form open, two sites are both folded and expanding one calls onEx
 });
 
 // Draws the sites afresh, past the render in beforeEach; `redraw` is the same page with other sites.
-async function draw(sites: SavedSitesProps['sites'], answer: SavedSitesProps['signInEnded'], folded = false) {
+async function draw(sites: SavedSitesProps['sites'], answer: SavedSitesProps['signInEnded'], folded = false,
+  pluginOutdated?: SavedSitesProps['pluginOutdated']) {
   cleanup();
   signInEnded.mockReset().mockImplementation(answer);
   const ui = (next: SavedSitesProps['sites'], collapsed = false) => <><SavedSites sites={next} collapsed={collapsed}
-    signInEnded={signInEnded} onOpenPos={onOpenPos} onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>;
+    signInEnded={signInEnded} pluginOutdated={pluginOutdated} onOpenPos={onOpenPos} onSignInAt={onSignInAt} onRemoveUser={onRemoveUser} onRemoveSite={onRemoveSite} /><PortalHost /></>;
   const { rerender } = render(ui(sites, folded));
   await act(async () => {});
   return { redraw: (next: SavedSitesProps['sites']) => act(async () => rerender(ui(next))) };
@@ -317,10 +319,10 @@ const status = (uuid: string) => screen.getByTestId(`saved-user-status-${uuid}`)
 const openDisabled = () => screen.getByTestId('open-pos-button').getAttribute('aria-disabled') === 'true';
 const toggle = (index: number) => act(async () => { fireEvent.click(screen.getAllByTestId('saved-site-trigger')[index]); });
 const askedAbout = () => signInEnded.mock.calls.map(([cashier]) => cashier);
-function held() {
-  let answer = (_ended: boolean) => {};
-  const promise = new Promise<boolean>(done => { answer = done; });
-  return { promise, answer: (ended: boolean) => act(async () => answer(ended)) };
+function held<T = boolean>() {
+  let answer = (_ended: T) => {};
+  const promise = new Promise<T>(done => { answer = done; });
+  return { promise, answer: (ended: T) => act(async () => answer(ended)) };
 }
 
 test('U-1: a saved user the store refuses reads Sign in again without a press, the other stays signed in', async () => {
@@ -472,4 +474,126 @@ test('U-9: a folded single site asks about its users once it is unfolded', async
   expect(signInEnded).not.toHaveBeenCalled();
   await redraw([{ site, cashiers: [a, b] }]);
   expect(askedAbout()).toEqual([a, b]);
+});
+
+type PluginOutdated = NonNullable<SavedSitesProps['pluginOutdated']>;
+const drawPlugin = (ask: PluginOutdated, sites: SavedSitesProps['sites'] = [{ site, cashiers: [a, b] }], folded = false) =>
+  draw(sites, async () => false, folded, ask);
+const box = () => screen.queryByTestId('saved-site-outdated');
+const check = () => screen.getByTestId('saved-site-outdated-check');
+const pressCheck = () => act(async () => { fireEvent.click(check()); });
+const pressOpen = () => act(async () => { fireEvent.click(screen.getByTestId('open-pos-button')); });
+function expectUsers() {
+  expect(box()).toBeNull();
+  expect(screen.getByRole('radiogroup')).not.toBeNull();
+  expect(screen.getByTestId('saved-add-user')).not.toBeNull();
+  expect(openDisabled()).toBe(false);
+}
+function expectBox() {
+  expect(box()?.textContent).toContain('Update the WooCommerce POS plugin on this site to continue');
+  expect(screen.queryByRole('radiogroup')).toBeNull();
+  for (const id of ['saved-users-note', 'saved-add-user', 'open-pos-button']) expect(screen.queryByTestId(id)).toBeNull();
+}
+
+test('O-1: a site whose plugin is too old says so in place of its users and keeps its menu', async () => {
+  const open = vi.spyOn(ReactNative.Linking, 'openURL').mockResolvedValue(true);
+  await drawPlugin(async () => true);
+  expectBox();
+  const link = screen.getByTestId('saved-site-outdated-docs');
+  expect(link.textContent).toBe('Learn more');
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://docs.wcpos.com/error-codes/AUTH331');
+  fireEvent.click(screen.getByTestId('saved-site-menu'));
+  expect(screen.getByTestId('saved-site-remove')).not.toBeNull();
+});
+
+test.each([false, undefined])('O-2 guard: the answer %s leaves the card as it is', async answer => {
+  const ask = vi.fn<PluginOutdated>(async () => answer);
+  await drawPlugin(ask);
+  expect(ask).toHaveBeenCalledExactlyOnceWith(site);
+  expectUsers();
+});
+
+test('O-3: Open POS works before the answer, and the answer then draws the box', async () => {
+  const answer = held<boolean | undefined>();
+  await drawPlugin(() => answer.promise);
+  expectUsers();
+  await pressOpen();
+  expect(onOpenPos).toHaveBeenCalledExactlyOnceWith(home, aUuid);
+  await answer.answer(true);
+  expectBox();
+});
+
+test.each([false, undefined, true])('O-4: Check again asks once more, answer %s', async answer => {
+  const again = held<boolean | undefined>();
+  const ask = vi.fn<PluginOutdated>().mockResolvedValueOnce(true).mockReturnValueOnce(again.promise).mockResolvedValue(false);
+  await drawPlugin(ask);
+  expect(check().textContent).toBe('Check again');
+  await pressCheck();
+  expectBox();
+  expect([check().textContent, check().getAttribute('aria-disabled')]).toEqual(['Checking…', 'true']);
+  expect(ask).toHaveBeenCalledTimes(2);
+  await again.answer(answer);
+  if (!answer) return expectUsers();
+  expectBox();
+  expect(check().textContent).toBe('Check again');
+  await pressCheck();
+  expect(ask).toHaveBeenCalledTimes(3);
+  expectUsers();
+});
+
+test('O-5: each site is asked about once, when it is first unfolded', async () => {
+  const ask = vi.fn<PluginOutdated>(async asked => asked === site);
+  const { redraw } = await drawPlugin(ask, [{ site, cashiers: [a] }, { site: second, cashiers: [c] }], true);
+  expect(ask).not.toHaveBeenCalled();
+  await redraw([{ site, cashiers: [a] }, { site: second, cashiers: [c] }]);
+  expect(ask.mock.calls).toEqual([[site]]);
+  expectBox();
+  await toggle(1);
+  expect(ask.mock.calls).toEqual([[site], [second]]);
+  expectUsers();
+  await toggle(0);
+  expectBox();
+  await toggle(1);
+  expectUsers();
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+test('O-6: a running Open POS keeps its busy body, also over a fold, until the press has failed', async () => {
+  const answer = held<boolean | undefined>();
+  let fail = () => {};
+  onOpenPos.mockReturnValue(new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+  await drawPlugin(() => answer.promise, [{ site, cashiers: [a] }, { site: second, cashiers: [c] }]);
+  await pressOpen();
+  await answer.answer(true);
+  expect(box()).toBeNull();
+  expect(openDisabled()).toBe(true);
+  await toggle(0);
+  await toggle(0);
+  expect(box()).toBeNull();
+  expect(openDisabled()).toBe(true);
+  await act(async () => fail());
+  expectBox();
+});
+
+test('O-7 guard: an answer after the page is left causes no warning and no error', async () => {
+  const warn = vi.spyOn(console, 'warn'), error = vi.spyOn(console, 'error');
+  const answer = held<boolean | undefined>();
+  const ask = vi.fn<PluginOutdated>(() => answer.promise);
+  await drawPlugin(ask);
+  expect(ask).toHaveBeenCalledOnce();
+  cleanup();
+  await answer.answer(true);
+  expect(warn).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
+test('O-9: an open Remove question is not taken away by the answer', async () => {
+  const answer = held<boolean | undefined>();
+  await drawPlugin(() => answer.promise);
+  fireEvent.click(screen.getByTestId(`saved-user-remove-${aUuid}`));
+  await answer.answer(true);
+  fireEvent.click(screen.getByTestId('saved-user-remove-confirm'));
+  expect(onRemoveUser).toHaveBeenCalledExactlyOnceWith(home, aUuid);
+  expectBox();
 });

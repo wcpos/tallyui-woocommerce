@@ -8,7 +8,7 @@ import { ExpoRoot, router, Stack, useNavigationContainerRef } from 'expo-router'
 import Connect from '../app/connect';
 
 const { session, signInSaved } = vi.hoisted(() => {
-  const site = { name: 'Store', home: 'https://shop.example', wpApiUrl: '', wcposApiUrl: '', authUrl: '' };
+  const site = { name: 'Store', home: 'https://shop.example', wpApiUrl: 'https://shop.example/wp-json', wcposApiUrl: '', authUrl: '' };
   const user = { id: 1, uuid: '12345678-1234-1234-1234-123456789aaa', displayName: 'Cashier' };
   const tokens = { accessToken: 'access', refreshToken: 'refresh', expiresAt: 1791325400, user };
   const signInSaved = vi.fn<(home: string, uuid: string) => Promise<boolean>>();
@@ -178,7 +178,18 @@ test('C-1: a saved user whose sign-in the store has ended reads Sign in again wi
   vi.stubGlobal('fetch', ask);
   open('/connect');
   await waitFor(() => expect(screen.getByText('Sign in again')).not.toBeNull());
-  expect(ask).toHaveBeenCalledOnce();
-  expect(ask.mock.calls[0][1]?.body).toBe(JSON.stringify({ refresh_token: 'refresh' }));
+  const renewals = ask.mock.calls.filter(([url]) => !String(url).includes('?wcpos=1'));
+  expect(renewals).toHaveLength(1);
+  expect(renewals[0][1]?.body).toBe(JSON.stringify({ refresh_token: 'refresh' }));
   expect(signInSaved).not.toHaveBeenCalled();
+});
+
+test('R-1: a saved site whose plugin is too old says so on its card', async () => {
+  const ask = vi.fn<typeof fetch>(async url => Response.json(String(url).startsWith('https://shop.example/wp-json/?wcpos=1&')
+    ? { namespaces: ['wcpos/v1'], wcpos_version: '1.9.0' } : { access_token: 'renewed', expires_in: 1800 }));
+  vi.stubGlobal('fetch', ask);
+  open('/connect');
+  await waitFor(() => expect(screen.getByTestId('saved-site-outdated')).not.toBeNull());
+  expect(ask.mock.calls.filter(([url]) => String(url).includes('?wcpos=1'))).toHaveLength(1);
+  expect(screen.queryByText('Open POS')).toBeNull();
 });

@@ -7,16 +7,18 @@ export interface StoreSite {
 }
 
 export type DiscoveryStage = 'finding-store' | 'checking-wordpress' | 'checking-wcpos';
-export type ConnectStage = DiscoveryStage | 'saving';
+export type ConnectStage = DiscoveryStage | 'checking-token' | 'saving';
 
 export class SiteError extends Error {
-  constructor(readonly code: 'invalid_url' | 'unreachable' | 'timeout' | 'rest_restricted' | 'not_wordpress' | 'no_wcpos' | 'wcpos_outdated' | 'bot_challenge', message: string) {
+  constructor(readonly code: 'invalid_url' | 'unreachable' | 'timeout' | 'rest_restricted' | 'not_wordpress' | 'no_wcpos' | 'wcpos_outdated' | 'bot_challenge' | 'token_blocked', message: string) {
     super(message);
   }
 }
 
 // v2: packages/core/src/screens/auth/hooks/use-url-discovery.ts:26 DISCOVERY_PROBE_TIMEOUT_MS.
 export const DISCOVERY_TIMEOUT_MS = 10_000;
+// v2: packages/core/src/screens/auth/hooks/use-site-connect.ts:237-276.
+export const TOKEN_CHECK_TIMEOUT_MS = 3_000;
 
 export function normalizeSiteUrl(input: string): string {
   const trimmed = input.trim();
@@ -125,4 +127,26 @@ async function lookupIndex(root: string, fetchImpl: typeof fetch, onStage: (stag
   const home = index.home.replace(/\/+$/, '');
   const wpApiUrl = fromLink ? root : `${home}/wp-json`;
   return { name: index.name, home, wpApiUrl, wcposApiUrl: `${wpApiUrl}/wcpos/v2`, authUrl };
+}
+
+/** Throws `token_blocked` only when the store itself says the Authorization header did not arrive; anything less clear resolves. */
+export async function checkLoginToken(site: StoreSite, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TOKEN_CHECK_TIMEOUT_MS);
+  let blocked = false;
+  try {
+    // The number keeps a cached answer to another request from being read as this one's.
+    const response = await fetchImpl(`${site.wcposApiUrl}/echo?_=${Date.now()}`, {
+      headers: { Authorization: 'Bearer mock.connect.test', 'X-WCPOS': '1' }, signal: controller.signal,
+    });
+    const answer = response.ok ? await response.json() : null;
+    blocked = answer?.v === 1 && answer.headers?.authorization?.received === false;
+  } catch {
+    // No answer is no reason to stop: an older plugin has no such route.
+  } finally {
+    clearTimeout(timer);
+  }
+  if (blocked) {
+    throw new SiteError('token_blocked', "The store's server is blocking the login token — ask your host about the Authorization header.");
+  }
 }

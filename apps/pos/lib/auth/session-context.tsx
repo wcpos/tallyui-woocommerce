@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { buildAuthUrl, LoginError, newState, parseCallback, usableToken } from './login';
-import { discoverSite } from './site';
+import { checkLoginToken, discoverSite } from './site';
 import type { ConnectStage, StoreSite } from './site';
 import { clearSession, loadCashiers, loadSession, PENDING_KEY, refreshSession, saveCashiers, saveSession, SessionExpiredError, UnusableTokenError } from './session';
 import type { Session } from './session';
@@ -102,6 +102,9 @@ export function SessionProvider({ children }: { children: ReactNode }): JSX.Elem
   async function startSignIn(siteInput: string, onStage?: (stage: ConnectStage) => void): Promise<void | false> {
     const asked = ++leaveAsked.current;
     const site = await discoverSite(siteInput, undefined, onStage);
+    if (gone.current || asked !== leaveAsked.current) return false;
+    onStage?.('checking-token');
+    await checkLoginToken(site);
     if (gone.current || asked !== leaveAsked.current) return false;
     onStage?.('saving');
     startSignInAt(site);
