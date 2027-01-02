@@ -1,10 +1,16 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createRxDatabase } from 'rxdb';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import * as ReactNative from 'react-native';
+import { PortalHost } from '@tallyui/primitives';
+import { addScannerProfileCollection } from '@tallyui/pos';
 import { BarcodeScanningSettings } from '../components/settings/barcode-scanning-settings';
+import { CatalogueContext } from '../lib/catalogue/catalogue-context';
 import { readScanSettings, SCAN_SETTINGS_KEY, writeScanSettings } from '../lib/scan/scan-settings';
 import { readScanSoundSettings, SCAN_SOUND_KEY, writeScanSoundSettings } from '../lib/scan/scan-sound';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
+import { dismissToast, getToasts } from '../lib/toast/toast';
 import { installFakeAudio, tones } from './fake-audio-context';
 import { memoryStorage } from './memory-storage';
 import { classesOf } from './classes-of';
@@ -754,3 +760,43 @@ test('J-5: unreadable sound settings stay intact and the switch keeps the unsave
   expect(screen.getByTestId('failed-success').textContent).toBe('Not saved');
   expect(screen.getByTestId('settings-barcode-sound-success').getAttribute('aria-checked')).toBe('false');
 });
+
+/** The page with one saved scanner, its collection, and a press on Remove in the row's menu. */
+async function savedScanner(run: (scanner: { collection: Awaited<ReturnType<typeof addScannerProfileCollection>>; pressRemove(): Promise<void> }) => Promise<void>) {
+  const db = await createRxDatabase({ name: `scanner_remove_${crypto.randomUUID()}`, multiInstance: false, storage: getRxStorageMemory() });
+  try {
+    const collection = await addScannerProfileCollection(db);
+    await collection.insert({ deviceKey: 'hid-pos:1:2', name: 'Counter', deviceName: '', connectionType: 'hid-pos', vendorId: 1, productId: 2 });
+    render(<CatalogueContext.Provider value={{ catalogue: { scannerProfiles: collection } as never, products: [], status: 'ready' }}>
+      <BarcodeScanningSettings /><PortalHost />
+    </CatalogueContext.Provider>);
+    await screen.findByTestId('scanner-profile-row');
+    await run({ collection, pressRemove: async () => {
+      fireEvent.click(screen.getByTestId('scanner-profile-menu'));
+      fireEvent.click(await screen.findByTestId('scanner-profile-delete'));
+    } });
+  } finally {
+    act(() => dismissToast());
+    cleanup();
+    await db.remove();
+  }
+}
+
+test('B-1: a scanner the device cannot remove says so and stays, and the next Remove works', () => savedScanner(async ({ collection, pressRemove }) => {
+  // Not doc.remove: RxDB makes it a non-configurable getter, so a spy on it cannot be taken off again.
+  const remove = vi.spyOn(collection, 'bulkRemove').mockRejectedValue(new Error('disk full'));
+  await pressRemove();
+  await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ type: 'error', title: 'Scanner setting could not be saved' })]));
+  expect(screen.getByTestId('scanner-profile-row').textContent).toContain('Counter');
+  remove.mockRestore();
+  act(() => dismissToast());
+  await pressRemove();
+  await waitFor(() => expect(screen.queryByTestId('scanner-profile-row')).toBeNull());
+  expect(getToasts()).toEqual([]);
+}));
+
+test('B-2: a removal that works shows no toast', () => savedScanner(async ({ pressRemove }) => {
+  await pressRemove();
+  await waitFor(() => expect(screen.queryByTestId('scanner-profile-row')).toBeNull());
+  expect(getToasts()).toEqual([]);
+}));

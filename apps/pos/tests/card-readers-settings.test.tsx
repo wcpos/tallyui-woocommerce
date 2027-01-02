@@ -1,12 +1,25 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { defaultPaymentMethods, type PaymentMethodDescriptor } from '@tallyui/core';
+import CardReadersSettingsRoute from '../app/settings/card-readers';
 import { CardReadersSettings } from '../components/settings/card-readers-settings';
 import { useChosenReaders, type ServerHardware } from '../lib/card-readers/smart-readers';
 import { memoryStorage } from './memory-storage';
 import { classesOf } from './classes-of';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+// One session and one connector for every render, as the route has them.
+const mocks = vi.hoisted(() => {
+  const paymentMethods = vi.fn();
+  return { paymentMethods, context: () => ({}),
+    auth: { ready: true, session: { site: { home: 'https://shop.example/', name: 'Shop' } } },
+    catalogue: { catalogue: { connector: { paymentMethods } } } };
+});
+vi.mock('expo-router', () => ({ Redirect: () => null }));
+vi.mock('../lib/auth/session-context', () => ({ useSession: () => mocks.auth }));
+vi.mock('../lib/auth/request-context', () => ({ useRequestContext: () => mocks.context }));
+vi.mock('../lib/catalogue/catalogue-context', () => ({ useCatalogue: () => mocks.catalogue }));
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); mocks.paymentMethods.mockReset(); });
 
 function serverMethod(id: string, title: string, readers: ServerHardware['readers'],
   { defaultReader = null, lockToDefault = false }: Partial<Pick<ServerHardware, 'defaultReader' | 'lockToDefault'>> = {},
@@ -113,4 +126,66 @@ test('a choice made in one page shows in the next', () => {
   cleanup();
   render(<Harness />);
   expect(screen.getByTestId('smart-reader-stripe-r2-selected').textContent).toBe('Selected');
+});
+
+/** The route; `answers[n]` settles its read number n. */
+function openRoute() {
+  const answers: { resolve(methods: PaymentMethodDescriptor[]): void; reject(error: Error): void }[] = [];
+  mocks.paymentMethods.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
+  const { unmount } = render(<CardReadersSettingsRoute />);
+  return { answers, unmount, fail: (n: number, message: string) => act(async () => answers[n].reject(new Error(message))) };
+}
+const online = () => act(() => { window.dispatchEvent(new Event('online')); });
+
+test('C-1: Try again after a failed read loads the readers', async () => {
+  const { answers, fail } = openRoute();
+  await fail(0, 'Network down');
+  expect(screen.getByTestId('card-readers-error').textContent).toBe("Could not load the store's card readers: Network down");
+  expect(classesOf('card-readers-retry')).toContain('self-start');
+  fireEvent.click(screen.getByText('Try again'));
+  expect(screen.getByTestId('card-readers-loading').textContent).toBe('Loading…');
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
+  await act(async () => answers[1].resolve(methods));
+  expect(screen.getByTestId('smart-reader-stripe-r1')).not.toBeNull();
+  expect(screen.queryByTestId('card-readers-retry')).toBeNull();
+});
+
+test('C-2: a second failure shows its own message and keeps Try again', async () => {
+  const { fail } = openRoute();
+  await fail(0, 'Network down');
+  fireEvent.click(screen.getByTestId('card-readers-retry'));
+  await fail(1, 'Store asleep');
+  expect(screen.getByTestId('card-readers-error').textContent).toContain('Store asleep');
+  expect(screen.getByTestId('card-readers-retry')).not.toBeNull();
+});
+
+test('C-3: a connection that comes back while the error shows reads again, once', async () => {
+  const { fail } = openRoute();
+  await fail(0, 'Network down');
+  act(() => { window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('online')); });
+  expect(screen.getByTestId('card-readers-loading')).not.toBeNull();
+  online();
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
+});
+
+test('C-4: a connection that comes back during the first read or after a good answer reads nothing', async () => {
+  const { answers } = openRoute();
+  online();
+  await act(async () => answers[0].resolve(methods));
+  online();
+  expect(screen.getByTestId('card-readers-smart')).not.toBeNull();
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(1);
+});
+
+test('C-5: leaving the page during the second read leaves no error and no listener', async () => {
+  const errors = vi.spyOn(console, 'error');
+  const { fail, unmount } = openRoute();
+  await fail(0, 'Network down');
+  online();
+  unmount();
+  await fail(1, 'Store asleep');
+  online();
+  expect(mocks.paymentMethods).toHaveBeenCalledTimes(2);
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
 });
