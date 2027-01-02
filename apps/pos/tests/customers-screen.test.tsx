@@ -693,12 +693,13 @@ test('an allowed touch row opens the customer editor', async () => {
   await findRows(undefined, { update: vi.fn(), canEditCustomers: true });
   fireEvent.click(screen.getByTestId('customers-row-7'));
   expect(screen.getByTestId('edit-customer-dialog')).not.toBeNull();
+  expect(spinning()).toEqual([]); // No `get`: nothing is read.
 });
 
 const grace: Customer = { id: '10', name: 'Grace Hopper', firstName: 'Grace', lastName: 'Hopper' };
 /** Ada's and Grace's rows over a store whose reads of one customer wait; `reads` holds them in the order they were asked. */
-async function heldReads() {
-  stubMatchMedia({ ...FINE });
+async function heldReads(pointer = FINE) {
+  stubMatchMedia({ ...pointer });
   const reads: Array<PromiseWithResolvers<Customer | null>> = [];
   const get = vi.fn<NonNullable<CustomerSource['get']>>(() => {
     const read = Promise.withResolvers<Customer | null>();
@@ -710,6 +711,8 @@ async function heldReads() {
     fail: (n: number) => act(async () => { reads[n].reject(new Error('Offline')); }) };
 }
 const pressRow = ({ id }: Customer) => fireEvent.click(within(screen.getByTestId(`customers-row-${id}`)).getByTestId('customer-open-button'));
+/** The ids of the customers whose rows show a read. */
+const spinning = () => screen.queryAllByTestId(/^customers-row-reading-/).map(mark => mark.getAttribute('data-testid')!.replace('customers-row-reading-', ''));
 const editor = () => screen.queryByTestId('edit-customer-dialog');
 const typed = (placeholder: string) => (screen.getByPlaceholderText(placeholder) as HTMLInputElement).value;
 
@@ -729,10 +732,13 @@ test('851 only the customer pressed last opens when the earlier one answers firs
   const { answer } = await heldReads();
   pressRow(ada);
   pressRow(grace);
+  expect(spinning()).toEqual(['10']);
   await answer(0, ada);
   expect(editor()).toBeNull();
+  expect(spinning()).toEqual(['10']);
   await answer(1, grace);
   expect(editor()?.textContent).toContain('Edit Grace Hopper');
+  expect(spinning()).toEqual([]);
 });
 
 test.each(['fails', 'finds no customer'])('851 an earlier read that %s shows no toast and the last customer opens', async outcome => {
@@ -742,6 +748,7 @@ test.each(['fails', 'finds no customer'])('851 an earlier read that %s shows no 
   await (outcome === 'fails' ? fail(0) : answer(0, null));
   expect(screen.queryByTestId('error-toast')).toBeNull();
   expect(editor()).toBeNull();
+  expect(spinning()).toEqual(['10']);
   await answer(1, grace);
   expect(editor()?.textContent).toContain('Edit Grace Hopper');
 });
@@ -749,7 +756,9 @@ test.each(['fails', 'finds no customer'])('851 an earlier read that %s shows no 
 test('851 a late answer opens no editor over a started Add Customer form', async () => {
   const { answer } = await heldReads();
   pressRow(ada);
+  expect(spinning()).toEqual(['9']);
   fireEvent.click(screen.getByTestId('customers-add-button'));
+  expect(spinning()).toEqual([]);
   fireEvent.change(screen.getByPlaceholderText('First name'), { target: { value: 'Joan' } });
   await answer(0, ada);
   expect(editor()).toBeNull();
@@ -768,6 +777,53 @@ test('851 a customer pressed again after Add Customer was closed opens', async (
   expect(editor()).toBeNull();
   await answer(1, ada);
   expect(editor()?.textContent).toContain('Edit Ada Lovelace');
+});
+
+test('a pressed customer spins in place of its arrow until the form opens', async () => {
+  const { answer } = await heldReads();
+  const button = ({ id }: Customer) => within(screen.getByTestId(`customers-row-${id}`)).getByTestId('customer-open-button');
+  expect(spinning()).toEqual([]);
+  pressRow(ada);
+  expect(spinning()).toEqual(['9']);
+  expect(button(ada).children).toHaveLength(1); // The spinner alone, at the arrow's 16 px.
+  expect(classesOf('customers-row-reading-9')).toEqual(expect.arrayContaining(['h-4', 'w-4']));
+  expect([ada, grace].map(c => button(c).getAttribute('aria-busy'))).toEqual(['true', 'false']);
+  await answer(0, ada);
+  expect(editor()?.textContent).toContain('Edit Ada Lovelace');
+  expect(spinning()).toEqual([]);
+  expect(button(ada).getAttribute('aria-busy')).toBe('false');
+});
+
+test.each([['fails', 'Could not open customer'], ['finds no customer', 'Customer not found']])('a read that %s stops the spinner and says so', async (outcome, title) => {
+  const { answer, fail } = await heldReads();
+  pressRow(ada);
+  expect(spinning()).toEqual(['9']);
+  await (outcome === 'fails' ? fail(0) : answer(0, null));
+  expect(spinning()).toEqual([]);
+  expect(within(screen.getByTestId('error-toast')).getByText(title)).not.toBeNull();
+});
+
+test('a customer pressed twice is read twice and the second answer opens the form', async () => {
+  const { get, answer } = await heldReads();
+  pressRow(ada);
+  pressRow(ada);
+  expect(get.mock.calls).toEqual([['9'], ['9']]);
+  await answer(1, ada);
+  expect(editor()?.textContent).toContain('Edit Ada Lovelace');
+});
+
+test('a pressed touch row spins in place of its chevron, which is back after a failed read', async () => {
+  const { fail } = await heldReads(COARSE);
+  const row = screen.getByTestId('customers-row-9');
+  fireEvent.click(row);
+  expect(screen.queryByTestId('customers-row-chevron-9')).toBeNull();
+  expect(row.lastElementChild).toBe(screen.getByTestId('customers-row-reading-9'));
+  expect(classesOf('customers-row-reading-9')).toEqual(expect.arrayContaining(['h-4', 'w-4', 'text-muted-foreground']));
+  expect(row.getAttribute('aria-busy')).toBe('true');
+  expect(screen.getByTestId('customers-row-chevron-10')).not.toBeNull();
+  await fail(0);
+  expect(spinning()).toEqual([]);
+  expect(row.lastElementChild).toBe(screen.getByTestId('customers-row-chevron-9'));
 });
 
 test('a failed customer edit keeps the dialog open and shows the editor error', async () => {
