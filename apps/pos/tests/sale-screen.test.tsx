@@ -204,6 +204,15 @@ test('an unknown scanned barcode goes to search and reports no match', () => {
   expect(cartTabCount()).toBe('New');
 });
 
+test('an unknown scanned barcode is "not in this store" only once the products are up to date', () => {
+  const view = render(<SaleScreen {...props} productsDownloaded={false} />);
+  wedge('999999999');
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found', description: '999999999 — not on this device; the product list is not up to date yet' })]);
+  view.rerender(<SaleScreen {...props} productsDownloaded />);
+  wedge('999999999');
+  expect(getToasts()).toEqual([expect.objectContaining({ title: 'Barcode not found', description: '999999999 — not in this store' })]);
+});
+
 // v2 products/index.tsx:418,578: Enter on a typed word does nothing beyond the search.
 test('a typed word plus Enter filters at once, with no toast, tone or log', () => {
   const feedback = vi.spyOn(ScanSoundModule, 'scanFeedback');

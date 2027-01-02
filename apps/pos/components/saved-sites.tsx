@@ -9,6 +9,8 @@ import { SessionExpiredError, type Session } from '../lib/auth/session';
 import { getNextExpansion } from '../lib/auth/sites-expansion';
 import type { StoreSite } from '../lib/auth/site';
 import { getInitials } from '../lib/cashier/initials';
+import { errorCodeDocUrl } from '../lib/logs/error-code-docs';
+import { DocsLink } from './docs-link';
 import { MoreIcon, PlusIcon, TrashIcon } from './icons';
 
 // v2 wp-users.tsx:24-50: arrows focus and select the next saved user.
@@ -36,6 +38,8 @@ export interface SavedSitesProps {
   sites: SavedSite[];
   /** Asks the store whether it has ended this saved sign-in; never rejects. */
   signInEnded(cashier: Session): Promise<boolean>;
+  /** Asks the store whether its plugin is too old, undefined when it could not be asked; never rejects. */
+  pluginOutdated?(site: StoreSite): Promise<boolean | undefined>;
   /** Signs the chosen saved cashier in; rejects with SessionExpiredError when the store refused them. */
   onOpenPos(home: string, uuid: string): Promise<void>;
   /** Starts a sign-in at the store: Add another user and Re-authenticate. */
@@ -55,7 +59,18 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
   const asked = useRef(new Set<string>()), mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refuse = (key: string) => { if (mounted.current) setRefused(previous => new Set([...previous, key])); };
+  // Both by home, and kept here for the same reason. Only `true` and 'checking' (Check again) draw the box.
+  const [outdated, setOutdated] = useState<Record<string, boolean | 'checking' | undefined>>({});
+  const [opening, setOpening] = useState<Record<string, boolean>>({});
+  const askPlugin = (site: StoreSite) => void props.pluginOutdated?.(site).then(old => {
+    if (mounted.current) setOutdated(previous => ({ ...previous, [site.home]: old }));
+  });
   const body = (saved: SavedSite, home = saved.site.home) => <SiteBody {...props} {...saved} picked={picked[home] ?? null}
+    busy={opening[home] ?? false}
+    onBusy={busy => { if (mounted.current) setOpening(previous => ({ ...previous, [home]: busy })); }}
+    outdated={outdated[home]}
+    onCheckAgain={() => { setOutdated(previous => ({ ...previous, [home]: 'checking' })); askPlugin(saved.site); }}
+    onSiteShown={() => { if (!asked.current.has(home)) askPlugin(saved.site); asked.current.add(home); }}
     onPick={uuid => setPicked(previous => ({ ...previous, [home]: uuid }))}
     isRefused={cashier => refused.has(signInKey(home, cashier))} onRefused={cashier => refuse(signInKey(home, cashier))}
     isAnswered={cashier => answered.has(signInKey(home, cashier))}
@@ -112,17 +127,19 @@ export function SavedSites(props: SavedSitesProps): JSX.Element {
   </View>;
 }
 
-function SiteBody({ site, cashiers, picked, onPick, isRefused, isAnswered, onRefused, onShown, onOpenPos, onSignInAt, onRemoveUser }:
-  SavedSite & Omit<SavedSitesProps, 'sites' | 'onRemoveSite' | 'signInEnded'> & { picked: string | null; onPick(uuid: string): void;
+function SiteBody({ site, cashiers, picked, onPick, isRefused, isAnswered, onRefused, onShown, onOpenPos, onSignInAt, onRemoveUser,
+  busy, onBusy, outdated, onCheckAgain, onSiteShown }:
+  SavedSite & Omit<SavedSitesProps, 'sites' | 'onRemoveSite' | 'signInEnded' | 'pluginOutdated'> & { picked: string | null; onPick(uuid: string): void;
+    busy: boolean; onBusy(busy: boolean): void; outdated?: boolean | 'checking'; onCheckAgain(): void; onSiteShown(): void;
     isAnswered(cashier: Session): boolean;
     isRefused(cashier: Session): boolean; onRefused(cashier: Session): void; onShown(cashier: Session): void }) {
-  useEffect(() => { cashiers.forEach(onShown); }); // every render: onShown passes over the sign-ins it has seen
-  const [busy, setBusy] = useState(false);
+  // Every render: both pass over what they have seen.
+  useEffect(() => { cashiers.forEach(onShown); onSiteShown(); });
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ uuid: string; name: string } | null>(null);
   const chosen = cashiers.find(cashier => cashier.tokens.user.uuid === picked) ?? cashiers[0], selectedUuid = chosen.tokens.user.uuid;
   async function openPos() {
-    setBusy(true);
+    onBusy(true);
     setError(null);
     try {
       await onOpenPos(site.home, selectedUuid);
@@ -130,9 +147,16 @@ function SiteBody({ site, cashiers, picked, onPick, isRefused, isAnswered, onRef
       if (err instanceof SessionExpiredError) onRefused(chosen);
       else setError('Could not sign in. Try again.');
     } finally {
-      setBusy(false);
+      onBusy(false);
     }
   }
+  // v2 site.tsx:94-102. Not under a running Open POS, whose next page says it, nor under an open Remove question.
+  if (outdated && !busy && !removing) return <View testID="saved-site-outdated" className="gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3">
+    <Text className="text-sm">Update the WooCommerce POS plugin on this site to continue</Text>
+    <DocsLink testID="saved-site-outdated-docs" href={errorCodeDocUrl('AUTH331')}>Learn more</DocsLink>
+    <Button testID="saved-site-outdated-check" size="sm" variant="outline" className="self-start" disabled={outdated === 'checking'}
+      onPress={onCheckAgain}><Text>{outdated === 'checking' ? 'Checking…' : 'Check again'}</Text></Button>
+  </View>;
   return <>
     <Text className="text-sm font-semibold">WordPress users</Text>
     <Text testID="saved-users-note" className="text-sm text-muted-foreground">Signed-out users stay saved on this device until you remove them.</Text>
