@@ -3,12 +3,13 @@ import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom, filter } from 'rxjs';
 import { createWooCommerceConnector } from '@tallyui/connector-woocommerce';
-import { createTallyDatabase, resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
+import { createTallyDatabase, readSyncCadence, resetCollection, setSyncCadence, startCatalogueReconcile, startReplication } from '@tallyui/database';
 import { taxLogger } from '@tallyui/pos';
 import type { Session } from '../lib/auth/session';
 import { databaseName, startCatalogue, type Catalogue } from '../lib/catalogue/start-catalogue';
 import { logRecordMigrationStrategies, logRecordSchema, type LogRecord } from '../lib/logs/log-store';
-import { parkedCartMigrationStrategies, parkedCartSchema } from '../lib/sale/parked-carts';
+import { leftOverKey } from '../lib/sale/one-copy-at-start';
+import { parkedCartMigrationStrategies, parkedCartSchema, type ParkedCart } from '../lib/sale/parked-carts';
 import products from './fixtures/products.json';
 import stores from './fixtures/stores.json';
 import variations from './fixtures/variations.json';
@@ -190,9 +191,9 @@ test.each([
   try {
     expect(catalogue.capabilities?.multiplePayments).toBe(multiplePayments);
     expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/status'))).toHaveLength(1);
-    expect(catalogue.parkedCarts.name).toBe('parked_carts');
-    expect(catalogue.parkedCarts.database).toBe(catalogue.db);
-    expect(await catalogue.parkedCarts.find().exec()).toEqual([]);
+    expect(catalogue.parkedCarts!.name).toBe('parked_carts');
+    expect(catalogue.parkedCarts!.database).toBe(catalogue.db);
+    expect(await catalogue.parkedCarts!.find().exec()).toEqual([]);
     await catalogue.replication.awaitInitialReplication();
     const docs = (await catalogue.db.products.find().exec()).map(doc => doc.toJSON()).sort((a, b) => a.id - b.id);
     expect(docs).toHaveLength(products.length);
@@ -296,7 +297,7 @@ test.each([
   if (fails) logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
   const catalogue = await startCatalogue(session, { storage }).finally(() => { logRecordMigrationStrategies[2] = upgrade; });
   try {
-    expect((await catalogue.parkedCarts.findOne(sale.id).exec())?.toJSON()).toEqual(sale);
+    expect((await catalogue.parkedCarts!.findOne(sale.id).exec())?.toJSON()).toEqual(sale);
     taxLogger.warn('After opening');
     await vi.waitFor(async () => {
       expect(await catalogue.logs.findOne({ selector: { message: 'After opening' } }).exec()).toBeTruthy();
@@ -430,7 +431,7 @@ test('checks for product changes on the cadence timer', async () => {
     const before = productRequests(fetchImpl).length;
     catalogue.cadence.tickNow();
     await vi.waitFor(() => expect(productRequests(fetchImpl).length).toBeGreaterThan(before));
-    await setSyncCadence(catalogue.syncCadence, 'realtime');
+    await setSyncCadence(catalogue.syncCadence!, 'realtime');
     await vi.waitFor(() => expect(latest! - Date.now()).toBeLessThanOrEqual(12_500));
   } finally {
     subscription.unsubscribe();
@@ -1070,13 +1071,17 @@ test('T-1 (#737): a start waits until the stopping catalogue of the same name ha
   }
 });
 
-/** The next start's addCollections, after its database opened, rejects with `broken`. */
-function breakNextAddCollections(broken: Error) {
+/** In the next start every addCollections of one of these collections rejects with `broken`. */
+function breakNextAddCollections(broken: Error, names: string[]) {
   const original = vi.mocked(createTallyDatabase).getMockImplementation()!;
   const held: { db?: Awaited<ReturnType<typeof createTallyDatabase>> } = {};
   vi.mocked(createTallyDatabase).mockImplementationOnce(async options => {
     held.db = await original(options);
-    vi.spyOn(held.db, 'addCollections').mockRejectedValueOnce(broken);
+    const add = held.db.addCollections.bind(held.db);
+    vi.spyOn(held.db, 'addCollections').mockImplementation(async creators => {
+      if (names.some(name => name in creators)) throw broken;
+      return add(creators);
+    });
     return held.db;
   });
   return held;
@@ -1086,7 +1091,7 @@ test('T-2 (#737): a start that fails after its database opened closes it, and th
   vi.stubGlobal('fetch', fakeStore({}));
   const storage = getRxStorageMemory();
   const broken = new Error('the collections could not be added');
-  const held = breakNextAddCollections(broken);
+  const held = breakNextAddCollections(broken, ['logs']);
   await expect(startCatalogue(session, { storage })).rejects.toBe(broken);
   expect(held.db?.closed).toBe(true);
   await (await startCatalogue(session, { storage })).stop();
@@ -1095,10 +1100,10 @@ test('T-2 (#737): a start that fails after its database opened closes it, and th
 test('T-3 (#737): a failed start keeps its own error when the close fails too', async () => {
   vi.stubGlobal('fetch', fakeStore({}));
   const broken = new Error('the collections could not be added');
-  const held = breakNextAddCollections(broken);
+  const held = breakNextAddCollections(broken, ['logs']);
   const failing = startCatalogue(session, {
     storage: getRxStorageMemory(),
-    // 75 comes after the open and before addCollections.
+    // 75 comes after the open and before the log is added.
     onProgress: percent => { if (percent === 75) vi.spyOn(held.db!, 'close').mockRejectedValueOnce(new Error('the close failed')); },
   });
   await expect(failing).rejects.toBe(broken);
@@ -1324,4 +1329,151 @@ test('R-9: answers without a Date leave clockSkew$ undefined', async () => {
     subscription.unsubscribe();
     await catalogue.stop();
   }
+});
+
+const parked = (id: string): ParkedCart => ({ id, parkedAt: '2026-01-01T00:00:00Z', orderDiscounts: [], itemCount: 1, totalMinor: 125,
+  lines: [{ productId: '1', name: 'Tea', quantity: 1, discounts: [] }] });
+/** Each local list: its collection, how the cashier reads it, and what the catalogue then says. */
+const LISTS = [
+  ['S-1', 'parked_carts', 'parked sales', { parkedCarts: true, receiptEmails: false, settings: [] }],
+  ['S-2', 'receipt_emails', 'receipt emails', { parkedCarts: false, receiptEmails: true, settings: [] }],
+  ['S-3', 'sync_cadence', 'sync interval', { parkedCarts: false, receiptEmails: false, settings: ['sync interval'] }],
+  ['S-4', 'request_metrics', 'request counts', { parkedCarts: false, receiptEmails: false, settings: ['request counts'] }],
+  ['S-5', 'printer_profiles', 'printers', { parkedCarts: false, receiptEmails: false, settings: ['printers'] }],
+  ['S-6', 'scanner_profiles', 'scanners', { parkedCarts: false, receiptEmails: false, settings: ['scanners'] }],
+] as const;
+const openOf = (catalogue: Catalogue) => LISTS.map(([, list]) => list).filter(list => catalogue.db.collections[list]);
+const upgradeWarnings = async (catalogue: Catalogue) => (await catalogue.logs.find().exec())
+  .filter(row => /list could not be upgraded/.test(row.message)).map(row => [row.level, row.message, row.detail]);
+const warningOf = (list: string, name: string) =>
+  ['warn', `The ${name} list could not be upgraded and was left as it is`, JSON.stringify({ list, error: 'Bad upgrade' })];
+
+test.each(LISTS)('%s (#1076): the till opens without %s alone', async (_row, list, name, missing) => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  breakNextAddCollections(new Error('Bad upgrade'), [list]);
+  const onProgress = vi.fn();
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory(), onProgress });
+  try {
+    expect(onProgress.mock.calls).toEqual([[25], [50], [75], [90]]);
+    expect(catalogue.missing).toEqual(missing);
+    expect(openOf(catalogue)).toEqual(LISTS.map(([, other]) => other).filter(other => other !== list));
+    const fields = { parked_carts: catalogue.parkedCarts, receipt_emails: catalogue.receiptEmails, sync_cadence: catalogue.syncCadence,
+      printer_profiles: catalogue.printerProfiles, scanner_profiles: catalogue.scannerProfiles };
+    for (const [key, field] of Object.entries(fields)) expect([key, field?.name]).toEqual([key, key === list ? undefined : key]);
+    await vi.waitFor(async () => expect(await upgradeWarnings(catalogue)).toEqual([warningOf(list, name)]));
+    await catalogue.replication.awaitInitialReplication();
+    expect(await catalogue.db.products.count().exec()).toBe(products.length);
+  } finally { await catalogue.stop(); }
+});
+
+test('S-7 (#1076): two lists that fail at once are both named, the settings in their own order', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  breakNextAddCollections(new Error('Bad upgrade'), ['scanner_profiles', 'sync_cadence']);
+  const catalogue = await startCatalogue(session, { storage: getRxStorageMemory() });
+  try {
+    expect(catalogue.missing).toEqual({ parkedCarts: false, receiptEmails: false, settings: ['sync interval', 'scanners'] });
+    expect(openOf(catalogue)).toEqual(['parked_carts', 'receipt_emails', 'request_metrics', 'printer_profiles']);
+    await vi.waitFor(async () => expect(await upgradeWarnings(catalogue)).toHaveLength(2));
+  } finally { await catalogue.stop(); }
+});
+
+test('S-8 (#1076): without its list the cadence is the balanced one, and the stored choice comes back', async () => {
+  const fetchImpl = fakeStore({});
+  vi.stubGlobal('fetch', fetchImpl);
+  const storage = getRxStorageMemory();
+  const first = await startCatalogue(session, { storage });
+  await setSyncCadence(first.syncCadence!, 'realtime');
+  await first.stop();
+  breakNextAddCollections(new Error('Bad upgrade'), ['sync_cadence']);
+  const without = await startCatalogue(session, { storage });
+  try {
+    const due = await firstValueFrom(without.cadence.nextDueAtMs$.pipe(filter(value => value !== undefined)));
+    expect(due - Date.now()).toBeGreaterThanOrEqual(47_000);
+    expect(due - Date.now()).toBeLessThanOrEqual(73_000);
+  } finally { await without.stop(); }
+  const again = await startCatalogue(session, { storage });
+  try {
+    expect((await readSyncCadence(again.syncCadence!)).preset).toBe('realtime');
+  } finally { await again.stop(); }
+});
+
+const missedFlag = () => localStorage.getItem(`tallywoo.parked-missed.${databaseName(session)}`);
+/** Starts and stops; with `broken` the parked sales cannot be opened. */
+async function parkedStart(storage: unknown, { broken = false, work }: { broken?: boolean; work?: (catalogue: Catalogue) => Promise<unknown> } = {}) {
+  if (broken) breakNextAddCollections(new Error('Bad upgrade'), ['parked_carts']);
+  const catalogue = await startCatalogue(session, { storage });
+  try { await work?.(catalogue); } finally { await catalogue.stop(); }
+  return catalogue.parkedCameBack;
+}
+const park = (...ids: string[]) => (catalogue: Catalogue) => catalogue.parkedCarts!.bulkInsert(ids.map(parked));
+
+test('S-9 (#1076): after a start without them, the parked sales that are back are counted until it is confirmed', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  expect([await parkedStart(storage, { work: park('a', 'b') }), missedFlag()]).toEqual([0, null]);
+  expect([await parkedStart(storage), missedFlag()]).toEqual([0, null]);
+  expect([await parkedStart(storage, { broken: true }), missedFlag()]).toEqual([0, '1']);
+  expect([await parkedStart(storage), missedFlag()]).toEqual([2, '1']);
+  expect([await parkedStart(storage), missedFlag()]).toEqual([2, '1']);
+});
+
+test('S-9 (#1076): an empty list that is back clears the flag without a count', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  await parkedStart(storage, { broken: true });
+  expect([await parkedStart(storage), missedFlag()]).toEqual([0, null]);
+});
+
+test('S-9 (#1076): a parked sale whose removal is left over is not counted', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  await parkedStart(storage, { work: park('a', 'gone') });
+  localStorage.setItem(leftOverKey(databaseName(session)), '["gone"]');
+  await parkedStart(storage, { broken: true });
+  expect(localStorage.getItem(leftOverKey(databaseName(session)))).toBe('["gone"]');
+  expect(await parkedStart(storage)).toBe(1);
+});
+
+test('S-9 (#1076): a localStorage that throws does not stop the start', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const refuse = () => { throw new Error('The storage is blocked'); };
+  vi.stubGlobal('localStorage', { ...memoryStorage(), getItem: refuse, setItem: refuse, removeItem: refuse });
+  const storage = getRxStorageMemory();
+  expect(await parkedStart(storage, { broken: true })).toBe(0);
+  expect(await parkedStart(storage)).toBe(0);
+});
+
+test('S-10 (#1076): a start whose database closes while a list opens fails instead of going on without the list', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const held = breakNextAddCollections(new Error('unused'), []);
+  const broken = new Error('the database is closing');
+  const onProgress = vi.fn((percent: number) => {
+    if (percent === 75) vi.mocked(held.db!.addCollections).mockImplementationOnce(async () => { void held.db!.close(); throw broken; });
+  });
+  await expect(startCatalogue(session, { storage: getRxStorageMemory(), onProgress })).rejects.toBe(broken);
+  expect(onProgress).not.toHaveBeenCalledWith(90);
+  expect([held.db!.closed, missedFlag()]).toEqual([true, null]);
+});
+
+test('S-11 (#1076): a parked sale that cannot be upgraded does not keep the till shut, and is there once it can', async () => {
+  vi.stubGlobal('fetch', fakeStore({}));
+  const storage = getRxStorageMemory();
+  const db = await createTallyDatabase({ name: databaseName(session), connector: createWooCommerceConnector(), storage });
+  const latest = parkedCartSchema.version;
+  const { [latest]: upgrade, ...before } = parkedCartMigrationStrategies as Record<number, (doc: any) => any>;
+  const { parked_carts } = await db.addCollections({ parked_carts: { schema: { ...parkedCartSchema, version: latest - 1 }, migrationStrategies: before } });
+  await parked_carts.bulkInsert([parked('a'), parked('b')]);
+  await db.close();
+  const strategies = parkedCartMigrationStrategies as Record<number, (doc: any) => any>;
+  strategies[latest] = doc => { if (doc.id === 'b') throw new Error('Bad sale'); return upgrade(doc); };
+  try {
+    await parkedStart(storage, { work: async ({ missing, parkedCarts }) => {
+      expect([missing.parkedCarts, parkedCarts]).toEqual([true, undefined]);
+    } });
+  } finally { strategies[latest] = upgrade; }
+  const back = await parkedStart(storage, { work: async ({ missing, parkedCarts }) => {
+    expect(missing.parkedCarts).toBe(false);
+    expect((await parkedCarts!.find().exec()).map(doc => doc.toJSON())).toEqual([parked('a'), parked('b')]);
+  } });
+  expect(back).toBe(2);
 });

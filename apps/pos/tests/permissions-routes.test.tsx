@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
     connector: { id: 'woocommerce', orderEdit: {}, auth: { getHeaders: () => ({}) } },
     cashier: undefined as CashierCapabilities | undefined,
     store: { id: 1, name: 'Store', currency: 'USD', locale: 'en-US' },
-    coupons: {}, db: { products: {} }, parkedCarts: {}, receiptEmails: {}, replication: {},
+    coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, parkedCarts: {}, receiptEmails: {}, replication: {},
   },
 }));
 

@@ -295,3 +295,33 @@ test.each([
   expect(vi.mocked(showAddedToCartToast).mock.calls).toEqual(added);
   expect(vi.mocked(toast).mock.calls).toEqual(alerts);
 });
+
+// A UPC stored with 12 digits and scanned with 13: the cashier reads the scanned code, the search gets the stored one.
+const UPC = '012345678905';
+const UPC13 = `0${UPC}`;
+const tea = { ...products[0], global_unique_id: UPC };
+
+test('S-1 a 13-digit scan adds the product stored with 12 digits', () => {
+  const { info } = logSpies();
+  const d = deps({ products: [tea] });
+  expect(saleScanHandlers(d).onScan(UPC13)).toBe('clear');
+  expect(d.add).toHaveBeenCalledWith(expect.objectContaining({ product: expect.objectContaining({ id: 80 }) }));
+  expect(showAddedToCartToast).toHaveBeenCalledWith('Espresso');
+  expect(info.mock.calls).toEqual([[`Barcode scanned: ${UPC13}`, { barcode: UPC13, productName: 'Espresso' }]]);
+  expect(saleScanHandlers(deps({ products: [{ ...tea, stock_status: 'outofstock', stock_quantity: 0 }] })).onScan(UPC13)).toBe('keep');
+  expect(toast).toHaveBeenCalledWith(alert('warning', 'Espresso out of stock', UPC13));
+});
+
+test('S-2 a variable product found by the other form searches for the stored code', () => {
+  expect(saleScanHandlers(deps({ products: [{ ...shirt, global_unique_id: UPC }] })).onScan(UPC13)).toEqual({ search: UPC });
+  expect(toast).toHaveBeenCalledWith(alert('warning', 'Choose a variation', `T-Shirt — ${UPC13}`));
+});
+
+test('S-3 two products found by the other form search for the stored code', () => {
+  expect(saleScanHandlers(deps({ products: [tea, { ...tea, id: 980 }] })).onScan(UPC13)).toEqual({ search: UPC });
+  expect(toast).toHaveBeenCalledWith(alert('warning', 'Several matches', `2 products found locally — ${UPC13}`));
+});
+
+test('S-4 the other form of a stored code is not "matches nothing"', () => {
+  expect(saleScanHandlers(deps({ products: [tea] })).matchesNothing(UPC13)).toBe(false);
+});

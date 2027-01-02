@@ -78,6 +78,7 @@ import { TaxBasedOnCaption } from './tax-based-on-caption';
 import type { ReceiptMailer } from '../lib/receipts/receipt-mailer';
 import type { ReceiptEmailCollection } from '../lib/receipts/receipt-emails';
 import { ReceiptEmail } from './receipt-email';
+import { ReceiptEmailsOff } from './missing-lists-notice';
 import { ReceiptIdentity } from './receipt-identity';
 import { ReceiptZoom } from './receipt-zoom';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
@@ -92,6 +93,7 @@ import { useReceiptSettings } from '../lib/receipts/receipt-settings';
 import { RegisterControls } from './register-controls';
 import { CheckoutColumn, leaveCheckout } from './checkout-column';
 import { useSingleSave } from './tender-pane';
+import { CheckoutIdentity } from './checkout-identity';
 import { CheckoutOrderLines } from './checkout-order-lines';
 import { CashierSheet, type CashierOption } from './cashier-sheet';
 import { sheetRegister } from './cashier-sheet-register';
@@ -117,8 +119,8 @@ export interface SaleScreenProps extends Omit<CatalogueViewProps, 'onSelect' | '
   storeTax?: StoreReceiptTax;
   productsLoaded?: boolean;
   productsDownloaded?: boolean;
-  cashierRef: string; parkedCarts?: ParkedCartCollection; customers?: CustomerSource | null;
-  mailer?: ReceiptMailer | null; receiptEmails?: ReceiptEmailCollection;
+  cashierRef: string; parkedCarts?: ParkedCartCollection; parkedCartsMissing?: boolean; customers?: CustomerSource | null;
+  mailer?: ReceiptMailer | null; receiptEmails?: ReceiptEmailCollection; receiptEmailsMissing?: boolean;
   storeSettings: StoreSettings; locale?: string;
   multiplePayments?: boolean;
   capabilities?: ServerCapabilities;
@@ -296,7 +298,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },
     storeWait: orderStore === 'opening' ? 'opening' : checking && orderStore === 'failed' ? 'stuck' : undefined, catalogueReady: props.status === 'ready', say: sayAtTill,
     registerClosed: !!register?.enabled && !register.loading && !register.saleSession,
-    registerUnbound: !!register?.unbound,
+    registerUnbound: !!register?.unbound, parkedCartsMissing: props.parkedCartsMissing,
   });
   lateDefault.follow(sale, currentOpenedAt !== undefined);
   const { catalogue } = useCatalogue();
@@ -602,6 +604,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
+        <CheckoutIdentity order={sale.order} openedAt={currentOpenedAt} zone={zone} />
         <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker}
           taxLabel={taxLabel} taxDisplay={props.storeTax?.taxTotalDisplay} couponDiscountMinor={couponDiscountMinor}
           coupons={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={false} /> : undefined} />
@@ -674,6 +677,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
           {mailer && receiptEmails && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmail collection={receiptEmails}
             orderId={sale.stage.posOrder.id} defaultEmail={receiptOrder.customer?.email ?? ''}
             localOnly={!receiptOrder.serverRefs?.orderId} /> : null}
+          {mailer && props.receiptEmailsMissing && outbox.enabled && !isNeverStored(receiptOrder) ? <ReceiptEmailsOff /> : null}
         </>
         );
       })() : null}

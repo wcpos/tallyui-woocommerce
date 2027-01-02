@@ -20,7 +20,7 @@ afterEach(() => { cleanup(); reads.clear(); });
 
 const collection = () => ({}) as RxCollection<PosOrder>;
 const subject = (orders: RxCollection<PosOrder>) => reads.get(orders) as Subject<PosOrder[]>;
-const row = { id: 'r1', syncStatus: 'rejected', createdAt: '2026-10-07T09:00:00.000Z', updatedAt: '2026-10-07T09:55:00.000Z' } as PosOrder;
+const row = { id: 'r1', syncStatus: 'rejected', totalMinor: 100, currency: 'EUR', createdAt: '2026-10-07T09:00:00.000Z', updatedAt: '2026-10-07T09:55:00.000Z' } as PosOrder;
 const TITLE = "Couldn't read recovery data";
 const BODY = 'This panel could not check for refused changes, so it may be missing sales that only exist on this device. Reload this screen to try again.';
 const panel = (orders: RxCollection<PosOrder>) => <RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />;

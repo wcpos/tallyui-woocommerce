@@ -26,6 +26,7 @@ import { useStorageDegraded } from '../lib/storage-health';
 import { useBoxScan } from '../lib/scan/use-box-scan';
 import { useCameraScan } from '../lib/scan/use-camera-scan';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
+import type { ScanAnswer } from '../lib/scan/sale-scan';
 import { useSearchChord } from '../lib/sale/use-search-chord';
 import { SEARCH_DEBOUNCE_MS } from '../lib/search-term';
 import { entryLowStock } from '../lib/stock/stock-guard';
@@ -85,7 +86,7 @@ export interface CatalogueViewProps {
   /** Adds one variation from the drill-in (v2's useAddVariation); without it a variable product calls onSelect. */
   onAddEntry?(entry: CatalogueEntry<any>): void;
   /** `typed`: the code was typed in the search box and Enter pressed, not scanned. */
-  onScan?(code: string, typed?: boolean): 'clear' | 'search' | 'keep';
+  onScan?(code: string, typed?: boolean): ScanAnswer;
   /** The till's waiting line above the search row, while a cashier switch waits; its other messages are toasts. */
   message?: string;
   /** The till's register lock: v2's products-locked-notice under the chips, and the products dimmed while counting. */
@@ -169,6 +170,7 @@ export function CatalogueView({
     const result = onScan?.(code, typed);
     if (result === 'clear') dispatch({ type: 'search', term: '' });
     else if (result === 'search') dispatch({ type: 'search', term: code });
+    else if (typeof result === 'object') dispatch({ type: 'search', term: result.search });
   }
   const boxScan = useBoxScan();
   const ownsScan = useWedgeScanner(scan, Boolean(onScan) && scanActive !== false);

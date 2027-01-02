@@ -67,12 +67,14 @@ afterEach(async () => {
   await db.remove();
 });
 
-async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons, till: ready = {} }: {
+async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon, newSale, heldCartKey, coupons, inMemory = false, till: ready = {} }: {
   productTraits?: typeof traits; applyCoupon?: (code: string) => Promise<string | null>; newSale?: () => string | null; heldCartKey?: string;
   /** On the first sale, by hand: the builder prices a coupon only on lines. */
   coupons?: ReturnType<typeof useSale>['order']['coupons'];
+  /** No stored list at all, as without a catalogue. */
+  inMemory?: boolean;
   /** Read by every render: change it, then `rerender`. */
-  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean; registerClosed?: boolean; registerUnbound?: boolean };
+  till?: { storeWait?: 'opening' | 'stuck'; catalogueReady?: boolean; registerClosed?: boolean; registerUnbound?: boolean; parkedCartsMissing?: boolean };
 } = {}) {
   for (const cart of carts) await collection.insert(cart);
   const lineCounts: number[] = [];
@@ -86,7 +88,7 @@ async function setup(carts: ParkedCart[], { productTraits = traits, applyCoupon,
     firstId ??= real.order.id;
     if (coupons && real.order.id === firstId) sale.order = { ...real.order, coupons };
     lineCounts.push(sale.order.lineItems.length);
-    const store = useParkedCarts(collection);
+    const store = useParkedCarts(inMemory || ready.parkedCartsMissing ? undefined : collection);
     const cartRestore = useCartRestore(sale, products, productTraits, 'USD');
     const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady: true, registerClosed: false, registerUnbound: false, ...ready, say });
     parkedRenders.push(till.parked);
@@ -638,7 +640,8 @@ test.each([
 });
 
 /** The till with the library's drafts beside the stored carts. The default customer is Guest until `setDefault`. */
-async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false, heldCartKey?: string) {
+async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = true, customerTaxIdsCopied?: true, registerClosed = false, heldCartKey?: string,
+  parkedCartsMissing = false) {
   const { drafts } = await db.addCollections({ drafts: { schema: orderDraftSchema } });
   await drafts.bulkInsert(rows);
   const resumingRenders: boolean[] = [];
@@ -647,9 +650,9 @@ async function setupDrafts(rows: ReturnType<typeof draftOf>[], catalogueReady = 
     const lateDefault = useLateDefault(defaultCustomer);
     const { sale, setMarked } = useMark(useSale({ currency: 'USD' }, { registerId: 'web', cashierRef: '2', capabilities: { orderCreate: 2, customerTaxIdsCopied }, drafts,
       defaultCustomer: lateDefault.given }));
-    const store = useParkedCarts(collection);
+    const store = useParkedCarts(parkedCartsMissing ? undefined : collection);
     const cartRestore = useCartRestore(sale, products, traits, 'USD');
-    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, registerUnbound: false, say: sayAtTill,
+    const till = useParkAndResume(sale, { store, cartRestore, heldCartKey, storeWait: undefined, catalogueReady, registerClosed, registerUnbound: false, parkedCartsMissing, say: sayAtTill,
       drafts: { collection: drafts, parked: useParkedDrafts(drafts) } });
     lateDefault.follow(sale, till.currentOpenedAt !== undefined);
     resumingRenders.push(till.resuming);
@@ -1312,4 +1315,134 @@ test('#1052 F-7: a drafts collection that is closed does not keep the sale from 
   expect(closed).toHaveBeenCalled();
   expect(await stored()).toHaveLength(1);
   expect(localStorage.getItem('held')).toBeNull();
+});
+
+// #1076: this start could not open the stored parked sales. Nothing may be parked then, for it would be gone at the next load.
+const MISSING = "Parked sales could not be opened, so this sale can't be parked. Finish or void it first.";
+const MISSING_CLOSED = "Parked sales could not be opened, so this sale can't be parked. Open the register and finish it before this page is closed or reloaded.";
+const UNTIL_RELOAD = 'stays in the list until this page is closed or reloaded.';
+const withoutList = () => ({ parkedCartsMissing: true, registerClosed: false });
+const localStorageNow = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).map(key => [key, localStorage.getItem(key)]);
+
+test('#1076 P-1: without the stored list a sale with lines is not parked', async () => {
+  const { result, openLine, lines } = await setup([], { till: withoutList() });
+  openLine();
+  const { order } = result.current.sale;
+  expect(await press(() => result.current.park())()).toBe(MISSING);
+  expect(result.current.sale.order).toBe(order);
+  expect([lines(), result.current.parked, await stored()]).toEqual([[['80', 1]], [], []]);
+});
+
+test('#1076 P-2: without the stored list a new sale from an empty cart works as before', async () => {
+  const { result, openLine, lines } = await setup([], { till: withoutList() });
+  expect(await press(() => result.current.park())()).toBeNull();
+  openLine();
+  expect([lines(), await stored(), said()]).toEqual([[['80', 1]], [], []]);
+});
+
+test('#1076 P-3: without the stored list a sale with lines is not held, and no stored mark changes', async () => {
+  const { result, openLine, lines } = await setup([], { heldCartKey: 'held', till: withoutList() });
+  localStorage.setItem('held', 'earlier');
+  localStorage.setItem(`tallywoo.parked-left-over.${db.name}`, '["gone"]');
+  const before = localStorageNow();
+  openLine();
+  const { order } = result.current.sale;
+  expect(await press(() => result.current.hold())()).toBe(MISSING);
+  expect(result.current.sale.order).toBe(order);
+  expect([lines(), result.current.parked, await stored(), localStorageNow()]).toEqual([[['80', 1]], [], [], before]);
+});
+
+// The payment stands on a sale in the cart; at the checkout hold() has nothing to refuse.
+test.each([['held', HELD], ['entered', ENTERED]])('#1076 P-4: without the stored list a payment in progress is still what refuses the hold (%s)', async (_kind, more) => {
+  const { result, lines } = await setupDrafts([draftOf('draft', more)], true, undefined, false, undefined, true);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  await waitFor(() => expect(result.current.parked).toEqual([]));
+  const now = () => { const { order, enteredPayment } = result.current.sale; return { lines: lines(), id: order.id, payments: order.payments, enteredPayment }; };
+  const before = now();
+  expect(before.lines).toEqual(ESPRESSO_AND_COLD_BREW);
+  expect([...before.payments, before.enteredPayment].flatMap(payment => payment?.amountMinor ?? [])).toEqual([400]);
+  expect(await press(() => result.current.hold())()).toBe(PAYING);
+  expect(now()).toEqual(before);
+  expect([result.current.parked, await stored()]).toEqual([[], []]);
+});
+
+test('#1076 P-5: without the stored list an empty cart lets the till go, and the key of a held sale stays for a later start', async () => {
+  localStorage.setItem('held', 'earlier');
+  const { result } = await setup([], { heldCartKey: 'held', till: withoutList() });
+  expect(await press(() => result.current.hold())()).toBeUndefined();
+  await settle();
+  expect([localStorage.getItem('held'), await stored(), said()]).toEqual(['earlier', [], []]);
+});
+
+test('#1076 P-6: without the stored list another sale is not opened over a sale with lines', async () => {
+  const { result, lines, addColdBrew, draftIds } = await setupDrafts([draftOf('draft')], true, undefined, false, undefined, true);
+  addColdBrew();
+  const { order } = result.current.sale;
+  expect(await press(() => result.current.resume('draft'))()).toBe(MISSING);
+  expect(result.current.sale.order).toBe(order);
+  await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['draft']));
+  expect([lines(), await draftIds(), await stored()]).toEqual([[['84', 1]], ['draft'], []]);
+});
+
+test('#1076 P-7: without the stored list another sale opens into an empty cart', async () => {
+  const { result, lines } = await setupDrafts([draftOf('draft')], true, undefined, false, undefined, true);
+  expect(await press(() => result.current.resume('draft'))()).toBeNull();
+  expect([lines(), await stored()]).toEqual([ESPRESSO_AND_COLD_BREW, []]);
+});
+
+test('#1076 P-8: without the stored list a register that closes keeps the sale in the cart and says so once per close', async () => {
+  const till = withoutList();
+  const { result, rerender, openLine, addColdBrew, lines, say } = await setup([], { till });
+  openLine();
+  const { id } = result.current.sale.order;
+  till.registerClosed = true;
+  rerender();
+  addColdBrew();
+  for (let i = 0; i < 3; i++) { rerender(); await settle(); }
+  expect(say.mock.calls).toEqual([[MISSING_CLOSED]]);
+  till.registerClosed = false;
+  rerender();
+  till.registerClosed = true;
+  rerender();
+  await settle();
+  expect(say.mock.calls).toEqual([[MISSING_CLOSED], [MISSING_CLOSED]]);
+  expect([result.current.sale.order.id, lines(), result.current.parked, await stored()]).toEqual([id, [['80', 1], ['84', 1]], [], []]);
+});
+
+test('#1076 P-9: without the stored list an undone void comes back into an empty cart', async () => {
+  const { result, lines } = await setup([], { till: withoutList() });
+  expect(await press(() => result.current.resumeCart(parkedSale))()).toBeNull();
+  expect([lines(), result.current.parked, await stored()]).toEqual([ESPRESSO_AND_COLD_BREW, [], []]);
+});
+
+test.each<[string, { productTraits?: typeof traits; till?: object }, ParkedCart, string | undefined]>([
+  ['the open sale has lines', {}, parkedSale, '84'],
+  ['a product cannot be read', { productTraits: brokenTraits }, parkedSale, undefined],
+  ['the till has no register', { till: { registerUnbound: true } }, parkedSale, undefined],
+  ['the order store is opening', { till: { storeWait: 'opening' } }, parkedSale, undefined],
+])('#1076 P-10: without the stored list a void that cannot be undone never claims to be in the parked sales (%s)', async (_why, { till, ...more }, voided, open) => {
+  const { result, addColdBrew, lines } = await setup([], { ...more, till: { ...withoutList(), ...till } });
+  if (open) addColdBrew();
+  const answer = await press(() => result.current.resumeCart(voided))();
+  expect(answer).toContain(UNTIL_RELOAD);
+  expect(answer).not.toMatch(/in (the )?parked sales/i);
+  await waitFor(() => expect(result.current.parked.map(cart => cart.id)).toEqual(['parked']));
+  expect([lines(), await stored()]).toEqual([open ? [[open, 1]] : [], []]);
+});
+
+test('#1076 P-12: without the stored list an undone void in another currency comes back into the cart and says only that', async () => {
+  const { result, lines } = await setup([], { till: withoutList() });
+  expect(await press(() => result.current.resumeCart({ ...parkedSale, currency: 'EUR' }))())
+    .toBe("The store's currency has changed since this sale was parked: products are at today's prices.");
+  expect([lines(), result.current.parked, await stored()]).toEqual([ESPRESSO_AND_COLD_BREW, [], []]);
+});
+
+test('#1076 P-11: with neither a stored list nor its absence said, parking keeps the sale in memory as before', async () => {
+  const { result, openLine, lines } = await setup([], { inMemory: true });
+  openLine();
+  expect(await press(() => result.current.park())()).toBeNull();
+  await waitFor(() => expect(result.current.parked).toMatchObject([{ totalMinor: 300 }]));
+  expect([lines(), await stored()]).toEqual([[], []]);
+  expect(await press(() => result.current.resume(result.current.parked[0].id))()).toBeNull();
+  expect(lines()).toEqual([['80', 1]]);
 });

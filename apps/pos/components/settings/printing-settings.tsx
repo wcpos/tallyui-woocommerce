@@ -85,6 +85,8 @@ export function PrintingSettings(props: {
   onSavePrinter(profile: PrinterProfile): void;
   onSetDefault(id: string): void;
   onDeletePrinter(id: string): void;
+  /** This start could not open the stored printers: none can be shown, added or removed. */
+  printersMissing?: boolean;
   /** A refused printer command, shown under the Printers section. */
   printersError?: string;
 }): JSX.Element {
@@ -97,7 +99,9 @@ export function PrintingSettings(props: {
       <SettingsSection first title="Printers" description="Devices receipts can be sent to." testID="settings-printing-printers">
         {props.profiles.map((profile, index) => <PrinterRow key={profile.id} profile={profile} first={index === 0}
           onEdit={() => setEditing(profile)} onSetDefault={() => props.onSetDefault(profile.id)} onDelete={() => setDeleting(profile)} />)}
-        {props.profiles.length === 0 && (
+        {props.printersMissing && <Text testID="printers-missing" className={SETTINGS_HELP_CLASS}>
+          The stored printers could not be loaded. Adding or removing printers is off until they can.</Text>}
+        {!props.printersMissing && props.profiles.length === 0 && (
           <View testID="printers-empty-state" className="items-center gap-2 p-6">
             <PrinterIcon size={32} strokeWidth={1.5} className="text-muted-foreground" />
             <Text testID="printers-empty-state-title" className="text-center font-medium text-foreground">No printers configured</Text>
@@ -109,11 +113,11 @@ export function PrintingSettings(props: {
           </View>
         )}
         {/* v2 printing/index.tsx:278-290: primary until a printer exists, then outline; no top margin (v2 PropertyList is gap-0). */}
-        <Button testID="printing-add-printer-button" size="sm" className="self-start"
+        {!props.printersMissing && <Button testID="printing-add-printer-button" size="sm" className="self-start"
           variant={props.profiles.length === 0 ? 'default' : 'outline'} onPress={() => setEditing(null)}>
           <PlusIcon size={16} className={props.profiles.length === 0 ? 'text-primary-foreground' : 'text-foreground'} />
           <Text>Add Printer</Text>
-        </Button>
+        </Button>}
         {/* v2 printing/index.tsx:290-292: `<DocsLink testID="printing-having-trouble">`, always shown. */}
         <DocsLink testID="printing-having-trouble" href={PRINTER_DOCS_URL}>Having trouble?</DocsLink>
         {props.printersError && <Text testID="settings-printing-printers-error"

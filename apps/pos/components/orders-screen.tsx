@@ -20,6 +20,7 @@ import { refreshBuyer } from '../lib/orders/store-buyer';
 import { useOrderRefresh } from '../lib/orders/use-order-refresh';
 import { useStoreBuyer } from '../lib/orders/use-store-buyer';
 import { areaDisplayShown, useAreaColumns } from '../lib/area-columns';
+import { useAreaState } from '../lib/area-memory';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { useSearchTerm } from '../lib/search-term';
 import { nextSort } from '../lib/table-sort';
@@ -31,6 +32,7 @@ import { OrderDetailSheet, orderPaymentState } from './order-detail';
 import { OrderEditTab } from './order-edit-tab';
 import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
+import { ReceiptEmailsOff } from './missing-lists-notice';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
@@ -55,7 +57,7 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, mailer, orderEdit, shown = true, storageRefuses }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, receiptEmailsMissing, mailer, orderEdit, shown = true, storageRefuses }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
@@ -68,6 +70,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   customerPages?: ReturnType<typeof customerOptionPages>;
   onReview?(): void;
   receiptEmails?: ReceiptEmailCollection;
+  receiptEmailsMissing?: boolean;
   /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
   mailer?: ReceiptMailer | null;
   /** True, with a toast, while the local database is stopped (`useStorageStop`). */
@@ -80,10 +83,10 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const registerFacts = useRegisterFacts();
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useAreaState('orders-filters', initial);
   const customers = useCustomerOptions(customerPages, value.customerId);
   // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
-  const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
+  const [picked, setPicked] = useAreaState<Array<{ value: string; label: string }>>('orders-picked-cashiers', []);
   // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
   if (!canViewOthersSales && picked.length > 0) {
     setPicked([]);
@@ -95,7 +98,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       ...(value.cashierId !== undefined ? [{ id: value.cashierId, name: '' }] : [])] : [])];
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
-  const [seenPayments, setSeenPayments] = useState<StoreOrder['payments']>([]);
+  const [seenPayments, setSeenPayments] = useAreaState<StoreOrder['payments']>('orders-seen-payments', []);
   useEffect(() => {
     if (!orders.length) return;
     setSeenPayments(previous => {
@@ -141,7 +144,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState<'close' | 'receipt' | null>(null);
   if (asking && !unsaved.length) setAsking(null);
-  const { term, query: search, type, set } = useSearchTerm();
+  const { term, query: search, type, set } = useSearchTerm('orders');
   const [columns, setColumns] = useAreaColumns('orders', ORDERS_COLUMNS);
   const resize = useOrdersResize(columns.filter(column => column.visible).map(column => column.id));
   // v2's page gutter (ground.ts:46-72): the bar, the table card (OrdersTable) and this page's notes; the receipt keeps 16.
@@ -344,7 +347,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             <ReceiptSyncOrder posOrder={liveOpened} storageRefuses={storageRefuses} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
-              localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
+              localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}
+            {mailer && receiptEmailsMissing && emailId ? <ReceiptEmailsOff /> : null}</View>
           : local.length === 0 && last.length === 0 && orders.length === 0 && !failed && !loading && !incomplete && !hasMore
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />

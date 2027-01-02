@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useAreaState } from '../area-memory';
 import { toast } from '../toast/toast';
 import { customerErrorMessage } from './customer-error';
 import { CUSTOMERS_PAGE_SIZE, type CustomerSource } from './customer-source';
@@ -18,7 +19,7 @@ export function customerOptionPages(source: CustomerSource) {
 
 export function useCustomerOptions(load?: ReturnType<typeof customerOptionPages>, chosen?: string) {
   const [rows, setRows] = useState<CustomerOption[]>([]);
-  const [kept, keep] = useState<CustomerOption>();
+  const [kept, keep] = useAreaState<CustomerOption | undefined>('orders-customer', undefined);
   const pages = useRef<Pages | null>(null);
   useLayoutEffect(() => {
     pages.current = { query: '', read: 0, next: 'ready' };

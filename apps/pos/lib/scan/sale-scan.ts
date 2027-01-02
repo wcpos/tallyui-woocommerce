@@ -24,8 +24,10 @@ export interface SaleScanDeps<Doc> {
   /** Adds the entry; 'refused' means the stock guard already presented its warning. */
   add(entry: CatalogueEntry<Doc>): boolean | 'refused';
 }
+/** What the search does after a scan: `{ search }` searches for the stored form of the code in place of the scanned one. */
+export type ScanAnswer = 'clear' | 'search' | 'keep' | { search: string };
 export interface SaleScanHandlers {
-  onScan(code: string): 'clear' | 'search' | 'keep';
+  onScan(code: string): ScanAnswer;
   onTenderScan(code: string): void;
   /** No product, option or parent carries the code. False when the look-up fails, so that onScan reports the failure. */
   matchesNothing(code: string): boolean;
@@ -35,7 +37,7 @@ export interface SaleScanHandlers {
 export function saleScanHandlers<Doc>(deps: SaleScanDeps<Doc>): SaleScanHandlers {
   const lookUp = (code: string) => scanOutcome(deps.products, deps.traits, code, { currency: deps.currency }, { showOutOfStock: deps.showOutOfStock });
 
-  function scan(code: string): 'clear' | 'search' | 'keep' {
+  function scan(code: string): ScanAnswer {
     try {
       const result = lookUp(code);
       if (result.kind === 'add' || result.kind === 'out-of-stock') {
@@ -68,12 +70,13 @@ export function saleScanHandlers<Doc>(deps: SaleScanDeps<Doc>): SaleScanHandlers
         scanAlert('warning', 'Choose a variation', `${deps.traits.getName(result.product)} — ${code}`);
         scanLogger.warn('Barcode scan matched a variable product', { barcode: code, productName: deps.traits.getName(result.product) });
         // v2 use-barcode.ts:486 (#2413): a variable parent is never a cart line; the cashier picks the variation from search.
-        return 'search';
+        return result.searchFor ? { search: result.searchFor } : 'search';
       }
       scanFeedback('failure');
       if (result.kind === 'several') {
         scanAlert('warning', 'Several matches', `${result.count} products found locally — ${code}`);
         scanLogger.warn('Barcode scan matched multiple products', { barcode: code, resultsCount: result.count });
+        if (result.searchFor) return { search: result.searchFor };
       } else if (deps.productsDownloaded === false) {
         scanAlert('warning', 'Barcode not found', `${code} — not on this device; the product list is not up to date yet`);
         scanLogger.info('Barcode scan did not match a product', { barcode: code, productsDownloaded: false });

@@ -50,7 +50,7 @@ const signIn = (accessToken: string, id = 2) => {
 };
 const open = (cashier: unknown, withConnector: unknown = connector) => {
   mocks.catalogue = {
-    connector: withConnector, cashier, store: { id: 1, name: 'Store' }, db: { products: {} }, receiptEmails: {},
+    connector: withConnector, cashier, store: { id: 1, name: 'Store' }, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, receiptEmails: {},
   };
 };
 

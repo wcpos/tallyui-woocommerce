@@ -41,8 +41,33 @@ test('lists refused orders newest first with their reason', async () => {
   expect(screen.getAllByTestId(/^db-rejected-row-/).map(row => row.getAttribute('data-testid')))
     .toEqual(['db-rejected-row-r2', 'db-rejected-row-r1']);
   for (const id of ['p1', 'a1', 'ro']) expect(screen.queryByTestId(`db-rejected-row-${id}`)).toBeNull();
-  for (const text of ['Orders · #1234', 'Orders · r1', 'invalid_payload · Line 2 has no product',
+  for (const text of ['Orders · r2 · #1234 · $1.00', 'Orders · r1 · $1.00', 'invalid_payload · Line 2 has no product',
     'Your server refused it without saying why.', 'refused 5 minutes ago']) expect(screen.getByText(text)).not.toBeNull();
+});
+
+const firstLine = async (id: string) => (await screen.findByTestId(`db-rejected-row-${id}`)).firstElementChild!.textContent;
+
+test('R-1: two refused sales of one day are told apart by the end of the id and the total', async () => {
+  const [a, b] = ['019b7f3a-1c20-7000-8000-00000123456a', '019b7f3a-9d41-7000-8000-00000765432b'];
+  await insertOrder(a, { syncStatus: 'rejected', totalMinor: 5600 });
+  await insertOrder(b, { syncStatus: 'rejected', totalMinor: 1234 });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
+  expect(await firstLine(a)).toBe('Orders · 0123456a · $56.00');
+  expect(await firstLine(b)).toBe('Orders · 0765432b · $12.34');
+});
+
+test('R-2: the number the store shows is named; without one, the order id is', async () => {
+  await insertOrder('shown', { syncStatus: 'rejected', serverRefs: { orderId: '77', displayId: '1234', totalMinor: 100 } });
+  await insertOrder('only-id', { syncStatus: 'rejected', serverRefs: { orderId: '77', totalMinor: 100 } });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
+  expect(await firstLine('shown')).toBe('Orders · shown · #1234 · $1.00');
+  expect(await firstLine('only-id')).toBe('Orders · only-id · #77 · $1.00');
+});
+
+test('R-3: a total the format cannot write reads in plain major units', async () => {
+  await insertOrder('r1', { syncStatus: 'rejected', currency: 'X1', totalMinor: 375 });
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn()} />);
+  expect(await firstLine('r1')).toBe('Orders · r1 · 3.75');
 });
 
 const message = 'WooCommerce order #85 totals 13.20 but the till charged 12.00; no payment was recorded on it.';
