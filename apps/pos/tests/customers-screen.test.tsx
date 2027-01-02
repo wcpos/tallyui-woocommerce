@@ -284,6 +284,33 @@ test('a narrow window lists name and email rows', async () => {
   expect(screen.queryByText('Phone')).toBeNull();
 });
 
+// v2 customers/row.tsx:48.
+test.each<[string, Customer['billing'], string | null]>([
+  ['city and country', { city: 'Lisbon', country: 'PT' }, 'Lisbon, PT'],
+  ['only a city', { city: 'Lisbon' }, 'Lisbon'],
+  ['only a country', { country: 'PT' }, 'PT'],
+  ['a city of spaces', { city: ' ', country: 'PT' }, 'PT'],
+  ['no billing', undefined, null],
+  ['empty parts', { city: '', country: '' }, null],
+  ['spaces only', { city: ' ', country: '  ' }, null],
+])('a narrow row with %s ends in its place, then the chevron', async (_, billing, place) => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 400, height: 800, scale: 1, fontScale: 1 });
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([{ ...gee, billing }]));
+  const chevron = screen.getByTestId('customers-row-chevron-7');
+  expect(screen.getByTestId('customers-row-7').lastElementChild).toBe(chevron);
+  const text = screen.queryByTestId('customers-row-place-7');
+  expect(text?.textContent ?? null).toBe(place);
+  if (place) expect(chevron.previousElementSibling).toBe(text);
+});
+
+test('a mouse at 1280 keeps the table, with no place', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+  stubMatchMedia({ ...FINE });
+  await findRows(vi.fn<CustomerSource['search']>().mockResolvedValue([bea]));
+  expect(screen.getByTestId('customers-row-11')).not.toBeNull();
+  expect(screen.queryByTestId(/^customers-row-place-/)).toBeNull();
+});
+
 // v2 list-row/index.tsx:31,54-65 and customers/row.tsx:54-68: min-h-14 px-3 py-2, the name on one line in regular
 // weight, the email in variant="key" (text-sm text-muted-foreground).
 test("a phone row is v2's list-row size: a one-line regular-weight name and a text-sm email", async () => {

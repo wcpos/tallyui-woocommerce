@@ -399,6 +399,42 @@ test("the phone row and the open button wash in v2's accent on hover, not muted"
   expect(classesOf('history-open-901')).not.toContain('web:hover:bg-muted');
 });
 
+// v2 orders/row.tsx:49.
+test('at 390 a noted order has the note icon right after the name, and pressing it opens the order', () => {
+  setWidth(390);
+  const onOpen = vi.fn();
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, customerNote: 'Leave at the door' }]} onOpen={onOpen} now={() => now} />);
+  const icon = screen.getByRole('img', { name: 'Customer note: Leave at the door' });
+  expect(icon).toBe(screen.getByTestId('history-901-note'));
+  expect(screen.getByTestId('history-901-customer').nextElementSibling).toBe(icon);
+  expect(classesOf('history-901-note')).toContain('shrink-0');
+  expect(icon.getAttribute('tabindex')).toBeNull();
+  fireEvent.click(icon);
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
+test.each([['no note', undefined], ['an empty note', ''], ['spaces', '  '], ['a zero-width character', '\u200b']])('at 390 %s draws no note icon', (_, customerNote) => {
+  setWidth(390);
+  render(<OrdersTable local={[]} store={[{ ...storeOrder, customerNote }]} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('history-901-customer')).not.toBeNull();
+  expect(screen.queryByTestId('history-901-note')).toBeNull();
+});
+
+test('at 390 a till sale with a note has the note icon', () => {
+  setWidth(390);
+  render(<OrdersTable local={[posOrder({ id: 'local-1', note: 'Ring twice' })]} store={[]} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('order-local-1-customer').nextElementSibling).toBe(screen.getByRole('img', { name: 'Customer note: Ring twice' }));
+});
+
+// v2 orders/row.tsx:56.
+test.each([[1024, '· Today · 10:00'], [390, '· Today']])('with a coarse pointer at %i the touch row dates the order "%s"', (width, date) => {
+  setWidth(width);
+  stubMatchMedia({ ...COARSE });
+  render(<OrdersTable local={[]} store={[storeOrder]} onOpen={vi.fn()} now={() => now} />);
+  expect(screen.getByTestId('orders-rows')).not.toBeNull();
+  expect(screen.getByTestId('history-901-date').textContent).toBe(date);
+});
+
 // v2 list-frame/index.tsx:158: the row follows the pointer, not the width.
 test("a touch tablet at 1024 gets the touch rows; a mouse at 1024 keeps the table", () => {
   setWidth(1024);
