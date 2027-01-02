@@ -19,14 +19,16 @@ export type ListedSale = ParkedCart & {
 export function hasLiveMark(order: DraftData): boolean {
   const { live } = order;
   return !!live && typeof live === 'object' && typeof live.sessionId === 'string' && !!live.sessionId &&
-    typeof live.at === 'string' && !!live.at;
+    typeof live.at === 'string' && !!live.at &&
+    (live.registerId === undefined || (typeof live.registerId === 'string' && live.registerId !== ''));
 }
 
 export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   const { live, enteredPayment } = order;
   if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
   const entered = enteredPayment !== null && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
-  return entered || order.payments.some(leg => leg.reopened !== true);
+  // Payments that cannot be read may hold money, so the sale stays listed.
+  return entered || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
 }
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {

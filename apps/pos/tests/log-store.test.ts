@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { addRxPlugin, createRxDatabase, RxCollectionBase, type RxDatabase, type RxJsonSchema } from 'rxdb';
-import { RxDBMigrationSchemaPlugin, RxMigrationState } from 'rxdb/plugins/migration-schema';
+import { addRxPlugin, createRxDatabase, getDefaultRevision, getDefaultRxDocumentMeta, getSingleDocument, RxCollectionBase, writeSingle,
+  type RxDatabase, type RxJsonSchema } from 'rxdb';
+import { RxDBMigrationSchemaPlugin, RxMigrationState, type RxMigrationStatusDocument } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { NEVER } from 'rxjs';
@@ -372,6 +373,45 @@ describe('openLogCollection', () => {
     expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
   });
 
+  test('L-17: a stored ERROR is ignored when no upgrade is needed any more', async () => {
+    const { logs: current } = await openLogCollection(database);
+    for (const row of rows) await current.insert(row);
+    const { statusDocId: id, statusDocKey: key } = current.getMigrationState();
+    await writeSingle<RxMigrationStatusDocument>(database.internalStore, { document: {
+      id, key, context: 'rx-migration-status', _deleted: false, _meta: getDefaultRxDocumentMeta(), _rev: getDefaultRevision(), _attachments: {},
+      data: { collectionName: 'logs', status: 'ERROR', error: { name: 'Error', message: 'Old failure' }, count: { total: 2, handled: 0, percent: 0 } },
+    } }, 'test');
+    await database.close();
+    database = await createRxDatabase(options);
+    const start = vi.spyOn(RxMigrationState.prototype, 'startMigration');
+    try {
+      const { logs, emptied } = await openLogCollection(database);
+      expect((await getSingleDocument<RxMigrationStatusDocument>(database.internalStore, id))?.data.status).toBe('ERROR');
+      expect(emptied).toBeUndefined();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect((await logs.find().exec()).map(doc => doc.toJSON())).toEqual(rows);
+    } finally { start.mockRestore(); }
+  });
+
+  test('L-19: version 0 logs whose upgrade fails still open, and new rows survive reopening', async () => {
+    const { actor, syncRecord, count, lastSeen, ...properties } = logRecordSchema.properties;
+    const { logs: old } = await database.addCollections({ logs: { schema: { ...logRecordSchema, version: 0, properties } } });
+    for (const row of rows) await old.insert(row);
+    await database.close();
+    database = await createRxDatabase(options);
+    logRecordMigrationStrategies[2] = () => { throw new Error('Bad log row'); };
+    const { logs, emptied } = await openLogCollection(database);
+    expect(emptied).toBe('Bad log row');
+    expect(await logs.find().exec()).toEqual([]);
+    await logs.insert(fresh);
+    await database.close();
+    logRecordMigrationStrategies[2] = upgrade;
+    database = await createRxDatabase(options);
+    const reopened = await openLogCollection(database);
+    expect(reopened.emptied).toBeUndefined();
+    expect((await reopened.logs.find().exec()).map(doc => doc.toJSON())).toEqual([fresh]);
+  });
+
   describe('with version 1 logs', () => {
     beforeEach(async () => {
       const { count, lastSeen, ...properties } = logRecordSchema.properties;
@@ -458,6 +498,29 @@ describe('openLogCollection', () => {
         instances.mockRestore();
         for (const removal of removals) removal.mockRestore();
       }
+    });
+
+    test('L-18: when the third try fails too, the reason is that of the second', async () => {
+      const start = vi.spyOn(RxMigrationState.prototype, 'startMigration');
+      logRecordMigrationStrategies[2] = () => { throw new Error(`Bad log row, try ${start.mock.calls.length}`); };
+      const create = database.storage.createStorageInstance.bind(database.storage);
+      const instances = vi.spyOn(database.storage, 'createStorageInstance').mockImplementation(async params => {
+        const instance = await create(params);
+        // Only the third try, which drops the rows, gets as far as the clean-up.
+        if (params.collectionName === 'logs' && params.schema.version === 1) {
+          vi.spyOn(instance, 'remove').mockRejectedValueOnce(new Error('Drop failed'));
+        }
+        return instance;
+      });
+      try {
+        const { logs, emptied } = await openLogCollection(database);
+        expect(start).toHaveBeenCalledTimes(3);
+        const status = await getSingleDocument<RxMigrationStatusDocument>(database.internalStore, logs.getMigrationState().statusDocId);
+        expect(status?.data).toMatchObject({ status: 'ERROR', error: { message: 'Drop failed' } });
+        expect(emptied).toBe('Bad log row, try 2');
+        await logs.insert(fresh);
+        expect((await logs.findOne(fresh.id).exec())?.toJSON()).toEqual(fresh);
+      } finally { instances.mockRestore(); start.mockRestore(); }
     });
 
     test('L-16: a failed upgrade that empties the log never removes a collection', async () => {

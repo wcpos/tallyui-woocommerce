@@ -104,6 +104,7 @@ test('a change of a field the library does not summarise reaches the list', asyn
 const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
 const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
 const held = { live, payments: [paid] };
+const note = { paymentId: 'four', method: 'cash', amountMinor: 400, at };
 
 test.each([false, true])('K-1 a sale left open on a till without a session is listed and marked (sessionsOn: %s)', async sessionsOn => {
   await drafts.bulkInsert([draft('open', { open: { at } }), draft('another', { open: { at }, parkedBy: '9' }), draft('parked')]);
@@ -168,6 +169,24 @@ test.each<[string, object, typeof till, boolean]>([
   ['G reopened', { live, payments: [{ ...paid, reopened: true }] }, till, false],
   ['H another register', { ...held, live: { ...live, registerId: 'other' } }, till, false],
   ['I discarded', { ...held, discarded: { at } }, till, false],
+  ['T-9 mark with an empty register id', { ...held, live: { ...live, registerId: '' } }, till, false],
+  ['T-9 mark with a number as register id', { ...held, live: { ...live, registerId: 5 } }, till, false],
+  ['T-9 good note, all fields', { live, enteredPayment: { ...note, method: 'external', registerId: 'web', methodId: 'pos_card', reference: '12' } }, till, true],
+  ['U-1 damaged note, a broken payment beside a taken one', { live, enteredPayment: {}, payments: [null, paid] }, till, true],
+  ['U-2 a broken payment beside a taken one', { live, payments: [null, paid] }, till, true],
+  ['U-3 a broken payment after a reopened one', { live, payments: [{ ...paid, reopened: true }, null] }, till, true],
+  ['U-4 payments are text', { live, payments: 'text' }, till, true],
+  ['U-4 payments are null', { live, payments: null }, till, true],
+  ['U-4 payments are an object', { live, payments: {} }, till, true],
+  ['U-5 damaged note, a taken payment', { live, enteredPayment: {}, payments: [paid] }, till, true],
+  ['U-6 note is null, a taken payment', { live, enteredPayment: null, payments: [paid] }, till, true],
+  ['U-7 damaged note, a reopened payment, as today', { live, enteredPayment: {}, payments: [{ ...paid, reopened: true }] }, till, true],
+  ['U-9 a broken payment, another register', { live: { ...live, registerId: 'other' }, payments: [null, paid] }, till, false],
+  ['U-10 a broken payment, sessions on', { live, payments: [null, paid] }, { ...till, sessionsOn: true }, false],
+  ['T-9 damaged note, no payments, as today', { live, enteredPayment: {} }, till, true],
+  ['U-8 note with an amount below 0, as today', { live, enteredPayment: { ...note, amountMinor: -400 } }, till, true],
+  ['A-1 damaged note, a payment only in the copy kept before tax was taken off, as today', { live, enteredPayment: {}, payments: [], exemptedFrom: { payments: [paid] } }, till, true],
+  ['A-2 note is a list, no payments, as today', { live, enteredPayment: [note] }, till, false],
 ])('#955 %s', async (_row, data, options, shown) => {
   await drafts.insert(draft('sale', data, at, 500));
   saveOpenCartCount(db.name, 3);

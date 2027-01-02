@@ -176,7 +176,7 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   const scannerProfiles = await addScannerProfileCollection(db);
   options.onProgress?.(90);
   const logStore = attachLogStore(logs);
-  if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded and was emptied', { error: emptied });
+  if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded. Rows that could not be upgraded were dropped.', { error: emptied });
   // RxDB fixes the page size at start, so a change on the Performance page applies from the next start.
   const { pullBatchSize } = cadenceProfile;
   const productOptions = { collection: db.products, adapter: connector.replication!.products!, context, pullBatchSize };
