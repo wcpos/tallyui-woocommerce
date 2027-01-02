@@ -12,6 +12,11 @@ const UNBOUND = 'This device has no register yet. The sale is in Parked sales: c
 const BUSY = 'Another sale is being parked or resumed. Try again in a moment.';
 const CHANGED = 'The sale changed while it was being parked. Try again.';
 const CHANGED_RESUME = 'The sale could not be resumed: the open sale changed meanwhile. It is still in the parked sales.';
+const MISSING = "Parked sales could not be opened, so this sale can't be parked. Finish or void it first.";
+const MISSING_CLOSED = "Parked sales could not be opened, so this sale can't be parked. "
+  + 'Open the register and finish it before this page is closed or reloaded.';
+// Without the stored list an undone void is kept in memory only.
+const UNTIL_RELOAD = 'It stays in the list until this page is closed or reloaded.';
 const PAYING = 'Finish or cancel the payment first.';
 const NOT_LEFT = 'The open sale could not be left. Try again in a moment.';
 const ADDRESS_ONLY = 'This sale has an address but no products yet. Add a product, or press + to clear it.';
@@ -84,6 +89,8 @@ export interface ParkAndResumeContext {
   registerClosed: boolean;
   /** Register sessions are on and the till has no register, so nothing would store a sale brought into the cart. */
   registerUnbound: boolean;
+  /** This start could not open the stored parked sales: nothing may be parked, for it would be gone at the next load. */
+  parkedCartsMissing?: boolean;
   say(message: string | undefined): void;
 }
 /** Parking, resuming and holding the open cart. */
@@ -115,6 +122,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   const [resuming, setResuming] = useState(false);
   // The order the closed register tried to park, whatever came of it: every change makes a new one.
   const triedClosed = useRef<typeof sale.order | undefined>(undefined);
+  const toldClosed = useRef(false);
   // The closed register found other work running: its end renders once more.
   const closedWaits = useRef(false);
   const [, renderAgain] = useState(0);
@@ -207,6 +215,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
         latestSale.current.newSale();
         if (latestSale.current.registerView().saleId === open.id) return NOT_LEFT;
       } else {
+        if (latest.current.parkedCartsMissing) return MISSING;
         const copy = await storeCopy(open, context.store);
         if (!copy) return CHANGED;
         if (!await leave(open, copy, context.store)) return NOT_LEFT;
@@ -222,6 +231,8 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     const draft = drafts.find(cart => cart.id === id);
     if (draft) return resumeDraft(draft);
     if (paying.current) return PAYING;
+    // Only an undone void is in the list then, and a reload would lose it: resumeCart has the words for that.
+    if (context.parkedCartsMissing) return resumeCart(context.store.parked.find(cart => cart.id === id)!);
     // Its parked copy would be gone before the library can store the open sale.
     if (context.storeWait === 'opening') return 'The till is still starting. Try again in a moment.';
     if (context.storeWait) {
@@ -248,6 +259,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       setResuming(true);
       try {
         const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
+        if (open && latest.current.parkedCartsMissing) return MISSING;
         const copy = open && await storeCopy(open, store);
         if (open && !copy) return CHANGED_RESUME;
         if (copy && !await leave(open, copy, store, true)) {
@@ -270,7 +282,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   async function resumeCart(selected: ParkedCart): Promise<string | null> {
     const { id } = selected;
-    const { store, storeWait, registerUnbound, catalogueReady } = latest.current;
+    const { store, storeWait, registerUnbound, catalogueReady, parkedCartsMissing } = latest.current;
     // Pressed again while this same sale comes back: storing it again would leave it both open and parked.
     if (running.current === id) return BUSY;
     const refusal = running.current ? 'Another sale is being parked or resumed.' : paying.current ? PAYING
@@ -282,6 +294,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
+      if (parkedCartsMissing) return `${refusal === UNBOUND ? 'This device has no register yet.' : refusal} ${UNTIL_RELOAD}`;
       if (refusal === PAYING || refusal === UNBOUND) return refusal;
       return refusal === STUCK ? `${STUCK} The sale is in Parked sales: reload the page, then resume it.`
           + (currentOrder.current?.lineItems.length ? ' The items in this cart will have to be added again.' : '')
@@ -295,15 +308,17 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
 
   // Both sales are stored until every line of `selected` is back; only then its record goes.
   async function swapIn(selected: ParkedCart) {
-    const { store, cartRestore } = latest.current;
+    const { store, cartRestore, parkedCartsMissing } = latest.current;
+    const notBack = (reason: string, stored = '') => [reason, parkedCartsMissing ? UNTIL_RELOAD : stored].filter(Boolean).join(' ');
     const notRemoved: string[] = [];
     setResuming(true);
     try {
       if (!store.parked.some(cart => cart.id === selected.id)) await store.park(selected);
-      if (paying.current) return PAYING;
+      if (paying.current) return notBack(PAYING);
       const held = heldOpen(ADDRESS_ONLY);
-      if (held) return held;
+      if (held) return notBack(held);
       const open = clearFinished() ? null : currentOrder.current?.lineItems.length ? currentOrder.current : undefined;
+      if (open && parkedCartsMissing) return `${MISSING} ${UNTIL_RELOAD.replace('It', 'The other sale')}`;
       const copy = open && await storeCopy(open, store);
       if (open && !copy) return CHANGED_RESUME;
       // The till could not leave the open sale (a payment on it, or a newSale that threw): its copy would be the same sale twice.
@@ -321,13 +336,13 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
       });
       if (!result.restored) {
         await dropCopy();
-        return `${result.message} It is still in the parked sales.`;
+        return notBack(result.message, 'It is still in the parked sales.');
       }
       // An older message goes before this resolves: the caller says the answer after it, and must not have it cleared.
       if (open !== null) latest.current.say(undefined);
       return [...result.problems, ...notRemoved].join(' ') || null;
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return notBack(error instanceof Error ? error.message : String(error));
     } finally {
       setResuming(false);
     }
@@ -343,6 +358,7 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
     let held: ParkedCart | undefined;
     try {
       if (clearFinished()) return void await draftGone(context.drafts?.collection, open.id);
+      if (latest.current.parkedCartsMissing) return MISSING;
       held = await storeCopy(open, context.store);
       if (!held) return CHANGED;
       if (!await leave(open, held, context.store)) return NOT_LEFT;
@@ -371,12 +387,20 @@ export function useParkAndResume(sale: ReturnType<typeof useSale>, context: Park
   // can also come back to a register that is closed already.
   useEffect(() => {
     // The next close tries the same order again.
-    if (!context.registerClosed) triedClosed.current = undefined;
+    if (!context.registerClosed) {
+      triedClosed.current = undefined;
+      toldClosed.current = false;
+    }
     if (!context.registerClosed || sale.stage.kind !== 'cart' || !sale.order.lineItems.length || sale.order.payments.length
       || hasPaymentInProgress(sale) || sale.finishedElsewhere || sale.switching || context.cartRestore.restoring
       || triedClosed.current === sale.order) return;
     if (running.current) {
       closedWaits.current = true;
+      return;
+    }
+    if (context.parkedCartsMissing) {
+      if (!toldClosed.current) context.say(MISSING_CLOSED);
+      toldClosed.current = true;
       return;
     }
     triedClosed.current = sale.order;

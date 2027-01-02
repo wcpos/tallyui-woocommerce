@@ -23,12 +23,13 @@ export default function PrintingSettingsRoute() {
   // A refused command shows its message under the Printers section; the next one clears it.
   const run = (command: (collection: PrinterProfileCollection) => Promise<void>) => {
     setPrintersError(undefined);
-    command(catalogue!.printerProfiles).catch((cause: unknown) => setPrintersError((cause as Error).message));
+    if (!catalogue?.printerProfiles) return;
+    command(catalogue.printerProfiles).catch((cause: unknown) => setPrintersError((cause as Error).message));
   };
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   if (!catalogue) return <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />;
-  return <PrintingSettings templates={{ receipt, report, closure }} profiles={profiles} printersError={printersError}
+  return <PrintingSettings templates={{ receipt, report, closure }} profiles={profiles} printersMissing={!catalogue.printerProfiles} printersError={printersError}
     onSavePrinter={profile => run(collection => savePrinterProfile(collection, profile))}
     onSetDefault={id => run(collection => setDefaultPrinterProfile(collection, id))}
     onDeletePrinter={id => run(collection => deletePrinterProfile(collection, id))} />;

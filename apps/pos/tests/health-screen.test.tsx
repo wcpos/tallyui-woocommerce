@@ -339,3 +339,12 @@ test('P-4: the permissions panel comes last, and only with permissions', () => {
   rerender(<HealthScreen receiptEmails={receiptEmails} collections={collections} />);
   expect(screen.queryByTestId('health-permissions')).toBeNull();
 });
+
+test('#1076 E-4: the database page draws without the waiting emails and the parked sales', async () => {
+  await products.insert({ id: 'a' });
+  render(<HealthScreen receiptEmails={undefined} collections={[...collections, { key: 'parked', label: 'Parked sales', collection: undefined }]} />);
+  expect(textOf('receipt-email-off')).toBe('Sending receipts by email is off: the waiting emails could not be opened.');
+  expect(screen.queryByTestId('queued-emails-stub')).toBeNull();
+  expect(textOf('db-row-count-parked')).toBe('Could not be opened');
+  await waitFor(() => expect(textOf('db-row-count-products')).toBe('1'));
+});

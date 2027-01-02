@@ -68,7 +68,7 @@ function Sales() {
   return null;
 }
 
-async function setup(orders: StoreOrder[] = [], mailer: ReceiptMailer | null = { send: async () => {} }) {
+async function setup(orders: StoreOrder[] = [], mailer: ReceiptMailer | null = { send: async () => {} }, missing = false) {
   const list = async () => ({ orders, hasMore: false });
   render(
     <SessionProvider>
@@ -76,7 +76,7 @@ async function setup(orders: StoreOrder[] = [], mailer: ReceiptMailer | null = {
       <OutboxProvider transportFor={() => ({ send: () => new Promise<never>(() => {}) })} storage={getRxStorageMemory()}>
         <Sales />
         <OrdersScreen onBack={() => {}} history={{ list }} storeName={stores[0].name} cashierName="Paul"
-          receiptEmails={collection} mailer={mailer} />
+          receiptEmails={missing ? undefined : collection} receiptEmailsMissing={missing} mailer={mailer} />
         <PortalHost />
       </OutboxProvider>
     </SessionProvider>,
@@ -230,5 +230,14 @@ test('a refused sale that cannot be sent again offers no email; one that can kee
   fireEvent.click(await screen.findByTestId('order-open-stuck'));
   expect(screen.getByTestId('receipt-order')).not.toBeNull();
   expect(screen.queryByTestId('receipt-sync-order-button')).toBeNull();
+  expect(screen.queryByTestId('receipt-email-button')).toBeNull();
+});
+
+test.each([['a mailer', true], ['no mailer', false]])("#1076 E-2: without the waiting emails an order's receipt with %s has no Email Receipt, keeps print, and says why: %s", async (_name, available) => {
+  await setup([storeOrder], available ? undefined : null, true);
+  await openStoreReceipt('901');
+  expect(await screen.findAllByRole('button', { name: 'Print receipt' })).not.toHaveLength(0);
+  expect(screen.queryByTestId('receipt-email-off')?.textContent)
+    .toBe(available ? 'Sending receipts by email is off: the waiting emails could not be opened.' : undefined);
   expect(screen.queryByTestId('receipt-email-button')).toBeNull();
 });

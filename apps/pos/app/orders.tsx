@@ -57,7 +57,7 @@ export default function Orders() {
     orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(cashier ?? catalogue.cashier).canReopenSales
       ? { connector, context: editContext, customers, storageDegraded: storage.degraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
-    receiptEmails={catalogue.receiptEmails} mailer={mailer}
+    receiptEmails={catalogue.receiptEmails} receiptEmailsMissing={catalogue.missing.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
     cashiers={deviceCashiers(session, cashiers ?? [])} canViewOthersSales={canViewOthersSales(cashier ?? catalogue.cashier)}
     customerPages={customerPages} /></>;
