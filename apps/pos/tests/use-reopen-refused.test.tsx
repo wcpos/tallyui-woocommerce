@@ -19,7 +19,8 @@ vi.mock('../lib/sale/store-settings-context', () => ({ useTillStoreSettingsState
 
 const rate = (id: number, code: string, percent: string) =>
   [{ id, code, label: code, rate: percent, priority: 1, compound: false, shipping: false }];
-const noTax: StoreSettings = { ...noTaxSettings, taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
+// A store with taxes off still sends an empty rate table; without one the builder skips the coupon replay.
+const noTax: StoreSettings = { ...noTaxSettings, taxRates: {}, taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
 const taxed = { ...noTax, taxBasedOn: 'base', taxRatesPpm: { default: 200_000, 'reduced-rate': 50_000 },
   taxRates: { standard: rate(1, 'STD', '20.0000'), 'reduced-rate': rate(2, 'RED', '5.0000') } } as StoreSettings;
 
@@ -66,7 +67,7 @@ async function refused({ settings = noTax, lines = 1, method = 'cash', shares = 
   builder.addPayment({ method, amountMinor: totalMinor, status: 'captured' });
   const order: PosOrder = { ...finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 14, multiplePayments: true, coupons: true } }),
     syncStatus: 'rejected', error: { code: 'coupon_invalid', message: 'Coupon "save10" has expired' }, ...(sessionId ? { sessionId } : {}) };
-  expect(order.discountMinor).toBe(100);
+  expect(order.coupons?.map(coupon => coupon.discountMinor)).toEqual([100]);
   await orders.insert(order);
   return (await orders.findOne(order.id).exec())!.toMutableJSON() as PosOrder;
 }
