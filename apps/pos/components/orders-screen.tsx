@@ -10,6 +10,7 @@ import { useOutbox } from '../lib/sale/outbox-context';
 import { useStoreZone } from '../lib/sale/store-settings-context';
 import { cashierNameFor, type CashierName } from '../lib/auth/cashier-name';
 import type { CustomerSource } from '../lib/customers/customer-source';
+import { type customerOptionPages, useCustomerOptions } from '../lib/customers/use-customer-options';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { namedRegister, saleRegister, useRegisterFacts } from '../lib/register/sale-register';
 import { initialOrderFilters, laterCopy, matchesOrderFilters, matchesOrderSearch, storeOrderSort, WOO_CREATED_VIA_OPTIONS, WOO_STATUS_LABELS, type OrderHistorySource } from '../lib/orders/order-history';
@@ -54,7 +55,7 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], onCustomerSearch, onReview, receiptEmails, mailer, orderEdit, shown = true, storageRefuses }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, mailer, orderEdit, shown = true, storageRefuses }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
@@ -64,7 +65,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   /** The cashier may see others' sales, so a row's Cashier chip filters the list; without it the chip is read-only. */
   canViewOthersSales?: boolean;
   paymentMethods?: readonly PaymentMethodDescriptor[];
-  onCustomerSearch?(text: string): Promise<Array<{ id: string; name: string }>>;
+  customerPages?: ReturnType<typeof customerOptionPages>;
   onReview?(): void;
   receiptEmails?: ReceiptEmailCollection;
   /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
@@ -80,7 +81,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const fields = history?.fields ?? [];
   const initial = useMemo(() => initialOrderFilters(fields, cashierId), [fields, cashierId]);
   const [value, setValue] = useState(initial);
-  const [found, setFound] = useState<Array<{ value: string; label: string }>>([]);
+  const customers = useCustomerOptions(customerPages, value.customerId);
   // Cashiers picked from a row's chip: the bar's Cashier options are the signed-in one, this device's, then these.
   const [picked, setPicked] = useState<Array<{ value: string; label: string }>>([]);
   // They go with the right to see others' sales, and so does a filter on any other cashier: no name or list outlives the right.
@@ -92,7 +93,6 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
     ...(canViewOthersSales ? [...(cashiers ?? []), ...picked.map(o => ({ id: o.value, name: o.label })),
       // The filter's own cashier may have left this device: offered by number while the filter is on them.
       ...(value.cashierId !== undefined ? [{ id: value.cashierId, name: '' }] : [])] : [])];
-  const customerRequest = useRef(0);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   // A reload clears the rows, but the selected method still needs its label.
   const [seenPayments, setSeenPayments] = useState<StoreOrder['payments']>([]);
@@ -125,6 +125,11 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   const [failed, setFailed] = useState(false);
   const [opened, setOpened] = useState<{ data: ReturnType<typeof buildReceiptDataFromPosOrder>; config: ReceiptConfig; posOrder?: PosOrder; storeOrder?: StoreOrder } | null>(null);
   const [viewing, setViewing] = useState<StoreOrder | null>(null);
+  const barShown = outbox.enabled && !!history && fields.length > 0 && !opened && !viewing;
+  useEffect(() => {
+    // The bar comes back with an empty search box, so the options go back to the default list.
+    if (!barShown) customers.reset();
+  }, [barShown]);
   const listed = viewing && orders.find(order => order.id === viewing.id);
   if (viewing && listed && viewing !== listed) {
     const latest = laterCopy(viewing, listed);
@@ -304,21 +309,19 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
         <AreaDisplayOptions area="orders" columns={ORDERS_COLUMNS} settings={columns} onChange={setColumns} />
       </AreaToolbar>
       {outbox.enabled && !opened && !viewing && <RefusedOrdersNotice className={`pb-3 ${gutter}`} orders={outbox.orders} onOpen={open} onReview={onReview} />}
-      {outbox.enabled && history && fields.length > 0 && !opened && !viewing && <View className={`pb-3 ${gutter}`}>
+      {barShown && <View className={`pb-3 ${gutter}`}>
         <ListErrorBoundary><ScrollView testID="orders-chip-row" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
           contentContainerClassName="items-center gap-2">
-          <OrderFilterBar value={value} onChange={setValue} fields={fields} initial={initial} timezone={timezone}
+          <OrderFilterBar value={value} fields={fields} initial={initial} timezone={timezone} onChange={next => {
+            const chosen = customers.options.find(o => o.value === next.customerId);
+            if (chosen && chosen.value !== '0' && chosen.value !== value.customerId) customers.keep(chosen);
+            setValue(next);
+          }}
             options={{ status: Object.entries(WOO_STATUS_LABELS).map(([value, label]) => ({ value, label })),
               paymentMethod: orderPaymentOptions(paymentMethods, [{ payments: seenPayments }]),
-              customer: [{ value: '0', label: 'Guest' }, ...found],
+              customer: [{ value: '0', label: 'Guest' }, ...customers.options],
               cashier: [...new Set(offered.map(o => o.id))].map(id => ({ value: id, label: cashierNameFor(offered, id) })), createdVia: WOO_CREATED_VIA_OPTIONS }}
-            onCustomerSearch={onCustomerSearch ? async text => {
-              const mine = ++customerRequest.current;
-              try {
-                const customers = await onCustomerSearch(text);
-                if (mine === customerRequest.current) setFound(customers.map(({ id, name }) => ({ value: id, label: name })));
-              } catch { /* Keep the last list. */ }
-            } : undefined} />
+            {...(customerPages && { onCustomerSearch: customers.search, onCustomerEndReached: customers.more })} />
         </ScrollView></ListErrorBoundary>
       </View>}
       {outbox.enabled
@@ -361,7 +364,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
               onFilterCustomer={fields.length > 0 ? (id, name) => {
                 setValue(v => ({ ...v, customerId: id }));
                 // The Customer chip names the customer from its options.
-                if (id !== '0') setFound(list => list.some(o => o.value === id) ? list : [...list, { value: id, label: name }]);
+                if (id !== '0') customers.keep({ value: id, label: name });
               } : undefined}
               cashiers={cashiers}
               onFilterCashier={canViewOthersSales && fields.includes('cashierId') ? (id, name) => {

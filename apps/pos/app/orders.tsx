@@ -14,6 +14,7 @@ import { orderHistorySource } from '../lib/orders/order-history';
 import { receiptMailer } from '../lib/receipts/receipt-mailer';
 import { useTillPaymentMethods } from '../lib/sale/till-payment-methods';
 import { customerSource } from '../lib/customers/customer-source';
+import { customerOptionPages } from '../lib/customers/use-customer-options';
 import { SENDING_A_SALE, useStorageStop } from '../lib/storage-health';
 
 // As on the till, a screen render error leaves the navigation rail usable.
@@ -40,6 +41,7 @@ export default function Orders() {
   const tillMethods = useTillPaymentMethods(connector, context);
   const history = useMemo(() => connector ? orderHistorySource(connector, context) : null, [connector, context]);
   const customers = useMemo(() => connector ? customerSource(connector, context) : null, [connector, context]);
+  const customerPages = useMemo(() => customers ? customerOptionPages(customers) : undefined, [customers]);
   const mailer = useMemo(() => connector ? receiptMailer(connector, context) : null, [connector, context]);
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
@@ -58,5 +60,5 @@ export default function Orders() {
     receiptEmails={catalogue.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
     cashiers={deviceCashiers(session, cashiers ?? [])} canViewOthersSales={canViewOthersSales(cashier ?? catalogue.cashier)}
-    onCustomerSearch={customers ? text => customers.search(text).then(found => found.map(({ id, name }) => ({ id, name }))) : undefined} /></>;
+    customerPages={customerPages} /></>;
 }
