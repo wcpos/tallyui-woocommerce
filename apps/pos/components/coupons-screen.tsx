@@ -24,6 +24,7 @@ import type { SvgIconProps } from '@tallyui/components';
 import { Popover } from '@tallyui/primitives';
 import { useAreaColumns, visibleAreaColumns } from '../lib/area-columns';
 import type { AreaColumn } from '../lib/area-columns';
+import { useAreaState } from '../lib/area-memory';
 import { loadAreaSort, saveAreaSort } from '../lib/area-sort';
 import { NARROW_WIDTH } from '../lib/layout/wide';
 import { usePointer } from '../lib/layout/pointer';
@@ -351,8 +352,8 @@ export function CouponsScreen({ coupons, currency, locale: storeLocale, onBack }
   const [all, setAll] = useState<CouponDoc[] | null>(null);
   // v2's page gutter (ground.ts:46-72): the chip row sits on the bar's 12 in a window, 16 on a phone.
   const gutter = useAreaGutter();
-  const { term, query, type, set } = useSearchTerm();
-  const [filters, setFilters] = useState<CouponFilters>({});
+  const { term, query, type, set } = useSearchTerm('coupons');
+  const [filters, setFilters] = useAreaState<CouponFilters>('coupons-filters', {});
   // Restore the last sort even when its column is hidden.
   const [sort, setSort] = useState<CouponSort>(() =>
     loadAreaSort('coupons', COUPONS_COLUMNS.map(column => column.id).filter(sortable), DEFAULT_COUPON_SORT));

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAreaState } from './area-memory';
 
 // The area screens' search box: what is typed shows at once, and the search runs after the last keystroke,
 // v2's QuerySearchInput debounce (packages/core/src/screens/main/components/query-search-input.tsx:33).
@@ -15,9 +16,10 @@ export interface SearchTerm {
   set(term: string): void;
 }
 
-export function useSearchTerm(): SearchTerm {
-  const [term, setTerm] = useState('');
-  const [query, setQuery] = useState('');
+/** With an `area` the term is still there when the cashier comes back to it. */
+export function useSearchTerm(area?: string): SearchTerm {
+  const [term, setTerm] = useAreaState(area && `${area}-search`, '');
+  const [query, setQuery] = useState(() => term.trim());
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(term.trim()), SEARCH_DEBOUNCE_MS);

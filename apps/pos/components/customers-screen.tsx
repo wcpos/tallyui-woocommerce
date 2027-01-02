@@ -119,7 +119,7 @@ function CustomersList({ list, onEndReached, children }: { list?: number; onEndR
 }
 
 export function CustomersScreen({ source, onBack, createBlockedReason, canEditCustomers = false, editBlockedReason, defaultCountry }: CustomersScreenProps): JSX.Element {
-  const { term, query, type, set } = useSearchTerm();
+  const { term, query, type, set } = useSearchTerm('customers');
   const [results, setResults] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [list, setList] = useState<number>(); // The generation that read the first page on the screen.
