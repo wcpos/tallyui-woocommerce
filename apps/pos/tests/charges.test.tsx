@@ -93,7 +93,7 @@ test('sells a fee, a shipping charge and a custom item and pushes them to WooCom
   openAddMenuItem('misc-product');
   const custom = within(screen.getByTestId('charge-form'));
   fireEvent.change(custom.getByLabelText('Name'), { target: { value: 'Gift wrap' } });
-  fireEvent.change(custom.getByLabelText('Amount'), { target: { value: '3.00' } });
+  fireEvent.change(custom.getByLabelText('Price'), { target: { value: '3.00' } });
   fireEvent.click(custom.getByRole('switch', { name: 'No tax' }));
   fireEvent.click(custom.getByRole('button', { name: 'Add to Cart' }));
   const feeRow = within(screen.getByTestId('cart-fee-0'));
@@ -155,7 +155,7 @@ test('pushes a percent fee and a custom item SKU to WooCommerce', async () => {
   openAddMenuItem('misc-product');
   const custom = within(screen.getByTestId('charge-form'));
   fireEvent.change(custom.getByRole('textbox', { name: 'Name' }), { target: { value: 'Gift wrap' } });
-  fireEvent.change(custom.getByRole('textbox', { name: 'Amount' }), { target: { value: '3.00' } });
+  fireEvent.change(custom.getByRole('textbox', { name: 'Price' }), { target: { value: '3.00' } });
   fireEvent.click(custom.getByRole('button', { name: '+ SKU' }));
   fireEvent.change(custom.getByRole('textbox', { name: 'SKU' }), { target: { value: 'GW-1' } });
   fireEvent.click(custom.getByRole('button', { name: 'Add to Cart' }));
@@ -203,7 +203,7 @@ test('pushes an inclusive fee as net and includes its tax in the receipt total',
   const fee = within(screen.getByTestId('charge-form'));
   fireEvent.change(fee.getByRole('textbox', { name: 'Fee Name' }), { target: { value: 'Bag' } });
   fireEvent.change(fee.getByRole('textbox', { name: 'Amount' }), { target: { value: '1.10' } });
-  fireEvent.click(fee.getByRole('switch', { name: 'Amount Includes Tax' }));
+  fireEvent.click(fee.getByTestId('charge-form-includes-tax'));
   fireEvent.click(fee.getByRole('button', { name: 'Add to Cart' }));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await takeCash(500);
@@ -242,7 +242,7 @@ test('pushes inclusive shipping as net and includes its tax in the receipt total
   const shipping = within(screen.getByTestId('charge-form'));
   fireEvent.change(shipping.getByRole('textbox', { name: 'Shipping Method Title' }), { target: { value: 'Delivery' } });
   fireEvent.change(shipping.getByRole('textbox', { name: 'Amount' }), { target: { value: '5.50' } });
-  fireEvent.click(shipping.getByRole('switch', { name: 'Amount Includes Tax' }));
+  fireEvent.click(shipping.getByTestId('charge-form-includes-tax'));
   fireEvent.click(shipping.getByRole('button', { name: 'Add to Cart' }));
   fireEvent.click(screen.getByTestId('cart-checkout'));
   await takeCash(1000);

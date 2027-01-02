@@ -45,7 +45,7 @@ export type Period = {
   discountMinor: number;
   refundedMinor: number; refundedOrders: number;
   refundsUnknown?: string; refundsNotCounted?: number; refundedOutside?: number; refundsByDay?: true;
-  /** Orders with a refund that are not counted sales (refunded, cancelled, on hold): their full totals, not the part given back. */
+  /** Orders with a refund that are not counted sales (cancelled, on hold; `refunded` too unless refunds have their own day): their full totals, not the part given back. */
   uncountedRefundedTotalMinor: number; uncountedRefundedOrders: number;
   pending: number; rejected: number; splitCount: number;
   /** The cash payments of the refused orders `rejected` counts (unreplaced only): money the drawer still holds. */
@@ -135,11 +135,12 @@ export function salesRoomOf(orders: readonly RoomOrder[], options: SalesRoomOpti
         if (order.refundedMinor > 0) period.refundedOrders++;
       }
       const refunded = orderDay ? order.refundedMinor > 0 : order.storeId !== undefined && unmatched.delete(order.storeId);
-      if (!order.counted && refunded) {
+      const counted = order.counted || (refunds?.state === 'day' && order.refundedStatus);
+      if (!counted && refunded) {
         period.uncountedRefundedTotalMinor += order.totalMinor;
         period.uncountedRefundedOrders++;
       }
-      if (!order.counted) continue;
+      if (!counted) continue;
       const items = order.items;
       period.count++;
       period.totalMinor += order.totalMinor;

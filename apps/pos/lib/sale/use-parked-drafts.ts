@@ -7,24 +7,39 @@ import { parkCart, type ParkedCart } from './parked-carts';
 
 type DraftRow = { id: string; data: string; parkedAt?: string };
 /** What the library keeps beside the order in a draft's `data`. */
-type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
+export type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; open?: { at?: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
 type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string };
 
-export type ListedSale = ParkedCart & { paidMinor?: number; balanceDueMinor?: number };
+export type ListedSale = ParkedCart & {
+  paidMinor?: number; balanceDueMinor?: number;
+  /** Nobody parked this sale. It was still open when its till went away. */
+  leftOpen?: true;
+};
+
+export function hasLiveMark(order: DraftData): boolean {
+  const { live } = order;
+  return !!live && typeof live === 'object' && typeof live.sessionId === 'string' && !!live.sessionId &&
+    typeof live.at === 'string' && !!live.at;
+}
+
+export function showsLiveDraft(order: DraftData, registerId: string): boolean {
+  const { live, enteredPayment } = order;
+  if (!hasLiveMark(order) || (live?.registerId !== undefined && live.registerId !== registerId)) return false;
+  const entered = enteredPayment !== null && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
+  return entered || order.payments.some(leg => leg.reopened !== true);
+}
 
 function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
   try {
     const order: DraftData = JSON.parse(data);
     if (order.discarded) return [];
-    const { live, enteredPayment } = order;
+    const { live } = order;
     if (live) {
-      if (registerId === undefined || typeof live !== 'object' || typeof live.sessionId !== 'string' || !live.sessionId ||
-        typeof live.at !== 'string' || !live.at || (live.registerId !== undefined && live.registerId !== registerId)) return [];
-      const entered = enteredPayment && typeof enteredPayment === 'object' && !Array.isArray(enteredPayment);
-      if (!entered && !order.payments.some(leg => leg.reopened !== true)) return [];
+      if (registerId === undefined || !showsLiveDraft(order, registerId)) return [];
       parkedAt = live.at;
     } else if (!listed) return [];
-    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor }];
+    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor,
+      ...(order.live || order.open || order.unfinished ? { leftOpen: true } : {}) }];
   } catch { return []; }
 }
 

@@ -299,8 +299,8 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
     </ReportCard>
   );
   const orders = numbers.count(refundedOrders) + (refundedOutside > 0 ? '' : ` of ${numbers.count(count + uncountedRefundedOrders)}`);
-  // v2 divides every refund by the counted sales alone. A refunded order is not a counted sale, so here it joins both
-  // sides at its full total: what the shop still holds of it is kept, and a whole sale beside it stays kept.
+  // v2 divides every refund by the counted sales alone. Here an uncounted order with a refund joins sales at
+  // its full total. Where refunds have their own day, a refunded sale is already counted and is not added again.
   const sold = totalMinor + uncountedRefundedTotalMinor;
   const kept = sold - refundedMinor;
   return (

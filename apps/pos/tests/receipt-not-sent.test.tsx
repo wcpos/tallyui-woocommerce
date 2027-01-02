@@ -176,7 +176,7 @@ async function sellCard(template = false) {
   openAddMenuItem('misc-product');
   const form = within(screen.getByTestId('charge-form'));
   fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Gift card' } });
-  fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+  fireEvent.change(form.getByLabelText('Price'), { target: { value: '5.00' } });
   fireEvent.click(form.getByRole('button', { name: 'Add to Cart' }));
   fireEvent.click(await screen.findByTestId('cart-checkout'));
   await takeCash(500);

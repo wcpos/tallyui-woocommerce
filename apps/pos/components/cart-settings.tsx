@@ -250,7 +250,7 @@ export function CartWithSettings({ position, onPositionChange, openOrders, coupo
       <View testID="cart-head" className="flex-row items-center gap-1">
         <View className="min-w-0 flex-1">{customer}</View>
         {/* Covered, Alt+D must not reach the cart behind the list (cart.LEDGER.md:117). */}
-        <CartAddMenu sale={sale} taxClasses={cartProps.taxClasses} coupons={coupons} couponsOffered={couponsOffered}
+        <CartAddMenu side={position} sale={sale} taxClasses={cartProps.taxClasses} coupons={coupons} couponsOffered={couponsOffered}
           shippingMethods={cartProps.shippingMethods}
           customers={customers} createCustomersBlockedReason={createCustomersBlockedReason} chords={chords && !listOpen}
           canApplyDiscounts={canApplyDiscounts} canAddCustomLines={selling?.canAddCustomLines} canEditTaxes={selling?.canEditTaxes} />

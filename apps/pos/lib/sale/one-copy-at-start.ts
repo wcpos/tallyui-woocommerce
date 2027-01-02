@@ -1,6 +1,8 @@
-import { readFresh, type Order, type PosOrder } from '@tallyui/pos';
+import { legStatus, readFresh, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { REGISTER_ID } from '../register/register-id';
 import { copiedOrderId, parkCart, sameSale, type ParkedCart, type ParkedCartCollection } from './parked-carts';
+import { hasLiveMark, showsLiveDraft, type DraftData } from './use-parked-drafts';
 
 /** This page load: the pass of each order database, and the ids of the carts this page stored. */
 export const startPass = { runs: new Map<string, Promise<void>>(), storedHere: new Set<string>() };
@@ -18,12 +20,15 @@ export function readLeftOver(databaseName: string): string[] {
   return [];
 }
 
-/** Only a live draft with register sessions on can stand in for a parked copy. */
+// Skip discarded drafts and entered payments. Every payment on the draft must be voided.
+// With sessions on the library opens or lists a live draft. With sessions off this till must list it.
 function asCopy(data: string, sessionsOn: boolean): ParkedCart | undefined {
   try {
-    const order: Order & { live?: unknown; discarded?: unknown; enteredPayment?: unknown } = JSON.parse(data);
-    const unpaid = Array.isArray(order.payments) && !order.payments.length && !order.enteredPayment;
-    return unpaid && !order.discarded && order.live && sessionsOn ? parkCart(order) : undefined;
+    const order: DraftData = JSON.parse(data);
+    if (order.discarded || order.enteredPayment) return undefined;
+    if (!Array.isArray(order.payments) || !order.payments.every(payment => legStatus(payment) === 'voided')) return undefined;
+    const shown = sessionsOn ? hasLiveMark(order) : showsLiveDraft(order, REGISTER_ID);
+    return shown ? parkCart(order) : undefined;
   } catch { return undefined; }
 }
 

@@ -21,7 +21,7 @@ import { dismissToast, getToasts } from '../lib/toast/toast';
 import products from './fixtures/products.json';
 import { noTaxSettings } from './fixtures/store-settings';
 import stores from './fixtures/stores.json';
-import { openAddMenuItem, sessionsOff } from './cart-head-helpers';
+import { applyOrderDiscount, chooseChargeTax, openAddMenuItem, sessionsOff } from './cart-head-helpers';
 import { openLineQuantity, setLineQuantity } from './cart-line-helpers';
 import { memoryStorage } from './memory-storage';
 import { openCartTab } from './phone-tabs-helpers';
@@ -205,13 +205,13 @@ test('coupons alone open the coupon picker', async () => {
   await escape();
   openAddMenuItem('discount');
   expect(dialog().queryByTestId('add-discount-kind')).toBeNull();
-  expect(dialog().queryByRole('group', { name: 'Order discount' })).toBeNull();
+  expect(dialog().queryByTestId('discount-form')).toBeNull();
   await applyCoupon();
   expect(total().getByText('$2.70')).not.toBeNull();
   till.as(EVERYTHING);
   openAddMenuItem('discount');
   expect(dialog().getByTestId('add-discount-kind')).not.toBeNull();
-  expect(dialog().getByRole('group', { name: 'Order discount' })).not.toBeNull();
+  expect(dialog().getByTestId('discount-form')).not.toBeNull();
 }, 20_000);
 
 test('without the coupon permission an applied coupon stays but cannot be removed', async () => {
@@ -232,7 +232,7 @@ test('without the coupon permission an applied coupon stays but cannot be remove
   openAddMenuItem('discount');
   expect(dialog().queryByTestId('add-discount-kind')).toBeNull();
   expect(dialog().queryByLabelText('Search coupons')).toBeNull();
-  expect(dialog().getByRole('group', { name: 'Order discount' })).not.toBeNull();
+  expect(dialog().getByTestId('discount-form')).not.toBeNull();
   await escape();
   till.as(EVERYTHING);
   fireEvent.click(screen.getByTestId('remove-coupon-save10'));
@@ -330,9 +330,7 @@ const footer = () => screen.getByTestId('cart-footer').textContent;
 test('row 13: a discount and a coupon stay when their permissions go, and neither can be added or removed', async () => {
   const till = await renderTill(EVERYTHING);
   openAddMenuItem('discount');
-  const form = within(dialog().getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  fireEvent.click(form.getByRole('button', { name: 'Apply' }));
+  applyOrderDiscount('10');
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
   openAddMenuItem('discount');
   fireEvent.click(screen.getByTestId('add-discount-kind-coupon'));
@@ -356,9 +354,10 @@ test('row 13: a discount and a coupon stay when their permissions go, and neithe
 test('row 14: an open discount panel applies nothing once the permission has gone', async () => {
   const till = await renderTill(EVERYTHING);
   openAddMenuItem('discount');
-  const form = within(dialog().getByRole('group', { name: 'Order discount' }));
-  fireEvent.change(form.getByLabelText('Discount value'), { target: { value: '10' } });
-  const apply = form.getByRole('button', { name: 'Apply' });
+  const form = within(dialog().getByTestId('discount-form'));
+  fireEvent.click(within(form.getByTestId('discount-percent-switch')).getByRole('button', { name: 'Percent' }));
+  fireEvent.change(form.getByTestId('discount-amount-input'), { target: { value: '10' } });
+  const apply = form.getByTestId('add-discount-submit');
   till.as(without('discounts', 'coupons'));
   fireEvent.click(apply);
   await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
@@ -387,7 +386,7 @@ test.each([
     openAddMenuItem(kind);
     const form = within(screen.getByTestId('charge-form'));
     fireEvent.change(form.getByLabelText(nameLabel), { target: { value: 'Extra' } });
-    fireEvent.change(form.getByLabelText('Amount'), { target: { value: '5.00' } });
+    fireEvent.change(form.getByLabelText(kind === 'misc-product' ? 'Price' : 'Amount'), { target: { value: '5.00' } });
     const button = form.getByRole('button', { name: 'Add to Cart' });
     expect(button.getAttribute('aria-disabled')).not.toBe('true');
     return button;
@@ -486,9 +485,9 @@ type ChargeKind = 'fee' | 'shipping' | 'misc-product';
 type Form = ReturnType<typeof within>;
 const NAME_LABEL = { fee: 'Fee Name', shipping: 'Shipping Method Title', 'misc-product': 'Name' };
 const CHARGE_NAME = { fee: 'Bag', shipping: 'Delivery', 'misc-product': 'Gift wrap' };
-/** The tax controls each form draws, in order. Shipping takes the store's own class, a custom item the store's own price mode. */
-const TAX_CONTROLS = { fee: ['Amount Includes Tax', 'No tax', 'No class', 'Zero rate'], shipping: ['Amount Includes Tax', 'No tax'],
-  'misc-product': ['No tax', 'No class', 'Zero rate'] };
+/** Add panels combine No tax and the classes in one select. Shipping takes the store's own class. */
+const TAX_CONTROLS = { fee: ['Amount Includes Tax', 'No tax', 'No class', 'Zero rate'], shipping: ['Amount Includes Tax', 'No tax'] };
+const ADD_TAX_CONTROLS = { fee: ['Amount Includes Tax', 'Tax'], shipping: TAX_CONTROLS.shipping, 'misc-product': ['Tax'] };
 
 const amountBox = (form: Form) => form.getByLabelText('Amount') as HTMLInputElement;
 const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
@@ -498,10 +497,11 @@ const pressButton = (form: Form, name: string) => fireEvent.click(form.getByRole
 function fillCharge(kind: ChargeKind, percent = false): Form {
   openAddMenuItem(kind);
   const form = within(screen.getByTestId('charge-form'));
-  expect(amountBox(form).readOnly).toBe(false);
+  const amount = form.getByLabelText(kind === 'misc-product' ? 'Price' : 'Amount') as HTMLInputElement;
+  expect(amount.readOnly).toBe(false);
   type(form.getByLabelText(NAME_LABEL[kind]), CHARGE_NAME[kind]);
   if (percent) pressButton(form, '%');
-  type(amountBox(form), percent ? '10' : '5.00');
+  type(amount, percent ? '10' : '5.00');
   return form;
 }
 
@@ -521,14 +521,15 @@ function editCharge(kind: 'fee' | 'shipping'): Form {
 /** The form's tax controls; fails unless it draws exactly `names`. */
 function taxControls(form: Form, names: string[]): HTMLElement[] {
   const classes = form.queryByRole('group', { name: 'Tax class' });
-  const drawn = [...form.queryAllByRole('switch'), ...(classes ? within(classes).getAllByRole('button') : [])];
+  const drawn = [...form.queryAllByRole('switch'), ...form.queryAllByTestId('charge-form-tax'), ...(classes ? within(classes).getAllByRole('button') : [])];
   expect(drawn.map(control => control.getAttribute('aria-label') ?? control.textContent)).toEqual(names);
   return drawn;
 }
 
 /** Every tax control is disabled, and a press on each changes nothing. */
 function expectTaxLocked(form: Form, names: string[]) {
-  const states = () => taxControls(form, names).map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'));
+  const states = () => taxControls(form, names).map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed')
+    ?? [control.getAttribute('aria-expanded'), control.textContent]);
   const before = states();
   for (const control of taxControls(form, names)) {
     expect(control.getAttribute('aria-disabled')).toBe('true');
@@ -581,7 +582,7 @@ test.each([
 ] as const)('%s: without the tax permission a new %s has locked tax controls and the store\'s own tax', async (_, kind, store, sum, tax) => {
   await renderTill(without('taxes'), store);
   const form = fillCharge(kind);
-  expectTaxLocked(form, TAX_CONTROLS[kind]);
+  expectTaxLocked(form, ADD_TAX_CONTROLS[kind]);
   pressButton(form, 'Add to Cart');
   expect(total().getByText(sum)).not.toBeNull();
   expect(screen.getByTestId('cart-total-tax-0').textContent).toContain(tax);
@@ -594,7 +595,7 @@ test.each([
 ] as const)('%s: without the tax permission a %s in the cart (No tax: %s) takes a new amount and keeps its tax', async (_, kind, noTax, sum) => {
   const till = await renderTill(EVERYTHING, taxStore);
   const added = fillCharge(kind);
-  if (noTax) fireEvent.click(added.getByRole('switch', { name: 'No tax' }));
+  if (noTax) await chooseChargeTax(added, 'not-taxable');
   pressButton(added, 'Add to Cart');
   till.as(without('taxes'));
   const form = editCharge(kind);
@@ -648,8 +649,8 @@ test('L-17: an amount typed before the price permission went is not applied', as
 test('L-18: No tax set before the tax permission went is not applied', async () => {
   const till = await renderTill(EVERYTHING, taxStore);
   const form = fillCharge('fee');
-  fireEvent.click(form.getByRole('switch', { name: 'No tax' }));
-  expect(form.getByRole('switch', { name: 'No tax' }).getAttribute('aria-checked')).toBe('true');
+  await chooseChargeTax(form, 'not-taxable');
+  expect(form.getByTestId('charge-form-tax').textContent).toBe('No tax');
   till.as(without('taxes'));
   pressButton(form, 'Add to Cart');
   expect(total().getByText('$8.80')).not.toBeNull();
@@ -663,18 +664,17 @@ test('L-19: an older plugin, which has neither permission, locks nothing', async
   pressButton(edit, 'Save');
   expect(total().getByText('$11.00')).not.toBeNull(); // as L-3
   // One more $5.00 fee for each control; a press that did nothing would add 5.00 + 10 % = 5.50.
-  // The states are in the order of TAX_CONTROLS.fee; "No class" is pressed until another class is.
-  for (const [name, states, sum] of [
-    ['Amount Includes Tax', ['true', 'false', 'true', 'false'], '$16.00'], // 11.00 + 5.00 with its tax inside; else 16.50
-    ['Zero rate', ['false', 'false', 'false', 'true'], '$21.00'], // 16.00 + 5.00 + 0 %; else 21.50
-    ['No tax', ['false', 'true', 'true', 'false'], '$26.00'], // 21.00 + 5.00 untaxed; else 26.50
+  for (const [option, states, sum] of [
+    [null, ['true', 'No class'], '$16.00'], // 11.00 + 5.00 with its tax inside; else 16.50
+    ['class-zero-rate', ['false', 'Zero rate'], '$21.00'], // 16.00 + 5.00 + 0 %; else 21.50
+    ['not-taxable', ['false', 'No tax'], '$26.00'], // 21.00 + 5.00 untaxed; else 26.50
   ] as const) {
     const form = fillCharge('fee');
-    const controls = () => taxControls(form, TAX_CONTROLS.fee);
-    const shown = () => controls().map(control => control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed'));
-    for (const control of controls()) expect(control.getAttribute('aria-disabled')).not.toBe('true');
-    expect(shown()).toEqual(['false', 'false', 'true', 'false']);
-    fireEvent.click(controls()[TAX_CONTROLS.fee.indexOf(name)]);
+    const shown = () => [form.getByTestId('charge-form-includes-tax').getAttribute('aria-checked'), form.getByTestId('charge-form-tax').textContent];
+    for (const control of taxControls(form, ADD_TAX_CONTROLS.fee)) expect(control.getAttribute('aria-disabled')).not.toBe('true');
+    expect(shown()).toEqual(['false', 'No class']);
+    if (option) await chooseChargeTax(form, option);
+    else fireEvent.click(form.getByTestId('charge-form-includes-tax'));
     expect(shown()).toEqual(states);
     pressButton(form, 'Add to Cart');
     expect(total().getByText(sum)).not.toBeNull();
