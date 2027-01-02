@@ -195,6 +195,63 @@ test('a paid order lists its payment and no Remaining', () => {
   expect(screen.queryByTestId('order-modal-no-payments')).toBeNull();
 });
 
+const taken = (...amounts: number[]): StoreOrder['payments'] => amounts.map(amountMinor => ({ method: 'pos_cash', title: 'Cash', kind: 'cash', amountMinor }));
+const partPaid = ['$16.83', '$6.00', '$10.83'];
+const nothingPaid = ['$16.83', '$0.00', '$16.83'];
+const paidAt = '2026-10-15T10:05:00Z';
+test.each<[string, string, number[], Partial<StoreOrder>, string[] | null, boolean]>([
+  ['a', 'pos-partial', [600], {}, partPaid, false],
+  ['b', 'pos-open', [600, 400], {}, ['$16.83', '$10.00', '$6.83'], false],
+  ['c', 'pending', [600], {}, partPaid, false],
+  ['d', 'pos-partial', [1683], {}, null, false],
+  ['e', 'pos-partial', [2000], {}, null, false],
+  ['f', 'pos-partial', [], {}, nothingPaid, true],
+  ['g', 'completed', [600], {}, null, false],
+  ['h', 'processing', [600], {}, null, false],
+  ['i', 'on-hold', [600], {}, null, false],
+  ['j1', 'cancelled', [600], {}, null, false],
+  ['j2', 'failed', [600], {}, null, false],
+  ['j3', 'refunded', [600], {}, null, false],
+  ['j4', 'trash', [600], {}, null, false],
+  ['k', 'pending', [600], { paidAt }, null, false],
+  ['l', 'pending', [], { paidAt }, null, false],
+  ['m', 'pos-partial', [600], { refunds: [{ id: 'r1', amountMinor: 200 }] }, partPaid, false],
+  ['n', 'pos-partial', [600], { paymentRecordUnreadable: true }, null, false],
+  ['o', 'pos-partial', [], { paymentRecordUnreadable: true }, nothingPaid, true],
+  ['p', '', [600], {}, partPaid, false],
+])('R-1%s: a %s order with %j paid shows what is left only while it still owes', (row, status, amounts, other, ledger, noPayments) => {
+  sheet(make({ status, totalMinor: 1683, payments: taken(...amounts), ...other }));
+  const rows = Array.from(screen.queryByTestId('order-modal-ledger')?.children ?? [], node => node.textContent);
+  expect(rows).toEqual(ledger ? [`Total${ledger[0]}`, `Paid${ledger[1]}`, `Remaining${ledger[2]}`] : []);
+  expect(screen.queryByTestId('order-modal-ledger') !== null).toBe(ledger !== null);
+  expect(screen.queryByTestId('order-modal-no-payments') !== null).toBe(noPayments);
+  expect(screen.queryByTestId('order-modal-payments') !== null).toBe(row !== 'l');
+});
+
+test('R-2: what is left comes after the last payment, and a refund after that', () => {
+  const order = make({ status: 'pos-open', totalMinor: 1683, payments: taken(600, 400) });
+  const follows = (first: HTMLElement, next: HTMLElement) => Boolean(first.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+  sheet(order);
+  expect(part('order-modal-payments').getByText('Payments')).not.toBeNull();
+  expect(screen.getAllByTestId('order-modal-payment')).toHaveLength(2);
+  expect(follows(screen.getAllByTestId('order-modal-payment')[1], screen.getByTestId('order-modal-ledger'))).toBe(true);
+  cleanup();
+  sheet({ ...order, refunds: [{ id: 'r1', amountMinor: 200 }] });
+  expect(follows(screen.getByTestId('order-modal-ledger'), screen.getByTestId('order-modal-payment-refund'))).toBe(true);
+});
+
+// The wide Price cell: the struck original, when there is one, then the unit.
+test.each([
+  ['returned', -2, -600, -600, null, '$3.00'],
+  ['returned and discounted', -2, -1000, -800, '$5.00', '$4.00'],
+  ['returned and free', -2, 0, 0, null, '$0.00'],
+  ['zero-quantity', 0, 0, 0, null, '$0.00'],
+])('R-3: a %s line reads its real unit price', (_, quantity, subtotalMinor, totalMinor, was, unit) => {
+  sheet(make({ lines: [{ id: '1', name: 'Espresso', quantity, subtotalMinor, subtotalTaxMinor: 0, totalMinor, taxMinor: 0 }] }));
+  expect(screen.queryByTestId('order-modal-line-0-was')?.textContent ?? null).toBe(was);
+  expect(screen.getByTestId('order-modal-line-0-price').textContent).toBe(`${was ?? ''}${unit}`);
+});
+
 test('a refund shows in Payment as well as in Totals', () => {
   sheet(make({ refunds: [{ id: 'r1', amountMinor: 200 }] }));
   expect(part('order-modal-payment-refund').getByText('Refund')).not.toBeNull();

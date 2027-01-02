@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProductTraits } from '@tallyui/core';
 import type { useSale } from '@tallyui/pos';
+import { cartLogger } from './cart-log';
 import { restoreCart, type ParkedCart } from './parked-carts';
 /** How a restore ended: finished, with what could not come back, or broken. */
 export type RestoreResult = { restored: true; problems: string[] } | { restored: false; message: string };
@@ -77,7 +78,10 @@ export function useCartRestore(sale: ReturnType<typeof useSale>, products: any[]
         for (const code of restoring.coupons ?? []) {
           // applyCoupon acts on whatever sale is open.
           if (openId.current !== id) break;
-          const refusal = await sale.applyCoupon(code).catch((error: unknown) => error instanceof Error ? error.message : String(error));
+          const refusal = await sale.applyCoupon(code).catch((error: unknown) => {
+            cartLogger.warn('Coupon could not be applied', { code, error });
+            return 'it could not be checked';
+          });
           if (refusal !== null) problems.push(`Coupon ${code} was removed: ${refusal}.`);
         }
         await back;

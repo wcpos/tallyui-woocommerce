@@ -18,10 +18,18 @@ export type SalesTable = {
   total: string[];
   /** A line under the total in the export: what the figures leave out. */
   note?: string;
+  /** What dated refunds do not change (REFUND_BASIS): under the status on screen and in print, last in the export. */
+  basis?: string;
   status: string;
   /** The empty line, from v2: orders-panel.tsx:86, cards/payments.tsx:44, cards/where-sold.tsx:80 (taxes has none, so the generic one). */
   empty: string;
 };
+
+export const REFUND_BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
+/** The sentence for a period with refunds counted on their own day, else nothing. A day with sales and no refunds
+ *  needs it too: its sales may be refunded later, on another day, and its tax stays in full. */
+export const refundBasis = (period: Period) => period.refundsByDay && (period.count > 0 || period.refundedMinor > 0)
+  ? REFUND_BASIS : undefined;
 
 /** A share of the total to one decimal, a dash when the total is nothing. */
 const percentOf = (numbers: StoreNumbers, minor: number, totalMinor: number) =>
@@ -63,6 +71,7 @@ export function whereSoldTable(period: Period, money: (minor: number) => string 
 
 export function taxesTable(period: Period, money: (minor: number) => string | undefined, numbers: StoreNumbers = storeNumbers()): SalesTable {
   const format = (minor: number) => money(minor) ?? '';
+  const basis = refundBasis(period);
   return {
     title: 'Taxes collected',
     empty: 'No sales in this period',
@@ -73,6 +82,7 @@ export function taxesTable(period: Period, money: (minor: number) => string | un
       cells: [row.label, row.netMinor === null ? '—' : format(row.netMinor), format(row.taxMinor), row.grossMinor === null ? '—' : format(row.grossMinor)],
     })),
     total: ['Total', format(period.totalMinor - period.taxMinor), format(period.taxMinor), format(period.totalMinor)],
+    ...(basis && { basis }),
     status: statusOf(numbers, period.count, format(period.totalMinor)),
   };
 }
@@ -159,6 +169,7 @@ export function refundsByDayTable(rows: readonly RefundRow[], notCounted: number
     })),
     total: ['Refunded', '', '', sum],
     ...(notCounted > 0 && { note: refundsNotCountedText(notCounted, numbers) }),
+    ...(rows.length > 0 && { basis: REFUND_BASIS }),
     status: refundStatus(numbers, rows.length, sum) + (notCounted > 0 ? ` · ${numbers.count(notCounted)} not counted` : ''),
   };
 }

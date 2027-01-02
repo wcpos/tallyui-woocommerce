@@ -1,8 +1,9 @@
 import { taxRowKey, type Period } from './sales-room';
+import { refundBasis } from './sales-tables';
 
 export type SummaryRow = { key: string; cells: [string, string, string] };
 export type SummaryGroup = { key: string; label: string; rows: SummaryRow[]; subtotal: SummaryRow | null };
-export type SalesSummary = { head: [string, string, string]; groups: SummaryGroup[]; total: SummaryRow };
+export type SalesSummary = { head: [string, string, string]; groups: SummaryGroup[]; total: SummaryRow; note?: string };
 
 /** v2 packages/core/src/screens/main/reports/report/summary.ts; Shipping and Registers are omitted because Period has no such data. */
 export function salesSummary(period: Period, fmt: { money(minor: number): string; number(n: number): string; cashierName(ref: string): string }): SalesSummary {
@@ -36,6 +37,7 @@ export function salesSummary(period: Period, fmt: { money(minor: number): string
     { key: 'items', cells: ['Items sold', number(period.items), ''] },
     { key: 'average', cells: ['Average order', '', money(period.averageMinor)] },
   ], subtotal: null });
-  return { head: ['Line', 'Count', 'Amount'], groups,
+  const note = refundBasis(period);
+  return { head: ['Line', 'Count', 'Amount'], groups, ...(note && { note }),
     total: { key: 'total', cells: ['Total sales', number(period.count), money(period.totalMinor)] } };
 }

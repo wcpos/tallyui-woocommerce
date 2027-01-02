@@ -16,7 +16,7 @@ import { ClosurePrint } from './closure-print';
 import { CountNotices, useUnsyncedSales } from './count-notices';
 import { REGISTER_DOCS_URL } from './docs-link';
 import { ListErrorBoundary } from './inline-error-boundary';
-import { LastClosureRow } from './last-closure-row';
+import { closureResult, LastClosureRow } from './last-closure-row';
 import { PrintSheet } from './print-sheet';
 
 const MOVEMENT_NAMES = { paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale' };
@@ -201,6 +201,7 @@ export function RegisterControls({ currency, storeName, locale, cartEmpty, child
         openedBy={opener ? { name: opener } : undefined}
         notices={register.lastClosure ? <LastClosureRow closure={register.lastClosure} {...when} disabled={!!closureDenied} onPress={() => setOpenClosureId(register.lastClosure!.id)}
           counted={register.blind || closureDenied ? null : formatMoney({ amount: register.lastClosure.counted.cash ?? 0, currency }, locale)}
+          result={register.blind || closureDenied ? null : closureResult(register.lastClosure, amount => formatMoney({ amount, currency }, locale) ?? '')}
           note={closureDenied ?? (register.blind ? 'Closure details are restricted while blind counting is on' : undefined)} /> : null} />
       {xReport && <PrintSheet testID="register-panel-print-sheet" title="X-report" printLabel="Print X-report"
         description={[xReport.registerName || 'This till', storeName].filter(Boolean).join(' · ')}

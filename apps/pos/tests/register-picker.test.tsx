@@ -1895,6 +1895,7 @@ test.each([
   expect(app.register.blind).toBe(blind);
   expect(row.getAttribute('aria-disabled')).toBe('true');
   expect(row.textContent).toMatch(/^Closure 1 · Today \d\d:\d\d$/);
+  expect(screen.queryByTestId('register-panel-closure-result')).toBeNull();
   expect(note()).toBe(reason);
   fireEvent.click(row);
   await settle();
@@ -1905,6 +1906,7 @@ test('#1008 L-6: a cashier who counts blind opens the last closure without its r
   const { app, row, note } = await closedAtPanel(registryWith('view_woocommerce_pos_reports'));
   expect(app.register.blind).toBe(true);
   expect(row.textContent).toMatch(/^Closure 1 · Today \d\d:\d\d$/);
+  expect(screen.queryByTestId('register-panel-closure-result')).toBeNull();
   expect(note()).toBe(BLIND_NOTE);
   fireEvent.click(row);
   expect((await screen.findByTestId('closure-panel-title')).textContent).toBe('Closure 1');
@@ -1915,13 +1917,14 @@ test('#1008 L-6: a cashier who counts blind opens the last closure without its r
 test('#1008 L-9: a cashier who starts to count blind keeps the view without its figures and loses the print sheet for good', async () => {
   const { row, become } = await closedAtPanel(HOLDS);
   expect(row.textContent).toContain(' · $100.00');
+  expect(screen.getByTestId('register-panel-closure-result').textContent).toBe('Exact');
   fireEvent.click(row);
   expect(await screen.findByTestId('closure-result-word')).not.toBeNull();
   fireEvent.click(screen.getByTestId('closure-reprint'));
   expect(await screen.findByTestId('closure-written-print-sheet')).not.toBeNull();
   expect(await screen.findByTestId('closure-print-document')).not.toBeNull();
   await become(registryWith('view_woocommerce_pos_reports'));
-  for (const id of ['closure-written-print-sheet', 'closure-print-document', 'closure-result-word']) expect(screen.queryByTestId(id)).toBeNull();
+  for (const id of ['closure-written-print-sheet', 'closure-print-document', 'closure-result-word', 'register-panel-closure-result']) expect(screen.queryByTestId(id)).toBeNull();
   expect(screen.getByTestId('closure-panel')).not.toBeNull();
   await become(HOLDS);
   expect(screen.getByTestId('closure-result-word')).not.toBeNull();

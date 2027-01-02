@@ -29,18 +29,18 @@ export function statusDotClass(status: string, partial = false): string {
   return `h-2 w-2 shrink-0 rounded-full ${TONE_DOT[partial ? 'warning' : STATUS_TONES[status] ?? 'default']}`;
 }
 
-// v2's Payment section (orders/view/sections/payment.tsx:36-48). Settled is the store's word,
+// v2's Payment section (orders/view/sections/payment.tsx:36-48). Settled is the store's word, a paid date or
 // isPaidStatus (packages/sync-core/src/woo/moneyCommandAnswer.ts:105-123); a dead order owes nothing.
 const UNPAID_STATUSES = ['pos-open', 'pos-partial', 'pending', 'failed', 'cancelled', 'refunded', 'trash'];
 const DEAD_STATUSES = ['cancelled', 'failed', 'refunded', 'trash'];
-/** v2's Payment section rule: an order with nothing paid that the store does not count as paid, and that is not dead, still owes. */
-export function orderPaymentState(order: StoreOrder): { paidMinor: number; remainingMinor: number; owing: boolean } {
+/** `closing`: money is left to pay on an order that is neither settled nor dead (never told from payments of an unreadable record). `owing`: closing with nothing paid. */
+export function orderPaymentState(order: StoreOrder): { paidMinor: number; remainingMinor: number; owing: boolean; closing: boolean } {
   const paidMinor = order.payments.reduce((sum, payment) => sum + payment.amountMinor, 0);
   const remainingMinor = Math.max(0, order.totalMinor - paidMinor);
-  const settled = order.status.trim() !== '' && !UNPAID_STATUSES.includes(order.status);
+  const settled = Boolean(order.paidAt) || order.status.trim() !== '' && !UNPAID_STATUSES.includes(order.status);
   const dead = DEAD_STATUSES.includes(order.status);
-  const owing = order.payments.length === 0 && !settled && !dead && remainingMinor > 0;
-  return { paidMinor, remainingMinor, owing };
+  const closing = !settled && !dead && remainingMinor > 0 && !(order.payments.length > 0 && order.paymentRecordUnreadable);
+  return { paidMinor, remainingMinor, owing: order.payments.length === 0 && closing, closing };
 }
 
 // v2's right side sheet (packages/components/src/dialog/index.tsx:61-78, 198-205): full height, square,
@@ -178,9 +178,10 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
                 {order.lines.map((line, index) => {
                   const lineSubtotal = gross(line.subtotalMinor, line.subtotalTaxMinor);
                   const total = gross(line.totalMinor, line.taxMinor);
-                  const discounted = lineSubtotal > total;
-                  const originalUnit = line.quantity > 0 ? Math.round(lineSubtotal / line.quantity) : 0;
-                  const unit = line.quantity > 0 ? Math.round((discounted ? total : lineSubtotal) / line.quantity) : 0;
+                  const discounted = Math.abs(lineSubtotal) > Math.abs(total);
+                  // `|| 0`: a free returned line divides to -0, which would read -$0.00.
+                  const originalUnit = line.quantity !== 0 ? Math.round(lineSubtotal / line.quantity) || 0 : 0;
+                  const unit = line.quantity !== 0 ? Math.round((discounted ? total : lineSubtotal) / line.quantity) || 0 : 0;
                   return (
                     <View key={line.id} testID={`order-modal-line-${index}`} className={rowClass(index)}>
                       <View className="w-8"><Text>{line.quantity}</Text></View>
@@ -266,9 +267,9 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
             {order.payments.map((payment, index) => (
               <Row key={`payment-${index}`} testID="order-modal-payment" label={payment.title ?? payment.method} amount={money(payment.amountMinor)} />
             ))}
-            {payment.owing && (
+            {payment.closing && (
               <>
-                <Text testID="order-modal-no-payments" className="text-sm text-muted-foreground">No payments yet</Text>
+                {payment.owing && <Text testID="order-modal-no-payments" className="text-sm text-muted-foreground">No payments yet</Text>}
                 <View testID="order-modal-ledger" className="pt-2">
                   <Row testID="order-modal-ledger-total" label="Total" amount={money(order.totalMinor)} />
                   <Row testID="order-modal-ledger-paid" label="Paid" amount={money(payment.paidMinor)} />

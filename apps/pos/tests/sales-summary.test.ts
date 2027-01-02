@@ -119,6 +119,17 @@ test('the Refunded row shows a refund as a negative between tax and discounts', 
   expect(salesSummary({ ...period, refundedMinor: 0 }, fmt).groups[0].rows.some(row => row.key === 'refunds')).toBe(false);
 });
 
+const BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
+test.each<[string, Partial<Period>, string | undefined]>([
+  ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS],
+  ['not by day', { refundedMinor: 500 }, undefined],
+  ['by day, sales but nothing refunded', { refundsByDay: true, refundedMinor: 0 }, BASIS],
+  ['by day, no sales and nothing refunded', { refundsByDay: true, count: 0, refundedMinor: 0 }, undefined],
+  ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined],
+])('W-5 the summary note, %s', (_, figures, note) => {
+  expect(salesSummary({ ...period, ...figures }, fmt).note).toBe(note);
+});
+
 test('Taken leaves out what orders still owe', () => {
   const payments = salesSummary({ ...period, byMethod: [
     { method: 'cash', label: 'Cash', count: 1, totalMinor: 400 },
