@@ -160,6 +160,20 @@ test.each([true, false])('3. the cart column shows No payments yet and the Total
   expect(follows(cart().getByTestId('checkout-order-lines'), cart().getByTestId('checkout-ledger-pane'))).toBe(true);
 }, 20_000);
 
+// C-2: the order column, and with it the line, is drawn for one payment too: only the window decides.
+test.each([true, false])("the customer and the time stand over the order's lines until the checkout is closed (multi %s)", async multi => {
+  await checkout({ multi });
+  const header = cart().getByTestId('checkout-ledger-header');
+  const lines = cart().getByTestId('checkout-order-lines');
+  expect(follows(header, lines)).toBe(true);
+  expect(lines.contains(header)).toBe(false);
+  expect(within(header).getByTestId('checkout-ledger-customer').textContent).toBe('Guest');
+  expect(within(header).getByTestId('checkout-ledger-time').textContent).toMatch(/^ · Today · \d\d:\d\d$/);
+  fireEvent.click(screen.getByTestId('checkout-close')); // C-3
+  await waitFor(() => expect(screen.queryByTestId('checkout-order-lines')).toBeNull());
+  expect(screen.queryByTestId('checkout-ledger-header')).toBeNull();
+}, 20_000);
+
 test("907: the ledger scrolls in its own area under the order's lines, which keep a least height", async () => {
   await checkout();
   const scroll = cart().getByTestId('checkout-ledger-scroll');
@@ -269,5 +283,6 @@ test('10. at 390 the tender has the app ledger under it, as before', async () =>
   expect(follows(scroll.getByTestId('tender-pane'), scroll.getByTestId('checkout-ledger-pane'))).toBe(true);
   expect(screen.queryByTestId('checkout-order-lines')).toBeNull();
   expect(screen.queryByTestId('checkout-order-totals')).toBeNull(); // D-2
+  expect(screen.queryByTestId('checkout-ledger-header')).toBeNull(); // C-2
   expect(screen.queryByTestId('checkout-offline-legs')).toBeNull();
 }, 20_000);
