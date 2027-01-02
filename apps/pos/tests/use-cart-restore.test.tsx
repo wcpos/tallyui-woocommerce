@@ -142,13 +142,16 @@ test('a step that throws ends the restore on an empty sale, and the next restore
 
 test('a coupon whose check throws is reported and the next one is still tried', async () => {
   const applyCoupon = vi.fn(async (code: string) => {
-    if (code === 'ten') throw new Error('no answer');
+    if (code === 'ten') throw new Error('could not requestRemote: {}');
     return null;
   });
   const { result } = setup(products, { applyCoupon });
   let pending!: Promise<RestoreResult>;
   act(() => { pending = result.current.restore({ ...parkCart(orderFixture()), coupons: ['ten', 'five'] }, linesBack); });
-  await act(async () => { expect(await pending).toEqual({ restored: true, problems: ['Coupon ten was removed: no answer.'] }); });
+  let done!: RestoreResult;
+  await act(async () => { done = await pending; });
+  expect(done).toEqual({ restored: true, problems: ['Coupon ten was removed: it could not be checked.'] });
+  expect(JSON.stringify(done)).not.toContain('requestRemote');
   expect(applyCoupon.mock.calls).toEqual([['ten'], ['five']]);
   expect(result.current.sale.order.lineItems.map(line => line.productId)).toEqual(['80', '84']);
 });

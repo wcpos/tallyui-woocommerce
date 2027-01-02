@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import type { RxCollection } from 'rxdb';
@@ -20,8 +20,10 @@ interface CouponDoc { code: string; status?: string; amount?: string; discount_t
 /** The store-format formatter a component binds with useFormatStoreMoney(). */
 type FormatMoney = FormatStoreMoney;
 
-function couponAmount(coupon: CouponDoc, currency: string, formatMoney: FormatMoney): string {
+/** Null for an amount that is missing, zero or not a number: v2's list shows none (cart/add-coupon.tsx:237-241). */
+function couponAmount(coupon: CouponDoc, currency: string, formatMoney: FormatMoney): string | null {
   const amount = coupon.amount ?? '';
+  if (!Number(amount)) return null;
   if (coupon.discount_type === 'percent') return `${Number(amount)}%`;
   const money = moneyFromDecimalString(amount, currency);
   return (money && formatMoney(money)) ?? amount;
@@ -66,6 +68,9 @@ export function CouponPicker({ sale, coupons, currency, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [docs, setDocs] = useState<CouponDoc[]>([]);
+  // onClose closes whatever cart dialog is open, so an answer that comes after this one closed must not call it.
+  const onScreen = useRef(true);
+  useEffect(() => { onScreen.current = true; return () => { onScreen.current = false; }; }, []);
 
   useEffect(() => {
     const subscription = coupons.find({ sort: [{ code: 'asc' }] }).$.subscribe(found => {
@@ -89,10 +94,18 @@ export function CouponPicker({ sale, coupons, currency, onClose }: {
       );
       return;
     }
+    setError(null);
     setApplying(true);
-    const refusal = await sale.applyCoupon(selected);
+    let refusal: string | null;
+    try { refusal = await sale.applyCoupon(selected); } catch (cause) {
+      // The look-up in the local storage failed, before the sale changed. The raw error goes to the log only.
+      cartLogger.warn('Coupon could not be applied', { code: selected, error: cause });
+      refusal = `${selected} could not be applied. Try again.`;
+    }
+    if (refusal === null) cartLogger.info('Coupon applied', { code: selected });
+    if (!onScreen.current) return;
     setApplying(false);
-    if (refusal === null) { cartLogger.info('Coupon applied', { code: selected }); onClose(); }
+    if (refusal === null) onClose();
     else setError(refusal);
   }
 
@@ -104,7 +117,7 @@ export function CouponPicker({ sale, coupons, currency, onClose }: {
         accessibilityLabel="Search coupons" autoCapitalize="none" /></Input>
       <Text className="text-muted-foreground">{selected ?? 'Select coupon...'}</Text>
       <ScrollView style={{ maxHeight: 320 }}>
-        {listed.length ? listed.map(coupon => (
+        {listed.length ? listed.map(coupon => { const amount = couponAmount(coupon, currency, formatMoney); return (
           <Pressable key={coupon.code} accessibilityRole="button" accessibilityLabel={coupon.code}
             // react-native-web reads aria-selected, not accessibilityState.
             accessibilityState={{ selected: selected === coupon.code }} aria-selected={selected === coupon.code} onPress={() => { setSelected(coupon.code); setError(null); }}
@@ -113,9 +126,9 @@ export function CouponPicker({ sale, coupons, currency, onClose }: {
               <Text className="text-foreground">{coupon.code}</Text>
               <Text className="text-muted-foreground">{coupon.description || typeLabels[coupon.discount_type ?? ''] || ''}</Text>
             </View>
-            <Text className="text-foreground">{couponAmount(coupon, currency, formatMoney)}</Text>
+            {amount !== null && <Text className="text-foreground">{amount}</Text>}
           </Pressable>
-        )) : <Text className="text-muted-foreground">No coupons found</Text>}
+        ); }) : <Text className="text-muted-foreground">No coupons found</Text>}
       </ScrollView>
       <DialogFooter>
         <Button variant="outline" onPress={onClose}><Text>Cancel</Text></Button>
