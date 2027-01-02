@@ -13,6 +13,7 @@ import {
   type ScanSoundTheme,
 } from '../../lib/scan/scan-sound';
 import { useWedgeScanner } from '../../lib/scan/use-wedge-scanner';
+import { toast } from '../../lib/toast/toast';
 import type { ScanSettings, WedgeAttempt, WedgeResult } from '../../lib/scan/wedge';
 import { SavedFieldProvider, SavedMark, SettingsField, SettingsSection, SETTINGS_HELP_CLASS, SETTINGS_KEY_CLASS, useMarkWrite } from './settings-form';
 import { CheckIcon, MoreIcon } from '../icons';
@@ -306,7 +307,10 @@ function ScannerSection(): JSX.Element {
         {/* v2's `subheading` rank (text/ladder.ts:12, text-base font-ui). */}
         {none && <Text testID="scanner-no-setup-needed" className="text-base font-medium text-foreground">No setup needed for most scanners.</Text>}
         {profiles.length > 0 && <View>{profiles.map((profile, index) => <ScannerProfileRow key={profile.deviceKey} profile={profile} first={index === 0}
-          live={live.has(profile.deviceKey)} onRemove={() => { if (collection) void removeScannerProfile(collection, profile.deviceKey); }} />)}</View>}
+          live={live.has(profile.deviceKey)} onRemove={() => {
+            if (collection) void removeScannerProfile(collection, profile.deviceKey)
+              .catch(() => toast({ type: 'error', title: 'Scanner setting could not be saved' }));
+          }} />)}</View>}
         {!none && <Text testID="scanner-registered-hint" className={SETTINGS_HELP_CLASS}>Scans from these devices are captured directly, with no typing-speed guesswork. Keyboard-mode scanners still work alongside them — those need no setup.</Text>}
         <DocsLink testID="scanner-setup-guide-link" href={SCANNER_DOCS_URL}>Scanner setup guide</DocsLink>
         {collection && (hid.available || serial.available) && (

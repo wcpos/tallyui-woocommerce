@@ -68,13 +68,19 @@ export function CardReadersSettings(props: Parameters<typeof CardReadersBody>[0]
   );
 }
 
-function CardReadersBody({ load, chosen, onChoose }: {
+function CardReadersBody({ load, chosen, onChoose, onRetry }: {
   load: CardReadersLoad;
   chosen: RememberedReaders;
   onChoose(methodId: string, reader: RememberedReader): void;
+  onRetry?(): void;
 }): JSX.Element {
   if (load.status === 'loading') return <Text testID="card-readers-loading" className="text-muted-foreground text-sm">Loading…</Text>;
-  if (load.status === 'error') return <Text testID="card-readers-error" className="text-destructive text-sm">Could not load the store's card readers: {load.message}</Text>;
+  if (load.status === 'error') return (
+    <View className="gap-2">
+      <Text testID="card-readers-error" className="text-destructive text-sm">Could not load the store's card readers: {load.message}</Text>
+      {onRetry && <Button variant="outline" size="sm" testID="card-readers-retry" className="self-start" onPress={onRetry}><Text>Try again</Text></Button>}
+    </View>
+  );
   const methods = smartReaderMethods(load.methods);
   if (!methods.length) return <Text testID="card-readers-none" className="text-muted-foreground text-sm">No card readers are set up for this store. Add them on the gateway's WooCommerce page.</Text>;
   const rows = methods.flatMap(method => {
