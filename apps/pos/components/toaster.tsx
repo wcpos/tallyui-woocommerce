@@ -1,8 +1,8 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { JSX } from 'react';
 import { View } from 'react-native';
 import { Button, Text, Toast, ToastTitle, ToastDescription, ToastClose } from '@tallyui/components';
-import { dismissToast, getToasts, subscribeToasts } from '../lib/toast/toast';
+import { dismissToast, getToasts, holdToasts, subscribeToasts } from '../lib/toast/toast';
 import type { ToastItem } from '../lib/toast/toast';
 
 const tones: Record<ToastItem['type'], {
@@ -17,9 +17,22 @@ const tones: Record<ToastItem['type'], {
 
 export function Toaster(): JSX.Element | null {
   const items = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
+  useEffect(() => {
+    if (typeof document === 'undefined') return () => holdToasts('pointer', false);
+    const onVisibilityChange = () => holdToasts('hidden', document.hidden);
+    onVisibilityChange();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      holdToasts('pointer', false);
+      holdToasts('hidden', false);
+    };
+  }, []);
   if (!items.length) return null;
   return (
     <View testID="toaster" pointerEvents="box-none" aria-live="polite"
+      onPointerEnter={() => holdToasts('pointer', true)}
+      onPointerLeave={() => holdToasts('pointer', false)}
       className="absolute inset-x-0 top-6 z-50 items-center gap-3 px-4">
       {items.map(item => {
         const { variant, extra, text } = tones[item.type];
