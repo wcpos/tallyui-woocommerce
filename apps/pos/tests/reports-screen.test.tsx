@@ -3090,6 +3090,7 @@ test("store closures: another till's closure is listed, summed and exported besi
   expect(['discrepancy', 'sessions', 'cash-at-open', 'cash-activity', 'cash-at-close'].map(id => text(`closure-stat-${id}`)))
     .toEqual(['−$1.00', '2', '$150.00', '+$70.00', '$219.00']);
   expect(text(`closure-day-summary-${dayBefore(0)}`)).toBe('$219.00 counted · $1.00 short');
+  act(() => dismissToast());
   const [header, ...data] = (await exportClosures()).csv.split('\r\n').map(line => line.split(',').map(cell => cell.slice(1, -1)));
   const column = (label: string) => data.map(cells => cells[header.indexOf(label)]);
   expect([column('Closure'), column('Register'), column('Closer')]).toEqual([['1', '7'], [name, 'Another register'], ['Paul', 'Ann']]);
