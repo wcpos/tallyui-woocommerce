@@ -41,7 +41,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
     products: [], status: 'ready', notice: undefined, error: undefined,
     catalogue: {
       connector: {}, store: { name: 'Store', currency: 'EUR', locale: 'en-US' },
-      coupons: {}, db: { products: {} }, replication: {},
+      coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, replication: {},
     },
   }),
 }));

@@ -116,7 +116,7 @@ test('while connecting the notice shows with no Sign out button', () => {
 
 test("the till's Sign out parks first, and a switch to a cashier no longer in the list says so instead of throwing", async () => {
   mocks.catalogueState = { catalogue: {
-    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, replication: {},
   }, error: undefined };
   render(<Catalogue />, { wrapper: StoreSettingsProvider });
   expect(mocks.till.onSignOut).toBe(mocks.leaveAndSignOut);
@@ -128,7 +128,7 @@ test("the till's Sign out parks first, and a switch to a cashier no longer in th
 
 test("the till gets the products' own signals", () => {
   mocks.catalogueState = { catalogue: {
-    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, replication: {},
   }, error: undefined, productsLoaded: true, productsDownloaded: false };
   render(<Catalogue />, { wrapper: StoreSettingsProvider });
   expect([mocks.till.productsLoaded, mocks.till.productsDownloaded]).toEqual([true, false]);
@@ -144,7 +144,7 @@ test("the till lists each cashier's open carts", () => {
   mocks.cashiers.push(first, second);
   saveOpenCartCount(databaseName(second), 2);
   mocks.catalogueState = { catalogue: {
-    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+    connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, replication: {},
   }, error: undefined };
   render(<Catalogue />, { wrapper: StoreSettingsProvider });
   expect(mocks.till.cashiers).toStrictEqual([
@@ -156,4 +156,22 @@ test("the till lists each cashier's open carts", () => {
 // v2 (pos)/_layout.tsx:8: the register route's own boundary is the error gate.
 test('the register route exports the error gate as its ErrorBoundary', () => {
   expect(ErrorBoundary).toBe(RouteErrorScreen);
+});
+
+test('#1076: the till is told which lists this start runs without, and the notice stands above it', () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  const draw = (parkedCarts: boolean, receiptEmails: boolean) => {
+    mocks.catalogueState = { catalogue: {
+      connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US' }, coupons: {}, db: { products: {} }, replication: {},
+      missing: { parkedCarts, receiptEmails, settings: [] }, parkedCameBack: 0,
+    }, error: undefined };
+    render(<Catalogue />, { wrapper: StoreSettingsProvider });
+    const drawn = [mocks.till.parkedCartsMissing, mocks.till.receiptEmailsMissing,
+      !!screen.queryByTestId('missing-parked'), !!screen.queryByTestId('missing-emails')];
+    cleanup();
+    return drawn;
+  };
+  expect(draw(true, false)).toEqual([true, false, true, false]);
+  expect(draw(false, true)).toEqual([false, true, false, true]);
+  expect(draw(false, false)).toEqual([false, false, false, false]);
 });

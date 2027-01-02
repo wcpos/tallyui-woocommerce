@@ -1023,3 +1023,31 @@ test('an email queued without the switch sends without Save to Billing', async (
   await vi.waitFor(async () => expect((await request())?.status).toBe('sent'));
   expect(send).toHaveBeenCalledExactlyOnceWith('115', email, undefined);
 });
+
+test.each([['a mailer', true], ['no mailer', false]])('#1076 E-1: without the waiting emails the sale receipt with %s has no Email Receipt, keeps print, and says why: %s', async (_name, available) => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
+  const home = `https://shop.example/${crypto.randomUUID()}`;
+  saveSession({
+    site: { name: stores[0].name, home, wpApiUrl: `${home}/wp-json`, wcposApiUrl: `${home}/wp-json/wcpos/v2`, authUrl: `${home}/wcpos-auth/` },
+    tokens: { accessToken: 'test', refreshToken: 'test', expiresAt: 2000000000, user: { id: 2, uuid: 'cashier', displayName: 'Paul' } },
+  });
+  render(
+    <SessionProvider>
+      <OutboxProvider transportFor={() => ({ send: () => new Promise<never>(() => {}) })} storage={getRxStorageMemory()}>
+        <OrderStoreReady />
+        <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
+          storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}}
+          mailer={available ? mailer : null} receiptEmailsMissing />
+      </OutboxProvider>
+    </SessionProvider>,
+  );
+  await vi.waitFor(() => expect(screen.getByText('Order store ready')).not.toBeNull());
+  fireEvent.click(screen.getByText('Espresso'));
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  await takeCash(300);
+  await vi.waitFor(() => expect(screen.getByTestId('receipt-order')).not.toBeNull());
+  expect(screen.queryByTestId('receipt-email-off')?.textContent)
+    .toBe(available ? 'Sending receipts by email is off: the waiting emails could not be opened.' : undefined);
+  expect(screen.queryByTestId('receipt-email-button')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Print receipt' }).length).toBeGreaterThan(0);
+}, 20_000);

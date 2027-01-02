@@ -349,3 +349,12 @@ test('Reopen on a coupon refusal reaches the page’s own onReopen', async () =>
   expect(onReopen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c1' }), undefined);
   await waitFor(() => expect(screen.getByTestId('db-rejected-reopen-c1').getAttribute('aria-disabled')).not.toBe('true'));
 });
+
+test('#1076 E-4: the database page draws without the waiting emails and the parked sales', async () => {
+  await products.insert({ id: 'a' });
+  render(<HealthScreen receiptEmails={undefined} collections={[...collections, { key: 'parked', label: 'Parked sales', collection: undefined }]} />);
+  expect(textOf('receipt-email-off')).toBe('Sending receipts by email is off: the waiting emails could not be opened.');
+  expect(screen.queryByTestId('queued-emails-stub')).toBeNull();
+  expect(textOf('db-row-count-parked')).toBe('Could not be opened');
+  await waitFor(() => expect(textOf('db-row-count-products')).toBe('1'));
+});
