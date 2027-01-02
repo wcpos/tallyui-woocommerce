@@ -3,13 +3,16 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as ReactNative from 'react-native';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import type { OrderCreateEnvelope, StoreOrder } from '@tallyui/core';
+import { defaultPaymentMethods, type OrderCreateEnvelope, type StoreOrder } from '@tallyui/core';
 import type { CommandTransport } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { ORDER_SHEET, OrderDetailSheet, statusDotClass } from '../components/order-detail';
 import { OrdersScreen } from '../components/orders-screen';
 import { SessionProvider } from '../lib/auth/session-context';
 import { saveSession } from '../lib/auth/session';
+import { CatalogueContext } from '../lib/catalogue/catalogue-context';
+import type { Catalogue } from '../lib/catalogue/start-catalogue';
+import { RegisterProvider, useRegister } from '../lib/register/register-context';
 import { OutboxProvider, useOutbox } from '../lib/sale/outbox-context';
 import type { OrderHistorySource } from '../lib/orders/order-history';
 import { dismissToast, getToasts } from '../lib/toast/toast';
@@ -393,4 +396,71 @@ test('without a single-order read the sheet has no Sync', async () => {
   fireEvent.click(screen.getByTestId('history-open-901'));
   expect(screen.queryByTestId('order-modal-sync')).toBeNull();
   expect(footerIds()).toEqual(['dialog-footer-close', 'order-modal-receipt']);
+});
+
+/** The screen at a till with an open session, whose store can change the payment method of the sale it just took. */
+async function screenWithSale(canChangePayment: boolean | undefined, get: NonNullable<OrderHistorySource['get']>) {
+  const correctTender = vi.fn(async () => ({ kind: 'done' as const, paymentId: 'store-2', methodId: 'external' }));
+  const order = make({ clientOrderId: 'sale-1', payments: [{ id: 'pay-1', method: 'pos_cash', title: 'Cash at the till', kind: 'cash', amountMinor: 600 }] });
+  const catalogue = { capabilities: { orderCreate: 14, tenderCorrection: true }, connector: {} } as unknown as Catalogue;
+  const list: OrderHistorySource['list'] = async () => ({ orders: [order], hasMore: false });
+  let register!: NonNullable<ReturnType<typeof useRegister>>;
+  let outbox!: Extract<ReturnType<typeof useOutbox>, { enabled: true }>;
+  function Probe() {
+    register = useRegister()!;
+    const current = useOutbox();
+    if (current.enabled) outbox = current;
+    return null;
+  }
+  render(
+    <SessionProvider>
+      <CatalogueContext.Provider value={{ catalogue, products: [], productsLoaded: true, status: 'ready' }}>
+        <OutboxProvider transportFor={() => ({ send: vi.fn(), correctTender })} storage={getRxStorageMemory()}>
+          <RegisterProvider>
+            <Probe />
+            <OrdersScreen onBack={() => {}} history={{ list, get }} storeName={stores[0].name} cashierName="Paul" cashierId="2"
+              paymentMethods={defaultPaymentMethods()} canChangePayment={canChangePayment} />
+            <PortalHost />
+          </RegisterProvider>
+        </OutboxProvider>
+      </CatalogueContext.Provider>
+    </SessionProvider>,
+  );
+  await vi.waitFor(() => expect(register.boundRegisterId).not.toBeNull());
+  await act(async () => { await register.actions.openSession({ expectedFloatMinor: 10000, countedFloatMinor: 10000 }); });
+  await vi.waitFor(() => expect(register.session?.status).toBe('open'));
+  const sessionId = register.session!.id, now = new Date().toISOString();
+  await act(async () => {
+    await outbox.orders!.insert({
+      id: 'sale-1', commandId: 'command-1', createdAt: now, updatedAt: now, syncStatus: 'applied', serverRefs: { orderId: '901', totalMinor: 600 },
+      registerId: 'web', sessionId, currency: 'USD', pricesIncludeTax: false, lines: [], customer: null,
+      payments: [{ id: 'pay-1', method: 'cash', amountMinor: 600, sessionId }],
+      subtotalMinor: 600, discountMinor: 0, taxMinor: 0, totalMinor: 600, taxRounding: { granularity: 'per_line_items', mode: 'half_up' },
+    });
+  });
+  fireEvent.click(await screen.findByTestId('history-open-901'));
+  return correctTender;
+}
+
+test('D-1: without the right to change a payment the sheet shows the payment rows it always did', async () => {
+  await screenWithSale(undefined, vi.fn());
+  // Long enough for the refunds to open, after which D-2's rows come.
+  await act(() => new Promise<void>(resolve => { setTimeout(resolve, 300); }));
+  expect(part('order-modal-payments').getAllByTestId('order-modal-payment').map(row => row.textContent)).toEqual(['Cash at the till$6.00']);
+  expect(screen.queryByTestId('sale-payments')).toBeNull();
+});
+
+test('D-2: a change of payment method reads the order once more, and the sheet shows what the store says now', async () => {
+  const get = vi.fn<NonNullable<OrderHistorySource['get']>>(async () => make({ clientOrderId: 'sale-1', status: 'processing',
+    payments: [{ id: 'store-2', method: 'pos_card', title: 'Card at the store', amountMinor: 600 }] }));
+  const correctTender = await screenWithSale(true, get);
+  fireEvent.click(await screen.findByTestId('sale-payment-change-pay-1'));
+  fireEvent.click(screen.getByRole('radio', { name: 'Card terminal' }));
+  expect(get).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByTestId('tender-change-confirm')); });
+  await vi.waitFor(() => expect(sheetText().status).toBe('Processing'));
+  expect(correctTender).toHaveBeenCalledTimes(1);
+  expect(get.mock.calls).toEqual([['901']]);
+  expect(part('order-modal-payments').getByTestId('sale-payment-pay-1').textContent).toMatch(/^Card terminal\$6\.00/);
+  expect(screen.getByTestId('sale-payment-changed-pay-1').textContent).toBe('Changed from Cash');
 });

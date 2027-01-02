@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RegisterInfo } from '@tallyui/core';
-import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type UseRegisterSessionOptions } from '@tallyui/pos';
+import { adoptStoreCounters, bindRegister, ensureRegister, readBoundRegister, RegisterTenderInProgressError, unbindRegister, useRegisterSession, type RegisterSessionCollection, type TillSession, type UseRegisterSessionOptions } from '@tallyui/pos';
 import { canViewExpectedCash } from '../auth/capabilities';
 import { cashierNameFor, deviceCashiers } from '../auth/cashier-name';
 import { useSession } from '../auth/session-context';
@@ -54,6 +54,13 @@ export const REGISTER_LIST_WAIT_MS = 15_000;
 /** Why a till with an unfinished session keeps its register; the cashier sheet says the same. */
 export const closeBeforeSwitching = (name: string | null) => `Close ${name ?? 'This till'} before switching registers.`;
 const RegisterContext = createContext<Register | null>(null);
+
+/** This till for a change of a sale's payment method, under the id its sales carry. Undefined while its session is being read, and with no register at all. */
+export function tillSession(register: Pick<Register, 'loading' | 'enabled' | 'session'> | null): TillSession | undefined {
+  if (!register || register.loading) return undefined;
+  const { enabled, session } = register;
+  return { registerId: REGISTER_ID, ...(enabled && session && { session: { id: session.id, status: session.status } }) };
+}
 
 export function RegisterProvider({ children }: { children: ReactNode }) {
   const { session, cashiers } = useSession();
@@ -300,6 +307,13 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     if ((stored?.id ?? null) !== boundRegisterId) throw new Error('The register has changed. Open it again.');
     return hookResult.actions.openSession(input);
   });
+  const till = useRef<TillSession | undefined>(undefined);
+  till.current = tillSession({ ...hookResult, enabled });
+  const bindTill = outbox.enabled ? outbox.bindTill : undefined;
+  useEffect(() => {
+    bindTill?.(() => till.current);
+    return () => bindTill?.(null);
+  }, [bindTill]);
   const rethrow = (error: unknown): never => {
     if (error instanceof RegisterTenderInProgressError) {
       error.message = 'Finish the open sale or cancel its payment first.';

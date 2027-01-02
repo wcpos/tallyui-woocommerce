@@ -39,6 +39,7 @@ import { ReceiptNotSent } from './receipt-not-sent';
 import { ReceiptTotalsNotice } from './receipt-totals-notice';
 import { canSyncOrder, isNeverStored, ReceiptSyncOrder } from './receipt-sync-order';
 import { ReceiptZoom } from './receipt-zoom';
+import { StoredPayments } from './stored-payments';
 import { useWedgeScanner } from '../lib/scan/use-wedge-scanner';
 import { useReceiptPrintCount } from '../lib/receipts/use-receipt-print-count';
 import { formatPrintedAt } from '../lib/receipts/use-receipt-printed-at';
@@ -57,9 +58,11 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, receiptEmailsMissing, mailer, orderEdit, shown = true, storageRefuses }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, receiptEmailsMissing, mailer, orderEdit, shown = true, storageRefuses, canChangePayment = false }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
+  /** The cashier may change the payment method of a sale this till made, and its database takes writes. */
+  canChangePayment?: boolean;
   storeId?: string;
   cashierId?: string;
   /** The cashiers signed in on this device, for the table's Cashier cells and the order sheet's identity line. */
@@ -382,6 +385,9 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
       {outbox.enabled && viewing && !opened && <OrderDetailSheet order={viewing} onReceipt={() => leave('receipt')} onClose={() => leave('close')}
         edit={orderEdit ? <OrderEditTab key={viewing.id} {...orderEdit} order={viewing} onOrder={show}
           onUnsaved={setUnsaved} onSaving={on => setSaving(running(viewing.id, on))} /> : undefined}
+        payments={rows => <StoredPayments key={viewing.id} order={viewing} orders={localOrders} canChange={canChangePayment} paymentMethods={paymentMethods}
+          cashier={cashierId ? { id: cashierId, name: cashierName } : undefined}
+          onChanged={history?.get ? () => { void sync(viewing.id); } : undefined}>{rows}</StoredPayments>}
         onSync={history?.get ? () => { void sync(viewing.id); } : undefined} syncing={syncing.includes(viewing.id)} saving={saving.includes(viewing.id)}
         known={{ store: storeId === undefined ? undefined : { id: storeId, name: storeName }, cashiers }} />}
       {outbox.enabled && viewing && !opened && asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(null); }}>

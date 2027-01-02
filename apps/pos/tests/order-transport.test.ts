@@ -465,3 +465,20 @@ describe('readCapabilities with a dead /status (#855)', () => {
     expect(warn.mock.calls).toEqual(assumed ? [["The store's status could not be read, so its plugin version decides"]] : []);
   });
 });
+
+test("T-1: a change of payment method asks the store's correction route with the newest token", async () => {
+  let token = 't1';
+  const { correctTender } = orderTransport(session, () => token);
+  token = 't2';
+  const payment = { id: 'pay-1', status: 'captured', amount: '6.00', currency: 'USD', method_id: 'pos_cash' };
+  fetchStub.mockImplementation(async input => String(input).endsWith('/correct')
+    ? Response.json({ payment: { ...payment, id: 'store-2', method_id: 'pos_card', corrects: 'pay-1' } })
+    : Response.json({ code: 'woo_rxdb_sync_conflict', currentRevision: 'r1', current: { id: 115, status: 'completed', currency: 'USD',
+      meta_data: [{ key: '_wcpos_payments', value: { schema: 1, payments: [payment] } }] } }, { status: 409 }));
+  await expect(correctTender({ storeOrderId: '115', clientOrderId: 'sale-1', paymentId: 'pay-1', commandId: 'asked-1', methodId: 'pos_card',
+    amountMinor: 600, currency: 'USD' })).resolves.toEqual({ kind: 'done', paymentId: 'store-2', methodId: 'pos_card' });
+  const [url, init] = fetchStub.mock.calls.at(-1)!;
+  expect(url).toBe('https://shop.example/wp-json/wcpos/v2/orders/115/payments/pay-1/correct');
+  expect(JSON.parse(init!.body as string)).toEqual({ command_id: 'asked-1', method_id: 'pos_card', revision: 'r1' });
+  expect(fetchStub.mock.calls.map(([, sent]) => new Headers(sent!.headers).get('Authorization'))).toEqual(['Bearer t2', 'Bearer t2']);
+});

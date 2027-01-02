@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   pathname: '/orders', shown: undefined as boolean | undefined,
   orderEdit: undefined as { context: SyncContext; customers: unknown; storageDegraded: boolean } | undefined,
   storageRefuses: undefined as (() => boolean) | undefined,
+  canChangePayment: undefined as boolean | undefined,
 }));
 
 vi.mock('@tallyui/database', async importOriginal => ({
@@ -33,7 +34,7 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 vi.mock('../lib/customers/customer-source', () => ({ customerSource: () => mocks.customers }));
 vi.mock('../lib/orders/order-history', () => ({ orderHistorySource: () => null }));
 vi.mock('../components/orders-screen', () => ({
-  OrdersScreen: ({ orderEdit, shown, storageRefuses }: Partial<typeof mocks>) => { Object.assign(mocks, { orderEdit, shown, storageRefuses }); return null; },
+  OrdersScreen: ({ orderEdit, shown, storageRefuses, canChangePayment }: Partial<typeof mocks>) => { Object.assign(mocks, { orderEdit, shown, storageRefuses, canChangePayment }); return null; },
 }));
 
 const connector = {
@@ -123,4 +124,25 @@ test('S-7: the health of the catalogue database reaches the resend and the edit 
   expect([mocks.storageRefuses!(), mocks.orderEdit!.storageDegraded]).toEqual([true, true]);
   expect(getToasts()).toMatchObject([{ type: 'error', title: 'Local database unavailable — reload the app before sending a sale to the store.' }]);
   act(() => dismissToast());
+});
+
+test('R-1, R-2: a cashier who may reopen sales may change a payment method, another may not', () => {
+  const { rerender } = render(<Orders />);
+  expect(mocks.canChangePayment).toBe(true);
+  // The change is the cashier's right, whether or not this store's orders can be edited.
+  open(mayReopen, { ...connector, orderEdit: undefined });
+  rerender(<Orders />);
+  expect(mocks.canChangePayment).toBe(true);
+  open({ known: true, granted: [], registry: true });
+  rerender(<Orders />);
+  expect(mocks.canChangePayment).toBe(false);
+});
+
+test('R-3: a database that takes no writes takes no change of a payment method', () => {
+  const health = new BehaviorSubject<StorageHealth>({ status: 'ok', stalledWrites: 0 });
+  vi.mocked(getStorageHealth).mockImplementation(() => health);
+  render(<Orders />);
+  expect(mocks.canChangePayment).toBe(true);
+  act(() => health.next({ status: 'dead', stalledWrites: 1 }));
+  expect(mocks.canChangePayment).toBe(false);
 });
