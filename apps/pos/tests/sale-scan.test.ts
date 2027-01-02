@@ -260,6 +260,42 @@ test('a parent code warns that it matched a variable product', () => {
   expect(info).not.toHaveBeenCalled();
 });
 
+const notUpToDate = alert('warning', 'Barcode not found', '999 — not on this device; the product list is not up to date yet');
+
+test('before the products are up to date, onScan says an unknown code is not on this device', () => {
+  const { info, warn } = logSpies();
+  const d = deps({ productsDownloaded: false });
+  expect(saleScanHandlers(d).onScan('999')).toBe('search');
+  expect(vi.mocked(scanFeedback).mock.calls).toEqual([['failure']]);
+  expect(vi.mocked(toast).mock.calls).toEqual([[notUpToDate]]);
+  expect(info.mock.calls).toEqual([['Barcode scan did not match a product', { barcode: '999', productsDownloaded: false }]]);
+  expect(warn).not.toHaveBeenCalled();
+  expect(d.add).not.toHaveBeenCalled();
+});
+
+test('before the products are up to date, onTenderScan says an unknown code is not on this device', () => {
+  saleScanHandlers(deps({ productsDownloaded: false })).onTenderScan('999');
+  expect(vi.mocked(toast).mock.calls).toEqual([[notUpToDate]]);
+});
+
+test('guard: once the products are up to date, an unknown code is not in this store', () => {
+  const { info } = logSpies();
+  expect(saleScanHandlers(deps({ productsDownloaded: true })).onScan('999')).toBe('search');
+  expect(vi.mocked(toast).mock.calls).toEqual([[alert('warning', 'Barcode not found', '999 — not in this store')]]);
+  expect(info.mock.calls).toEqual([['Barcode scan did not match a product', { barcode: '999' }]]);
+});
+
+test.each([
+  { code: '2000000000015', answer: 'clear', added: [['Espresso']], alerts: [] },
+  { code: 'MER-TEE', answer: 'search', added: [], alerts: [[alert('warning', 'Choose a variation', 'T-Shirt — MER-TEE')]] },
+])('guard: before the products are up to date, $code on the device scans as ever', ({ code, answer, added, alerts }) => {
+  const d = deps({ productsDownloaded: false });
+  expect(saleScanHandlers(d).onScan(code)).toBe(answer);
+  expect(d.add).toHaveBeenCalledTimes(added.length);
+  expect(vi.mocked(showAddedToCartToast).mock.calls).toEqual(added);
+  expect(vi.mocked(toast).mock.calls).toEqual(alerts);
+});
+
 // A UPC stored with 12 digits and scanned with 13: the cashier reads the scanned code, the search gets the stored one.
 const UPC = '012345678905';
 const UPC13 = `0${UPC}`;
