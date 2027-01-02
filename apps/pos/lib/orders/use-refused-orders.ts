@@ -65,7 +65,7 @@ export function useRefusedOrders(orders: RxCollection<PosOrder> | null): PosOrde
 // A refused sale may be deleted only when it holds no money and the store holds no order of it (desk, 2 Jan 2027).
 // The outbox's discard() does not look at the payments; every stored payment is money, and a released one may still be held.
 export function isDiscardableOrder(order: PosOrder): boolean {
-  return order.syncStatus === 'rejected' && order.reopenedAt === undefined
+  return order.syncStatus === 'rejected' && order.reopenedAt === undefined && order.totalMinor === 0
     && order.storeOrderId === undefined && order.serverRefs?.orderId === undefined && storeOrderLeft(order) === undefined
     && order.payments.length === 0 && !order.releasedPayments?.length && !order.paymentOutcomes?.length
     && order.storeSettlement === undefined;

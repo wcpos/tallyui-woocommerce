@@ -135,7 +135,7 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, onDiscard, st
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete this record from this device?</AlertDialogTitle>
-                  <AlertDialogDescription testID="db-rejected-discard-body">{`${label} was never saved to your store, so discarding permanently deletes it from this device. There is no version on your server to fall back on, and nothing is sent. This cannot be undone.`}</AlertDialogDescription>
+                  <AlertDialogDescription testID="db-rejected-discard-body">Your store refused this sale. Discarding deletes it from this device for good.</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel asChild onPress={() => setAsked(null)}>

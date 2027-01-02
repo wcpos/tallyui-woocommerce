@@ -330,7 +330,7 @@ test('DR-1: a refused sale without money is deleted after the question', async (
   expect(screen.getByTestId('db-rejected-discard-f1').textContent).toBe('Discard');
   press('db-rejected-discard-f1');
   expect(screen.getByText('Delete this record from this device?')).not.toBeNull();
-  expect(question()!.textContent).toBe('Orders · f1 · $0.00 was never saved to your store, so discarding permanently deletes it from this device. There is no version on your server to fall back on, and nothing is sent. This cannot be undone.');
+  expect(question()!.textContent).toBe('Your store refused this sale. Discarding deletes it from this device for good.');
   expect([screen.getByTestId('db-rejected-discard-cancel').textContent, screen.getByTestId('db-rejected-discard-confirm').textContent]).toEqual(['Cancel', 'Delete']);
   expect(onDiscard).not.toHaveBeenCalled();
   press('db-rejected-discard-confirm');
@@ -341,6 +341,7 @@ test('DR-1: a refused sale without money is deleted after the question', async (
 });
 
 test.each<[string, Partial<PosOrder>]>([
+  ['a total and no payment', { totalMinor: 1200 }],
   ['a cash payment', { payments: [{ id: 'p', method: 'cash', amountMinor: 500, tenderedMinor: 500, changeMinor: 0 }] }],
   ['a card payment', { payments: [{ id: 'p', method: 'external', methodId: 'pos_card', amountMinor: 500, reference: 'ch_1' }] }],
   ['a payment paid back in full', { payments: [{ id: 'p', method: 'cash', amountMinor: 0, paidBackMinor: 500, paidBackKind: 'cash_returned' }] }],
