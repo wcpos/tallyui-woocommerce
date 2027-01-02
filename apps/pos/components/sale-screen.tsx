@@ -240,6 +240,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const taxLabel = useMemo(() => taxRateLabel(sale.taxLocation
     ? taxSettingsForLocation(props.storeSettings, sale.taxLocation.location) : props.storeSettings),
     [props.storeSettings, sale.taxLocation]);
+  // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
+  const couponDiscountMinor = couponsOffered && props.couponCollections
+    ? (sale.order.display.coupons ?? []).reduce((sum, coupon) => sum + coupon.amountMinor, 0) : undefined;
   const assignCustomer = useAssignCustomer(sale);
   const inCart = useMemo(() => inCartCounts(sale.order.lineItems), [sale.order.lineItems]);
   const unmet = useMemo(() => props.storeSettings.preventOverselling === true && props.productsLoaded !== false
@@ -575,9 +578,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
             taxLabel={taxLabel} onOpenParked={() => setListOpen(true)}
             taxDisplay={props.storeTax?.taxTotalDisplay} // v2 cart/totals/taxes.tsx: one Total Tax row for 'single'
             afterSubtotal={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={selling.canApplyCoupons} /> : undefined}
-            // Avoid counting itemised coupons twice, matching v2 cart/totals.tsx:121-148.
-            couponDiscountMinor={couponsOffered && props.couponCollections
-              ? (sale.order.display.coupons ?? []).reduce((sum, coupon) => sum + coupon.amountMinor, 0) : undefined}
+            couponDiscountMinor={couponDiscountMinor}
             // v2's cart "+" menu hosts the order discount, charges and coupons (the Coupon side of Add discount).
             orderActions={false} coupons={props.couponCollections?.coupons ?? null} couponsOffered={couponsAllowed}
             // B5/B6: v2's cart head row starts with the customer chip; Add new customer is in the + menu.
@@ -600,7 +601,9 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
         </>
       ) : sale.stage.kind === 'tender' ? split ? <>
         {/* v2's wide checkout (checkout-body-view.tsx): the cart column stills to the order's lines over the ledger. */}
-        <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker} />
+        <CheckoutOrderLines order={sale.order} methods={splitTender.methods} picker={cancelling ? undefined : splitTender.picker}
+          taxLabel={taxLabel} taxDisplay={props.storeTax?.taxTotalDisplay} couponDiscountMinor={couponDiscountMinor}
+          coupons={couponsOffered && props.couponCollections ? <CouponRows sale={sale} removable={false} /> : undefined} />
         {/* As tall as its content, scrolling when a short window has less room (v2 tender-checkout.tsx); only `style` beats the web ScrollView's own grow. */}
         <ScrollView testID="checkout-ledger-scroll" style={{ flexGrow: 0, flexShrink: 1 }}>
           <LedgerPane closing order={sale.order} methods={splitTender.methods} recordedOffline={offlineLegs.ids}

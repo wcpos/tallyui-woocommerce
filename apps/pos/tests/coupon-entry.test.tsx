@@ -319,6 +319,26 @@ test('with an order discount and a coupon, the Discount row shows the order disc
   expect(total().getByText('$2.43')).not.toBeNull();
 }, 20_000);
 
+test('C-1 wide checkout shows the read-only coupon once and the order discount separately', async () => {
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+  await renderTill();
+  await addEspresso();
+  openAddMenuItem('discount');
+  applyOrderDiscount('10');
+  await waitFor(() => expect(screen.queryByTestId('add-discount-dialog')).toBeNull());
+  await applyCoupon('save10');
+  await screen.findByTestId('coupon-chip-save10');
+  fireEvent.click(screen.getByTestId('cart-checkout'));
+  const lines = within(await screen.findByTestId('checkout-order-lines'));
+  expect(lines.getByText('Subtotal').parentElement!.textContent).toBe('Subtotal$3.00');
+  const chip = within(lines.getByTestId('coupon-chip-save10'));
+  expect(chip.getByText('−$0.27')).not.toBeNull();
+  expect(lines.getAllByText('−$0.27')).toHaveLength(1);
+  expect(lines.queryByTestId('remove-coupon-save10')).toBeNull();
+  expect(lines.getByText('Discount').parentElement!.textContent).toBe('Discount−$0.30');
+  expect(screen.getByTestId('checkout-order-total').textContent).toBe('$2.43');
+}, 20_000);
+
 test('the receipt lists each coupon with its amount', async () => {
   await renderTill();
   await addEspresso();
