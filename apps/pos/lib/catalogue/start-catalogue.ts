@@ -190,7 +190,7 @@ async function start(session: Session, options: StartOptions, onOpen: (close: ()
   const cameBack = await parkedCameBack(name, parkedCarts);
   options.onProgress?.(90);
   const logStore = attachLogStore(logs);
-  if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded and was emptied', { error: emptied });
+  if (emptied !== undefined) syncLogger.warn('The event log could not be upgraded. Rows that could not be upgraded were dropped.', { error: emptied });
   for (const { list, name, error } of failed) {
     syncLogger.warn(`The ${name} list could not be upgraded and was left as it is`, { list, error });
   }

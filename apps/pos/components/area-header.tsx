@@ -8,10 +8,14 @@ import { View } from 'react-native';
 import { Button, IconButton, Text } from '@tallyui/components';
 import { useSession } from '../lib/auth/session-context';
 import { cashierOptions } from '../lib/cashier/cashier-options';
+import { drawerFigureText, sheetMoney } from '../lib/cashier/sheet-figures';
+import { signOutQuestion, startCountThen } from '../lib/cashier/sign-out-question';
 import { useIsWide } from '../lib/layout/wide';
+import { useStoreMoney } from '../lib/money/store-money';
 import { useIsOnline } from '../lib/online/online-status';
 import { useRegister } from '../lib/register/register-context';
 import { useOutbox } from '../lib/sale/outbox-context';
+import { usePaymentInFlight } from '../lib/sale/payment-in-flight';
 import { toast } from '../lib/toast/toast';
 import { AppRailArea, AppRailNavigate, AppRailShown } from './app-rail';
 import { CashierSheet } from './cashier-sheet';
@@ -49,6 +53,9 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
   const auth = useSession() as ReturnType<typeof useSession> | null;
   const outbox = useOutbox();
   const register = useRegister() as ReturnType<typeof useRegister> | null;
+  const storeMoney = useStoreMoney();
+  const paying = usePaymentInFlight();
+  const navigate = useContext(AppRailNavigate);
   if (!auth?.session) return null;
   const { session, cashiers, switchCashier, startAddCashier, removeCashier, leaveAndSignOut } = auth;
   async function change(go: () => Promise<string | null>) {
@@ -58,11 +65,17 @@ function AreaAvatar({ testID }: { testID: string }): JSX.Element | null {
       if (refusal !== null) toast({ id: 'leave-refused', type: 'error', title: refusal });
     } catch { toast({ type: 'error', title: 'Could not switch cashier. Check the connection and try again.' }); }
   }
+  // v2 switch-confirm.tsx:272-279: every screen asks about the open register; before the store's money is known, without a figure.
+  const signOutTitle = signOutQuestion(register, storeMoney
+    && drawerFigureText(register, minor => sheetMoney(minor, storeMoney.currency, undefined, storeMoney)));
   return <View testID={testID}>
     <CashierSheet name={session.tokens.user.displayName} storeName={session.site.name} adminUrl={`${session.site.home}/wp-admin`}
       register={sheetRegister(register, { blocked: 'Switch registers from the cart.', onSwitch: async () => false })}
       signedInAt={session.signedInAt} awaitingStore={outbox.enabled ? outbox.state.pending : 0}
-      cashiers={cashierOptions(cashiers)}
+      cashiers={cashierOptions(cashiers)} paying={paying}
+      counting={!!register?.enabled && register.session?.status === 'counting'} reading={!!register?.enabled && register.loading}
+      drawerRegister={signOutTitle ? register?.registerName ?? 'This till' : undefined}
+      openRegister={register && signOutTitle ? { title: signOutTitle, onClose: () => startCountThen(register, () => navigate?.('pos')) } : undefined}
       onSwitch={uuid => { void change(() => switchCashier(uuid)); }} onAddAnother={() => { void change(startAddCashier); }}
       onRemove={removeCashier} onSignOut={() => { void change(leaveAndSignOut); }} />
   </View>;

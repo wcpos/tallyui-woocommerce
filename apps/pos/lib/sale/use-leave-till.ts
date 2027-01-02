@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { useSale } from '@tallyui/pos';
 import { clearBeforeLeave, setBeforeLeave, type BeforeLeave } from './before-leave';
+import { setPaymentInFlight } from './payment-in-flight';
 import type { ParkAndResume } from './use-park-and-resume';
 
 export interface LeaveTillContext {
@@ -16,7 +17,13 @@ export interface LeaveTillContext {
  *  changeCashier without a uuid adds a cashier. `switching` is true while the switch asked for last waits. */
 export function useLeaveTill(sale: ReturnType<typeof useSale>, context: LeaveTillContext) {
   const leave = useRef({ hold: context.hold, tendering: false });
-  leave.current = { hold: context.hold, tendering: sale.stage.kind === 'tender' || sale.saving };
+  const tendering = sale.stage.kind === 'tender' || sale.saving;
+  leave.current = { hold: context.hold, tendering };
+  const owner = useRef({}).current;
+  useEffect(() => {
+    setPaymentInFlight(owner, tendering);
+    return () => setPaymentInFlight(owner, false);
+  }, [owner, tendering]);
   useEffect(() => {
     const handler: BeforeLeave = async () => {
       if (leave.current.tendering) return 'Finish or cancel the payment first.';

@@ -302,7 +302,7 @@ test.each([
     await vi.waitFor(async () => {
       expect(await catalogue.logs.findOne({ selector: { message: 'After opening' } }).exec()).toBeTruthy();
     });
-    const message = 'The event log could not be upgraded and was emptied';
+    const message = 'The event log could not be upgraded. Rows that could not be upgraded were dropped.';
     const warnings = await catalogue.logs.find({ selector: { message } }).exec();
     expect((await catalogue.logs.findOne(old.id).exec())?.toJSON()).toEqual(fails ? undefined : old);
     expect(warnings).toHaveLength(fails ? 1 : 0);

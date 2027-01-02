@@ -137,6 +137,11 @@ export function CashierSheet(props: {
   cashiers: CashierOption[];
   /** v2's usePaymentInFlight (user-sheet.tsx:498): the sheet still opens, but holds the hand-over, Sign out and the drawer door. */
   paying?: boolean;
+  /** v2 user-sheet.tsx:367: the cashier rows are held while the drawer is being counted. */
+  counting?: boolean;
+  /** The register's session is not read yet, and that read has no deadline: Sign out asks, as the register may be open.
+   *  v2 holds Sign out instead (user-sheet.tsx:1038, bound && !loaded). */
+  reading?: boolean;
   storeName?: string;
   /** Given only at a store with another register to go to: the Register row and its pane. */
   register?: SheetRegister;
@@ -155,7 +160,7 @@ export function CashierSheet(props: {
   onRemove?(uuid: string): void;
   onAddAnother(): void;
   onSignOut(): void;
-  /** An open register asks to start its count before signing out. */
+  /** An open register: Sign out asks with this title, and offers to start the count. */
   openRegister?: { title: string; onClose(): Promise<boolean> };
 }): JSX.Element {
   const online = useIsOnline();
@@ -218,7 +223,10 @@ export function CashierSheet(props: {
         <View testID="user-sheet-switch-user">
           {/* v2's `caption` rank (user-sheet.tsx:703; text/ladder.ts:18): muted, text-xs, tracking-wide, uppercase, on an
               `h-band` row (user-sheet.tsx:702): seven spacing units, 28 px (apps/main/global.css:33). */}
-          <View testID="user-sheet-switch-band" className="mt-2 h-7 flex-row items-center justify-between border-b border-border px-2.5"><Text className="text-xs uppercase tracking-wide text-muted-foreground">Hand the till to</Text></View>
+          <View testID="user-sheet-switch-band" className="mt-2 h-7 flex-row items-center justify-between border-b border-border px-2.5"><Text className="text-xs uppercase tracking-wide text-muted-foreground">Hand the till to</Text>
+            {/* v2 user-sheet.tsx:905-922: why the rows are held; a payment says so itself. */}
+            {props.counting && !props.paying && <Text testID="user-sheet-count-hold" className={KEY_LABEL}>Finish the count first</Text>}
+          </View>
         {/* v2's CashierRow (user-sheet.tsx:271-328): a quiet MenuRow (menu-row/index.tsx) led by the Avatar `md` (size-9,
             text-xs initials on bg-primary; avatar/index.tsx), with open carts under the name. Remove is the app's own, a ghost
             sibling, so no press nests inside a press. */}
@@ -228,7 +236,7 @@ export function CashierSheet(props: {
           return <View key={cashier.uuid} className="flex-row items-center gap-2">
             <Pressable testID={`user-sheet-user-${cashier.uuid}`} role="button"
               accessibilityLabel={description ? `${cashier.name}, ${description}` : cashier.name}
-              disabled={props.paying} onPress={() => setHandingTo(cashier)}
+              disabled={props.paying || props.counting} onPress={() => setHandingTo(cashier)}
               className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2.5 py-1.5 web:hover:bg-accent active:bg-accent">
               <View testID={`user-sheet-user-${cashier.uuid}-avatar`} className="size-9 items-center justify-center rounded-full bg-primary">
                 <Text className="text-xs font-medium text-primary-foreground">{getInitials(cashier.name)}</Text>
@@ -274,7 +282,7 @@ export function CashierSheet(props: {
             `outline-destructive` (button/index.tsx:53, border-destructive bg-card, the label in the foreground ink), apart
             on the left, and the Close dismiss on the right; a full-width rule over pt-4. */}
         <View testID="user-sheet-footer" className={`-mx-4 flex-row items-center border-t border-border px-4 pt-4 ${pane.shown ? 'justify-end' : 'justify-between'}`}>
-          {!pane.shown && <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying} onPress={() => { if (props.openRegister) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>}
+          {!pane.shown && <Button variant="outline" testID="user-sheet-sign-out" className="h-11 border-destructive bg-card" disabled={props.paying} onPress={() => { if (props.openRegister || props.reading) { setAsking(true); } else { setOpen(false); props.onSignOut(); } }}><Text>Sign out</Text></Button>}
           <SheetCloseButton testID="user-sheet-close" onPress={() => setOpen(false)} />
         </View>
       </DialogContent>
@@ -314,17 +322,18 @@ export function CashierSheet(props: {
       </AlertDialogContent>
     </AlertDialog>}
     {open && <SwitchRegisterQuestion pane={pane} />}
-    {/* v2 switch-confirm.tsx:261-304: offer to close the register before signing out. */}
-    {asking && props.openRegister && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
+    {/* v2 switch-confirm.tsx:261-304: offer to close the register before signing out. Asked too while the register is read, without
+        Close register; it stays up when the read ends, and then follows what was read. */}
+    {asking && <AlertDialog open onOpenChange={next => { if (!next) setAsking(false); }}>
       <AlertDialogContent testID="sign-out-confirm">
         <AlertDialogHeader>
-          <AlertDialogTitle>{props.openRegister.title}</AlertDialogTitle>
+          <AlertDialogTitle>{props.openRegister?.title ?? 'The register may still be open. Sign out anyway?'}</AlertDialogTitle>
           <AlertDialogDescription>A till left open stays open for the next cashier. The closure records who closed it.</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel asChild onPress={() => setAsking(false)}><Button variant="outline" testID="sign-out-confirm-cancel"><Text>Cancel</Text></Button></AlertDialogCancel>
           <Button variant="outline" testID="sign-out-confirm-anyway" onPress={() => { setAsking(false); setOpen(false); props.onSignOut(); }}><Text>Sign out anyway</Text></Button>
-          <AlertDialogAction asChild onPress={() => { const ask = props.openRegister!; setAsking(false); void ask.onClose().then(ok => { if (ok) setOpen(false); }); }}><Button testID="sign-out-confirm-close-register"><Text>Close register</Text></Button></AlertDialogAction>
+          {props.openRegister && <AlertDialogAction asChild onPress={() => { const ask = props.openRegister!; setAsking(false); void ask.onClose().then(ok => { if (ok) setOpen(false); }); }}><Button testID="sign-out-confirm-close-register"><Text>Close register</Text></Button></AlertDialogAction>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
