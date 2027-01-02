@@ -105,6 +105,47 @@ const till = { sessionsOn: false, registerId: 'web', cartId: 'current' };
 const live = { sessionId: 's', registerId: 'web', at: '2026-12-21T10:00:00.000Z' };
 const held = { live, payments: [paid] };
 
+test.each([false, true])('K-1 a sale left open on a till without a session is listed and marked (sessionsOn: %s)', async sessionsOn => {
+  await drafts.bulkInsert([draft('open', { open: { at } }), draft('another', { open: { at }, parkedBy: '9' }), draft('parked')]);
+  const { result } = renderHook(() => useParkedDrafts(drafts, { sessionsOn, registerId: 'web', cartId: 'other' }));
+  await waitFor(() => expect(result.current.map(row => row.id).sort()).toEqual(['another', 'open', 'parked']));
+  for (const row of result.current) {
+    if (row.id === 'parked') expect('leftOpen' in row).toBe(false);
+    else expect(row).toMatchObject({ leftOpen: true });
+  }
+});
+
+test('K-2 an open copy is left out while it is the sale on screen', async () => {
+  await drafts.bulkInsert([draft('open', { open: { at } }), draft('parked')]);
+  const { result } = renderHook(() => useParkedDrafts(drafts, { ...till, cartId: 'open' }));
+  await waitFor(() => expect(result.current.map(row => row.id)).toEqual(['parked']));
+});
+
+test('K-3 an unfinished sale of an earlier session is marked; a discarded open copy is not listed', async () => {
+  await drafts.bulkInsert([draft('earlier', { unfinished: { sessionId: 's', at } }), draft('discarded', { open: { at }, discarded: { at } })]);
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(result.current).toHaveLength(1));
+  expect(result.current[0]).toMatchObject({ id: 'earlier', leftOpen: true });
+});
+
+test('K-4 a live copy shown while sessions are off is marked', async () => {
+  await drafts.insert(draft('sale', held));
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(result.current).toHaveLength(1));
+  expect(result.current[0]).toMatchObject({ id: 'sale', leftOpen: true });
+});
+
+test('K-5 a sale parked again loses the mark', async () => {
+  await drafts.insert(draft('sale', { open: { at } }));
+  const { result } = renderHook(() => useParkedDrafts(drafts, till));
+  await waitFor(() => expect(result.current).toMatchObject([{ id: 'sale', leftOpen: true }]));
+  await act(async () => { await drafts.upsert(draft('sale')); });
+  await waitFor(() => {
+    expect(result.current.map(row => row.id)).toEqual(['sale']);
+    expect('leftOpen' in result.current[0]).toBe(false);
+  });
+});
+
 test('D-1 parked and live drafts list the stored paid and due amounts with sessions off', async () => {
   const amounts = { paidMinor: 400, balanceDueMinor: 600 };
   await drafts.bulkInsert([draft('parked', amounts, at, 500), draft('sale', { ...held, ...amounts }, at, 500)]);

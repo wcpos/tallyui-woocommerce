@@ -95,6 +95,34 @@ test('rows follow the strip order and show who, what and how much', () => {
   expect(within(screen.getByTestId('open-orders-row-current')).getByText(money(300))).toBeTruthy();
 });
 
+const lines = [{ name: 'Tea', quantity: 1 }];
+const current = currentCart(lines);
+const carts = [
+  parkedCart('a', ago(5 * MINUTE), lines, 500),
+  parkedCart('b', ago(4 * MINUTE), lines, 500),
+  { ...parkedCart('c', ago(2 * MINUTE), lines, 500), leftOpen: true as const },
+];
+
+test('L-1 a sale nobody parked comes first', () => {
+  show({ parked: carts, current });
+  expect(rowIds()).toEqual(['c', 'a', 'b', 'current'].map(id => `open-orders-row-${id}`));
+});
+
+test('L-2 several of them keep their order, and the current cart stays among the others', () => {
+  const parked = [
+    parkedCart('a', ago(5 * MINUTE), lines, 500),
+    { ...parkedCart('b', ago(4 * MINUTE), lines, 500), leftOpen: true as const },
+    parkedCart('c', ago(2 * MINUTE), lines, 500),
+    { ...parkedCart('d', ago(MINUTE), lines, 500), leftOpen: true as const },
+  ];
+  show({ parked, current, currentOpenedAt: ago(3 * MINUTE) });
+  expect(rowIds()).toEqual(['b', 'd', 'a', 'current', 'c'].map(id => `open-orders-row-${id}`));
+});
+
+test('L-3 the strip keeps its own order', () => {
+  expect(stripCartIds(carts, current, undefined)).toEqual(['a', 'b', 'c', 'current']);
+});
+
 test('L-1 parked and current rows show balances in their own currencies alongside totals and ages', () => {
   const lines = [{ name: 'Latte', quantity: 1 }];
   const part = { ...parkedCart('part', ago(10 * MINUTE), lines, 1400), paidMinor: 100, balanceDueMinor: 1300 };
