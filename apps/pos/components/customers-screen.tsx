@@ -140,6 +140,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const opening = useRef(0); // The last form asked for: a customer's late answer for an older one changes nothing.
+  const [reading, setReading] = useState<string>(); // The customer that press is reading: its row's chevron spins.
   const canOpen = canEditCustomers === true && source?.update !== undefined;
   const openBlocked = !canOpen && source?.update ? editBlockedReason : undefined; // v2 cells/actions.tsx:25; without `update` the rights are not why.
   const [settings, setSettings] = useAreaColumns('customers', CUSTOMERS_COLUMNS);
@@ -200,14 +201,17 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   // v2 edits the latest record (getLatest()); a stale search row would overwrite newer store data on Save.
   async function openCustomer(row: Customer) {
     const mine = ++opening.current;
+    setReading(source?.get ? row.id : undefined);
     if (!source?.get) { setEditing(row); return; }
     try {
       const fresh = await source.get(row.id);
       if (mine !== opening.current) return;
+      setReading(undefined);
       if (fresh) setEditing(fresh);
       else toast({ type: 'error', title: 'Customer not found', description: 'The store no longer has this customer.' });
     } catch (cause) {
       if (mine !== opening.current) return;
+      setReading(undefined);
       toast({ type: 'error', title: 'Could not open customer', description: customerErrorMessage(cause, 'search') });
     }
   }
@@ -218,7 +222,8 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   const now = new Date();
   const zone = useStoreZone();
   const openButton = (c: Customer) => <IconButton testID="customer-open-button" accessibilityLabel="Open customer" accessibilityHint={openBlocked} variant="ghost" size="sm"
-    disabled={!canOpen} onPress={() => { void openCustomer(c); }}><ChevronRightIcon size={16} /></IconButton>;
+    disabled={!canOpen} aria-busy={reading === c.id} onPress={() => { void openCustomer(c); }}>
+    {reading === c.id ? <Loader size="sm" testID={`customers-row-reading-${c.id}`} /> : <ChevronRightIcon size={16} />}</IconButton>;
 
   const header = (
     <TableHeader><TableRow>
@@ -263,7 +268,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
           // v2 customers/row.tsx:48: the city and the country code, without a part that is empty.
           const place = [c.billing?.city, c.billing?.country].map(part => part?.trim()).filter(Boolean).join(', ');
           return <Pressable key={c.id} testID={`customers-row-${c.id}`} className="min-h-14 flex-row items-center gap-3 border-b border-border px-3 py-2"
-            disabled={!canOpen} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
+            disabled={!canOpen} aria-busy={reading === c.id} onPress={() => { void openCustomer(c); }} accessibilityRole="button">
             <Avatar size="lg" fallback={customerInitials(c)} />
             <View className="min-w-0 flex-1">
               <Text numberOfLines={1} className="text-foreground">{c.name}</Text>
@@ -271,7 +276,8 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
             </View>
             {place ? <Text testID={`customers-row-place-${c.id}`} numberOfLines={1} className="max-w-[33%] text-sm text-muted-foreground">{place}</Text> : null}
             {/* v2 customers/row.tsx:27-35,50: the row opens the customer and ends in chevronRight. */}
-            <ChevronRightIcon testID={`customers-row-chevron-${c.id}`} size={16} className="text-muted-foreground" />
+            {reading === c.id ? <Loader size="sm" testID={`customers-row-reading-${c.id}`} className="text-muted-foreground" />
+              : <ChevronRightIcon testID={`customers-row-chevron-${c.id}`} size={16} className="text-muted-foreground" />}
           </Pressable>;
         }) : <Table className={resize.className}>
           {header}
@@ -294,7 +300,7 @@ export function CustomersScreen({ source, onBack, createBlockedReason, canEditCu
   );
   const listing = !error && results.length > 0;
   const addButton = <IconButton testID="customers-add-button" accessibilityLabel="Add new customer" variant="ghost" accessibilityHint={createBlockedReason}
-    disabled={createBlockedReason !== undefined} onPress={() => { opening.current++; setAdding(true); }}><AddCustomerIcon size={20} /></IconButton>;
+    disabled={createBlockedReason !== undefined} onPress={() => { opening.current++; setReading(undefined); setAdding(true); }}><AddCustomerIcon size={20} /></IconButton>;
 
   return (
     <View testID="screen-customers" className="flex-1 bg-background">
