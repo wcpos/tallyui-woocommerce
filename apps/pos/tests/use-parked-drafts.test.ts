@@ -1,14 +1,16 @@
 import { createElement, type ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { Observable } from 'rxjs';
-import { createOrderBuilder, orderDraftSchema, TaxProvider, useSale } from '@tallyui/pos';
+import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, TaxProvider, useSale, type PosOrder } from '@tallyui/pos';
 import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
-import { useParkedDrafts } from '../lib/sale/use-parked-drafts';
+import { provesFinished, useParkedDrafts, type DraftData, type OrdersRead } from '../lib/sale/use-parked-drafts';
 import { memoryStorage } from './memory-storage';
 
+addRxPlugin(RxDBMigrationSchemaPlugin);
 let db: RxDatabase;
 let drafts: RxCollection;
 beforeEach(async () => {
@@ -259,4 +261,244 @@ test("#955 another store's drafts are never shown or counted under this store's 
   } finally {
     await other.close();
   }
+});
+
+const two = { ...paid, id: 'two' };
+const later = '2026-12-20T11:00:00.000Z';
+/** A stored order of the sale `saleId` with these payments, as far as the list reads it. */
+const order = (id: string, saleId: string, payments: unknown) => ({ id, saleId, payments, createdAt: at, updatedAt: at, currency: 'USD', pricesIncludeTax: false,
+  lines: [], subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 1000, customer: null, syncStatus: 'applied', commandId: id }) as unknown as PosOrder;
+const finishing = (...payments: unknown[]) => order('o', 'sale', payments);
+
+// The base case is proof: one payment, held by one order, read for just this sale. Each row differs from it in one thing.
+const asked = { orders: {} as RxCollection<PosOrder>, sales: '["sale"]' };
+type Case = { payments?: unknown; note?: unknown; found?: unknown[]; answer?: Partial<OrdersRead> | null; more?: object };
+/** What a tax-exempt draft holds besides: the sale before tax was taken off, with its own list of payments. */
+const exempt = (payments: unknown) => ({ taxExempt: true, exemptedFrom: { payments } });
+const proves = ({ payments = [paid], note: enteredPayment, found = [finishing(paid)], answer = {}, more }: Case) => provesFinished(
+  { live, payments, enteredPayment, ...more } as unknown as DraftData, 'sale', answer ? { ...asked, found: found as PosOrder[], ...answer } : undefined, asked);
+
+test.each<[string, Case]>([
+  ['matched payment', {}],
+  ['a matched and a voided one', { payments: [paid, { ...two, status: 'voided' }] }],
+  ["the note's payment held, no payment of the draft", { payments: [], note }],
+  ['payments in two orders', { payments: [paid, two], found: [finishing(paid), order('p', 'sale', [two])] }],
+  ["a reader's payment with another time", { payments: [{ ...paid, captureMode: 'server' }], found: [finishing({ ...paid, takenAt: later })] }],
+  ['a draft payment without a time', { payments: [{ ...paid, takenAt: undefined }] }],
+  ["an order under the sale's own id beside the one that finished it", { found: [order('sale', 'sale', null), finishing(paid)] }],
+  ['an exempt sale, both lists held', { more: exempt([paid]) }],
+  ['an exempt sale whose payment is only in the inner list, held', { payments: [], more: exempt([paid]) }],
+])('#1085 P proof: %s', (_row, data) => { expect(proves(data)).toBe(true); });
+
+test.each<[string, Case]>([
+  ['no answer', { answer: null }],
+  ['answer for another collection', { answer: { orders: {} as RxCollection<PosOrder> } }],
+  ['answer for another set', { answer: { sales: '["other","sale"]' } }],
+  ['no order', { found: [] }],
+  ["only an order under the sale's own id", { found: [order('sale', 'sale', [paid])] }],
+  ['an order of another sale', { found: [order('o', 'other', [paid])] }],
+  ['other payment id', { found: [finishing(two)] }],
+  ['same id, other time', { found: [finishing({ ...paid, takenAt: later })] }],
+  ['one of two payments', { payments: [paid, two] }],
+  ['stored payment voided', { found: [finishing({ ...paid, status: 'voided' })] }],
+  ['stored payment pending', { found: [finishing({ ...paid, status: 'pending' })] }],
+  ['a second payment pending, not held', { payments: [paid, { ...two, status: 'pending' }] }],
+  ['a second payment authorized, not held', { payments: [paid, { ...two, status: 'authorized' }] }],
+  ['a second payment failed, not held', { payments: [paid, { ...two, status: 'failed' }] }],
+  ['note damaged though its payment is held', { note: { ...note, amountMinor: '400' } }],
+  ['note null', { note: null }],
+  ['note not held', { note: { ...note, paymentId: 'two' } }],
+  ["the note's payment voided in the order", { payments: [], note, found: [finishing({ ...paid, status: 'voided' })] }],
+  ['draft payments null', { payments: null, note }],
+  ['draft payments [null]', { payments: [null], note }],
+  ['draft payments not a list', { payments: {}, note }],
+  ['neither payment has an id', { payments: [{ ...paid, id: undefined }], found: [finishing({ ...paid, id: undefined })] }],
+  ['a payment with an empty id, and a stored one with an empty id', { payments: [{ ...paid, id: '' }], found: [finishing({ ...paid, id: '' })] }],
+  ['stored payments null', { payments: [], found: [order('o', 'sale', null)] }],
+  ['stored payments [null]', { payments: [], found: [finishing(null)] }],
+  ['a damaged order beside a good one that holds everything', { found: [finishing(paid), order('p', 'sale', null)] }],
+  ['an order with a damaged payment beside a good one', { found: [finishing(paid), order('p', 'sale', ['cash'])] }],
+  ['stored order itself null', { found: [null, finishing(paid)] }],
+  ['an exempt sale, money only in the inner list, not held', { payments: [], more: exempt([two]) }],
+  ['an exempt sale, the inner list holds one payment more', { more: exempt([paid, two]) }],
+  ['an exempt sale, the outer list holds one payment more', { payments: [paid, two], more: exempt([paid]) }],
+  ['an exempt sale, the inner list null', { more: exempt(null) }],
+  ['an exempt sale, the inner list [null]', { more: exempt([null]) }],
+  ['an exempt sale without its inner copy', { more: { taxExempt: true } }],
+  ['an inner copy of null', { more: { exemptedFrom: null } }],
+  ['an inner copy on a sale not marked exempt, its money not held', { more: { exemptedFrom: { payments: [two] } } }],
+])('#1085 P doubt: %s', (_row, data) => { expect(proves(data)).toBe(false); });
+
+/** The real order collection with these orders, and the reads of its storage. */
+async function orderStore(...stored: PosOrder[]) {
+  const orders = await addPosOrderCollection(db);
+  await orders.bulkInsert(stored);
+  const reads = vi.spyOn(orders.storageInstance, 'query');
+  /** Waits for this many reads, and then until the list has taken their answers. */
+  const asked = async (times = 1) => {
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(times));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, 50); }));
+    expect(reads).toHaveBeenCalledTimes(times);
+  };
+  const hang = () => { reads.mockImplementationOnce(() => new Promise(() => {})); };
+  return { orders, reads, asked, hang };
+}
+const list = (orders?: RxCollection<PosOrder> | null, more: object = {}) => {
+  const { result, rerender, unmount } = renderHook(options => useParkedDrafts(drafts, options), { initialProps: { ...till, orders, ...more } });
+  return { rerender, unmount, ids: () => result.current.map(cart => cart.id).sort() };
+};
+const add = (...rows: ReturnType<typeof draft>[]) => act(async () => { await drafts.bulkInsert(rows); });
+const sale = draft('sale', held, at, 500);
+const other = draft('other', held, at, 500);
+
+/** The list after a good answer that hides its one sale. */
+async function hidden() {
+  const store = await orderStore(finishing(paid));
+  await add(sale);
+  saveOpenCartCount(db.name, 3);
+  const shown = list(store.orders);
+  await store.asked();
+  expect([shown.ids(), loadOpenCartCounts()[db.name]]).toEqual([[], undefined]);
+  return { ...store, ...shown };
+}
+
+test('#1085 H a finished sale leaves the list and the count; an open one and a parked one stay', async () => {
+  const { orders, asked } = await orderStore(finishing(paid), order('p', 'parked', [paid]));
+  await add(sale, other, draft('parked', { payments: [paid] }));
+  const { ids } = list(orders);
+  await asked();
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([['other', 'parked'], 2]);
+});
+
+test('#1085 H an exempt sale of the library: it goes once its order holds its money', async () => {
+  const exemptDraft = (id: string) => {
+    const builder = createOrderBuilder({ currency: 'USD', taxContext: { getTaxRatePpm: () => 0, pricesIncludeTax: false } });
+    builder.addLine({ productId: '80', variantId: '80', name: 'Espresso', quantity: 2, unitPrice: { amount: 500, currency: 'USD' } });
+    builder.addPayment({ id: paid.id, method: 'cash', amountMinor: paid.amountMinor, takenAt: paid.takenAt });
+    builder.setTaxExempt(true);
+    return { id, data: JSON.stringify({ ...builder.getSnapshot(), id, live }), parkedAt: at };
+  };
+  const taken = [expect.objectContaining({ id: paid.id, amountMinor: paid.amountMinor, takenAt: paid.takenAt })];
+  expect(JSON.parse(exemptDraft('sale').data)).toMatchObject({ taxExempt: true, payments: taken, exemptedFrom: { payments: taken } });
+  const { orders, asked } = await orderStore(finishing(paid));
+  await add(exemptDraft('sale'));
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual([]);
+  await add(exemptDraft('other'));
+  await asked(2);
+  expect(ids()).toEqual(['other']);
+});
+
+test('#1085 H the first read hangs: listed', async () => {
+  const { orders, asked, hang } = await orderStore(finishing(paid));
+  hang();
+  await add(sale);
+  const { ids } = list(orders);
+  await asked();
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([['sale'], 1]);
+});
+
+test.each(['rejects', 'throws'])('#1085 H the read %s: listed, and the next change of the set asks again', async how => {
+  const { orders, reads, asked } = await orderStore(finishing(paid));
+  if (how === 'rejects') reads.mockRejectedValueOnce(new Error('disk'));
+  else reads.mockImplementationOnce(() => { throw new Error('disk'); });
+  await add(sale);
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['sale']);
+  await add(other);
+  await asked(2);
+  expect(ids()).toEqual(['other']);
+});
+
+test('#1085 H a later read fails: listed again', async () => {
+  const { orders, reads, asked, ids } = await hidden();
+  reads.mockRejectedValueOnce(new Error('disk'));
+  await act(async () => { await orders.insert(order('p', 'another', [])); });
+  await asked(2);
+  expect(ids()).toEqual(['sale']);
+});
+
+test('#1085 H a second read hangs while the set changed: listed', async () => {
+  const { asked, hang, ids } = await hidden();
+  hang();
+  await add(other);
+  await asked(2);
+  expect(ids()).toEqual(['other', 'sale']);
+});
+
+test('#1085 H the order arrives later: the row goes', async () => {
+  const { orders, asked } = await orderStore();
+  await add(sale);
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['sale']);
+  await act(async () => { await orders.insert(finishing(paid)); });
+  await asked(2);
+  expect(ids()).toEqual([]);
+});
+
+test('#1085 H its stored order is removed while the next read hangs: listed again', async () => {
+  const { orders, asked, hang, ids } = await hidden();
+  hang();
+  await act(async () => { await orders.bulkRemove(['o']); });
+  await asked(2);
+  expect([ids(), loadOpenCartCounts()[db.name]]).toEqual([['sale'], 1]);
+});
+
+test('#1085 H sessions off, on, off with the last read hanging: listed', async () => {
+  const { orders, asked, hang, ids, rerender } = await hidden();
+  hang();
+  rerender({ ...till, orders, sessionsOn: true });
+  rerender({ ...till, orders });
+  await asked(2);
+  expect(ids()).toEqual(['sale']);
+});
+
+test('#1085 H set A, B, A with the later reads hanging: listed', async () => {
+  const { asked, hang, ids } = await hidden();
+  hang();
+  await add(other);
+  await asked(2);
+  hang();
+  await act(async () => { await drafts.bulkRemove(['other']); });
+  await asked(3);
+  expect(ids()).toEqual(['sale']);
+});
+
+test.each([undefined, null])('#1085 H no order collection (%s): listed, also after a good answer', async none => {
+  const { ids, rerender } = await hidden();
+  rerender({ ...till, orders: none });
+  expect(ids()).toEqual(['sale']);
+  cleanup();
+  const fresh = list(none);
+  await waitFor(() => expect(fresh.ids()).toEqual(['sale']));
+});
+
+test('#1085 H sessions on, and the sale in the cart: no read', async () => {
+  const { orders, reads } = await orderStore(finishing(paid));
+  await add(sale, draft('parked'));
+  for (const more of [{ cartId: 'sale' }, { sessionsOn: true }]) {
+    const { ids, unmount } = list(orders, more);
+    await waitFor(() => expect(ids()).toEqual(['parked']));
+    unmount();
+  }
+  expect(reads).not.toHaveBeenCalled();
+});
+
+test("#1085 H a draft's change inside the same set is judged without a new read", async () => {
+  const { asked, ids } = await hidden();
+  const row = await drafts.findOne('sale').exec();
+  await act(async () => { await row.incrementalPatch({ data: JSON.stringify({ ...JSON.parse(row.data), payments: [paid, two] }) }); });
+  await waitFor(() => expect(ids()).toEqual(['sale'])); // it now holds a payment the order lacks
+  await asked(1);
+});
+
+test('#1085 H a damaged stored order and a damaged draft break nothing, and the other rows are right', async () => {
+  const { orders, asked } = await orderStore(finishing(paid), order('p', 'other', null), order('q', 'noted', [paid]));
+  await add(sale, other, draft('noted', { live, enteredPayment: note, payments: null }), draft('parked'));
+  const { ids } = list(orders);
+  await asked();
+  expect(ids()).toEqual(['noted', 'other', 'parked']);
 });

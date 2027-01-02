@@ -116,3 +116,8 @@ test('#1085 T-11 the list is told which sale is on screen, also after New order'
   expect(given().cartId).toEqual(expect.any(String));
   expect(given().cartId).not.toBe(first);
 });
+
+test('#1085 T-12 the list is given the order collection', async () => {
+  await loadTill();
+  expect(given().orders).toBe(orders());
+});

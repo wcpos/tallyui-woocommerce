@@ -290,7 +290,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
     { enabled: sale.stage.kind === 'tender' && !cancelling });
   useNoHeldEnter(sale.stage.kind === 'tender');
   const cartRestore = useCartRestore(sale, props.products, connector.traits.product, currency, setFilling);
-  const parkedDrafts = useParkedDrafts(draftCollection, { sessionsOn: !!register?.setting, registerId: REGISTER_ID, cartId: sale.order.id });
+  const parkedDrafts = useParkedDrafts(draftCollection, { sessionsOn: !!register?.setting, registerId: REGISTER_ID, cartId: sale.order.id, orders: outboxOrders });
   const parkedStore = useParkedCarts(parkedCarts);
   const { parked, park, resume, resumeCart, hold, currentOpenedAt, resuming } = useParkAndResume(sale, {
     store: parkedStore, cartRestore, heldCartKey: props.heldCartKey, drafts: { collection: draftCollection, parked: parkedDrafts },

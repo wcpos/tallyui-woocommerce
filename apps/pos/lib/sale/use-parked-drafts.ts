@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RxCollection } from 'rxdb';
 import { combineLatest } from 'rxjs';
-import { parkedOrderSummaries$, type Order } from '@tallyui/pos';
+import { legStatus, parkedOrderSummaries$, watchFresh, type Order, type PaymentLegStatus, type PosOrder } from '@tallyui/pos';
 import { saveOpenCartCount } from './open-cart-counts';
 import { parkCart, type ParkedCart } from './parked-carts';
 
 type DraftRow = { id: string; data: string; parkedAt?: string };
 /** What the library keeps beside the order in a draft's `data`. */
 export type DraftData = Order & { live?: { sessionId: string; registerId?: string; at: string }; open?: { at?: string }; enteredPayment?: unknown; discarded?: unknown; unfinished?: { at?: string } };
-type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string };
+type Unfinished = { sessionsOn: boolean; registerId: string; cartId: string; orders?: RxCollection<PosOrder> | null };
+/** The order collection and the sales asked about: their ids, sorted, as JSON. */
+export type OrdersAsked = { orders: RxCollection<PosOrder> | null | undefined; sales: string };
+export type OrdersRead = OrdersAsked & { found: PosOrder[] };
 
 export type ListedSale = ParkedCart & {
   paidMinor?: number; balanceDueMinor?: number;
   /** Nobody parked this sale. It was still open when its till went away. */
   leftOpen?: true;
 };
+/** `live` is the draft of a sale that was left open, not parked. */
+type Row = { sale: ListedSale; live?: DraftData };
 
 export function hasLiveMark(order: DraftData): boolean {
   const { live } = order;
@@ -31,7 +36,36 @@ export function showsLiveDraft(order: DraftData, registerId: string): boolean {
   return entered || !Array.isArray(order.payments) || order.payments.some(leg => leg?.reopened !== true);
 }
 
-function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): ListedSale[] {
+// The same checks as the library's own enteredPaymentOf (@tallyui/pos order/order-drafts.ts), which it does not export.
+function isEnteredPayment(note: unknown): note is { paymentId: string } {
+  if (!note || typeof note !== 'object') return false;
+  const { paymentId, registerId, method, methodId, amountMinor, reference, at } = note as Record<string, unknown>;
+  const optional = [registerId, methodId, reference].every(value => value === undefined || typeof value === 'string');
+  return optional && typeof paymentId === 'string' && !!paymentId && (method === 'cash' || method === 'external') &&
+    Number.isInteger(amountMinor) && (amountMinor as number) > 0 && typeof at === 'string' && !!at;
+}
+
+/** The only rule that hides a sale left open: the stored orders that finished it, read for just these sales, hold all its money.
+ *  A sale hidden wrongly is money no cashier can find, one listed wrongly costs a press: whatever is in doubt is not proof. */
+export function provesFinished(draft: DraftData, saleId: string, answer: OrdersRead | undefined, asked: OrdersAsked): boolean {
+  try {
+    if (!answer || !asked.orders || answer.orders !== asked.orders || answer.sales !== asked.sales) return false;
+    // As in the library, an order under the sale's own id is not taken for the one that finished it.
+    const own = answer.found.filter(order => order.saleId === saleId && order.id !== saleId);
+    const { enteredPayment: note } = draft;
+    // A tax-exempt draft holds its payments twice, and the library opens it from the inner copy. An exempt draft without one throws here: no proof.
+    const copies = draft.taxExempt || draft.exemptedFrom !== undefined ? [draft, draft.exemptedFrom!] : [draft];
+    const readable = [...copies, ...own].every(order => Array.isArray(order.payments) && order.payments.every(leg => !!leg && typeof leg === 'object'));
+    if (!own.length || !readable) return false;
+    const captured = own.flatMap(order => order.payments).filter((leg: { id: string; status?: PaymentLegStatus }) => legStatus(leg) === 'captured');
+    const holds = (id: unknown, takenAt?: string) => typeof id === 'string' && !!id &&
+      captured.some(leg => leg.id === id && (takenAt === undefined || leg.takenAt === takenAt));
+    return copies.flatMap(order => order.payments).every(leg => legStatus(leg) === 'voided' || holds(leg.id, leg.captureMode === 'server' ? undefined : leg.takenAt)) &&
+      (note === undefined || (isEnteredPayment(note) && holds(note.paymentId)));
+  } catch { return false; }
+}
+
+function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId?: string): Row[] {
   try {
     const order: DraftData = JSON.parse(data);
     if (order.discarded) return [];
@@ -40,8 +74,9 @@ function parkedRow({ id, data, parkedAt }: DraftRow, listed: boolean, registerId
       if (registerId === undefined || !showsLiveDraft(order, registerId)) return [];
       parkedAt = live.at;
     } else if (!listed) return [];
-    return [{ ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor,
-      ...(order.live || order.open || order.unfinished ? { leftOpen: true } : {}) }];
+    const sale: ListedSale = { ...parkCart(order, undefined, parkedAt ?? order.unfinished?.at), id, paidMinor: order.paidMinor, balanceDueMinor: order.balanceDueMinor,
+      ...(live || order.open || order.unfinished ? { leftOpen: true } : {}) };
+    return [{ sale, live: live && order }];
   } catch { return []; }
 }
 
@@ -59,10 +94,26 @@ export function useParkedDrafts(drafts: RxCollection | undefined, unfinished?: U
   }, [drafts]);
   const registerId = unfinished?.sessionsOn === false ? unfinished.registerId : undefined;
   const cartId = unfinished?.cartId;
-  const parked = useMemo(() => {
+  const orders = unfinished?.orders;
+  const rows = useMemo(() => {
     if (!read || read.drafts !== drafts) return [];
     return read.rows.flatMap(row => row.id === cartId ? [] : parkedRow(row, read.listed.has(row.id), registerId));
   }, [read, drafts, registerId, cartId]);
+  // A string: the orders are read again when the set of sales changes, not at every change of a draft.
+  const sales = JSON.stringify(rows.flatMap(({ sale, live }) => live ? [sale.id] : []).sort());
+  const [answer, setAnswer] = useState<OrdersRead>();
+  useEffect(() => {
+    const ids: string[] = JSON.parse(sales);
+    if (!orders || !ids.length) return;
+    const forget = () => setAnswer(undefined);
+    const watch = watchFresh(orders, { selector: { saleId: { $in: ids } } })
+      .subscribe({ next: found => setAnswer({ orders, sales, found }), error: forget });
+    // The next read can hang, so a removed order stops counting at once.
+    watch.add(orders.remove$.subscribe(({ documentId }) => setAnswer(last => last?.found.some(({ id }) => id === documentId) ? undefined : last)));
+    return () => { watch.unsubscribe(); forget(); };
+  }, [orders, sales]);
+  const parked = useMemo(() => rows.filter(({ sale, live }) => !live || !provesFinished(live, sale.id, answer, { orders, sales }))
+    .map(({ sale }) => sale), [rows, answer, orders, sales]);
   useEffect(() => {
     if (read && read.drafts === drafts) saveOpenCartCount(drafts.database.name, parked.length);
   }, [read, drafts, parked]);
