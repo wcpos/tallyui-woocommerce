@@ -4,7 +4,7 @@ import { addRxPlugin, createRxDatabase, type RxCollection, type RxDatabase } fro
 import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
-import { createOrderBuilder, orderDraftSchema, type Order, type PosOrder } from '@tallyui/pos';
+import { addPosOrderCollection, createOrderBuilder, orderDraftSchema, type Order, type PosOrder } from '@tallyui/pos';
 import { REGISTER_ID } from '../lib/register/register-id';
 import { leftOverKey, oneCopyAtStart, START_PASS_LIMIT_MS, startPass } from '../lib/sale/one-copy-at-start';
 import { loadOpenCartCounts, saveOpenCartCount } from '../lib/sale/open-cart-counts';
@@ -21,6 +21,7 @@ const address = { firstName: 'Gee', address1: '1 High St', city: 'London', postc
 let db: RxDatabase;
 let parked: ParkedCartCollection;
 let drafts: RxCollection<{ id: string; data: string }>;
+let orders: RxCollection<PosOrder>;
 let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
@@ -33,6 +34,7 @@ beforeEach(async () => {
     parked_carts: { schema: parkedCartSchema, migrationStrategies: parkedCartMigrationStrategies }, drafts: { schema: orderDraftSchema },
   });
   [parked, drafts] = [made.parked_carts, made.drafts as unknown as typeof drafts];
+  orders = await addPosOrderCollection(db);
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -62,7 +64,8 @@ const draft = (data: unknown = changed(), id = ORDER) => drafts.insert({ id, dat
 const two: Change = order => { order.lineItems[0].quantity = 5; };
 
 const start = (sessionsOn = true, name = 'orders', carts: ParkedCartCollection | null = parked) =>
-  oneCopyAtStart({ database: { name, collections: { drafts } } } as unknown as RxCollection<PosOrder>, carts ?? undefined, sessionsOn);
+  oneCopyAtStart({ database: { name, collections: { drafts } }, find: orders.find.bind(orders), storageInstance: orders.storageInstance } as unknown as RxCollection<PosOrder>,
+    carts ?? undefined, sessionsOn);
 const rows = async () => (await parked.find().exec()).map(doc => doc.toJSON()).sort((a, b) => a.id < b.id ? -1 : 1);
 const ids = async () => (await rows()).map(({ id }) => id);
 const draftRows = async () => (await drafts.find().exec()).map(doc => doc.toMutableJSON());
@@ -304,4 +307,122 @@ test.each([
   const { result } = renderHook(() => useParkedDrafts(drafts, { sessionsOn: false, registerId: REGISTER_ID, cartId: 'none' }));
   await waitFor(() => expect(loadOpenCartCounts()[db.name]).toBe(listed.length || undefined));
   expect(result.current.map(cart => cart.id)).toEqual(listed);
+});
+
+const taken = { id: 'p', method: 'cash', amountMinor: 400 };
+/** The stored order that finished the sale. It was made at the time of parking, the earliest time that counts. */
+const sold = (change: object = {}) => ({ id: 'finished', saleId: ORDER, payments: [taken], createdAt: NOON, updatedAt: NOON, currency: 'USD', pricesIncludeTax: false, lines: [],
+  subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 400, customer: null, syncStatus: 'applied', commandId: 'c', taxRounding: { granularity: 'per_order' }, ...change }) as unknown as PosOrder;
+const OTHER = 'other~a';
+
+test.each<[string, Change | undefined, object]>([
+  ['with the same content', undefined, {}], ['that was changed after parking', two, {}], ['whose order is refused', undefined, { syncStatus: 'rejected' }],
+])('F-1 no draft, a stored order finished the sale %s: the copy goes', async (_name, change, order) => {
+  await keep(copy('a', change));
+  await orders.insert(sold(order));
+  await expectLeft([]);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('F-2 two copies of the sold sale and one of another sale: only the two go', async () => {
+  await keep(copy('a'), copy('b', two, EARLIER), copy('a', undefined, NOON, 'other'));
+  await orders.insert(sold());
+  await expectLeft([OTHER]);
+});
+
+test.each<[string, object | undefined]>([
+  ['no order', undefined], ['an order of another sale', { saleId: 'other' }], ["an order under the sale's own id only", { id: ORDER }],
+  ['an order with payments all voided', { payments: [{ ...taken, status: 'voided' }, { ...taken, id: 'q', status: 'voided' }] }],
+  ['an order with no payments', { payments: [] }], ['an order with only a declined payment', { payments: [{ ...taken, status: 'failed' }] }],
+  ['an order made before the sale was parked', { createdAt: EARLIER }],
+])('F-3 %s: the copy stays', async (_name, change) => {
+  await keep(copy('a'));
+  if (change) await orders.insert(sold(change));
+  await expectLeft([A]);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('F-3 an order made between two parking times: only the copy parked before it goes', async () => {
+  await keep(copy('a'), copy('b', undefined, EARLIER));
+  await orders.insert(sold({ createdAt: EARLIER }));
+  await expectLeft([A]);
+});
+
+// The schema refuses such an order, so the storage answers with it.
+test.each<[string, unknown]>([['no list', null], ['a null beside a good one', [taken, null]], ['a text', ['cash']]])('F-3 the payments cannot be read (%s): the copy stays', async (_name, payments) => {
+  await keep(copy('a'));
+  const asked = vi.spyOn(orders.storageInstance as any, 'query').mockResolvedValueOnce({ documents: [sold({ payments })] });
+  await expectLeft([A]);
+  expect([asked.mock.calls.length, warn.mock.calls.length]).toEqual([1, 0]);
+});
+
+test('F-4 a start without the parked sales, then the draft is sold: the next start with them removes the copy', async () => {
+  await keep(copy('a'));
+  await draft();
+  await start(true, 'orders', null);
+  expect(await ids()).toEqual([A]);
+  await orders.insert(sold());
+  await drafts.findOne(ORDER).remove();
+  startPass.runs.clear();
+  await expectLeft([]);
+});
+
+test('F-5 the draft is still stored and differs, and an order finished the sale: the copy goes, the draft stays', async () => {
+  await keep(copy('a'));
+  await draft(changed(two));
+  await orders.insert(sold());
+  await expectLeft([]);
+  expect(await draftRows()).toHaveLength(1);
+});
+
+test('F-6 the read of the orders fails: the copy stays, one warning', async () => {
+  await keep(copy('a'));
+  await orders.insert(sold());
+  const failure = new Error('disk');
+  vi.spyOn(orders.storageInstance as any, 'query').mockRejectedValueOnce(failure);
+  await expectLeft([A]);
+  expect(warn.mock.calls).toEqual([[expect.any(String), failure]]);
+});
+
+test('F-7 the read of the orders hangs: the start goes on after two seconds, and the copy stays after the answer too', async () => {
+  await keep(copy('a'));
+  await orders.insert(sold());
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { asked, open } = hold(orders);
+  const ended = vi.fn();
+  void start().then(ended);
+  while (!asked.mock.calls.length) await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(START_PASS_LIMIT_MS);
+  expect(ended).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+  open();
+  await new Promise(resolve => { setTimeout(resolve, 50); });
+  expect(await ids()).toEqual([A]);
+});
+
+test('F-8 a copy this page stores while the read of the orders is held is left alone', async () => {
+  await keep(copy('a'), copy('b'));
+  await orders.insert(sold());
+  const { asked, open } = hold(orders);
+  const pass = start();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+  startPass.storedHere.add(B);
+  open();
+  await pass;
+  expect(await ids()).toEqual([B]);
+});
+
+test('F-9 (guard) a copy removed by its draft needs no read of the orders', async () => {
+  await keep(copy('a'));
+  await draft();
+  const asked = vi.spyOn(orders.storageInstance, 'query');
+  await expectLeft([]);
+  expect(asked).not.toHaveBeenCalled();
+});
+
+test('F-10 (guard) a copy whose removal is not confirmed is not touched, although an order finished the sale', async () => {
+  localStorage.setItem(leftOverKey(parked.database.name), JSON.stringify([A]));
+  await keep(copy('a'), copy('b'));
+  await orders.insert(sold());
+  await expectLeft([A]);
 });
