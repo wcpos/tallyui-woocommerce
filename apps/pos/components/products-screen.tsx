@@ -481,7 +481,7 @@ export function ProductsScreen({ products, connector, currency, locale: storeLoc
     toast({ title: `Barcode scanned: ${code}`, description: `${count} ${count === 1 ? 'product' : 'products'} found locally`,
       type: count > 1 ? 'warning' : 'info' });
     scanLogger[count > 1 ? 'warn' : 'info'](`Barcode scanned: ${code}`, { barcode: code, resultsCount: count });
-    set(code);
+    set(found.searchFor ?? code);
   }
   useWedgeScanner(scan, true);
 

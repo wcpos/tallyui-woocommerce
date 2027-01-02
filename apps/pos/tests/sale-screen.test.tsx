@@ -345,6 +345,16 @@ test('several barcode matches report the count and keep the code in search', () 
   expect(cartTabCount()).toBe('New');
 });
 
+test('R-2 a 13-digit scan of a variable product stored with 12 digits searches for the stored code and shows it', async () => {
+  render(<SaleScreen {...props} products={[products[0], products[1], { ...shirt, global_unique_id: '012345678905' }]} />);
+  wedge('0012345678905');
+  expect(getToasts()).toEqual([expect.objectContaining({ id: 'pos-scan-alert', title: 'Choose a variation', description: 'T-Shirt — 0012345678905' })]);
+  expect((screen.getByPlaceholderText('Search products') as HTMLInputElement).value).toBe('012345678905');
+  await waitFor(() => expect(productsPane().queryByText('Espresso')).toBeNull());
+  expect(productsPane().getByText('T-Shirt')).not.toBeNull();
+  expect(cartTabCount()).toBe('New');
+});
+
 function scanInto(input: HTMLElement, code: string) {
   fireEvent.change(input, { target: { value: code } });
   fireEvent.keyDown(input, { key: 'Enter' });
