@@ -328,13 +328,13 @@ async function setupControls(panel: { panelOpen?: boolean; onPanelOpenChange?: (
   return { get register() { return register; } };
 }
 
-/** Opens and closes the till once, and leaves its closure sheet: the opening card is back with its last closure. */
-async function closeOnce(app: Awaited<ReturnType<typeof setupControls>>) {
+/** Opens the till on $100.00 and closes it once on `counted`, and leaves its closure sheet: the opening card is back with its last closure. */
+async function closeOnce(app: Awaited<ReturnType<typeof setupControls>>, counted = '100.00') {
   fireEvent.change(await screen.findByTestId('open-register-amount'), { target: { value: '100.00' } });
   fireEvent.click(screen.getByTestId('open-register-button'));
   await waitFor(() => expect(app.register.session?.status).toBe('open'));
   await act(async () => { await app.register.actions.startCounting(); });
-  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: '100.00' } });
+  fireEvent.change(await screen.findByTestId('count-amount'), { target: { value: counted } });
   fireEvent.click(screen.getByTestId('count-close'));
   fireEvent.click(await screen.findByTestId('closure-done'));
   await waitFor(() => expect(screen.queryByTestId('closure-sheet')).toBeNull());
@@ -368,9 +368,16 @@ test('a register that was never closed has no last closure on its opening card',
 async function closureRow(app: Awaited<ReturnType<typeof setupControls>>) {
   const { time } = formatClosureDate(app.register.lastClosure!.closed_at, { timezone: app.register.timezone, locale: 'en-US' });
   const row = await within(await screen.findByTestId('register-panel')).findByTestId('register-panel-open-closure');
-  expect(row.textContent).toBe(`Closure 1 · Today ${time} · $100.00`);
+  expect(row.textContent).toBe(`Closure 1 · Today ${time} · $100.00Exact`);
+  expect(within(row).getByTestId('register-panel-closure-result').textContent).toBe('Exact');
   return row;
 }
+
+test('0102c U-1: a drawer counted $2.00 below what is expected reads short in the register panel', async () => {
+  fireEvent.click(await closeOnce(await setupControls(), '98.00'));
+  const row = await within(await screen.findByTestId('register-panel')).findByTestId('register-panel-open-closure');
+  expect(within(row).getByTestId('register-panel-closure-result').textContent).toBe('$2.00 short');
+}, 20_000);
 
 test('#1008 L-1: the register panel opens the last closure over itself, and Close and Escape each lead back to the panel', async () => {
   const app = await setupControls();
