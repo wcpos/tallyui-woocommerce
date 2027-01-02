@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   catalogue: {
     connector: {}, store: { name: 'Store', currency: 'USD', locale: 'en-US', calcTaxes: false },
     cashier: { known: true, granted: ['create_customers'] },
-    coupons: {}, db: { products: {} }, parkedCarts: {}, receiptEmails: {},
+    coupons: {}, db: { products: {} }, missing: { parkedCarts: false, receiptEmails: false, settings: [] }, parkedCameBack: 0, parkedCarts: {}, receiptEmails: {},
     replication: { resume: vi.fn() }, couponReplication: { resume: vi.fn() },
     cadence: {}, syncCadence: {}, requestMetrics: {},
   },

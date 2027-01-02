@@ -31,6 +31,7 @@ import { OrderDetailSheet, orderPaymentState } from './order-detail';
 import { OrderEditTab } from './order-edit-tab';
 import { ReceiptCopyLine } from './receipt-identity';
 import { ReceiptEmail } from './receipt-email';
+import { ReceiptEmailsOff } from './missing-lists-notice';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { ReceiptStoreLine } from './receipt-store-line';
 import { ReceiptNotSent } from './receipt-not-sent';
@@ -55,7 +56,7 @@ const BLANK_PAGES = 5;
 // Order ids, one entry per running request: the same order can have two.
 const running = (id: string, on: boolean) => (ids: readonly string[]) => on ? [...ids, id] : ids.filter((_, i) => i !== ids.indexOf(id));
 
-export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, mailer, orderEdit, shown = true, storageRefuses }: {
+export function OrdersScreen({ onBack, history, storeName, storeId, cashierName, cashierId, cashiers, canViewOthersSales = false, paymentMethods = [], customerPages, onReview, receiptEmails, receiptEmailsMissing, mailer, orderEdit, shown = true, storageRefuses }: {
   onBack(): void; history: OrderHistorySource | null; storeName: string; cashierName: string;
   orderEdit?: { connector: UseOrderEditOptions['connector']; context: SyncContext; customers: CustomerSource | null; storageDegraded: boolean; canEditOrderStatus: boolean };
   storeId?: string;
@@ -68,6 +69,7 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
   customerPages?: ReturnType<typeof customerOptionPages>;
   onReview?(): void;
   receiptEmails?: ReceiptEmailCollection;
+  receiptEmailsMissing?: boolean;
   /** The store's email route; without it a receipt offers no email. The app's one sender (receipt-email-sender.tsx) posts the queued rows. */
   mailer?: ReceiptMailer | null;
   /** True, with a toast, while the local database is stopped (`useStorageStop`). */
@@ -344,7 +346,8 @@ export function OrdersScreen({ onBack, history, storeName, storeId, cashierName,
             <ReceiptSyncOrder posOrder={liveOpened} storageRefuses={storageRefuses} onRequeue={ids => (outbox.enabled ? outbox.requeue(ids) : Promise.resolve(0))} />
             {mailer && receiptEmails && emailId ? <ReceiptEmail key={emailId} collection={receiptEmails} orderId={emailId}
               defaultEmail={(buyer.customer !== undefined ? buyer.customer : (liveOpened ?? opened.storeOrder)?.customer)?.email ?? ''}
-              localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}</View>
+              localOnly={!!liveOpened && !liveOpened.serverRefs?.orderId} storeOrderId={opened.storeOrder?.id} /> : null}
+            {mailer && receiptEmailsMissing && emailId ? <ReceiptEmailsOff /> : null}</View>
           : local.length === 0 && last.length === 0 && orders.length === 0 && !failed && !loading && !incomplete && !hasMore
             ? search !== '' || filtered
               ? <EmptyState kind="no-results" title="No orders match these filters" action={{ label: 'Clear filters', onPress: clear }} />

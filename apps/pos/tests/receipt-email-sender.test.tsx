@@ -192,3 +192,12 @@ test.each([
   await settle();
   expect(posts).toEqual(['Bearer first 901 order-901@example.invalid']);
 });
+
+test('#1076 E-3: without the waiting emails the sender sends nothing and does not throw', async () => {
+  await queue('901');
+  await open(<CatalogueContext.Provider value={{ catalogue: { connector }, products: [], status: 'ready' } as never}>
+    <ReceiptEmailSender /><span>After the sender</span></CatalogueContext.Provider>);
+  await settle();
+  expect(screen.getByText('After the sender')).not.toBeNull();
+  expect([posts, await status('901')]).toEqual([[], 'queued']);
+});

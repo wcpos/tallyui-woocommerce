@@ -288,7 +288,8 @@ function ScannerProfileRow({ profile, live, first, onRemove }: { profile: Scanne
 // v2 input-sources.tsx:177-211 and 223-460 (InputSources): saved scanners stay on the page; connecting one is the Direct
 // connection sheet's. The keyboard register flow, BLE and UUID entry and the device chooser are not ported.
 function ScannerSection(): JSX.Element {
-  const collection = useCatalogue().catalogue?.scannerProfiles;
+  const { catalogue } = useCatalogue();
+  const collection = catalogue?.scannerProfiles;
   const [profiles, setProfiles] = useState<ScannerProfile[]>([]);
   useEffect(() => {
     if (!collection) return;
@@ -305,6 +306,7 @@ function ScannerSection(): JSX.Element {
       ? 'Almost all barcode scanners pair as a Bluetooth or USB keyboard. Pair it in your device’s settings, then scan into the POS — the app recognises the scan automatically.' : undefined}>
       <View className="gap-2 pt-1">
         {/* v2's `subheading` rank (text/ladder.ts:12, text-base font-ui). */}
+        {catalogue && !collection && <Text testID="scanners-missing" className={SETTINGS_HELP_CLASS}>The stored scanners could not be loaded.</Text>}
         {none && <Text testID="scanner-no-setup-needed" className="text-base font-medium text-foreground">No setup needed for most scanners.</Text>}
         {profiles.length > 0 && <View>{profiles.map((profile, index) => <ScannerProfileRow key={profile.deviceKey} profile={profile} first={index === 0}
           live={live.has(profile.deviceKey)} onRemove={() => {
