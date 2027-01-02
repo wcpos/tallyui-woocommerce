@@ -7,6 +7,7 @@ import type { Closure } from '@tallyui/pos';
 import { ClosureList, ClosuresExportButton, resultText, resultTone, resultWord, signedMoney } from '../components/closure-list';
 import { cashierNameFor } from '../lib/auth/cashier-name';
 import { closuresCsv } from '../lib/reports/closures-csv';
+import type { ListedClosure } from '../lib/reports/store-closures';
 import { CARD_CLASSES } from './classes-of';
 
 afterEach(() => {
@@ -333,4 +334,60 @@ test('tapping a closure row opens it', () => {
   fireEvent.click(screen.getByTestId('closure-open-c4'));
   expect(onOpen).toHaveBeenCalledTimes(1);
   expect(onOpen).toHaveBeenCalledWith(c4);
+});
+
+/** A store row whose amounts are not known; `counted`: what the store gave of it. */
+const withheld = (id: string, counted?: Record<string, number>, currencyMismatch?: 'other'): ListedClosure => ({
+  ...closure({ ...c4, id, expected: {}, counted: {}, variance: {} }), withheld: true,
+  store: { id, number: 4, registerId: 'r9', sessionId: '', reason: '', openedAt: c4.opened_at, closedAt: c4.closed_at, unsyncedCount: 0, printCount: 0, counted, currencyMismatch },
+});
+
+test('CL-1 a row without amounts reads a dash, has no result and shows the count the store gave', () => {
+  const held = [withheld('none'), withheld('given', { cash: 11900 }), withheld('foreign', { cash: 11900 }, 'other')];
+  const { unmount } = render(<ClosureList {...props} rows={held} />);
+  const figures = (id: string) => ['expected', 'counted', 'difference'].map(name => screen.getByTestId(`closure-${name}-${id}`).textContent);
+  expect(figures('none')).toEqual(['—', '—', '—']);
+  expect(figures('given')).toEqual(['—', '$119.00', '—']);
+  expect(figures('foreign')).toEqual(['—', '—', '—']);
+  expect(classesOf(screen.getByTestId('closure-difference-none')).filter(name => /^text-(destructive|success|muted)/.test(name))).toEqual([]);
+  expect(screen.queryAllByTestId(/^closure-result-/)).toHaveLength(0);
+  expect(screen.getByTestId('closures-count').textContent).toBe('3 sessions');
+  expect(document.body.textContent).not.toContain('$0.00');
+  unmount();
+  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
+  render(<ClosureList {...props} rows={held} />);
+  expect(screen.getByTestId('closure-figures-none').textContent).toBe('Expected — · Counted — · Difference —');
+  expect(screen.getByTestId('closure-figures-given').textContent).toBe('Expected — · Counted $119.00 · Difference —');
+  expect(screen.queryAllByTestId(/^closure-result-/)).toHaveLength(0);
+  expect(document.body.textContent).not.toContain('$0.00');
+});
+
+test('CL-2 the day summary adds only the rows with amounts, and a day without any has none', () => {
+  render(<ClosureList {...props} rows={[withheld('today', { cash: 500 }), c4, { ...withheld('earlier'), business_day: '2026-11-09' }]} />);
+  expect(screen.getByTestId('closure-day-summary-2026-11-10').textContent).toBe('$119.00 counted · $1.00 short');
+  expect(screen.getByTestId('closure-day-2026-11-09')).not.toBeNull();
+  expect(screen.queryByTestId('closure-day-summary-2026-11-09')).toBeNull();
+});
+
+test('CL-3 the foot says how the read stands, and the Open tab has none of it', () => {
+  const onMore = vi.fn();
+  const list = (filter: 'all' | 'open', read: { status: 'ready' | 'error' | 'loading'; hasMore: boolean }, session = false) => <ClosureList {...props} rows={[]} filter={filter}
+    openSessions={session ? 1 : 0} sessionRows={session && <Text>Open session</Text>} read={{ ...read, onMore }} />;
+  const { rerender } = render(list('all', { status: 'error', hasMore: false }));
+  expect(screen.getByTestId('closures-error').textContent).toBe("Could not load the store's closures");
+  expect(screen.queryByTestId('closures-empty')).toBeNull();
+  fireEvent.click(screen.getByTestId('closures-retry'));
+  rerender(list('all', { status: 'ready', hasMore: true }));
+  expect(screen.queryByTestId('closures-empty')).toBeNull();
+  fireEvent.click(screen.getByTestId('closures-load-more'));
+  expect(onMore).toHaveBeenCalledTimes(2);
+  rerender(list('all', { status: 'loading', hasMore: false }, true));
+  expect(screen.queryByTestId('closures-none-today')).toBeNull();
+  for (const read of [{ status: 'error', hasMore: false }, { status: 'ready', hasMore: true }] as const) {
+    rerender(list('open', read));
+    expect(screen.queryByTestId(/^closures-(error|retry|load-more)$/)).toBeNull();
+    expect(screen.getByTestId('closures-empty').textContent).toBe('No closures in this period');
+  }
+  rerender(list('all', { status: 'ready', hasMore: false }, true));
+  expect(screen.getByTestId('closures-none-today').textContent).toBe('No closures yet today');
 });

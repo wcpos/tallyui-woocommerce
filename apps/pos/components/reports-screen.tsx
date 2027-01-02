@@ -2,17 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RxCollection } from 'rxdb';
 import { Path } from 'react-native-svg';
-import { createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui/components';
+import { ClosurePanel as StoreClosurePanel, createSvgIcon, IconButton, ShoppingCartCheckIcon, Text } from '@tallyui/components';
 import { useFormatStoreMoney, useStoreMoney } from '../lib/money/store-money';
 import { useStoreNumbers } from '../lib/money/store-number';
 import {
-  replacedOrderIds, useStoreRefundsInRange,
+  replacedOrderIds, useClosureRows, useStoreRefundsInRange,
   formatClosureDate, presetRange, useStoreOrdersInRange, type Closure, type DatePreset, type DayRange, type PosOrder,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
 import { cashierNameFor, deviceCashiers } from '../lib/auth/cashier-name';
 import { useSession } from '../lib/auth/session-context';
 import { useCatalogue } from '../lib/catalogue/catalogue-context';
+import { useIsOnline } from '../lib/online/online-status';
 import { useRegister } from '../lib/register/register-context';
 import { namedRegister, oneRegisterName, salesRegisterName, useRegisterFacts } from '../lib/register/sale-register';
 import { printReceipt } from '../lib/receipts/print-receipt';
@@ -24,6 +25,7 @@ import { periodRefunds } from '../lib/reports/period-refunds';
 import { closuresScope, periodNow, salesPeriod } from '../lib/reports/report-scope';
 import type { ReportStatusMode } from '../lib/reports/room-orders';
 import { rangeBounds, salesRoom, salesRoomOf, type Compare } from '../lib/reports/sales-room';
+import { closuresContext, mergeClosures } from '../lib/reports/store-closures';
 import { posRefundsConnector, storeRoom, useReportContext, type ReportScope } from '../lib/reports/store-read';
 import { salesTableCsv } from '../lib/reports/sales-table-csv';
 import { cashiersTable, categoriesTable, ordersTable, paymentsTable, productsTable, refundsByDayTable, refundsTable, taxesTable, whereSoldTable } from '../lib/reports/sales-tables';
@@ -98,6 +100,7 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   // The open sheet's document printed, so its button says Print again.
   const [printed, setPrinted] = useState(false);
   const [openClosureId, setOpenClosureId] = useState<string | null>(null);
+  const [openStoreId, setOpenStoreId] = useState<string | null>(null);
   const [openTable, setOpenTable] = useState<ReportTable | null>(null);
   const [productCategory, setProductCategory] = useState('all');
   const [productBrand, setProductBrand] = useState('all');
@@ -133,7 +136,19 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const today = formatClosureDate(new Date().toISOString(), { timezone, locale }).date_ymd;
   const storeKey = session ? ordersDatabaseName(session) : '';
   const active = register.enabled && (register.session?.status === 'open' || register.session?.status === 'counting') ? register.session : null;
-  const { closures, openSession } = closuresScope(rows, { range: closuresRange, storeKey, cashier: closuresCashier, today, active, zone });
+  const { closures: ownClosures, openSession } = closuresScope(rows, { range: closuresRange, storeKey, cashier: closuresCashier, today, active, zone });
+  // The store's closures, other tills' and WCPOS's too, read only while the room is shown.
+  const online = useIsOnline();
+  const closuresRead = useMemo(() => readContext && closuresContext(readContext), [readContext]);
+  const inClosures = reportsRoom === 'closures';
+  const storeClosures = useClosureRows({
+    connector: inClosures ? connector ?? null : null, context: inClosures ? closuresRead : null, local: [], online, today, timezone,
+    scope: { from: closuresRange.from, to: closuresRange.to, registerId: '', storeKey, cashier: closuresCashier ?? undefined },
+  });
+  const closures = mergeClosures(ownClosures, storeClosures.rows, rows, registerFacts, timezone, locale);
+  const storeShown = closures.some(row => row.store);
+  const closuresPartial = storeClosures.status !== 'ready' || storeClosures.hasMore;
+  const openStore = openStoreId ? closures.find(row => row.store && row.id === openStoreId) ?? null : null;
   const openClosure = openClosureId ? rows.find(c => c.id === openClosureId) ?? null : null;
   const print = () => setPrintRequest(value => value + 1);
   const openSheet = (shown: typeof sheet) => { setTablePrint(false); setPrinted(false); setSheet(shown); };
@@ -149,8 +164,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
   const boundName = register.registerName ?? 'This till';
   const tillName = shown.length === 0 ? boundName : (registerFacts && salesRegisterName(registerFacts, shown)) ?? 'This till';
   const closuresName = closures.length === 0 && !openSession ? boundName : (registerFacts && oneRegisterName(registerFacts, [
-    ...closures.map(row => namedRegister(registerFacts, row.register_id, row)),
-    ...(openSession ? [namedRegister(registerFacts, openSession.register_id)] : [])])) ?? 'This till';
+    ...closures.map(row => namedRegister(registerFacts, row.register_id, row.store ? undefined : row)),
+    ...(openSession ? [namedRegister(registerFacts, openSession.register_id)] : [])])) ?? (storeShown ? 'All registers' : 'This till');
   const printDate = (day: string) => formatClosureDate(rangeBounds({ from: day, to: day }).startIso, { timezone: 'device', locale }).date;
   const money = (amount: number) => formatMoney({ amount, currency }, locale);
   // v2 reports/context.tsx:264-288: unticked orders in the period drop out of every figure; the comparison is untouched.
@@ -263,6 +278,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
     const subscription = orders.find({ selector: { saleId: { $in: refusedIds.split(',') } } }).$.subscribe(docs => setSuccessors(docs.map(doc => doc.toMutableJSON())));
     return () => subscription.unsubscribe();
   }, [orders, refusedIds]);
+  // A store closure's panel goes with its row, and does not come back with it.
+  useEffect(() => { if (openStoreId && !openStore) setOpenStoreId(null); }, [openStoreId, openStore]);
   // An X-report's sheet closes when the session it shows ends.
   useEffect(() => { if (sheet === 'x') closeSheet(); }, [register.session?.id]);
   // An X-report's and a closure's hold the expected cash, so they close when the right to see it goes.
@@ -307,11 +324,14 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
             {/* v2 `ClosuresExportButton`: the CSV holds closures, so with Open selected there is nothing to export. */}
             {/* It has Expected and Difference, so a blind cashier gets none. */}
             {!register.blind && <ClosuresExportButton disabled={closureFilter === 'open'}
-              onPress={() => downloadCsv(closuresCsv(closures, currency, deviceCashiers(session, cashiers), storeName), `closures-${closuresRange.from}-${closuresRange.to}.csv`)} />}
+              onPress={() => {
+                downloadCsv(closuresCsv(closures, currency, deviceCashiers(session, cashiers), storeName), `closures-${closuresRange.from}-${closuresRange.to}.csv`);
+                if (closuresPartial) toast({ type: 'info', title: 'The file holds only the closures loaded so far.' });
+              }} />}
           </View>
           <ListErrorBoundary resetKey={[closuresRange.from, closuresRange.to, closuresCashier, closureFilter].join(':')}>{() => <View testID="reports-closures" className="gap-2">
             {/* v2 feeds the strip every row and open session, whatever the All / Open / Closed tab shows. */}
-            <ClosureStats rows={closures} openSession={openSession} blind={register.blind} currency={currency} locale={locale} />
+            <ClosureStats rows={closures} openSession={openSession} blind={register.blind} currency={currency} locale={locale} partial={closuresPartial} />
             <ClosureList
               rows={closures}
               sessionRows={<SessionCard currency={currency} locale={locale} resolveCashierName={resolveCashierName} onPrintXReport={printXReport} />}
@@ -321,7 +341,8 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
               currency={currency}
               locale={locale}
               resolveCashierName={resolveCashierName}
-              onOpen={closure => setOpenClosureId(closure.id)}
+              onOpen={closure => (closure.store ? setOpenStoreId : setOpenClosureId)(closure.id)}
+              read={{ status: storeClosures.status, hasMore: storeClosures.hasMore, onMore: () => { void storeClosures.loadMore(); } }}
               filter={closureFilter}
               onFilterChange={setClosureFilter}
             />
@@ -382,6 +403,12 @@ export function ReportsScreen({ storeName, currency, locale = 'en-US', onBack }:
       </>}
       {openClosure && <ListErrorBoundary key={openClosure.id} onDismiss={() => setOpenClosureId(null)}>
         <ClosurePanel closure={openClosure} storeName={storeName} currency={currency} locale={locale} blind={register.blind} resolveCashierName={resolveCashierName} onReprint={openSheet} onClose={() => setOpenClosureId(null)} />
+      </ListErrorBoundary>}
+      {/* The library's panel, for what this till does not hold: no print and no recount. A blind till gets no expected cash. */}
+      {openStore?.store && <ListErrorBoundary key={`store-${openStore.id}`} onDismiss={() => setOpenStoreId(null)}>
+        <StoreClosurePanel currency={currency} timezone={timezone} online={online} scope={`${storeName} · ${openStore.breakdowns.register_name}`} onClose={() => setOpenStoreId(null)}
+          state={{ loading: false, error: undefined, refetch: async () => {},
+            closure: register.blind ? { ...openStore.store, expected: undefined, variance: undefined, corrections: undefined } : openStore.store }} />
       </ListErrorBoundary>}
       {sheet && <PrintSheet testID="reports-print-sheet" {...sheetText} printed={printed}
         onPrint={print} onClose={closeSheet}>{documentOf(sheet, true)}</PrintSheet>}
