@@ -110,9 +110,11 @@ function Chip({ text }: { text: string }) {
 }
 
 /** v2's order modal for a store order, with View, optional Edit and JSON tabs. */
-export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, saving, known = {}, edit }: {
+export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, saving, known = {}, edit, payments }: {
   order: StoreOrder; onReceipt(): void; onClose(): void; onSync?(): void; syncing?: boolean; saving?: boolean; known?: KnownIdentity;
   edit?: ReactNode;
+  /** Draws the payment rows; without it they stand as they are. */
+  payments?: (rows: ReactNode) => ReactNode;
 }) {
   const formatMoney = useFormatStoreMoney();
   const zone = useStoreZone();
@@ -127,6 +129,9 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
   const partial = refunded > 0 && refunded < order.totalMinor;
   const statusLabel = partial ? 'Partially refunded' : wooStatusLabel(order.status);
   const payment = orderPaymentState(order);
+  const paymentRows = order.payments.map(({ title, method, amountMinor }, index) => (
+    <Row key={`payment-${index}`} testID="order-modal-payment" label={title ?? method} amount={money(amountMinor)} />
+  ));
   const buyerName = storedBuyerName(order.customer);
   const { billingAddress: billing, shippingAddress: shipTo } = order;
   const phone = billing?.phone?.trim();
@@ -264,9 +269,7 @@ export function OrderDetailView({ order, onReceipt, onClose, onSync, syncing, sa
 
         {(order.payments.length > 0 || payment.owing || refunded > 0) && (
           <Section title={order.payments.length > 1 ? 'Payments' : 'Payment'} testID="order-modal-payments">
-            {order.payments.map((payment, index) => (
-              <Row key={`payment-${index}`} testID="order-modal-payment" label={payment.title ?? payment.method} amount={money(payment.amountMinor)} />
-            ))}
+            {payments ? payments(paymentRows) : paymentRows}
             {payment.closing && (
               <>
                 {payment.owing && <Text testID="order-modal-no-payments" className="text-sm text-muted-foreground">No payments yet</Text>}

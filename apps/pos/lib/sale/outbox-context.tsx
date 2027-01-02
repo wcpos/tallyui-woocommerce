@@ -12,6 +12,7 @@ import { holdTill } from '../till-hold';
 import { openOrderStore, ordersDatabaseName } from './order-store';
 import { orderTransport, ownerToken } from './order-transport';
 import { storeVersion } from './store-version';
+import { useTenderCorrection, type CorrectTender } from './tender-correction';
 
 // The key this device's id is kept under in web storage, sent on every order command (getDeviceId)
 const DEVICE_ID_KEY = 'tallywoo.device_id';
@@ -29,6 +30,10 @@ export const storeStuckText = (sales: 'new sales' | 'its sales') => `This till s
 
 type Outbox = (ReturnType<typeof useOrderOutbox> & {
   enabled: true; openFailed: boolean; offline?: boolean; storeUnread?: boolean; storeStuck?: boolean;
+  /** The store can change the payment method of a finished sale, and this till can write it down. */
+  tenderCorrectionReady: boolean;
+  /** Says which register and session this till is at; `null` takes the reader away. */
+  bindTill: ReturnType<typeof useTenderCorrection>['bindTill'];
 })
   | { enabled: false };
 const OutboxContext = createContext<Outbox>({ enabled: false });
@@ -37,6 +42,7 @@ export function OutboxProvider({ children, transportFor, storage }: {
   children: ReactNode;
   transportFor?: (session: Session) => (CommandTransport<OrderCreateEnvelope> & {
     readCapabilities?: ReturnType<typeof orderTransport>['readCapabilities'];
+    correctTender?: CorrectTender;
   }) | null;
   storage?: RxStorage<any, any>;
 }): JSX.Element {
@@ -64,6 +70,8 @@ export function OutboxProvider({ children, transportFor, storage }: {
   useEffect(() => { if (online) version?.wake(); }, [version, online]);
   useEffect(() => { version?.wake(); }, [version, catalogue?.capabilities]);
   const [lastOpen, setLastOpen] = useState<{ key: string; failed: boolean } | null>(null);
+  // Always there, as the outbox looks for it once, when it opens. What it answers needs the outbox's own orders, so it is set below.
+  const correctionOffer = useRef<ReturnType<typeof useTenderCorrection>['offer']>(() => undefined);
   const outbox = useOrderOutbox({
     storeKey: transport ? storeKey : null,
     open: async name => {
@@ -85,12 +93,16 @@ export function OutboxProvider({ children, transportFor, storage }: {
     getMaxOrderCreateVersion: version?.getMaxOrderCreateVersion ?? (() => latestCatalogue.current?.capabilities?.orderCreate),
     getCustomLineFacts: version?.getCustomLineFacts ?? (() => latestCatalogue.current?.capabilities?.customLineFacts),
     deviceId: transport ? getDeviceId(typeof localStorage === 'undefined' ? null : localStorage, DEVICE_ID_KEY) : '',
+    tenderCorrection: () => correctionOffer.current(),
   });
+  const correction = useTenderCorrection({ orders: outbox.orders, listed: !!catalogue?.capabilities?.tenderCorrection, correct: transport?.correctTender });
+  correctionOffer.current = correction.offer;
   // An order on its way to the store gets its answer written down before another tab takes the till.
   const { sending } = outbox.state;
   useEffect(() => sending ? holdTill('write') : undefined, [sending]);
   const openFailed = lastOpen?.key === storeKey && lastOpen.failed;
-  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed, ...(!online && { offline: true }) } : { enabled: false };
+  const value: Outbox = transport ? { ...outbox, enabled: true, openFailed, ...(!online && { offline: true }),
+    tenderCorrectionReady: correction.ready, bindTill: correction.bindTill } : { enabled: false };
   if (value.enabled && version && waiting) {
     const { nextAt, failed } = waiting;
     value.storeUnread = true;

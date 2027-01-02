@@ -4,6 +4,7 @@ import { outboxLogger, type CommandTransport } from '@tallyui/pos';
 import type { Session } from '../auth/session';
 import { fetchWithDeadline } from '../online/fetch-with-deadline';
 import { trusted } from './store-version';
+import type { CorrectTender } from './tender-correction';
 
 const connector = createWooCommerceConnector();
 
@@ -49,6 +50,8 @@ const sendFetch: typeof fetch = async (input, init) => {
 
 export function orderTransport(session: Session, getToken: () => string): CommandTransport<OrderCreateEnvelope> & {
   readCapabilities(): Promise<ServerCapabilities | undefined>;
+  /** Asks the store to record a finished sale's payment under another method. */
+  correctTender: CorrectTender;
 } {
   // G3: WCPOS 1.10.x push (M3-spike-paid-push.md).
   // getToken reads the latest token, because the session refreshes it.
@@ -57,6 +60,7 @@ export function orderTransport(session: Session, getToken: () => string): Comman
   let statusFailures = 0, statusFailedAt = 0;
   return {
     ...createWooCommandTransport({ baseUrl, getHeaders, fetch: sendFetch }),
+    correctTender: async request => connector.tenderCorrection!({ connectorId: connector.id, baseUrl, headers: getHeaders() }, request),
     async readCapabilities() {
       // The connector also reports 3 when either of these requests fails.
       let status = false, site = false, assumed = false;

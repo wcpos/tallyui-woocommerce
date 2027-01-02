@@ -51,11 +51,13 @@ export default function Orders() {
     <CatalogueUnavailable message={error ?? `Connecting to ${session.site.name}…`} />
     </>
   );
+  const { canReopenSales, canEditOrderStatus } = deriveUserCapabilities(cashier ?? catalogue.cashier);
   return <><SessionHoldBanner /><OrdersScreen shown={shown} onBack={() => { router.canGoBack() ? router.back() : router.replace('/catalogue'); }}
     onReview={() => router.push('/health/database')}
     storageRefuses={() => storage.refuses(SENDING_A_SALE)}
-    orderEdit={connector?.orderEdit && editContext && deriveUserCapabilities(cashier ?? catalogue.cashier).canReopenSales
-      ? { connector, context: editContext, customers, storageDegraded: storage.degraded, canEditOrderStatus: deriveUserCapabilities(cashier ?? catalogue.cashier).canEditOrderStatus } : undefined}
+    orderEdit={connector?.orderEdit && editContext && canReopenSales
+      ? { connector, context: editContext, customers, storageDegraded: storage.degraded, canEditOrderStatus } : undefined}
+    canChangePayment={canReopenSales && !storage.degraded}
     paymentMethods={tillMethods.ready ? tillMethods.methods : undefined}
     receiptEmails={catalogue.receiptEmails} receiptEmailsMissing={catalogue.missing.receiptEmails} mailer={mailer}
     history={history} storeName={catalogue.store.name} storeId={String(catalogue.store.id)} cashierName={session.tokens.user.displayName} cashierId={String(session.tokens.user.id)}
