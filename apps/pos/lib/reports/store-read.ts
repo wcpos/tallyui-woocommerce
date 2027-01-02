@@ -13,7 +13,7 @@ export function posRefundsConnector(connector: TallyConnector): TallyConnector {
   if (!getOrders) return connector;
   return {
     ...connector,
-    getOrders: async (context, ids) => (await getOrders(context, ids)).map(order =>
+    getOrders: async (context, ids, options) => (await getOrders(context, ids, options)).map(order =>
       order.createdVia === undefined ? { ...order, createdVia: '' } : order),
   };
 }
