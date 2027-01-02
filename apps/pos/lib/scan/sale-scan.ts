@@ -19,6 +19,8 @@ export interface SaleScanDeps<Doc> {
   traits: ProductTraits<Doc>;
   currency: string;
   showOutOfStock?: boolean;
+  /** False until the products have been brought up to date once since the start; left out means they have. */
+  productsDownloaded?: boolean;
   /** Adds the entry; 'refused' means the stock guard already presented its warning. */
   add(entry: CatalogueEntry<Doc>): boolean | 'refused';
 }
@@ -75,6 +77,9 @@ export function saleScanHandlers<Doc>(deps: SaleScanDeps<Doc>): SaleScanHandlers
         scanAlert('warning', 'Several matches', `${result.count} products found locally — ${code}`);
         scanLogger.warn('Barcode scan matched multiple products', { barcode: code, resultsCount: result.count });
         if (result.searchFor) return { search: result.searchFor };
+      } else if (deps.productsDownloaded === false) {
+        scanAlert('warning', 'Barcode not found', `${code} — not on this device; the product list is not up to date yet`);
+        scanLogger.info('Barcode scan did not match a product', { barcode: code, productsDownloaded: false });
       } else {
         scanAlert('warning', 'Barcode not found', `${code} — not in this store`);
         scanLogger.info('Barcode scan did not match a product', { barcode: code });
