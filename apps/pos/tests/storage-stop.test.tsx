@@ -439,17 +439,18 @@ function webStorage() {
   const memory = getRxStorageMemory();
   let next = '';
   let answer!: () => void;
+  let held!: () => void;
   const storage: RxStorage<any, any> = Object.assign(Object.create(memory), { tallyEngine: WEB_STORAGE_ENGINE,
     createStorageInstance: async (params: RxStorageInstanceCreationParams<any, any>) => {
       const instance = await memory.createStorageInstance(params);
       const write = instance.bulkWrite.bind(instance);
       instance.bulkWrite = async (...args) => {
-        if (params.collectionName === next) { next = ''; await new Promise<void>(resolve => { answer = resolve; }); }
+        if (params.collectionName === next) { next = ''; await new Promise<void>(resolve => { answer = resolve; held(); }); }
         return write(...args);
       };
       return instance;
     } });
-  return { storage, hold: (collection: string) => { next = collection; }, answer: () => answer() };
+  return { storage, hold: (collection: string) => { next = collection; return new Promise<void>(resolve => { held = resolve; }); }, answer: () => answer() };
 }
 
 /** Holds a write of our own on the orders database. `pass` runs its 10 s limit out, `answer` lets it through. */
@@ -518,10 +519,9 @@ test("D-4: a sale's own save that outlasts the write limit shows no notice, and 
   const web = webStorage();
   await openCheckout('single', { storage: web.storage });
   const limits = holdLimits(10_000);
-  web.hold('pos_orders');
+  const limit = web.hold('pos_orders').then(() => limits.at(-1)!);
   await takeCash(900);
-  await waitFor(() => expect(limits).toHaveLength(1));
-  act(() => limits[0]());
+  act(await limit);
   let status = '';
   getOrdersHealth(orders())!.subscribe(now => { status = now.status; }).unsubscribe();
   expect(status).toBe('stalled');

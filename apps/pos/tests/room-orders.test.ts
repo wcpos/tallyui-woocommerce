@@ -4,7 +4,7 @@ process.env.TZ = 'America/Los_Angeles';
 import { afterAll, expect, test } from 'vitest';
 import type { StoreOrder } from '@tallyui/core';
 import { createOrderBuilder, finalizeOrder, type PosOrder } from '@tallyui/pos';
-import { mergeRoomOrders, roomOrdersFromLocal } from '../lib/reports/room-orders';
+import { mergeRoomOrders, roomOrderFromStoreOrder, roomOrdersFromLocal } from '../lib/reports/room-orders';
 import { salesRoom, salesRoomOf } from '../lib/reports/sales-room';
 
 afterAll(() => {
@@ -52,6 +52,15 @@ const store: StoreOrder[] = [
   { ...storeBase, id: 'S4', status: 'refunded', placedAt: ts(10, 30), totalMinor: 4000, refunds: [{ id: 'r4', amountMinor: 4000 }] },
   { ...storeBase, id: 'S5', status: 'pending', placedAt: ts(13, 30), totalMinor: 2500 },
 ];
+
+test('R-1 only refunded store orders carry refundedStatus and neither mode counts them by status', () => {
+  for (const mode of ['done', 'all'] as const) {
+    expect(roomOrderFromStoreOrder(store[3], mode)).toMatchObject({ refundedStatus: true, counted: false });
+    for (const order of [store[0], store[2]]) {
+      expect('refundedStatus' in roomOrderFromStoreOrder(order, mode)).toBe(false);
+    }
+  }
+});
 
 test('done mode joins store and local sales, retaining local time and cashier and counting refunds separately', () => {
   const room = salesRoomOf(mergeRoomOrders(store, local, 'done'), { now, currency: 'USD', ...day });

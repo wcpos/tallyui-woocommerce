@@ -16,6 +16,8 @@ export type RoomOrder = {
   state: 'store' | 'pending' | 'applied' | 'rejected';
   /** In the totals: a store order whose status the mode counts, or a local pending/applied order. */
   counted: boolean;
+  /** The store order's status is `refunded`. The sale counts where refunds have their own day. */
+  refundedStatus?: true;
   payments: RoomPayment[]; taxRates: RoomTaxRate[];
   refundedMinor: number;
   /** The refunds behind refundedMinor, under the store's order number; absent when the order has none. */
@@ -64,6 +66,7 @@ export function roomOrderFromStoreOrder(order: StoreOrder, mode: ReportStatusMod
     currency: order.currency, totalMinor: order.totalMinor, taxMinor: order.taxMinor, discountMinor: order.discountMinor,
     items: order.lines.reduce((sum, line) => sum + line.quantity, 0), cashierRef: local?.cashierRef ?? order.cashierId ?? null,
     state: 'store', counted, payments,
+    ...(order.status === 'refunded' && { refundedStatus: true }),
     taxRates: order.taxLines.map(({ ratePpm, code, label, amountMinor }) => ({
       ratePpm, code, label: label || `Tax ${ratePpm / 1e4}%`, netMinor: null, taxMinor: amountMinor,
     })),
