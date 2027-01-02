@@ -1,15 +1,19 @@
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { CatalogueUnavailable } from '../../components/catalogue-unavailable';
 import { HealthScreen } from '../../components/health-screen';
 import { useSession } from '../../lib/auth/session-context';
 import { useCatalogue } from '../../lib/catalogue/catalogue-context';
+import { useReopenRefused } from '../../lib/orders/use-reopen-refused';
 import { SENDING_A_SALE, useStorageStop } from '../../lib/storage-health';
+import { toast } from '../../lib/toast/toast';
 export { AreaErrorBar as ErrorBoundary } from '../../components/inline-error-boundary';
 
 export default function HealthDatabase() {
   const { session, ready, hold } = useSession();
   const { catalogue, error } = useCatalogue();
   const storage = useStorageStop(catalogue?.db);
+  const reopen = useReopenRefused();
+  const router = useRouter();
   if (!ready) return null;
   if (!session) return <Redirect href="/connect" />;
   if (!catalogue) return (
@@ -24,6 +28,14 @@ export default function HealthDatabase() {
       return result;
     } }}
     storageRefuses={() => storage.refuses(SENDING_A_SALE)}
+    onReopen={reopen && (async (order, withoutCoupon) => {
+      const answer = await reopen(order, withoutCoupon);
+      if (answer.reopened) {
+        toast({ type: 'success', title: 'Sale reopened.', description: 'It is with the open orders.' });
+        router.dismissTo('/catalogue');
+      }
+      return answer;
+    })}
     collections={[
       { key: 'products', label: 'Products', collection: catalogue.db.products, onSyncNow: () => catalogue.replication.resume(),
         onClear: () => catalogue.clearAndSync('products') },

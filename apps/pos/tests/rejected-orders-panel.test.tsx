@@ -5,6 +5,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
 import { RejectedOrdersPanel } from '../components/rejected-orders-panel';
+import type { ReopenAnswer, ReopenRefused } from '../lib/orders/use-reopen-refused';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 
 const toasts = () => getToasts().map(({ type, title, description }) => ({ type, title, description }));
@@ -180,5 +181,115 @@ test('renders nothing without an orders collection or a refusal', async () => {
   cleanup();
   await insertOrder('p1', { syncStatus: 'pending' });
   render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} now={() => new Date('2026-10-07T10:00:00.000Z')} />);
+  await waitFor(() => expect(screen.queryByTestId('db-rejected')).toBeNull());
+});
+
+const COUPON = { syncStatus: 'rejected', error: { code: 'coupon_invalid', message: 'Coupon "save10" has expired' } } as const;
+const PAYLOAD = { syncStatus: 'rejected', error: { code: 'invalid_payload', message: 'Line 2 has no product' } } as const;
+const REFUSED = 'Your server refused these and nothing will retry them on its own.';
+const SEND_AGAIN = ' Send again rebuilds each one from what is on this device.';
+const REOPEN = ' Reopen puts a sale back on the till, with the money it already holds, so it can be finished there.';
+const callout = () => screen.getByTestId('db-rejected-callout').lastElementChild!.textContent;
+const off = (testID: string) => screen.getByTestId(testID).getAttribute('aria-disabled') === 'true';
+const reopenError = () => screen.queryByTestId('db-rejected-reopen-error-c1')?.textContent;
+const panel = (onReopen?: ReopenRefused, storageRefuses?: () => boolean) =>
+  render(<RejectedOrdersPanel orders={orders} onRequeue={vi.fn(async () => 1)} onReopen={onReopen} storageRefuses={storageRefuses} />);
+/** An `onReopen` whose answers the test gives by hand. */
+function held() {
+  let end!: (answer: ReopenAnswer) => void;
+  const onReopen = vi.fn<ReopenRefused>(() => new Promise(resolve => { end = resolve; }));
+  return { onReopen, answer: (value: ReopenAnswer) => act(async () => end(value)) };
+}
+
+test('RP-1: a coupon refusal is reopened, another refusal is sent again, and the callout says both', async () => {
+  await insertOrder('c1', COUPON);
+  panel(vi.fn<ReopenRefused>());
+  expect((await screen.findByTestId('db-rejected-reopen-c1')).textContent).toBe('Reopen');
+  expect(screen.queryByTestId('db-rejected-requeue-c1')).toBeNull();
+  expect(callout()).toBe(REFUSED + REOPEN);
+  await act(async () => { await insertOrder('p1', PAYLOAD); });
+  expect(await screen.findByTestId('db-rejected-requeue-p1')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-reopen-p1')).toBeNull();
+  expect(callout()).toBe(REFUSED + SEND_AGAIN + REOPEN);
+});
+
+test('RP-2: without onReopen no row offers Reopen and the callout is as before', async () => {
+  await insertOrder('c1', COUPON);
+  panel();
+  expect(await screen.findByTestId('db-rejected-row-c1')).not.toBeNull();
+  expect(screen.queryByTestId('db-rejected-reopen-c1')).toBeNull();
+  expect(callout()).toBe(REFUSED + SEND_AGAIN);
+});
+
+test('RP-3: one press asks once with the order, and every button waits for the answer', async () => {
+  await insertOrder('c1', COUPON);
+  await insertOrder('p1', PAYLOAD);
+  const { onReopen, answer } = held();
+  panel(onReopen);
+  const button = await screen.findByTestId('db-rejected-reopen-c1');
+  act(() => { fireEvent.click(button); fireEvent.click(button); });
+  expect(onReopen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c1', error: COUPON.error }), undefined);
+  expect([off('db-rejected-reopen-c1'), off('db-rejected-requeue-p1')]).toEqual([true, true]);
+  await answer({ reopened: true });
+  expect([off('db-rejected-reopen-c1'), off('db-rejected-requeue-p1')]).toEqual([false, false]);
+});
+
+test('RP-4: the next press clears the sentence first, and a final answer takes Reopen away', async () => {
+  await insertOrder('c1', COUPON);
+  const { onReopen, answer } = held();
+  panel(onReopen);
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
+  await answer({ reopened: false, text: 'Not yet.', final: false });
+  expect(reopenError()).toBe('Not yet.');
+  fireEvent.click(screen.getByTestId('db-rejected-reopen-c1'));
+  expect(onReopen).toHaveBeenCalledTimes(2);
+  expect(reopenError()).toBeUndefined();
+  await answer({ reopened: false, text: 'Never.', final: true });
+  expect(reopenError()).toBe('Never.');
+  expect(screen.queryByTestId('db-rejected-reopen-c1')).toBeNull();
+  expect(callout()).toBe(REFUSED + REOPEN);
+});
+
+test.each([
+  [{ collectMinor: 0, giveBackMinor: 250 }, 'Reopen without the coupon: $2.50 to give back'],
+  [{ collectMinor: 100, giveBackMinor: 0 }, 'Reopen without the coupon: $1.00 to collect'],
+  [{ collectMinor: 0, giveBackMinor: 0 }, 'Reopen without the coupon'],
+])('RP-5: %o reads “%s”, and its press leaves the coupon out', async (withoutCoupon, label) => {
+  await insertOrder('c1', COUPON);
+  const { onReopen, answer } = held();
+  panel(onReopen);
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
+  await answer({ reopened: false, text: 'Not with it.', withoutCoupon, final: true });
+  const without = () => screen.queryByTestId('db-rejected-reopen-without-c1');
+  expect(without()!.textContent).toBe(label);
+  fireEvent.click(without()!);
+  expect(onReopen).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c1' }), true);
+  expect([reopenError(), off('db-rejected-reopen-without-c1')]).toEqual([undefined, true]);
+  await answer({ reopened: false, text: 'Not yet.', final: false });
+  expect([reopenError(), without()!.textContent]).toEqual(['Not yet.', label]);
+  expect(screen.queryByTestId('db-rejected-reopen-c1')).toBeNull();
+  fireEvent.click(without()!);
+  await answer({ reopened: false, text: 'Never.', final: true });
+  expect([reopenError(), without(), screen.queryByTestId('db-rejected-reopen-c1')]).toEqual(['Never.', null, null]);
+});
+
+test('RP-6: nothing is reopened while the local database is stopped', async () => {
+  await insertOrder('c1', COUPON);
+  const onReopen = vi.fn<ReopenRefused>();
+  const storageRefuses = vi.fn(() => true);
+  panel(onReopen, storageRefuses);
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
+  expect(storageRefuses).toHaveBeenCalledTimes(1);
+  expect(onReopen).not.toHaveBeenCalled();
+  expect(off('db-rejected-reopen-c1')).toBe(false);
+});
+
+test('RP-7: a reopened sale leaves the list', async () => {
+  await insertOrder('c1', COUPON);
+  panel(vi.fn<ReopenRefused>(async order => {
+    await (await orders.findOne(order.id).exec())!.incrementalPatch({ reopenedAt: '2026-10-07T10:00:00.000Z' });
+    return { reopened: true };
+  }));
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
   await waitFor(() => expect(screen.queryByTestId('db-rejected')).toBeNull());
 });

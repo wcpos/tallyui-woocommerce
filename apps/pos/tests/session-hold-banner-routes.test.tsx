@@ -99,6 +99,6 @@ test('Settings renders the held-session banner once before its navigation', () =
 
 test('Store health renders the held-session banner once across its layout and pages', () => {
   mocks.pathname = '/health/database';
-  render(<><HealthLayoutRoute /><HealthDatabase /><HealthPerformance /></>);
+  render(<><HealthLayoutRoute /><HealthDatabase /><HealthPerformance /></>, { wrapper: StoreSettingsProvider });
   expect(screen.getAllByTestId('hold-stub')).toHaveLength(1);
 });
