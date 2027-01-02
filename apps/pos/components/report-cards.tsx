@@ -6,7 +6,7 @@ import { Progress, Text } from '@tallyui/components';
 import { useStoreNumbers } from '../lib/money/store-number';
 import type { CategoryFigures, FigureGroup } from '../lib/reports/category-figures';
 import type { ProductFigure } from '../lib/reports/product-figures';
-import { cashierLabel, refundsNotCountedText } from '../lib/reports/sales-tables';
+import { cashierLabel, refundBasis, refundsNotCountedText } from '../lib/reports/sales-tables';
 import { taxRowKey, type Period } from '../lib/reports/sales-room';
 import { ListErrorBoundary } from './inline-error-boundary';
 import type { ReportCashier } from './report-chips';
@@ -261,6 +261,7 @@ const TAX_COLORS = ['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5'];
 
 /** v2 reports/cards/taxes.tsx: tax collected, each rate's share and Net / Tax / Gross. */
 export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole'> & { onOpen(): void }) {
+  const basis = refundBasis(period);
   return (
     <ReportCard testID="card-taxes" name="Taxes" figure={money(period.taxMinor)} onOpen={onOpen}>
       <View testID="card-taxes-bar" className="h-2 w-full flex-row overflow-hidden rounded-md">
@@ -284,6 +285,7 @@ export function TaxesCard({ period, money, onOpen }: Omit<CardProps, 'moneyWhole
         { label: 'Tax', value: money(period.taxMinor), testID: 'card-taxes-tax' },
         { label: 'Gross', value: money(period.totalMinor), testID: 'card-taxes-gross' },
       ]} />
+      {basis && <Text testID="card-taxes-basis" className="text-sm text-muted-foreground">{basis}</Text>}
     </ReportCard>
   );
 }
@@ -293,6 +295,7 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
   const { shareText, ...numbers } = useCardNumbers();
   const { count, totalMinor, refundedMinor, refundedOrders, uncountedRefundedTotalMinor, uncountedRefundedOrders } = period;
   const { refundsUnknown, refundsNotCounted = 0, refundedOutside = 0 } = period;
+  const basis = period.refundsByDay ? refundBasis(period) : "Counted on each order's day";
   if (refundsUnknown !== undefined) return (
     <ReportCard testID="card-refunds" name="Refunds" figure="—">
       <Text testID="card-refunds-unknown">{refundsUnknown}</Text>
@@ -327,7 +330,7 @@ export function RefundsCard({ period, money, onOpen }: Omit<CardProps, 'moneyWho
             <Text className="font-semibold tabular-nums">{money(refundedMinor)}</Text>
           </View>
         </View>
-        {!period.refundsByDay && <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">Counted on each order's day</Text>}
+        {basis && <Text testID="card-refunds-basis" className="text-sm text-muted-foreground">{basis}</Text>}
       </>}
       {refundsNotCounted > 0 && <Text testID="card-refunds-not-counted" className="text-sm text-muted-foreground">{
         refundsNotCountedText(refundsNotCounted, numbers)}</Text>}

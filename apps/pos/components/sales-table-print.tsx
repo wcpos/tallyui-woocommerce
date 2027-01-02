@@ -32,6 +32,7 @@ export function SalesTablePrint({ table, storeName, scope, zone, locale = 'en-US
         : table.rows.map(row => <Text key={row.key} testID={`sales-table-print-row-${row.key}`}>{row.cells.join(' — ')}</Text>)}
       <Text testID="sales-table-print-total">{table.total.filter(Boolean).join(' — ')}</Text>
       <Text>{table.status}</Text>
+      {table.basis && <Text testID="sales-table-print-basis">{table.basis}</Text>}
       <Text>{`Printed: ${printed}`}</Text>
     </View>
   );

@@ -7,7 +7,7 @@ export function csvCell(value: unknown): string {
 }
 
 export function salesTableCsv(table: SalesTable): string {
-  return [table.head, ...table.rows.map(row => row.cells), table.total, ...(table.note !== undefined ? [[table.note]] : [])]
+  return [table.head, ...table.rows.map(row => row.cells), table.total, ...[table.note, table.basis].filter(line => line !== undefined).map(line => [line])]
     .map(row => row.map(csvCell).join(','))
     .join('\r\n');
 }

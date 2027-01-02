@@ -318,6 +318,7 @@ const refundsOf = (store: StoreOrder[], local: PosOrder[] = [], zone?: string) =
 };
 const cells = (table: ReturnType<typeof refundsTable>) => table.rows.map(row => row.cells);
 
+const BASIS = 'Refunds count on the day they were given. Tax, items, payment methods and cashiers stay on the day of the sale and are not reduced by refunds.';
 const dated = { id: 'r1', orderId: '900', at: new Date('2026-10-06T02:05:00Z'), amountMinor: 500 };
 const refundOptions = { money, zone: 'Europe/Madrid', numbers: storeNumbers() };
 
@@ -333,7 +334,7 @@ test('T-1 dated refunds keep their order and show store time and the order refer
       { key: 'r1', cells: ['#1042', '04:05', '—', '$5.00'] },
       { key: 'r2', cells: ['#1042', '19:28', 'Broken', '$2.50'] },
     ],
-    total: ['Refunded', '', '', '$7.50'], status: '2 refunds · $7.50',
+    total: ['Refunded', '', '', '$7.50'], status: '2 refunds · $7.50', basis: BASIS,
   });
 });
 
@@ -354,6 +355,28 @@ test('N-1 only a dated refund table with refunds left out has an export note', (
   expect(refundsByDayTable([dated], 2, refundOptions).note).toBe('Not counted: 2 refunds the till could not read or match to a sale');
   expect(refundsByDayTable([dated], 1, refundOptions).note).toBe('Not counted: 1 refund the till could not read or match to a sale');
   expect(refundsByDayTable([dated], 0, refundOptions)).not.toHaveProperty('note');
+});
+
+test.each<[string, Partial<Period>, string | undefined]>([
+  ['by day with refunds', { refundsByDay: true, refundedMinor: 500 }, BASIS],
+  ['not by day', { refundedMinor: 500 }, undefined],
+  ['by day, sales but nothing refunded', { refundsByDay: true, refundedMinor: 0 }, BASIS],
+  ['by day, no sales and nothing refunded', { refundsByDay: true, count: 0, refundedMinor: 0 }, undefined],
+  ['by day, no sales but a refund', { refundsByDay: true, count: 0, refundedMinor: 500 }, BASIS],
+  ['refunds not read', { refundsUnknown: 'Reading refunds' }, undefined],
+])('W-3 the Taxes table and the last line of its CSV, %s', (_, figures, basis) => {
+  const table = taxesTable({ ...today, ...figures }, money);
+  expect(table.basis).toBe(basis);
+  expect(salesTableCsv(table).split('\r\n').at(-1)).toBe(basis ? `"${BASIS}"` : '"Total","$27.00","$1.96","$28.96"');
+});
+
+test('W-4 the Refunds table by day has the basis with a row, after the note in the CSV', () => {
+  expect(refundsByDayTable([dated], 0, refundOptions).basis).toBe(BASIS);
+  const note = 'Not counted: 2 refunds the till could not read or match to a sale';
+  expect(salesTableCsv(refundsByDayTable([dated], 2, refundOptions)).split('\r\n').slice(-2)).toEqual([`"${note}"`, `"${BASIS}"`]);
+  const none = refundsByDayTable([], 2, refundOptions);
+  expect(none).not.toHaveProperty('basis');
+  expect(none.note).toBe(note);
 });
 
 test('refunds table 1: one refund is one row with its reason', () => {
