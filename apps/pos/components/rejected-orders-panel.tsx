@@ -60,8 +60,9 @@ export function RejectedOrdersPanel({ orders, onRequeue, onReopen, onDiscard, st
     keep(before);
     try {
       const answer = await onReopen(order, withoutCoupon);
-      // A reopened sale leaves the list by itself.
-      if (!answer.reopened) keep({ text: answer.text, final: answer.final || before.final,
+      // A reopened sale leaves the list by itself. Lost and listed again, it starts fresh.
+      if (answer.reopened) setAnswers(({ [order.id]: _forgotten, ...others }) => others);
+      else keep({ text: answer.text, final: answer.final || before.final,
         withoutCoupon: answer.withoutCoupon ?? (answer.final ? undefined : before.withoutCoupon) });
     } finally { guard.current = false; setBusy(false); }
   }

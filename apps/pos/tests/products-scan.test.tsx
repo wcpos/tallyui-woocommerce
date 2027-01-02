@@ -49,9 +49,9 @@ function Till({ onScan }: { onScan(code: string): void }) {
   return null;
 }
 
-function renderScreen() {
+function renderScreen(products = catalogue) {
   const till = vi.fn();
-  render(<><Till onScan={till} /><ProductsScreen products={catalogue} connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} /></>,
+  render(<><Till onScan={till} /><ProductsScreen products={products} connector={connector} currency="USD" locale="en_US" onBack={vi.fn()} /></>,
     { wrapper: ({ children }) => <>{children}<PortalHost /></> });
   return { till };
 }
@@ -73,6 +73,16 @@ test('a scan of a code with one match fills the search and toasts it as info', a
   expect(toasts()).toEqual([{ title: 'Barcode scanned: 11112222', description: '1 product found locally', type: 'info' }]);
   await waitFor(() => expect(rowIds()).toEqual(['product-row-1']));
   expect(till).not.toHaveBeenCalled();
+});
+
+test('R-1 a 13-digit scan of a UPC stored with 12 digits shows its product', async () => {
+  const { info } = logSpies();
+  renderScreen([...catalogue, product(5, 'Juice', coded('012345678905'))]);
+  wedge('0012345678905');
+  expect(toasts()).toEqual([{ title: 'Barcode scanned: 0012345678905', description: '1 product found locally', type: 'info' }]);
+  expect(info).toHaveBeenCalledWith('Barcode scanned: 0012345678905', { barcode: '0012345678905', resultsCount: 1 });
+  await waitFor(() => expect(rowIds()).toEqual(['product-row-5']));
+  expect(search()).toBe('012345678905');
 });
 
 test('a scan of a code with no match still fills the search and toasts the zero form as info', () => {

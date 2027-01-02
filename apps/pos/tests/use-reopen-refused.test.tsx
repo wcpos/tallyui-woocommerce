@@ -19,7 +19,8 @@ vi.mock('../lib/sale/store-settings-context', () => ({ useTillStoreSettingsState
 
 const rate = (id: number, code: string, percent: string) =>
   [{ id, code, label: code, rate: percent, priority: 1, compound: false, shipping: false }];
-const noTax: StoreSettings = { ...noTaxSettings, taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
+// A store with taxes off still sends an empty rate table; without one the builder skips the coupon replay.
+const noTax: StoreSettings = { ...noTaxSettings, taxRates: {}, taxRounding: { granularity: 'woocommerce', roundAtSubtotal: false } };
 const taxed = { ...noTax, taxBasedOn: 'base', taxRatesPpm: { default: 200_000, 'reduced-rate': 50_000 },
   taxRates: { standard: rate(1, 'STD', '20.0000'), 'reduced-rate': rate(2, 'RED', '5.0000') } } as StoreSettings;
 
@@ -66,7 +67,7 @@ async function refused({ settings = noTax, lines = 1, method = 'cash', shares = 
   builder.addPayment({ method, amountMinor: totalMinor, status: 'captured' });
   const order: PosOrder = { ...finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 14, multiplePayments: true, coupons: true } }),
     syncStatus: 'rejected', error: { code: 'coupon_invalid', message: 'Coupon "save10" has expired' }, ...(sessionId ? { sessionId } : {}) };
-  expect(order.discountMinor).toBe(100);
+  expect(order.coupons?.map(coupon => coupon.discountMinor)).toEqual([100]);
   await orders.insert(order);
   return (await orders.findOne(order.id).exec())!.toMutableJSON() as PosOrder;
 }
@@ -192,7 +193,27 @@ test('RO-13: a draft that can’t be written leaves the refusal as it was, and t
 test('RO-14: only a coupon refusal the store holds no order for can be reopened', async () => {
   const order = await refused();
   expect(isReopenableOrder(order)).toBe(true);
-  for (const extra of [{ syncStatus: 'applied' }, { reopenedAt: '2026-12-01T09:00:00Z' }, { storeOrderId: '12' },
+  // The lists hold a reopened sale only when it was lost.
+  expect(isReopenableOrder({ ...order, reopenedAt: '2026-12-01T09:00:00Z' })).toBe(true);
+  for (const extra of [{ syncStatus: 'applied' }, { storeOrderId: '12' },
     { error: { code: 'invalid_payload', message: '' } }, { error: undefined }] as Partial<PosOrder>[])
     expect(isReopenableOrder({ ...order, ...extra })).toBe(false);
+});
+
+test('RO-15: a reopened sale that was lost from the cart is reopened again, with its money once', async () => {
+  const order = await refused();
+  expect(await press(order)).toEqual({ reopened: true });
+  // As the library's resume does when every payment is a reopened one.
+  await (await orders.database.collections.drafts.findOne(order.id).exec())!.remove();
+  expect(await orders.database.collections.drafts.find().exec()).toEqual([]);
+  const lost = (await orders.findOne(order.id).exec())!.toMutableJSON() as PosOrder;
+  expect(await press(lost)).toEqual({ reopened: true });
+  await expectReopened(order, { totalMinor: 900, balanceDueMinor: 0, coupons: 1 });
+});
+
+test('RO-16: no amount is named while a taxed product is not on the device', async () => {
+  till(3, taxed);
+  const order = await refused({ settings: taxed, taxClass: 'reduced-rate' });
+  expect(await press(order)).toStrictEqual({ reopened: false, text: PRODUCTS, final: false });
+  await expectUntouched(order);
 });

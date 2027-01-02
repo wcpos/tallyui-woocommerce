@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createRxDatabase, type RxCollection, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
-import { addPosOrderCollection, type PosOrder } from '@tallyui/pos';
+import { addPosOrderCollection, orderDraftSchema, type PosOrder } from '@tallyui/pos';
 import { PortalHost } from '@tallyui/primitives';
 import { RejectedOrdersPanel } from '../components/rejected-orders-panel';
 import type { ReopenAnswer, ReopenRefused } from '../lib/orders/use-reopen-refused';
@@ -439,4 +439,25 @@ test('DR-9: without onDiscard no row has a menu', async () => {
   panel();
   expect(await screen.findByTestId('db-rejected-row-f1')).not.toBeNull();
   expect(screen.queryByTestId('db-rejected-menu-f1')).toBeNull();
+});
+
+test('RP-8: a reopened sale that was lost is listed with Reopen and without Send again', async () => {
+  await db.addCollections({ drafts: { schema: orderDraftSchema } });
+  await insertOrder('c1', { ...COUPON, reopenedAt: '2026-10-07T09:40:00.000Z' });
+  panel(vi.fn<ReopenRefused>());
+  expect((await screen.findByTestId('db-rejected-reopen-c1')).textContent).toBe('Reopen');
+  expect(screen.queryByTestId('db-rejected-requeue-c1')).toBeNull();
+  expect(callout()).toBe(REFUSED + REOPEN);
+});
+
+test('RP-9: a sale that was reopened and is listed again keeps nothing of the earlier answer', async () => {
+  await insertOrder('c1', COUPON);
+  const { onReopen, answer } = held();
+  panel(onReopen);
+  fireEvent.click(await screen.findByTestId('db-rejected-reopen-c1'));
+  await answer({ reopened: false, text: 'Not with it.', withoutCoupon: { collectMinor: 100, giveBackMinor: 0 }, final: true });
+  fireEvent.click(screen.getByTestId('db-rejected-reopen-without-c1'));
+  await answer({ reopened: true });
+  expect(screen.getByTestId('db-rejected-reopen-c1').textContent).toBe('Reopen');
+  expect([reopenError(), screen.queryByTestId('db-rejected-reopen-without-c1')]).toEqual([undefined, null]);
 });

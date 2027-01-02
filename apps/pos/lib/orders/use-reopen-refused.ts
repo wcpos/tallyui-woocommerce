@@ -28,8 +28,9 @@ const REFUSALS: Record<ReopenRefusal, string> = {
   code_not_reopenable: 'This sale can’t be reopened here.',
 };
 
+/** A reopened sale counts too: the lists hold one only when it was lost (`useRefusedOrdersRead`). */
 export function isReopenableOrder(order: PosOrder): boolean {
-  return order.syncStatus === 'rejected' && !order.reopenedAt && order.storeOrderId === undefined
+  return order.syncStatus === 'rejected' && order.storeOrderId === undefined
     && REOPENABLE_CODES.includes(order.error?.code ?? '');
 }
 
@@ -43,6 +44,7 @@ export function useReopenRefused(): ReopenRefused | undefined {
   return async (order, withoutCoupon) => {
     if (store.state !== 'ready') return { reopened: false, text: SETTINGS, final: false };
     const { settings } = store;
+    let productUnknown = false;
     try {
       const { capabilities, connector, db } = catalogue;
       const { getId, getTaxClass } = connector.traits.product;
@@ -51,8 +53,8 @@ export function useReopenRefused(): ReopenRefused | undefined {
       const ids = [...new Set(lines.map(line => Number(line.productId)))];
       const products = ids.length ? (await db.products.find({ selector: { id: { $in: ids } } }).exec()).map(doc => doc.toMutableJSON()) : [];
       // Without the coupon the library can't tell a wrong tax class from the right one (an unknown one is the standard class).
-      if (withoutCoupon && settings.taxBasedOn !== undefined && lines.some(line => !lineStockDocs(products, getId, line)))
-        return { reopened: false, text: PRODUCTS, final: false };
+      productUnknown = settings.taxBasedOn !== undefined && lines.some(line => !lineStockDocs(products, getId, line));
+      if (withoutCoupon && productUnknown) return { reopened: false, text: PRODUCTS, final: false };
       const { drafts, register_sessions: sessions } = orders.database.collections;
       await reopenRefusedOrder(order.id, {
         orders, drafts, sessions, capabilities,
@@ -66,6 +68,8 @@ export function useReopenRefused(): ReopenRefused | undefined {
       return { reopened: true };
     } catch (error) {
       if (!(error instanceof ReopenRefusedOrderError)) return { reopened: false, text: FAILED, final: false };
+      // The amount without the coupon would rest on a guessed tax class.
+      if (error.reason === 'coupon_carry_inexact' && productUnknown) return { reopened: false, text: PRODUCTS, final: false };
       return { reopened: false, text: REFUSALS[error.reason], final: error.reason !== 'open_in_cart',
         ...(error.reason === 'coupon_carry_inexact'
           ? { withoutCoupon: { collectMinor: error.toCollectMinor ?? 0, giveBackMinor: error.toGiveBackMinor ?? 0 } } : {}) };
