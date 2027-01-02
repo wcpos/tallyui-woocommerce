@@ -37,6 +37,7 @@ import { useCheckoutBack } from '../lib/sale/use-checkout-back';
 import { useCorrectedOrders } from '../lib/sale/use-corrected-orders';
 import { useChord } from '../lib/sale/use-search-chord';
 import { useLateDefault } from '../lib/sale/use-late-default';
+import { useLeaveDeletedReceipt } from '../lib/sale/use-leave-deleted-receipt';
 import { useLeaveTill } from '../lib/sale/use-leave-till';
 import { useNoHeldEnter } from '../lib/sale/use-no-held-enter';
 import { hasPayment, useParkAndResume } from '../lib/sale/use-park-and-resume';
@@ -255,6 +256,7 @@ function SaleScreenInner(props: SaleScreenProps): JSX.Element {
   const [receiptSettings] = useReceiptSettings();
   // The one rule for every exit of the receipt: they wait for the automatic print.
   const { held, attempted } = usePrintHold(receiptOrderId, receiptSettings.autoPrint);
+  useLeaveDeletedReceipt(outboxOrders, receiptOrderId, held, () => { sale.newSale(); });
   const split = useIsSaleSplit();
   const [cartOpen, setCartOpen] = useState(false);
   const [cartDrawn, setCartDrawn] = useState(false);

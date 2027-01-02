@@ -110,7 +110,7 @@ pick and approval; H, safety nets; I, translations; then the periphery (customer
 | 29 | Till open in another tab: take over | live tab gate | W/components/live-tab-gate.tsx | MATCH | behaviour | S | One tab has the till; a second one shows "Take over here" and the first one parks. Beyond v2: the till is not handed over during a payment, and the waiting tab says why it waits. Limits: a tab whose request for the payment lock is refused can be called silent (#934); two tabs that ask at the same moment can both give up, and the first one keeps the till (#935). |
 | 30 | Not found | +not-found | W/app/+not-found.tsx | MATCH | – | – | |
 | 31 | Sync button: long press clears and re-syncs | core/components/data-table/footer.tsx:74 | W/components/table-surface.tsx:60, W/components/orders-screen.tsx:358, W/components/customers-screen.tsx:317 | PARTIAL | behaviour | S | Long press offers Sync and Clear and Refresh on the till, Products and Coupons. Orders and Customers reload the current search on tap only. Neither has a local list to clear. The till also refreshes up to 100 listed orders each minute and when the tab returns. |
-| 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Conflicted, Attention or Registers panels |
+| 32 | Store health: database | core/health | W/components/health-screen.tsx, database-counts.tsx:39,89 | PARTIAL | behaviour | L | No On-server or Coverage columns, no Conflicted, Attention or Registers panels. A refused sale of 0.00 without payments can be discarded (see the decisions below) |
 | 33 | Store health: performance | core/health | W/app/health/performance.tsx | MATCH | – | – | Content not compared line by line |
 | 34 | Logs | core/logs | W/components/logs-screen.tsx | MATCH | – | – | The copied debug info names the app version, the platform, the WordPress, WooCommerce, WCPOS and WCPOS Pro versions, connectivity and the time of the last sync tick (v2 names the last server check and its result, which our cadence does not hear), with today's counts; v2's Share is for the native apps only |
 | 35 | Support (embedded Discord) | core/support | W/components/support-screen.tsx | MISSING | behaviour | M | Two GitHub links |
@@ -332,6 +332,12 @@ it until the ruling changes.
   It is taken up once the payment correction of finished sales has run on a real store.
 - **The till opens without a local list that cannot be upgraded** (front desk, 2 Jan 2027; #1076). The parked sales stay
   stored, and the sale screen says at every start that they are missing until the list opens again.
+- **A refused sale can be discarded only when its total is 0 and it holds no payment, taken or in motion** (front desk, 2 Jan
+  2027). v2 offers it for every refused change. The question does not say whether the store holds the order: after
+  "Send again", or when a sale was sent twice because the first answer never came, the till may not know of one, and then an
+  order of 0.00 stays at the store (TallyUI#3697). A sale that replaced an earlier refused one (Reopen) is not offered it
+  while that earlier one is on the device, because the earlier one would be listed again. A sale discarded before the register
+  closes is not in the closing report's number of sales, its discounts or its order list.
 - **Translations wait for `@tallyui/i18n`** (row 21; front desk, 19 Nov 2026). No catalogue load from jsDelivr now.
 - **Layout slots are out of scope** (front desk, 19 Nov 2026): nothing a cashier can see.
 - **Handing an open order to another cashier, register or store is out of scope** (front desk, 19 Nov 2026): Tally's

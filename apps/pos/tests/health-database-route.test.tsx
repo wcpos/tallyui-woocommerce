@@ -5,6 +5,8 @@ import type { ComponentProps } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { PermissionsRead } from '../lib/auth/permissions-refresh';
 import type { HealthScreen } from '../components/health-screen';
+import type { ReopenRefused } from '../lib/orders/use-reopen-refused';
+import type { PosOrder } from '@tallyui/pos';
 import HealthDatabase from '../app/health/database';
 import { dismissToast, getToasts } from '../lib/toast/toast';
 
@@ -20,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   },
   token: 't1',
   hold: vi.fn(),
+  router: { dismissTo: vi.fn() },
+  reopen: vi.fn<ReopenRefused>(),
 }));
 
 vi.mock('@tallyui/database', async importOriginal => ({
@@ -34,7 +38,8 @@ vi.mock('../lib/catalogue/catalogue-context', () => ({
 }));
 vi.mock('../components/session-hold-banner', () => ({ SessionHoldBanner: () => null }));
 vi.mock('../components/catalogue-unavailable', () => ({ CatalogueUnavailable: () => null }));
-vi.mock('expo-router', () => ({ Redirect: () => null }));
+vi.mock('expo-router', () => ({ Redirect: () => null, useRouter: () => mocks.router }));
+vi.mock('../lib/orders/use-reopen-refused', () => ({ useReopenRefused: () => mocks.reopen }));
 vi.mock('../components/health-screen', () => ({
   HealthScreen: (props: ComponentProps<typeof HealthScreen>) => { mocks.props = props; return null; },
 }));
@@ -93,5 +98,38 @@ test('S-7: the health of the catalogue database reaches Send again', () => {
   act(() => health.next({ status: 'dead', stalledWrites: 1 }));
   expect(mocks.props!.storageRefuses!()).toBe(true);
   expect(getToasts()).toMatchObject([{ type: 'error', title: 'Local database unavailable — reload the app before sending a sale to the store.' }]);
+  act(() => dismissToast());
+});
+
+test('HR-1: a reopened sale is named in a toast and the till opens, once', async () => {
+  mocks.reopen.mockResolvedValueOnce({ reopened: true });
+  render(<HealthDatabase />);
+  const order = { id: 'r1' } as PosOrder;
+  expect(await mocks.props!.onReopen!(order, true)).toEqual({ reopened: true });
+  expect(mocks.reopen).toHaveBeenCalledExactlyOnceWith(order, true);
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Sale reopened.', description: 'It is with the open orders.' }]);
+  expect(mocks.router.dismissTo).toHaveBeenCalledExactlyOnceWith('/catalogue');
+  act(() => dismissToast());
+});
+
+test('HR-2: a sale that did not reopen keeps the cashier on the page, without a toast', async () => {
+  const answer = { reopened: false as const, text: 'No.', final: true };
+  mocks.reopen.mockResolvedValueOnce(answer);
+  render(<HealthDatabase />);
+  expect(await mocks.props!.onReopen!({ id: 'r1' } as PosOrder)).toBe(answer);
+  expect(getToasts()).toEqual([]);
+  expect(mocks.router.dismissTo).not.toHaveBeenCalled();
+});
+
+test('HR-3: a cashier who left the page before the answer gets the toast and stays where they are', async () => {
+  let end!: (answer: { reopened: true }) => void;
+  mocks.reopen.mockReturnValueOnce(new Promise(resolve => { end = resolve; }));
+  const { unmount } = render(<HealthDatabase />);
+  const running = mocks.props!.onReopen!({ id: 'r1' } as PosOrder);
+  unmount();
+  end({ reopened: true });
+  expect(await running).toEqual({ reopened: true });
+  expect(getToasts()).toMatchObject([{ type: 'success', title: 'Sale reopened.' }]);
+  expect(mocks.router.dismissTo).not.toHaveBeenCalled();
   act(() => dismissToast());
 });
