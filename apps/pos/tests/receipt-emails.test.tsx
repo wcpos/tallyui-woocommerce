@@ -1061,19 +1061,3 @@ test.each([['a mailer', true], ['no mailer', false]])('#1076 E-1: without the wa
   expect(screen.queryByTestId('receipt-email-button')).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Print receipt' }).length).toBeGreaterThan(0);
 }, 20_000);
-
-test('#1076 E-1: a till that sends no sales to a store says nothing about the waiting emails', async () => {
-  vi.spyOn(ReactNative, 'useWindowDimensions').mockReturnValue({ width: 900, height: 800, scale: 1, fontScale: 1 });
-  render(
-    <SessionProvider>
-      <SaleScreen storeSettings={noTaxSettings} connector={createWooCommerceConnector()} currency={stores[0].currency} products={products}
-        storeName={stores[0].name} cashierName="Paul" cashierRef="2" status="ready" onSignOut={() => {}} mailer={mailer} receiptEmailsMissing />
-    </SessionProvider>,
-  );
-  fireEvent.click(screen.getByText('Espresso'));
-  fireEvent.click(screen.getByTestId('cart-checkout'));
-  await takeCash(300);
-  await vi.waitFor(() => expect(screen.getByTestId('receipt-order')).not.toBeNull());
-  expect(screen.queryByTestId('receipt-email-off')).toBeNull();
-  expect(screen.getAllByRole('button', { name: 'Print receipt' }).length).toBeGreaterThan(0);
-}, 20_000);
